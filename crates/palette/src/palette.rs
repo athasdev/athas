@@ -33,6 +33,6 @@ pub use quick_open::set_file_lister;
 pub use quick_open::{fff_changes, frecency_store_path, use_frecency_store};
 #[cfg(not(target_family = "wasm"))]
 pub use remote_files::{RemoteFileLister, ignored_entry as quick_open_ignored, set_remote_file_lister};
-pub use recent_files::{RecentFile, RecentFiles, recent_files_path};
+pub use recent_files::{RecentFile, RecentFiles, record_active_file, recent_files_path};
 pub use row::PaletteRow;
 pub use theme_picker::{ThemePickerDelegate, theme_preview};

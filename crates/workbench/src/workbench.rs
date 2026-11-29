@@ -868,7 +868,16 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
+            Some(TabItem::File { path }) => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let file_before = front_file(&self.state);
         change(&mut self.state);
+        if let Some(path) = front_file(&self.state).filter(|path| self.store.is_some() && Some(path) != file_before.as_ref()) {
+            let root = self.state.projects.iter().map(|project| PathBuf::from(&project.path)).find(|root| path.starts_with(root));
+            palette::record_active_file(&path, root.as_deref(), cx);
+        }
         if let Some(active) = self.state.focused_panes().map(|panes| panes.active) {
             self.group_history.retain(|group| *group != active);
             self.group_history.insert(0, active);

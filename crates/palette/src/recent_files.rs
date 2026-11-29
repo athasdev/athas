@@ -1,4 +1,4 @@
-//! Files opened from quick open, ranked by frecency and kept between launches
+//! Files brought to the front in an editor tab, ranked by frecency and kept between launches
 //! (`recent-files.store.ts`).
 
 use std::path::{Path, PathBuf};
@@ -87,6 +87,13 @@ impl RecentFiles {
         files
     }
 
+    /// Every file, the one in front most recently first.
+    pub fn by_recency(&self) -> Vec<PathBuf> {
+        let mut files: Vec<&RecentFile> = self.files.iter().collect();
+        files.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        files.into_iter().map(|file| PathBuf::from(&file.path)).collect()
+    }
+
     /// The recent files of the workspace with `roots`, highest frecency first
     /// (`filterQuickOpenRecentFiles`).
     pub fn in_workspace(&self, roots: &[PathBuf], now: u64) -> Vec<PathBuf> {
@@ -138,6 +145,11 @@ pub(crate) fn now_ms() -> u64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |duration| duration.as_millis() as u64)
 }
 
+/// Counts `path` coming to the front of an editor, however it got there.
+pub fn record_active_file(path: &Path, workspace: Option<&Path>, cx: &mut App) {
+    recent_files(cx).record(path, workspace, now_ms());
+}
+
 pub(crate) fn recent_files(cx: &mut App) -> &mut RecentFiles {
     if !cx.has_global::<RecentFiles>() {
         cx.set_global(RecentFiles::load(recent_files_path()));
@@ -162,6 +174,8 @@ mod tests {
         let ordered: Vec<String> = recent.ordered(now).into_iter().map(|file| file.path).collect();
         assert_eq!(ordered, ["/q/c.rs", "/p/b.rs", "/p/a.rs"]);
         assert_eq!(recent.in_workspace(&[PathBuf::from("/p")], now), [PathBuf::from("/p/b.rs"), PathBuf::from("/p/a.rs")]);
+        recent.record(Path::new("/p/a.rs"), Some(Path::new("/p")), now + 1);
+        assert_eq!(recent.by_recency()[0], PathBuf::from("/p/a.rs"), "the last one in front leads, however rarely it was");
 
         let reloaded = RecentFiles::load(Some(file));
         assert_eq!(reloaded.ordered(now), recent.ordered(now));
