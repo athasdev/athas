@@ -18,6 +18,7 @@ type MouseHandler = Rc<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 pub struct Tab {
     id: ElementId,
     label: SharedString,
+    detail: Option<SharedString>,
     icon: Option<IconName>,
     leading: Option<gpui::AnyElement>,
     indicator: Option<gpui::AnyElement>,
@@ -40,6 +41,7 @@ impl Tab {
         Self {
             id: id.into(),
             label: label.into(),
+            detail: None,
             icon: None,
             leading: None,
             indicator: None,
@@ -106,6 +108,13 @@ impl Tab {
     /// A preview tab, replaced by the next file opened, reads in italics (`TabLabel preview`).
     pub fn preview(mut self, preview: bool) -> Self {
         self.preview = preview;
+        self
+    }
+
+    /// Dimmed text after the label, such as the folders that tell same-named files apart; it is
+    /// cut short before the label is.
+    pub fn detail(mut self, detail: Option<SharedString>) -> Self {
+        self.detail = detail;
         self
     }
 
@@ -188,7 +197,27 @@ impl RenderOnce for Tab {
             .when(forced, |this| this.bg(hover_bg))
             .children(self.leading)
             .children(self.icon.map(|icon| Icon::new(icon).size(IconSize::XSmall).color(text)))
-            .child(div().min_w_0().when(!self.stretch, |this| this.flex_1()).truncate().when(self.preview, |this| this.italic()).child(self.label))
+            .child(match self.detail {
+                None => div().min_w_0().when(!self.stretch, |this| this.flex_1()).truncate().when(self.preview, |this| this.italic()).child(self.label),
+                Some(detail) => div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(!self.stretch, |this| this.flex_1())
+                    .when(self.preview, |this| this.italic())
+                    .child(div().flex_none().max_w_full().truncate().child(self.label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_size(typography::text_caption())
+                            .text_color(text.opacity(0.6))
+                            .child(detail),
+                    ),
+            })
             .when(self.dirty, |this| this.child(div().flex_none().size(px(8.)).rounded_full().bg(colors.primary)))
             .children(self.indicator)
             .child(
