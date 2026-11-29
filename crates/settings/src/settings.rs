@@ -107,6 +107,9 @@ pub struct Settings {
     pub editor_smooth_scrolling: bool,
     #[serde(rename = "editorScrollBeyondLastLine")]
     pub editor_scroll_beyond_last_line: bool,
+    /// Whether a markdown file shows as the rendered document rather than its source.
+    #[serde(rename = "markdownPreview")]
+    pub markdown_preview: bool,
     #[serde(rename = "editorCursorStyle")]
     pub editor_cursor_style: String,
     #[serde(rename = "editorCursorBlinking")]
@@ -436,6 +439,7 @@ impl Default for Settings {
             editor_bracket_pair_colorization: true,
             editor_smooth_scrolling: false,
             editor_scroll_beyond_last_line: false,
+            markdown_preview: true,
             editor_cursor_style: "line".into(),
             editor_cursor_blinking: "blink".into(),
             inlay_hints: true,

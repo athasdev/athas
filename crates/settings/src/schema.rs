@@ -64,6 +64,7 @@ pub static SETTING_DEFS: &[SettingDef] = &[
     SettingDef { tab: "editor", section: Some("Display"), label: "Show Minimap", description: None, key: Some("showMinimap"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Show Outline", description: None, key: Some("showOutline"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Sticky Scroll", description: None, key: Some("editorStickyScroll"), kind: SettingKind::Toggle },
+    SettingDef { tab: "editor", section: Some("Display"), label: "Preview Markdown", description: Some("Open Markdown files as the rendered document"), key: Some("markdownPreview"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Show Symbol in Breadcrumb", description: None, key: Some("breadcrumbShowSymbols"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Cursor and Scrolling"), label: "Cursor Style", description: None, key: Some("editorCursorStyle"), kind: SettingKind::Select(&[("line", "Line"), ("line-thin", "Thin Line"), ("block", "Block"), ("block-outline", "Block Outline"), ("underline", "Underline"), ("underline-thin", "Thin Underline")]) },
     SettingDef { tab: "editor", section: Some("Cursor and Scrolling"), label: "Cursor Blinking", description: None, key: Some("editorCursorBlinking"), kind: SettingKind::Select(&[("blink", "Blink"), ("smooth", "Smooth"), ("phase", "Phase"), ("expand", "Expand"), ("solid", "Solid")]) },
