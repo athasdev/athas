@@ -2,8 +2,6 @@
 //! bell in the activity bar. Newest first, filtered by who sent it; a row opens to its full text
 //! with Copy and Delete, or runs its action (a pull request, an agent's session).
 
-use std::collections::HashSet;
-
 use ui::scale::px;
 use gpui::{
     App, ClipboardItem, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, ParentElement,
@@ -26,8 +24,6 @@ pub struct InboxPanel {
     category: Option<NotificationCategory>,
     /// The notification whose full text is open.
     open: Option<SharedString>,
-    /// Unread when the Inbox opened or arrived while it is open: these keep their dot.
-    fresh: HashSet<SharedString>,
     copied: Option<SharedString>,
     _observe: gpui::Subscription,
 }
@@ -42,32 +38,13 @@ impl Focusable for InboxPanel {
 
 impl InboxPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut panel = Self {
+        Self {
             focus: cx.focus_handle(),
             category: None,
             open: None,
-            fresh: HashSet::new(),
             copied: None,
-            _observe: cx.observe_global::<Notifications>(|this: &mut Self, cx| {
-                this.take_unread(cx);
-                cx.notify();
-            }),
-        };
-        panel.take_unread(cx);
-        panel
-    }
-
-    /// Notes what is unread as fresh, then marks it read: the Inbox is where it gets seen.
-    fn take_unread(&mut self, cx: &mut App) {
-        // Read without `default_global`: taking the store mutably counts as a change, which
-        // would wake this observer again, forever.
-        let unread: Vec<SharedString> =
-            cx.try_global::<Notifications>().map(|store| store.items.iter().filter(|item| !item.read).map(|item| item.id.clone()).collect()).unwrap_or_default();
-        if unread.is_empty() {
-            return;
+            _observe: cx.observe_global::<Notifications>(|_, cx| cx.notify()),
         }
-        self.fresh.extend(unread);
-        crate::mark_all_read(cx);
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
@@ -119,7 +96,7 @@ impl InboxPanel {
     fn render_row(&self, index: usize, item: &Notification, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = cx.theme().colors.clone();
         let open = self.open.as_ref() == Some(&item.id);
-        let fresh = self.fresh.contains(&item.id);
+        let unread = !item.read;
         let (icon, color): (IconName, Hsla) = match (item.kind, item.category) {
             (NotificationKind::Error, _) => (IconName::Xcircle, colors.destructive),
             (NotificationKind::Warning, _) => (IconName::WarningCircle, colors.warning),
@@ -153,7 +130,7 @@ impl InboxPanel {
             .rounded(metrics::radius_md())
             .bg(colors.accent)
             .child(Icon::new(icon).size(IconSize::Small).color(color))
-            .when(fresh, |this| {
+            .when(unread, |this| {
                 this.child(div().absolute().top(px(-2.)).right(px(-2.)).size(px(8.)).rounded_full().bg(colors.primary).border_2().border_color(colors.surface))
             });
 
@@ -173,10 +150,9 @@ impl InboxPanel {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::XSmall)
                         .tooltip("Delete")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
                             crate::remove(cx, &delete_id);
-                            this.fresh.remove(&delete_id);
                             cx.notify();
                         })),
                 )
@@ -193,9 +169,12 @@ impl InboxPanel {
             .rounded(metrics::radius_lg())
             .when(open, |this| this.bg(colors.selected))
             .hover(|style| style.bg(colors.accent))
-            .on_click(cx.listener(move |this, _, window, cx| match &action {
-                Some(action) => (action.handler)(window, cx),
-                None => this.toggle(id.clone(), cx),
+            .on_click(cx.listener(move |this, _, window, cx| {
+                crate::mark_read(cx, &id);
+                match &action {
+                    Some(action) => (action.handler)(window, cx),
+                    None => this.toggle(id.clone(), cx),
+                }
             }))
             .child(
                 div()
@@ -223,7 +202,7 @@ impl InboxPanel {
                                             .truncate()
                                             .text_size(typography::text_sm())
                                             .line_height(px(18.))
-                                            .font_weight(if fresh { typography::MEDIUM } else { gpui::FontWeight::NORMAL })
+                                            .font_weight(if unread { typography::MEDIUM } else { gpui::FontWeight::NORMAL })
                                             .text_color(colors.foreground)
                                             .child(item.message.clone()),
                                     )
@@ -304,14 +283,26 @@ impl Render for InboxPanel {
         let items: Vec<Notification> = cx.try_global::<Notifications>().map(|store| store.items.clone()).unwrap_or_default();
         let shown: Vec<&Notification> = items.iter().filter(|item| self.category.is_none_or(|category| item.category == category)).collect();
         let has_local = items.iter().any(|item| item.category != NotificationCategory::GitHub);
-        let fresh = items.iter().filter(|item| self.fresh.contains(&item.id)).count();
+        let unread = items.iter().filter(|item| !item.read).count();
 
         let loading = cx.try_global::<Notifications>().is_some_and(|store| store.is_loading(self.category));
         let header = ui::PanelHeader::new("Inbox")
-            .when(fresh > 0, |header| header.detail(format!("{fresh} new")))
+            .when(unread > 0, |header| header.detail(format!("{unread} new")))
             .trailing(
                 pane_actions()
                     .when(loading && !shown.is_empty(), |this| this.child(ui::Spinner::new("inbox-loading").label("Loading").compact()))
+                    .when(unread > 0, |this| {
+                        this.child(
+                            Button::icon("inbox-mark-read", IconName::Check)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Small)
+                                .tooltip("Mark all as read")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    crate::mark_all_read(cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(has_local, |this| {
                         this.child(
                             Button::icon("inbox-clear", IconName::Trash)
@@ -320,7 +311,6 @@ impl Render for InboxPanel {
                                 .tooltip("Clear local notifications")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     crate::clear(cx);
-                                    this.fresh.clear();
                                     this.open = None;
                                     cx.notify();
                                 })),
