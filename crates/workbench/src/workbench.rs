@@ -1551,9 +1551,22 @@ impl Workbench {
 
     fn start_session(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         self.centre_maximized = false;
+        let agent = self.new_session_agent(cx);
         self.update_state(cx, |state| {
-            state.new_session(project, DEFAULT_AGENT);
+            state.new_session(project, &agent);
         });
+    }
+
+    /// The agent a new session starts with: the one used last, while this machine can run it,
+    /// else Athas Agent, which it always can.
+    pub(crate) fn new_session_agent(&self, cx: &mut Context<Self>) -> String {
+        self.state
+            .sessions
+            .iter()
+            .max_by_key(|session| session.last_activity_at)
+            .map(|session| session.agent.clone())
+            .filter(|agent| agent_ui::agent_is_usable(agent, cx))
+            .unwrap_or_else(|| agent_ui::builtin::AGENT_ID.to_string())
     }
 
     fn open_project(&mut self, _: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {

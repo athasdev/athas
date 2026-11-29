@@ -135,19 +135,14 @@ pub async fn open_session(
             });
         }
         authenticated = true;
-        // The user's pick when the agent completes it, else the one way the agent offers when it
-        // is through `authenticate` (`startup_auth_method`); terminal methods are the user's.
-        if let Some(picked) = connection
+        // Only the method the user picked: signing in opens a browser or a terminal, which an
+        // agent started to list its models must not do on its own.
+        match connection
             .preferred_auth()
             .filter(|picked| auth_methods.iter().any(|method| method.id().0.as_ref() == picked.as_str() && uses_authenticate(method)))
         {
-            return connection.authenticate(&picked).await.map_err(|error| OpenError::AuthRequired(auth_methods.clone(), Some(error.message)));
-        }
-        match auth_methods.as_slice() {
-            [method] if uses_authenticate(method) => {
-                connection.authenticate(&method.id().0).await.map_err(|error| OpenError::AuthRequired(auth_methods.clone(), Some(error.message)))
-            }
-            _ => Err(OpenError::AuthRequired(auth_methods.clone(), None)),
+            Some(picked) => connection.authenticate(&picked).await.map_err(|error| OpenError::AuthRequired(auth_methods.clone(), Some(error.message))),
+            None => Err(OpenError::AuthRequired(auth_methods.clone(), None)),
         }
     };
 

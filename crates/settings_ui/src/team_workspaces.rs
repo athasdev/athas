@@ -899,7 +899,7 @@ impl WorkspaceSettings {
         let mut rows = vec![Self::text("Recommend integrations for teammates. Installation is explicit and follows existing organization policies. Recommendations do not change personal settings automatically.", cx).into_any_element()];
         for (index, id) in ids.iter().enumerate() {
             let entry = entries.iter().find(|entry| &entry.manifest.id == id);
-            let status = registry.map(|registry| registry.status(id, &settings));
+            let status = registry.map(|registry| registry.status(id, &settings, cx));
             let label = match (&entry, &status) {
                 (_, Some(status)) if status.operation.is_some() => "Installing…",
                 (_, Some(status)) if status.installed && status.enabled => "Installed and enabled",

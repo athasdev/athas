@@ -137,6 +137,8 @@ pub enum SessionViewEvent {
     /// The session got a title (the agent's, or from the first prompt).
     TitleChanged(String),
     StatusChanged(SessionStatus),
+    /// The session runs on another agent now (picked, or its own was uninstalled).
+    AgentChanged(String),
     /// Something happened in the session: a message arrived or was sent.
     Activity,
     /// Open a file the agent touched, in the session's tabs.
@@ -155,6 +157,25 @@ pub enum SessionViewEvent {
     /// can go another way from there without losing this one. The transcript is the fork's own
     /// copy, already cut.
     Fork { title: String, transcript: Box<crate::thread::Transcript> },
+}
+
+/// Whether a session can start `agent` on this machine: Athas Agent always, another once its
+/// program is installed.
+pub fn agent_is_usable(agent: &str, cx: &mut App) -> bool {
+    if builtin::is_builtin(agent) {
+        return true;
+    }
+    if codex::is_codex(agent) {
+        return codex::is_installed();
+    }
+    let registry = agent_registry::AgentRegistry::global(cx);
+    registry.read(cx).state(acp::agents::catalog_id(agent)).is_installed()
+}
+
+/// Opens Integrations on its Agents, where agents are installed and removed.
+pub fn open_agent_integrations(cx: &mut App) {
+    settings::update(cx, |settings| settings.extensions_active_tab = extensions::ExtensionKind::Agent.id().to_string());
+    workbench_api::open_resource(cx, "extensions", "", "Integrations");
 }
 
 /// Registers the AI commands with the command palette and binds the AI views' keys. Call once at

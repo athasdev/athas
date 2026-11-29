@@ -51,6 +51,7 @@ impl Render for SessionView {
         }
         self.schedule_elapsed_tick(cx);
         self.schedule_waiting_tick(cx);
+        self.sync_composer_block(cx);
         if builtin::is_builtin(&self.info.agent) {
             self.load_rules_budget(cx);
         }
@@ -1608,16 +1609,7 @@ impl SessionView {
     fn render_agent_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = colors(cx);
         match &self.agent {
-            AgentState::NotInstalled { name, hint } => Some({
-                let registry = crate::agent_registry::AgentRegistry::global(cx);
-                let id = agents::catalog_id(&self.info.agent).to_string();
-                let (installing, install_error, installable) = {
-                    let registry = registry.read(cx);
-                    let installable = registry.agent(&id).is_some_and(|agent| agent.unavailable.is_none() && agent.install.is_some());
-                    let missing = registry.agent(&id).and_then(|agent| agent.install.as_ref()).and_then(|install| registry.tools().missing_for(&install.runtime));
-                    let error = registry.error(&id).map(str::to_string).or_else(|| missing.map(|missing| format!("{missing} to install it here.")));
-                    (registry.operation(&id).is_some(), error, installable && missing.is_none())
-                };
+            AgentState::NotInstalled { name, .. } => Some(
                 div()
                     .flex()
                     .items_center()
@@ -1634,24 +1626,17 @@ impl SessionView {
                             .gap(px(2.))
                             .min_w_0()
                             .child(div().font_weight(typography::MEDIUM).child(format!("{name} is not installed")))
-                            .child(div().text_color(colors.muted_foreground).child(format!(
-                                "Install it here or from Settings > AI > Agents, or run: {hint}"
-                            )))
-                            .children(install_error.map(ui::ErrorText::new)),
+                            .child(div().text_color(colors.muted_foreground).child("Install it from Integrations, or pick another agent.")),
                     )
                     .child(div().flex_1())
-                    .when(installable, |this| {
-                        this.child(
-                            Button::new("install-agent", if installing { "Installing…" } else { "Install" })
-                                .variant(ButtonVariant::Default)
-                                .size(ButtonSize::Small)
-                                .leading_icon(IconName::Download)
-                                .disabled(installing)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_agent(cx))),
-                        )
-                    })
-                    .into_any_element()
-            }),
+                    .child(
+                        Button::new("open-agent-integrations", "Integrations")
+                            .variant(ButtonVariant::Default)
+                            .size(ButtonSize::Small)
+                            .on_click(|_: &ClickEvent, _, cx| crate::open_agent_integrations(cx)),
+                    )
+                    .into_any_element(),
+            ),
             AgentState::Starting => Some(
                 div()
                     .flex()
@@ -4116,7 +4101,8 @@ pub(crate) fn code_line_spans(language: Option<&str>, code: &str) -> LineSpans {
 }
 
 impl SessionView {
-    /// The agent picker's choices: providers for the built-in agent, then every agent.
+    /// The agent picker's choices: Athas Agent and the agents this machine can run. Installing
+    /// more is Integrations' job, which the last row opens.
     pub(crate) fn agent_choice_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let current = if builtin::is_builtin(&self.info.agent) {
             builtin::AGENT_ID.to_string()
@@ -4125,61 +4111,29 @@ impl SessionView {
         } else {
             agents::catalog_id(&self.info.agent).to_string()
         };
-        let registry = crate::agent_registry::AgentRegistry::global(cx);
-        let mut choices: Vec<String> = agents::KNOWN_AGENTS.iter().map(|agent| agent.id.to_string()).collect();
-        // Agents this app installed from the catalog or the ACP Registry.
-        for agent in registry.read(cx).agents() {
-            if !choices.iter().any(|id| *id == agent.id) && registry.read(cx).state(&agent.id).is_installed() {
-                choices.push(agent.id.clone());
-            }
+        let mut choices: Vec<String> = crate::agent_registry::new_chat_agents(cx).into_iter().map(|(id, ..)| id).collect();
+        if !choices.iter().any(|id| id == crate::codex::AGENT_ID) && crate::codex::is_installed() {
+            choices.insert(1.min(choices.len()), crate::codex::AGENT_ID.to_string());
         }
-        let builtin_entry = {
+        // The session's own agent stays listed, checked, even once it is no longer installed.
+        if !choices.contains(&current) {
+            choices.push(current.clone());
+        }
+        let mut entries = vec![MenuEntry::Label("Agents".into())];
+        entries.extend(choices.into_iter().map(|id| {
             let view = cx.entity();
-            let item = crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID).checked(current == builtin::AGENT_ID);
-            MenuEntry::Item(item.on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.set_agent(builtin::AGENT_ID.to_string(), cx));
+            let item = if id == crate::codex::AGENT_ID {
+                MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai)
+            } else if id == builtin::AGENT_ID {
+                crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID)
+            } else {
+                crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id)
+            };
+            MenuEntry::Item(item.checked(current == id).on_select(move |_, cx| {
+                view.update(cx, |this, cx| this.set_agent(id.clone(), cx));
             }))
-        };
-        let mut entries: Vec<MenuEntry> = std::iter::once(builtin_entry)
-            .chain(choices.into_iter().map(|id| {
-                let view = cx.entity();
-                let (state, operation, installable) = {
-                    let registry = registry.read(cx);
-                    let installable = registry.agent(&id).is_some_and(|agent| {
-                        agent.unavailable.is_none() && agent.install.as_ref().is_some_and(|install| registry.tools().missing_for(&install.runtime).is_none())
-                    });
-                    (registry.state(&id), registry.operation(&id), installable)
-                };
-                // The name and the mark the catalog gives the agent, the same the chip shows.
-                let mut item = crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id).checked(current == id);
-                if operation == Some(crate::agent_registry::Operation::Installing) {
-                    item = item.shortcut("Installing…");
-                } else if !state.is_installed() {
-                    item = item.shortcut(if installable { "Install" } else { "Not installed" });
-                }
-                let install = !state.is_installed() && installable && operation.is_none();
-                MenuEntry::Item(item.on_select(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_agent(id.clone(), cx);
-                        if install {
-                            this.install_agent(cx);
-                        }
-                    });
-                }))
-            }))
-            .collect();
-        let codex_entry = {
-            let view = cx.entity();
-            let mut item = MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai).checked(current == crate::codex::AGENT_ID);
-            if !crate::codex::is_installed() {
-                item = item.shortcut("Not installed");
-            }
-            MenuEntry::Item(item.on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.set_agent(crate::codex::AGENT_ID.to_string(), cx));
-            }))
-        };
-        entries.insert(1, codex_entry);
-        entries.insert(0, MenuEntry::Label("Agents".into()));
+        }));
+        entries.push(MenuEntry::Item(MenuItem::new("More agents…").icon(IconName::Plus).on_select(|_, cx| crate::open_agent_integrations(cx))));
         entries
     }
 }

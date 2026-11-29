@@ -56,7 +56,45 @@ impl AgentRegistry {
         let offline = std::env::var_os("ATHAS_AGENT_FIXTURE").is_some();
         let registry = cx.new(|cx| Self::new(super::agents_dir(), !offline, cx));
         cx.set_global(GlobalRegistry(registry.clone()));
+        Self::host_extensions(&registry, cx);
         registry
+    }
+
+    /// Integrations shows and changes an agent's install through this registry, which is the
+    /// only place that state is kept.
+    fn host_extensions(registry: &Entity<Self>, cx: &mut App) {
+        let (status, install, uninstall) = (registry.downgrade(), registry.downgrade(), registry.downgrade());
+        extensions::set_agent_host(
+            extensions::AgentHost {
+                status: std::rc::Rc::new(move |id, cx| {
+                    let Some(registry) = status.upgrade() else { return extensions::AgentInstall::default() };
+                    let registry = registry.read(cx);
+                    let state = registry.state(id);
+                    extensions::AgentInstall {
+                        installed: state.is_installed(),
+                        external: matches!(state, InstallState::External(_)),
+                        update_available: matches!(state, InstallState::Managed { update: Some(_), .. }),
+                        version: match state {
+                            InstallState::Managed { version, .. } => version,
+                            _ => None,
+                        },
+                        operation: registry.operation(id).map(|operation| match operation {
+                            Operation::Installing => extensions::Operation::Installing(0.),
+                            Operation::Uninstalling => extensions::Operation::Uninstalling,
+                        }),
+                        error: registry.error(id).map(|error| error.to_string().into()),
+                    }
+                }),
+                install: std::rc::Rc::new(move |id, cx| {
+                    install.update(cx, |registry, cx| registry.install(id, cx)).ok();
+                }),
+                uninstall: std::rc::Rc::new(move |id, cx| {
+                    uninstall.update(cx, |registry, cx| registry.uninstall(id, cx)).ok();
+                }),
+            },
+            cx,
+        );
+        cx.observe(registry, |_, cx| extensions::agent_host_changed(cx)).detach();
     }
 
     /// Makes `registry` the app's, for headless renders and tests.

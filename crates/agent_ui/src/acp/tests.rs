@@ -177,15 +177,21 @@ fn reports_sign_in_when_the_agent_needs_it() {
         other => panic!("{other:?}"),
     }
 
-    let mut automatic = connect(json!({
+    // Even the only way the agent offers waits for the user to pick it, then signs in with it.
+    let script = json!({
         "initialize": { "result": { "protocolVersion": 1, "agentCapabilities": {}, "authMethods": [
             { "id": "api-key", "name": "API key" }
         ] } },
         "session/new": [ { "error": { "code": -32000, "message": "Authentication required" } }, { "result": { "sessionId": "s1" } } ],
         "authenticate": { "result": {} }
-    }));
-    assert_eq!(automatic.open(None, false).unwrap().session_id, "s1");
-    assert_eq!(automatic.agent.methods(), ["initialize", "session/new", "authenticate", "session/new"]);
+    });
+    let mut unpicked = connect(script.clone());
+    assert!(matches!(unpicked.open(None, false), Err(OpenError::AuthRequired(..))));
+    assert_eq!(unpicked.agent.methods(), ["initialize", "session/new"]);
+    let mut picked = connect(script);
+    picked.connection.set_preferred_auth(Some("api-key".into()));
+    assert_eq!(picked.open(None, false).unwrap().session_id, "s1");
+    assert_eq!(picked.agent.methods(), ["initialize", "session/new", "authenticate", "session/new"]);
 
     // A method with the older `terminal-auth` launch, or one of several ways, is the user's pick.
     for methods in [

@@ -713,6 +713,10 @@ impl Workbench {
                             let title = title.clone();
                             this.update_state(cx, |state| state.rename_session(&id, &title));
                         }
+                        SessionViewEvent::AgentChanged(agent) => {
+                            let agent = agent.clone();
+                            this.update_state(cx, |state| state.set_session_agent(&id, &agent));
+                        }
                         SessionViewEvent::StatusChanged(status) => {
                             let status = *status;
                             this.update_state(cx, |state| state.set_session_status(&id, status));

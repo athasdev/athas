@@ -2495,7 +2495,7 @@ impl AiSettingsView {
             .filter(|entry| matches!(entry.kind, ExtensionKind::Language | ExtensionKind::Theme | ExtensionKind::IconTheme))
             .filter(|entry| matches_query(query, &[&entry.manifest.display_name, &entry.manifest.description]))
             .map(|entry| {
-                let status = extensions.status(&entry.manifest.id, current);
+                let status = extensions.status(&entry.manifest.id, current, cx);
                 (entry, status)
             })
             .filter(|(_, status)| !installed_only || status.installed)

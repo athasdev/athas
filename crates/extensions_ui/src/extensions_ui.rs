@@ -525,7 +525,7 @@ impl ExtensionsView {
             .into_iter()
             .filter(|entry| query.is_empty() || matches_query(entry, &query))
             .map(|entry| {
-                let status = extensions.status(&entry.manifest.id, settings);
+                let status = extensions.status(&entry.manifest.id, settings, cx);
                 (entry, status)
             })
             .filter(|(entry, status)| filter.admits(entry, status))
@@ -546,7 +546,7 @@ impl ExtensionsView {
         } else {
             format!("{total} integration{}", if total == 1 { "" } else { "s" })
         };
-        let installed = extensions.installed_count();
+        let installed = extensions.installed_count(cx);
         if installed > 0 {
             detail.push_str(&format!(" · {installed} installed"));
         }
@@ -565,7 +565,7 @@ impl ExtensionsView {
         let updates = extensions
             .entries()
             .iter()
-            .filter(|entry| extensions.status(&entry.manifest.id, settings).update_available)
+            .filter(|entry| extensions.status(&entry.manifest.id, settings, cx).update_available)
             .count();
         Some(
             div()
@@ -617,7 +617,7 @@ impl ExtensionsView {
         let updates = extensions
             .entries()
             .iter()
-            .filter(|entry| extensions.status(&entry.manifest.id, settings).update_available)
+            .filter(|entry| extensions.status(&entry.manifest.id, settings, cx).update_available)
             .count();
         let mut detail = self.counts(visible, cx);
         if updates > 0 {
@@ -682,7 +682,7 @@ impl ExtensionsView {
         /// switch among the header's controls rather than a tab among the kinds. It turns off by
         /// going back to "All", which is the filter it replaced.
         fn render_installed_toggle(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-            if extensions::get(cx).installed_count() == 0 {
+            if extensions::get(cx).installed_count(cx) == 0 {
                 return None;
             }
             let showing_installed = self.filter(cx) == Filter::Installed;

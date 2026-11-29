@@ -27,7 +27,7 @@ pub(crate) fn render(
     cx: &mut Context<ExtensionsView>,
 ) -> AnyElement {
     let manifest = entry.manifest.clone();
-    let status = extensions::get(cx).status(&manifest.id, settings::get(cx));
+    let status = extensions::get(cx).status(&manifest.id, settings::get(cx), cx);
 
     let embedded = view.embedded();
     let breadcrumb = pane_header(cx)
@@ -268,24 +268,36 @@ fn render_actions(
         }
     }
 
-    let uninstall_id = id.clone();
-    actions.push(
-        Button::new("extension-uninstall", "Uninstall")
-            .leading_icon(IconName::Trash)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Small)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.uninstall(&uninstall_id, cx)))
-            .into_any_element(),
-    );
-
-    let mut group = ui::ButtonGroup::new();
-    for (index, action) in actions.into_iter().enumerate() {
-        if index > 0 {
-            group = group.child(ui::ButtonGroupSeparator::new());
-        }
-        group = group.child(action);
+    if !status.external {
+        let uninstall_id = id.clone();
+        actions.push(
+            Button::new("extension-uninstall", "Uninstall")
+                .leading_icon(IconName::Trash)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.uninstall(&uninstall_id, cx)))
+                .into_any_element(),
+        );
     }
-    row = row.child(group);
+
+    if !actions.is_empty() {
+        let mut group = ui::ButtonGroup::new();
+        for (index, action) in actions.into_iter().enumerate() {
+            if index > 0 {
+                group = group.child(ui::ButtonGroupSeparator::new());
+            }
+            group = group.child(action);
+        }
+        row = row.child(group);
+    }
+
+    // An agent is its program: there or not, with nothing to switch off in between. One found
+    // on the machine is the user's own install, which is why it has no Uninstall here.
+    if entry.kind == extensions::ExtensionKind::Agent {
+        return row
+            .when(status.external, |row| row.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child("Installed on this machine")))
+            .into_any_element();
+    }
 
     let enabled = status.enabled;
     let toggle_id = id.clone();

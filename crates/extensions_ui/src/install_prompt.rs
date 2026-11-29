@@ -154,7 +154,7 @@ mod tests {
         cx.update(|cx| {
             let notification = cx.global::<notifications::Notifications>().get(&id).unwrap().clone();
             assert_eq!(notification.kind, NotificationKind::Success);
-            assert!(cx.global::<Extensions>().status(&extension, settings::get(cx)).installed);
+            assert!(cx.global::<Extensions>().status(&extension, settings::get(cx), cx).installed);
             assert!(cx.global::<Extensions>().extension_needing_install(Path::new("/project/main.go")).is_none());
         });
     }

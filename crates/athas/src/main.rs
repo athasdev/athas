@@ -54,6 +54,9 @@ fn main() {
         }
         agent_ui::pull_request::install(agent_ui::pull_request::github_source(cx), cx);
         agent_ui::outside_sessions::enable_sidebar_listing(cx);
+        // Made now rather than when a session first opens: Integrations reads its agents'
+        // install state from it, with or without a session open.
+        agent_ui::agent_registry::AgentRegistry::global(cx);
 
         logging::startup_milestone("bootstrap:complete");
         if !primary.start(cx) {

@@ -576,11 +576,18 @@ impl SessionView {
         let registry = crate::agent_registry::AgentRegistry::global(cx);
         let subscriptions = vec![
             cx.observe(&registry, |this: &mut Self, registry, cx| {
+                let (known, installed) = {
+                    let registry = registry.read(cx);
+                    let id = acp::agents::catalog_id(&this.info.agent);
+                    (registry.agent(id).is_some() && !registry.is_loading(), registry.state(id).is_installed())
+                };
                 // An agent that was missing may be installed now: the next prompt starts it.
                 if let AgentState::NotInstalled { .. } = this.agent
-                    && registry.read(cx).state(acp::agents::catalog_id(&this.info.agent)).is_installed()
+                    && installed
                 {
                     this.agent = AgentState::Stopped;
+                } else if known && !installed {
+                    this.check_installed(cx);
                 }
                 cx.notify();
             }),
@@ -881,8 +888,72 @@ impl SessionView {
             let (respond, _) = oneshot::channel();
             this.on_elicitation(acp::client::ElicitationRequest { request, respond }, cx);
         }
+        this.check_installed(cx);
         this
     }
+
+    /// Finds out now, without starting it, whether the agent is installed. A chat not begun yet
+    /// moves to Athas Agent, which always runs; one with a conversation says what is missing.
+    #[cfg(not(target_family = "wasm"))]
+    fn check_installed(&mut self, cx: &mut Context<Self>) {
+        if self.store_dir.is_none() || builtin::is_builtin(&self.info.agent) || !self.can_lose_agent() {
+            return;
+        }
+        let agent_id = self.info.agent.clone();
+        cx.spawn(async move |this, cx| {
+            let id = agent_id.clone();
+            let missing = cx
+                .background_spawn(async move {
+                    if crate::codex::is_codex(&id) {
+                        crate::codex::resolve().is_none().then(|| (crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
+                    } else {
+                        match acp::agents::resolve(&id) {
+                            acp::agents::Resolution::NotInstalled { name, hint } => Some((name, hint)),
+                            acp::agents::Resolution::Found(_) => None,
+                        }
+                    }
+                })
+                .await;
+            let Some((name, hint)) = missing else {
+                // A chat not begun starts its agent now, so a sign-in it needs is asked for
+                // before the first prompt is typed rather than after it is sent.
+                this.update(cx, |this, cx| {
+                    if this.info.agent == agent_id && this.transcript.entries.is_empty() && !this.is_running() && this.auth_choices.is_none() {
+                        this.warm_up(cx);
+                    }
+                })
+                .ok();
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.info.agent != agent_id || !this.can_lose_agent() {
+                    return;
+                }
+                if this.transcript.entries.is_empty() {
+                    this.set_agent(builtin::AGENT_ID.to_string(), cx);
+                } else {
+                    this.agent = AgentState::NotInstalled { name, hint };
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether finding the agent's program gone may change the session now: it is stopped, or it
+    /// is a chat not begun, whose agent was only started to list its models. An agent uninstalled
+    /// mid-conversation keeps running until it stops.
+    fn can_lose_agent(&self) -> bool {
+        match self.agent {
+            AgentState::Stopped => true,
+            AgentState::Ready(_) => self.transcript.entries.is_empty() && !self.is_running(),
+            _ => false,
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn check_installed(&mut self, _: &mut Context<Self>) {}
 
     /// The folders added to the session's workspace beside its project; an agent that takes
     /// them gets them as `additionalDirectories` when its session opens.
@@ -1190,8 +1261,29 @@ impl SessionView {
     }
 
     pub(crate) fn update_placeholder(&mut self, cx: &mut Context<Self>) {
-        let placeholder = if self.transcript.cloud.is_some() { "Describe a task for the cloud agent" } else { "Ask anything, @ to add context" };
+        let placeholder = match self.input_blocked() {
+            Some(reason) => reason,
+            None if self.transcript.cloud.is_some() => "Describe a task for the cloud agent".to_string(),
+            None => "Ask anything, @ to add context".to_string(),
+        };
         self.composer.update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+    }
+
+    /// Why nothing can be sent yet, when the agent cannot take a prompt until the user acts.
+    pub(crate) fn input_blocked(&self) -> Option<String> {
+        if let AgentState::NotInstalled { name, .. } = &self.agent {
+            return Some(format!("{name} is not installed"));
+        }
+        self.auth_choices.as_ref().map(|_| format!("Sign in to {} to start", self.agent_name()))
+    }
+
+    /// The composer takes no typing while nothing can be sent, and says why in its placeholder.
+    pub(crate) fn sync_composer_block(&mut self, cx: &mut Context<Self>) {
+        let blocked = self.input_blocked().is_some();
+        if self.composer.read(cx).is_disabled() != blocked {
+            self.composer.update(cx, |composer, cx| composer.set_disabled(blocked, cx));
+            self.update_placeholder(cx);
+        }
     }
 
     fn on_composer_event(&mut self, _: &Entity<Composer>, event: &ComposerEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1248,6 +1340,9 @@ impl SessionView {
     /// Sends what the composer holds, or queues it while a turn runs. With nothing typed, Enter
     /// sends the next queued prompt.
     pub(crate) fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_blocked().is_some() {
+            return;
+        }
         let text = self.composer.read(cx).sent_text().trim().to_string();
         if text.is_empty() && self.attachments.is_empty() {
             if !self.is_running() && !self.queue.is_empty() {
@@ -2699,8 +2794,13 @@ impl SessionView {
             }
             StartFailure::Failed(_) => AgentState::Stopped,
         };
-        let index = self.transcript.push_notice(NoticeKind::Error, text);
-        self.entries_added(index, cx);
+        // The not-installed banner and the sign-in card over the composer already say so; a
+        // notice too would turn a new chat into a conversation of one error.
+        let shown_over_composer = matches!(self.agent, AgentState::NotInstalled { .. }) || (self.auth_choices.is_some() && self.transcript.entries.is_empty());
+        if !shown_over_composer {
+            let index = self.transcript.push_notice(NoticeKind::Error, text);
+            self.entries_added(index, cx);
+        }
         self.refresh_open_preferences_menu(cx);
         self.set_status(SessionStatus::Failed, cx);
     }
@@ -3221,16 +3321,27 @@ impl SessionView {
         self.transcript.agent_session_id = None;
         self.transcript.modes = None;
         self.transcript.config_options.clear();
+        self.transcript.commands.clear();
+        self.transcript.usage = None;
+        // What the last agent reported is saved with the session, and would come back as this
+        // agent's models on the next start. An emptied transcript is not written, so its file goes.
+        match &self.store_dir {
+            Some(dir) if self.transcript == Transcript::default() => persistence::remove(dir, &self.info.id),
+            _ => self.schedule_save(cx),
+        }
+        // The sign-in the last agent was waiting for is not this one's.
+        self.auth_choices = None;
+        self.auth_error = None;
+        self.auth_signing_in = None;
+        self.auth_terminal = None;
+        self.preferred_auth = None;
         self.update_placeholder(cx);
+        self.check_installed(cx);
+        cx.emit(SessionViewEvent::AgentChanged(self.info.agent.clone()));
         cx.notify();
     }
 
     /// Installs the session's agent with the user's npm or bun.
-    pub(crate) fn install_agent(&mut self, cx: &mut Context<Self>) {
-        let id = acp::agents::catalog_id(&self.info.agent).to_string();
-        crate::agent_registry::AgentRegistry::global(cx).update(cx, |registry, cx| registry.install(&id, cx));
-    }
-
     pub(crate) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         cx.emit(SessionViewEvent::OpenFile(path));
     }

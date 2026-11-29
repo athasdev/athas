@@ -324,8 +324,9 @@ impl SessionView {
         }
         // A session that has not started yet knows no models: the agent reports them when it
         // opens its session. Starting it here is what puts Model in this menu before the first
-        // prompt; the open menu takes the list when it arrives.
-        if self.transcript.config_options.is_empty() {
+        // prompt; the open menu takes the list when it arrives. An agent waiting for a sign-in
+        // would only stop at the same place again.
+        if self.transcript.config_options.is_empty() && self.auth_choices.is_none() {
             self.warm_up(cx);
         }
         let entries = self.agent_menu_entries(cx);
@@ -382,7 +383,7 @@ impl SessionView {
         }
         // The agent `open_preferences_menu` just started has not reported its models yet; the row
         // holds their place so the menu does not read as an agent without a choice of model.
-        if !has_model && !crate::builtin::is_builtin(&self.info.agent) && !matches!(self.agent, AgentState::NotInstalled { .. }) {
+        if !has_model && !crate::builtin::is_builtin(&self.info.agent) && !matches!(self.agent, AgentState::NotInstalled { .. }) && self.auth_choices.is_none() {
             entries.push(MenuEntry::Item(MenuItem::new("Model").icon(IconName::Sparkle).trailing_text("Loading…").disabled(true)));
         }
 

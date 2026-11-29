@@ -25,6 +25,10 @@ pub(crate) fn file_name(session_id: &str) -> String {
     format!("{safe}.json")
 }
 
+pub(crate) fn remove(dir: &Path, session_id: &str) {
+    let _ = std::fs::remove_file(dir.join(file_name(session_id)));
+}
+
 pub fn load(dir: &Path, session_id: &str) -> Option<Transcript> {
     let path = dir.join(file_name(session_id));
     let text = std::fs::read_to_string(&path).ok()?;
