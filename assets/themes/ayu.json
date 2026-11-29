@@ -45,7 +45,7 @@
         "string": "#86b300",
         "number": "#a37acc",
         "comment": "#abb0b6",
-        "variable": "#e65050",
+        "variable": "#5c6166",
         "function": "#f2ae49",
         "constant": "#4cbf99",
         "property": "#55b4d4",
@@ -56,7 +56,13 @@
         "null": "#a37acc",
         "regex": "#4cbf99",
         "tag": "#55b4d4",
-        "attribute": "#f2ae49"
+        "attribute": "#f2ae49",
+        "parameter": "#a37acc",
+        "variable-builtin": "#55b4d4",
+        "function-builtin": "#f07171",
+        "type-builtin": "#55b4d4",
+        "label": "#399ee6",
+        "escape": "#4cbf99"
       }
     },
     {
@@ -102,7 +108,7 @@
         "string": "#d5ff80",
         "number": "#dfbfff",
         "comment": "#5c6773",
-        "variable": "#f28779",
+        "variable": "#cccac2",
         "function": "#ffd173",
         "constant": "#95e6cb",
         "property": "#73d0ff",
@@ -113,7 +119,13 @@
         "null": "#dfbfff",
         "regex": "#95e6cb",
         "tag": "#5ccfe6",
-        "attribute": "#ffd173"
+        "attribute": "#ffd173",
+        "parameter": "#dfbfff",
+        "variable-builtin": "#5ccfe6",
+        "function-builtin": "#f28779",
+        "type-builtin": "#5ccfe6",
+        "label": "#73d0ff",
+        "escape": "#95e6cb"
       }
     },
     {
@@ -163,7 +175,7 @@
         "string": "#aad94c",
         "number": "#d2a6ff",
         "comment": "#6c7380",
-        "variable": "#e6c08a",
+        "variable": "#bfbdb6",
         "function": "#ffb454",
         "constant": "#95e6cb",
         "property": "#59c2ff",
@@ -174,7 +186,13 @@
         "null": "#d2a6ff",
         "regex": "#95e6cb",
         "tag": "#39bae6",
-        "attribute": "#ffb454"
+        "attribute": "#ffb454",
+        "parameter": "#d2a6ff",
+        "variable-builtin": "#39bae6",
+        "function-builtin": "#f07178",
+        "type-builtin": "#39bae6",
+        "label": "#59c2ff",
+        "escape": "#95e6cb"
       }
     }
   ]

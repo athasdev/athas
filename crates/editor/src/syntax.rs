@@ -32,9 +32,21 @@ pub enum SyntaxKind {
     Null,
     Constant,
     Function,
+    Method,
+    Macro,
+    FunctionBuiltin,
     Type,
+    TypeBuiltin,
+    Namespace,
+    Constructor,
     Property,
     Variable,
+    Parameter,
+    VariableBuiltin,
+    EnumMember,
+    KeywordControl,
+    Label,
+    Escape,
     Attribute,
     Tag,
     Operator,
@@ -48,21 +60,34 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
-    /// The theme keys to try, in order.
+    /// The theme keys to try, in order. A finer kind ends with the key it was drawn with before
+    /// it had its own, so a theme that does not name it looks as it did.
     fn keys(self) -> &'static [&'static str] {
         match self {
             SyntaxKind::Comment => &["comment"],
             SyntaxKind::Keyword => &["keyword"],
+            SyntaxKind::KeywordControl => &["keyword-control", "keyword"],
             SyntaxKind::String => &["string"],
             SyntaxKind::Regex => &["regex", "string"],
+            SyntaxKind::Escape => &["escape", "regex", "string"],
             SyntaxKind::Number => &["number", "constant"],
             SyntaxKind::Boolean => &["boolean", "constant"],
             SyntaxKind::Null => &["null", "constant"],
             SyntaxKind::Constant => &["constant"],
+            SyntaxKind::EnumMember => &["enum-member", "constant"],
             SyntaxKind::Function => &["function"],
+            SyntaxKind::Method => &["method", "function"],
+            SyntaxKind::Macro => &["macro", "function"],
+            SyntaxKind::FunctionBuiltin => &["function-builtin", "function"],
             SyntaxKind::Type => &["type"],
+            SyntaxKind::TypeBuiltin => &["type-builtin", "type"],
+            SyntaxKind::Namespace => &["namespace", "type"],
+            SyntaxKind::Constructor => &["constructor", "type"],
             SyntaxKind::Property => &["property", "variable"],
             SyntaxKind::Variable => &["variable"],
+            SyntaxKind::Parameter => &["parameter", "variable"],
+            SyntaxKind::VariableBuiltin => &["variable-builtin", "keyword"],
+            SyntaxKind::Label => &["label", "variable"],
             SyntaxKind::Attribute => &["attribute"],
             SyntaxKind::Tag => &["tag", "keyword"],
             SyntaxKind::Operator => &["operator"],
@@ -100,48 +125,95 @@ impl SyntaxKind {
     }
 }
 
-/// Maps a tree-sitter capture name to the colour it is drawn with. Names nest with dots and the
-/// most specific known prefix decides.
+/// Capture names and the kinds they are drawn with. Names nest with dots and the longest
+/// listed prefix of a name decides (`keyword.control.import` is `keyword.control`), as the
+/// highlight names of Zed and Helix resolve.
+#[cfg(not(target_family = "wasm"))]
+const CAPTURE_KINDS: &[(&str, SyntaxKind)] = &[
+    ("comment", SyntaxKind::Comment),
+    ("keyword", SyntaxKind::Keyword),
+    ("keyword.control", SyntaxKind::KeywordControl),
+    ("keyword.return", SyntaxKind::KeywordControl),
+    ("keyword.conditional", SyntaxKind::KeywordControl),
+    ("keyword.repeat", SyntaxKind::KeywordControl),
+    ("keyword.exception", SyntaxKind::KeywordControl),
+    ("keyword.import", SyntaxKind::KeywordControl),
+    ("keyword.coroutine", SyntaxKind::KeywordControl),
+    ("conditional", SyntaxKind::KeywordControl),
+    ("repeat", SyntaxKind::KeywordControl),
+    ("exception", SyntaxKind::KeywordControl),
+    ("include", SyntaxKind::KeywordControl),
+    ("storageclass", SyntaxKind::Keyword),
+    ("import", SyntaxKind::Keyword),
+    ("charset", SyntaxKind::Keyword),
+    ("media", SyntaxKind::Keyword),
+    ("keyframes", SyntaxKind::Keyword),
+    ("supports", SyntaxKind::Keyword),
+    ("string", SyntaxKind::String),
+    ("character", SyntaxKind::String),
+    ("string.escape", SyntaxKind::Escape),
+    ("escape", SyntaxKind::Escape),
+    ("constant.character.escape", SyntaxKind::Escape),
+    ("string.regex", SyntaxKind::Regex),
+    ("string.regexp", SyntaxKind::Regex),
+    ("string.special.regex", SyntaxKind::Regex),
+    ("string.special.key", SyntaxKind::Property),
+    ("number", SyntaxKind::Number),
+    ("float", SyntaxKind::Number),
+    ("boolean", SyntaxKind::Boolean),
+    ("constant.builtin.boolean", SyntaxKind::Boolean),
+    ("null", SyntaxKind::Null),
+    ("constant.builtin.null", SyntaxKind::Null),
+    ("constant", SyntaxKind::Constant),
+    ("function", SyntaxKind::Function),
+    ("method", SyntaxKind::Method),
+    ("function.method", SyntaxKind::Method),
+    ("function.macro", SyntaxKind::Macro),
+    ("macro", SyntaxKind::Macro),
+    ("function.builtin", SyntaxKind::FunctionBuiltin),
+    ("constructor", SyntaxKind::Constructor),
+    ("type", SyntaxKind::Type),
+    ("type.builtin", SyntaxKind::TypeBuiltin),
+    ("namespace", SyntaxKind::Namespace),
+    ("module", SyntaxKind::Namespace),
+    ("property", SyntaxKind::Property),
+    ("field", SyntaxKind::Property),
+    ("variable", SyntaxKind::Variable),
+    ("variable.member", SyntaxKind::Property),
+    ("variable.parameter", SyntaxKind::Parameter),
+    ("parameter", SyntaxKind::Parameter),
+    ("variable.builtin", SyntaxKind::VariableBuiltin),
+    ("variable.language", SyntaxKind::VariableBuiltin),
+    ("label", SyntaxKind::Label),
+    ("attribute", SyntaxKind::Attribute),
+    ("tag", SyntaxKind::Tag),
+    ("tag.error", SyntaxKind::Invalid),
+    ("operator", SyntaxKind::Operator),
+    ("punctuation", SyntaxKind::Punctuation),
+    ("delimiter", SyntaxKind::Punctuation),
+    ("punctuation.special", SyntaxKind::Operator),
+    ("text.title", SyntaxKind::Heading),
+    ("markup.heading", SyntaxKind::Heading),
+    ("text.emphasis", SyntaxKind::Emphasis),
+    ("markup.italic", SyntaxKind::Emphasis),
+    ("text.strong", SyntaxKind::Strong),
+    ("markup.bold", SyntaxKind::Strong),
+    ("text.uri", SyntaxKind::Link),
+    ("text.reference", SyntaxKind::Link),
+    ("markup.link", SyntaxKind::Link),
+    ("text.literal", SyntaxKind::Code),
+    ("markup.raw", SyntaxKind::Code),
+];
+
+/// Maps a tree-sitter capture name to the colour it is drawn with; `None` for names that only
+/// group others (`embedded`, `spell`, `injection.content`).
 #[cfg(not(target_family = "wasm"))]
 pub fn kind_for_capture(name: &str) -> Option<SyntaxKind> {
-    let exact = match name {
-        "string.escape" | "string.regex" | "string.special.regex" | "escape" => Some(SyntaxKind::Regex),
-        "string.special.key" => Some(SyntaxKind::Property),
-        "constant.builtin.boolean" | "boolean" => Some(SyntaxKind::Boolean),
-        "constant.builtin.null" | "null" => Some(SyntaxKind::Null),
-        "variable.builtin" => Some(SyntaxKind::Keyword),
-        "variable.parameter" | "variable" | "label" => Some(SyntaxKind::Variable),
-        "constructor" => Some(SyntaxKind::Type),
-        "tag.error" => Some(SyntaxKind::Invalid),
-        "punctuation.special" => Some(SyntaxKind::Operator),
-        "text.title" | "markup.heading" => Some(SyntaxKind::Heading),
-        "text.emphasis" | "markup.italic" => Some(SyntaxKind::Emphasis),
-        "text.strong" | "markup.bold" => Some(SyntaxKind::Strong),
-        "text.uri" | "text.reference" | "markup.link" | "markup.link.url" => Some(SyntaxKind::Link),
-        "text.literal" | "markup.raw" => Some(SyntaxKind::Code),
-        "embedded" | "none" | "spell" => None,
-        _ => None,
-    };
-    if exact.is_some() {
-        return exact;
-    }
-    let root = name.split('.').next().unwrap_or(name);
-    match root {
-        "comment" => Some(SyntaxKind::Comment),
-        "keyword" | "conditional" | "repeat" | "include" | "exception" | "storageclass" | "import" | "charset" | "media"
-        | "keyframes" | "supports" => Some(SyntaxKind::Keyword),
-        "string" | "character" => Some(SyntaxKind::String),
-        "number" | "float" => Some(SyntaxKind::Number),
-        "constant" => Some(SyntaxKind::Constant),
-        "function" | "method" => Some(SyntaxKind::Function),
-        "type" | "namespace" | "module" => Some(SyntaxKind::Type),
-        "property" | "field" => Some(SyntaxKind::Property),
-        "attribute" => Some(SyntaxKind::Attribute),
-        "tag" => Some(SyntaxKind::Tag),
-        "operator" => Some(SyntaxKind::Operator),
-        "punctuation" | "delimiter" => Some(SyntaxKind::Punctuation),
-        _ => None,
-    }
+    CAPTURE_KINDS
+        .iter()
+        .filter(|(prefix, _)| name == *prefix || name.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('.')))
+        .max_by_key(|(prefix, _)| prefix.len())
+        .map(|(_, kind)| *kind)
 }
 
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
@@ -221,14 +293,22 @@ fn language(
 }
 
 #[cfg(not(target_family = "wasm"))]
-static JS_QUERIES: LazyLock<[&'static str; 2]> =
-    LazyLock::new(|| [tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY]);
+static JS_QUERIES: LazyLock<[&'static str; 4]> = LazyLock::new(|| {
+    [tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY, include_str!("queries/ecma.scm"), include_str!("queries/javascript.scm")]
+});
 #[cfg(not(target_family = "wasm"))]
-static TS_QUERIES: LazyLock<[&'static str; 2]> =
-    LazyLock::new(|| [tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY]);
+static TS_QUERIES: LazyLock<[&'static str; 4]> = LazyLock::new(|| {
+    [tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY, include_str!("queries/ecma.scm"), include_str!("queries/typescript.scm")]
+});
 #[cfg(not(target_family = "wasm"))]
-static TSX_QUERIES: LazyLock<[&'static str; 3]> = LazyLock::new(|| {
-    [tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY]
+static TSX_QUERIES: LazyLock<[&'static str; 5]> = LazyLock::new(|| {
+    [
+        tree_sitter_javascript::HIGHLIGHT_QUERY,
+        tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+        tree_sitter_typescript::HIGHLIGHTS_QUERY,
+        include_str!("queries/ecma.scm"),
+        include_str!("queries/typescript.scm"),
+    ]
 });
 
 /// A grammar for the table below. The web build has none: the grammars are C, which this
@@ -254,7 +334,10 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
     let c_block = Some(("/*", "*/"));
     let html_block = Some(("<!--", "-->"));
     vec![
-        language("Rust", &["rs"], &[], slash, c_block, grammar!(tree_sitter_rust::LANGUAGE, &[tree_sitter_rust::HIGHLIGHTS_QUERY])),
+        language("Rust", &["rs"], &[], slash, c_block, grammar!(
+                tree_sitter_rust::LANGUAGE,
+                &[include_str!("queries/rust_base.scm"), tree_sitter_rust::HIGHLIGHTS_QUERY, include_str!("queries/rust.scm")]
+            )),
         language(
             "TypeScript",
             &["ts", "mts", "cts"],
@@ -278,24 +361,24 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
             &[".prettierrc", ".babelrc", ".eslintrc"],
             slash,
             c_block,
-            grammar!(tree_sitter_json::LANGUAGE, &[tree_sitter_json::HIGHLIGHTS_QUERY]),
+            grammar!(tree_sitter_json::LANGUAGE, &[tree_sitter_json::HIGHLIGHTS_QUERY, include_str!("queries/json.scm")]),
         ),
-        language("Python", &["py", "pyi", "pyw"], &[], hash, None, grammar!(tree_sitter_python::LANGUAGE, &[tree_sitter_python::HIGHLIGHTS_QUERY])),
-        language("Go", &["go"], &[], slash, c_block, grammar!(tree_sitter_go::LANGUAGE, &[tree_sitter_go::HIGHLIGHTS_QUERY])),
-        language("CSS", &["css"], &[], None, c_block, grammar!(tree_sitter_css::LANGUAGE, &[tree_sitter_css::HIGHLIGHTS_QUERY])),
+        language("Python", &["py", "pyi", "pyw"], &[], hash, None, grammar!(tree_sitter_python::LANGUAGE, &[tree_sitter_python::HIGHLIGHTS_QUERY, include_str!("queries/python.scm")])),
+        language("Go", &["go"], &[], slash, c_block, grammar!(tree_sitter_go::LANGUAGE, &[tree_sitter_go::HIGHLIGHTS_QUERY, include_str!("queries/go.scm")])),
+        language("CSS", &["css"], &[], None, c_block, grammar!(tree_sitter_css::LANGUAGE, &[tree_sitter_css::HIGHLIGHTS_QUERY, include_str!("queries/css.scm")])),
         language("SCSS", &["scss", "less", "sass"], &[], slash, c_block, None),
-        language("HTML", &["html", "htm", "xhtml"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY])),
-        language("Vue", &["vue"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY])),
-        language("Svelte", &["svelte"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY])),
-        language("Astro", &["astro"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY])),
-        language("ERB", &["erb", "rhtml"], &[], None, Some(("<%#", "%>")), grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY])),
+        language("HTML", &["html", "htm", "xhtml"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
+        language("Vue", &["vue"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
+        language("Svelte", &["svelte"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
+        language("Astro", &["astro"], &[], None, html_block, grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
+        language("ERB", &["erb", "rhtml"], &[], None, Some(("<%#", "%>")), grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
         language(
             "XML",
             &["xml", "svg", "plist", "xsd", "xsl", "xslt", "csproj", "fsproj", "vcxproj", "xaml", "storyboard", "xib"],
             &[],
             None,
             html_block,
-            grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY]),
+            grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")]),
         ),
         language(
             "Markdown",
@@ -313,14 +396,14 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
             None,
             grammar!(tree_sitter_toml_ng::LANGUAGE, &[tree_sitter_toml_ng::HIGHLIGHTS_QUERY]),
         ),
-        language("YAML", &["yml", "yaml"], &[], hash, None, grammar!(tree_sitter_yaml::LANGUAGE, &[tree_sitter_yaml::HIGHLIGHTS_QUERY])),
+        language("YAML", &["yml", "yaml"], &[], hash, None, grammar!(tree_sitter_yaml::LANGUAGE, &[tree_sitter_yaml::HIGHLIGHTS_QUERY, include_str!("queries/yaml.scm")])),
         language(
             "Shell",
             &["sh", "bash", "zsh", "fish", "command"],
             &[".bashrc", ".zshrc", ".bash_profile", ".profile", ".zprofile", ".envrc"],
             hash,
             None,
-            grammar!(tree_sitter_bash::LANGUAGE, &[tree_sitter_bash::HIGHLIGHT_QUERY]),
+            grammar!(tree_sitter_bash::LANGUAGE, &[tree_sitter_bash::HIGHLIGHT_QUERY, include_str!("queries/bash.scm")]),
         ),
         language("C", &["c", "h"], &[], slash, c_block, None),
         language("C++", &["cc", "cpp", "cxx", "hpp", "hh", "hxx", "ino"], &[], slash, c_block, None),
@@ -332,7 +415,7 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("Dart", &["dart"], &[], slash, c_block, None),
         language("PHP", &["php", "phtml"], &[], slash, c_block, None),
         language("Zig", &["zig", "zon"], &[], slash, None, None),
-        language("D", &["d", "di"], &[], slash, c_block, grammar!(tree_sitter_d::LANGUAGE, &[include_str!("queries/d_highlights.scm")])),
+        language("D", &["d", "di"], &[], slash, c_block, grammar!(tree_sitter_d::LANGUAGE, &[include_str!("queries/d_highlights.scm"), include_str!("queries/d.scm")])),
         language("Solidity", &["sol"], &[], slash, c_block, None),
         language("Protocol Buffers", &["proto"], &[], slash, c_block, None),
         language("Groovy", &["groovy", "gradle"], &["Jenkinsfile"], slash, c_block, None),
@@ -1013,13 +1096,25 @@ mod tests {
 
     #[test]
     fn capture_names_map_to_theme_keys() {
-        assert_eq!(kind_for_capture("keyword.control.import"), Some(SyntaxKind::Keyword));
-        assert_eq!(kind_for_capture("function.method"), Some(SyntaxKind::Function));
+        assert_eq!(kind_for_capture("keyword"), Some(SyntaxKind::Keyword));
+        assert_eq!(kind_for_capture("keyword.function"), Some(SyntaxKind::Keyword));
+        assert_eq!(kind_for_capture("keyword.control.import"), Some(SyntaxKind::KeywordControl));
+        assert_eq!(kind_for_capture("keyword.return"), Some(SyntaxKind::KeywordControl));
+        assert_eq!(kind_for_capture("function.method"), Some(SyntaxKind::Method));
+        assert_eq!(kind_for_capture("function.method.call"), Some(SyntaxKind::Method));
+        assert_eq!(kind_for_capture("function.macro"), Some(SyntaxKind::Macro));
+        assert_eq!(kind_for_capture("functional"), None, "a prefix counts only up to a dot");
         assert_eq!(kind_for_capture("string.special.regex"), Some(SyntaxKind::Regex));
+        assert_eq!(kind_for_capture("string.escape"), Some(SyntaxKind::Escape));
         assert_eq!(kind_for_capture("constant.builtin"), Some(SyntaxKind::Constant));
+        assert_eq!(kind_for_capture("constant.builtin.boolean"), Some(SyntaxKind::Boolean));
         assert_eq!(kind_for_capture("punctuation.bracket"), Some(SyntaxKind::Punctuation));
-        assert_eq!(kind_for_capture("variable.builtin"), Some(SyntaxKind::Keyword));
+        assert_eq!(kind_for_capture("variable.builtin"), Some(SyntaxKind::VariableBuiltin));
+        assert_eq!(kind_for_capture("variable.parameter"), Some(SyntaxKind::Parameter));
+        assert_eq!(kind_for_capture("variable.member"), Some(SyntaxKind::Property));
+        assert_eq!(kind_for_capture("type.builtin"), Some(SyntaxKind::TypeBuiltin));
         assert_eq!(kind_for_capture("injection.content"), None);
+        assert_eq!(kind_for_capture("spell"), None);
     }
 
     #[test]
@@ -1042,8 +1137,131 @@ mod tests {
     fn typescript_highlights_later_patterns_win() {
         let found = spans("a.ts", "function greet(name: string) { return name; }");
         assert!(found.contains(&("greet".into(), SyntaxKind::Function)), "{found:?}");
-        assert!(found.contains(&("string".into(), SyntaxKind::Type)), "{found:?}");
+        assert!(found.contains(&("string".into(), SyntaxKind::TypeBuiltin)), "{found:?}");
         assert!(found.contains(&("function".into(), SyntaxKind::Keyword)), "{found:?}");
+    }
+
+    #[test]
+    fn finer_kinds_fall_back_to_the_colour_they_had() {
+        let registry = theme::ThemeRegistry::builtin(theme::ThemeOptions::default());
+        let plain = registry.get("monochrome").unwrap();
+        for (finer, before) in [
+            (SyntaxKind::Parameter, SyntaxKind::Variable),
+            (SyntaxKind::KeywordControl, SyntaxKind::Keyword),
+            (SyntaxKind::VariableBuiltin, SyntaxKind::Keyword),
+            (SyntaxKind::Escape, SyntaxKind::Regex),
+            (SyntaxKind::Method, SyntaxKind::Function),
+            (SyntaxKind::TypeBuiltin, SyntaxKind::Type),
+            (SyntaxKind::Namespace, SyntaxKind::Type),
+            (SyntaxKind::EnumMember, SyntaxKind::Constant),
+        ] {
+            assert_eq!(finer.color(&plain), before.color(&plain), "{finer:?}");
+        }
+        let dracula = registry.get("dracula").unwrap();
+        assert_ne!(SyntaxKind::Parameter.color(&dracula), SyntaxKind::Variable.color(&dracula));
+        assert_eq!(SyntaxKind::Variable.color(&dracula), dracula.colors.foreground, "Dracula draws locals in its text colour");
+    }
+
+    #[test]
+    fn rust_tells_finer_kinds_apart() {
+        let text = "use std::fmt;\nconst MAX: u8 = 3;\nfn run<'a>(&self, count: u32, f: impl Fn(u8)) -> bool {\n    let total = count + 1;\n    if total > 2 { return true; }\n    println!(\"{}\\n\", total);\n    fmt::format(x);\n    self.go();\n    false\n}";
+        let found = spans("a.rs", text);
+        for (text, kind) in [
+            ("std", SyntaxKind::Namespace),
+            ("MAX", SyntaxKind::Constant),
+            ("u8", SyntaxKind::TypeBuiltin),
+            ("3", SyntaxKind::Number),
+            ("fn", SyntaxKind::Keyword),
+            ("let", SyntaxKind::Keyword),
+            ("if", SyntaxKind::KeywordControl),
+            ("return", SyntaxKind::KeywordControl),
+            ("self", SyntaxKind::VariableBuiltin),
+            ("count", SyntaxKind::Parameter),
+            ("total", SyntaxKind::Variable),
+            ("println!", SyntaxKind::Macro),
+            ("\\n", SyntaxKind::Escape),
+            ("fmt", SyntaxKind::Namespace),
+            ("go", SyntaxKind::Method),
+            ("true", SyntaxKind::Boolean),
+        ] {
+            assert!(found.contains(&(text.into(), kind)), "{text} as {kind:?}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_and_javascript_tell_finer_kinds_apart() {
+        let ts = spans("a.ts", "import { x } from 'y';\nconst LIMIT = 2;\nfunction f(a: number, { b }: T) { if (a) { throw this.e(/z\\d/); } return null; }");
+        for (text, kind) in [
+            ("import", SyntaxKind::KeywordControl),
+            ("from", SyntaxKind::KeywordControl),
+            ("const", SyntaxKind::Keyword),
+            ("LIMIT", SyntaxKind::Constant),
+            ("a", SyntaxKind::Parameter),
+            ("b", SyntaxKind::Parameter),
+            ("number", SyntaxKind::TypeBuiltin),
+            ("if", SyntaxKind::KeywordControl),
+            ("throw", SyntaxKind::KeywordControl),
+            ("this", SyntaxKind::VariableBuiltin),
+            ("e", SyntaxKind::Method),
+            ("null", SyntaxKind::Null),
+        ] {
+            assert!(ts.contains(&(text.into(), kind)), "{text} as {kind:?}: {ts:?}");
+        }
+        let js = spans("a.js", "const g = (n, [m], ...rest) => n; function h(k = 1) { return /a\\.b/.test(k); }");
+        for (text, kind) in [("n", SyntaxKind::Parameter), ("m", SyntaxKind::Parameter), ("rest", SyntaxKind::Parameter), ("k", SyntaxKind::Parameter), ("return", SyntaxKind::KeywordControl)] {
+            assert!(js.contains(&(text.into(), kind)), "{text} as {kind:?}: {js:?}");
+        }
+        assert!(js.iter().any(|(text, kind)| text.starts_with("/a") && *kind == SyntaxKind::Regex), "{js:?}");
+    }
+
+    #[test]
+    fn python_and_go_tell_finer_kinds_apart() {
+        let py = spans("a.py", "import os\nclass A:\n    def run(self, n: int, *rest):\n        if n:\n            return None\n        print(n)\n");
+        for (text, kind) in [
+            ("import", SyntaxKind::KeywordControl),
+            ("os", SyntaxKind::Namespace),
+            ("A", SyntaxKind::Type),
+            ("def", SyntaxKind::Keyword),
+            ("self", SyntaxKind::VariableBuiltin),
+            ("n", SyntaxKind::Parameter),
+            ("rest", SyntaxKind::Parameter),
+            ("int", SyntaxKind::TypeBuiltin),
+            ("return", SyntaxKind::KeywordControl),
+            ("None", SyntaxKind::Null),
+            ("print", SyntaxKind::FunctionBuiltin),
+        ] {
+            assert!(py.contains(&(text.into(), kind)), "{text} as {kind:?}: {py:?}");
+        }
+        let go = spans("a.go", "package main\nfunc (s *S) Run(n int) error {\n\tif n > 0 { return nil }\n\tfmt.Println(len(x))\n\ts.Do()\n\treturn nil\n}");
+        for (text, kind) in [
+            ("main", SyntaxKind::Namespace),
+            ("Run", SyntaxKind::Method),
+            ("s", SyntaxKind::Parameter),
+            ("n", SyntaxKind::Parameter),
+            ("int", SyntaxKind::TypeBuiltin),
+            ("error", SyntaxKind::TypeBuiltin),
+            ("if", SyntaxKind::KeywordControl),
+            ("func", SyntaxKind::Keyword),
+            ("nil", SyntaxKind::Null),
+            ("Println", SyntaxKind::Method),
+            ("len", SyntaxKind::FunctionBuiltin),
+            ("Do", SyntaxKind::Method),
+        ] {
+            assert!(go.contains(&(text.into(), kind)), "{text} as {kind:?}: {go:?}");
+        }
+    }
+
+    #[test]
+    fn shell_json_and_yaml_tell_finer_kinds_apart() {
+        let sh = spans("a.sh", "if [ -n \"$1\" ]; then\n  echo $NAME\nfi");
+        for (text, kind) in [("if", SyntaxKind::KeywordControl), ("fi", SyntaxKind::KeywordControl), ("echo", SyntaxKind::FunctionBuiltin), ("NAME", SyntaxKind::Variable)] {
+            assert!(sh.contains(&(text.into(), kind)), "{text} as {kind:?}: {sh:?}");
+        }
+        let json = spans("a.json", "{\"a\": true, \"b\": null}");
+        assert!(json.contains(&("true".into(), SyntaxKind::Boolean)), "{json:?}");
+        assert!(json.contains(&("null".into(), SyntaxKind::Null)), "{json:?}");
+        let yaml = spans("a.yaml", "a: ~\nb: \"x\\ty\"");
+        assert!(yaml.contains(&("~".into(), SyntaxKind::Null)), "{yaml:?}");
     }
 
     #[test]
@@ -1095,7 +1313,7 @@ mod tests {
         let found = spans("App.vue", vue);
         assert!(found.contains(&("div".into(), SyntaxKind::Tag)), "{found:?}");
         assert!(found.contains(&("const".into(), SyntaxKind::Keyword)), "{found:?}");
-        assert!(found.contains(&("number".into(), SyntaxKind::Type)), "{found:?}");
+        assert!(found.contains(&("number".into(), SyntaxKind::TypeBuiltin)), "{found:?}");
         assert!(found.contains(&("$c".into(), SyntaxKind::Variable)), "{found:?}");
         let html = spans("a.html", "<script>let x = 'y'</script><style>a { color: red }</style>");
         assert!(html.contains(&("let".into(), SyntaxKind::Keyword)), "{html:?}");

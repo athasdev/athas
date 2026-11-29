@@ -51,7 +51,9 @@
         "null": "#ad5700",
         "regex": "#007f5f",
         "tag": "#d4006a",
-        "attribute": "#7928ca"
+        "attribute": "#7928ca",
+        "escape": "#ad5700",
+        "label": "#d4006a"
       }
     },
     {
@@ -96,7 +98,9 @@
         "null": "#f5a623",
         "regex": "#50e3c2",
         "tag": "#ff0080",
-        "attribute": "#7928ca"
+        "attribute": "#7928ca",
+        "escape": "#f5a623",
+        "label": "#ff0080"
       }
     }
   ],

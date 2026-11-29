@@ -62,7 +62,7 @@
         "comment": "#928374",
         "constant": "#d3869b",
         "function": "#b8bb26",
-        "keyword": "#fb4934",
+        "keyword": "#fe8019",
         "null": "#d3869b",
         "number": "#d3869b",
         "operator": "#fe8019",
@@ -72,7 +72,12 @@
         "string": "#b8bb26",
         "tag": "#8ec07c",
         "type": "#fabd2f",
-        "variable": "#83a598"
+        "variable": "#83a598",
+        "keyword-control": "#fb4934",
+        "variable-builtin": "#83a598",
+        "function-builtin": "#fe8019",
+        "label": "#fabd2f",
+        "escape": "#d3869b"
       }
     },
     {
@@ -123,7 +128,7 @@
         "comment": "#928374",
         "constant": "#8f3f71",
         "function": "#79740e",
-        "keyword": "#9d0006",
+        "keyword": "#af3a03",
         "null": "#8f3f71",
         "number": "#8f3f71",
         "operator": "#af3a03",
@@ -133,7 +138,12 @@
         "string": "#79740e",
         "tag": "#427b58",
         "type": "#b57614",
-        "variable": "#076678"
+        "variable": "#076678",
+        "keyword-control": "#9d0006",
+        "variable-builtin": "#076678",
+        "function-builtin": "#af3a03",
+        "label": "#b57614",
+        "escape": "#8f3f71"
       }
     }
   ],

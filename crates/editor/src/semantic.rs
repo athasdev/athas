@@ -66,11 +66,19 @@ pub(crate) fn apply_delta(previous: &[lsp::SemanticToken], edits: &[lsp::Semanti
 /// The colour of a standard token type, as Monaco's token theme drew it.
 fn standard_kind(token_type: &str) -> Option<SyntaxKind> {
     Some(match token_type {
-        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" => SyntaxKind::Type,
-        "parameter" | "variable" | "label" => SyntaxKind::Variable,
+        "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" => SyntaxKind::Type,
+        "namespace" => SyntaxKind::Namespace,
+        "builtinType" => SyntaxKind::TypeBuiltin,
+        "variable" => SyntaxKind::Variable,
+        "parameter" => SyntaxKind::Parameter,
+        "selfKeyword" => SyntaxKind::VariableBuiltin,
+        "label" => SyntaxKind::Label,
         "property" => SyntaxKind::Property,
-        "enumMember" | "constant" => SyntaxKind::Constant,
-        "event" | "function" | "method" | "macro" => SyntaxKind::Function,
+        "constant" => SyntaxKind::Constant,
+        "enumMember" => SyntaxKind::EnumMember,
+        "event" | "function" => SyntaxKind::Function,
+        "method" => SyntaxKind::Method,
+        "macro" => SyntaxKind::Macro,
         "comment" => SyntaxKind::Comment,
         "string" => SyntaxKind::String,
         "keyword" | "modifier" => SyntaxKind::Keyword,
@@ -100,15 +108,17 @@ pub(crate) fn standard_token_type(token_type: &str) -> Option<&'static str> {
         "annotation" | "builtinattribute" | "derive" => "attribute",
         "bool" => "boolean",
         "builtinconstant" => "constant",
-        "builtinfunction" | "derivehelper" => "function",
+        "derivehelper" => "function",
+        "builtinfunction" => "function",
         "builtinmodule" | "toolmodule" => "namespace",
-        "builtintype" | "typealias" | "union" => "type",
+        "builtintype" => "builtinType",
+        "typealias" | "union" => "type",
         "character" | "escapesequence" | "formatspecifier" => "string",
         "constparameter" => "parameter",
         "field" => "property",
         "generic" => "typeParameter",
         "lifetime" => "label",
-        "selfkeyword" => "keyword",
+        "selfkeyword" => "selfKeyword",
         _ => "",
     };
     if !alias.is_empty() {
@@ -124,6 +134,8 @@ pub(crate) fn decode(tokens: &[lsp::SemanticToken], legend: &lsp::SemanticTokens
     let modifier_bit = |wanted: &str| legend.token_modifiers.iter().position(|modifier| normalized(modifier.as_str()) == wanted).filter(|bit| *bit < 32);
     let readonly = modifier_bit("readonly");
     let deprecated = modifier_bit("deprecated");
+    let default_library = modifier_bit("defaultlibrary");
+    let control_flow = modifier_bit("controlflow");
     let mut spans: Vec<SemanticSpan> = Vec::new();
     let (mut line, mut character) = (0u32, 0u32);
     for token in tokens {
@@ -138,7 +150,13 @@ pub(crate) fn decode(tokens: &[lsp::SemanticToken], legend: &lsp::SemanticTokens
             continue;
         }
         let has = |bit: Option<usize>| bit.is_some_and(|bit| token.token_modifiers_bitset >> bit & 1 == 1);
-        let kind = if has(readonly) && matches!(token_type, "variable" | "property" | "parameter") { SyntaxKind::Constant } else { standard_kind(token_type).unwrap() };
+        let kind = match token_type {
+            "variable" | "property" | "parameter" if has(readonly) => SyntaxKind::Constant,
+            "function" | "method" if has(default_library) => SyntaxKind::FunctionBuiltin,
+            "keyword" if has(control_flow) => SyntaxKind::KeywordControl,
+            "type" | "class" | "interface" | "struct" | "enum" if has(default_library) => SyntaxKind::TypeBuiltin,
+            _ => standard_kind(token_type).unwrap(),
+        };
         let line_start = rope.line_to_byte(line as usize);
         let line_text = rope.line(line as usize);
         let line_len = line_text.len_bytes() - if line_text.chars().last() == Some('\n') { 1 } else { 0 };
@@ -257,6 +275,18 @@ mod tests {
     }
 
     #[test]
+    fn finer_kinds_come_from_modifiers() {
+        let legend = lsp::SemanticTokensLegend {
+            token_types: ["keyword", "function", "parameter"].map(lsp::SemanticTokenType::new).to_vec(),
+            token_modifiers: ["controlFlow", "defaultLibrary"].map(lsp::SemanticTokenModifier::new).to_vec(),
+        };
+        let rope = Rope::from_str("if let x = len(y)\n");
+        let tokens = [token(0, 0, 2, 0, 1), token(0, 3, 3, 0, 0), token(0, 8, 3, 1, 2), token(0, 4, 1, 2, 0)];
+        let kinds: Vec<SyntaxKind> = decode(&tokens, &legend, &rope).into_iter().map(|span| span.kind).collect();
+        assert_eq!(kinds, [SyntaxKind::KeywordControl, SyntaxKind::Keyword, SyntaxKind::FunctionBuiltin, SyntaxKind::Parameter]);
+    }
+
+    #[test]
     fn decodes_relative_tokens() {
         let legend = lsp::SemanticTokensLegend {
             token_types: ["function", "variable", "unknownThing", "builtin_type"].map(lsp::SemanticTokenType::new).to_vec(),
@@ -278,7 +308,7 @@ mod tests {
             vec![
                 SemanticSpan { range: 3..7, kind: SyntaxKind::Function, deprecated: true },
                 SemanticSpan { range: line_one + 8..line_one + 9, kind: SyntaxKind::Constant, deprecated: false },
-                SemanticSpan { range: line_one + 11..line_one + 13, kind: SyntaxKind::Type, deprecated: false },
+                SemanticSpan { range: line_one + 11..line_one + 13, kind: SyntaxKind::TypeBuiltin, deprecated: false },
                 SemanticSpan { range: rope.line_to_byte(2)..rope.line_to_byte(2) + 1, kind: SyntaxKind::Variable, deprecated: false },
             ]
         );
@@ -307,6 +337,11 @@ mod tests {
         assert_eq!(standard_token_type("type_alias"), Some("type"));
         assert_eq!(standard_token_type("TypeParameter"), Some("typeParameter"));
         assert_eq!(standard_token_type("lifetime"), Some("label"));
+        assert_eq!(standard_token_type("builtinType"), Some("builtinType"));
+        assert_eq!(standard_token_type("selfKeyword"), Some("selfKeyword"));
+        assert_eq!(standard_kind("parameter"), Some(SyntaxKind::Parameter));
+        assert_eq!(standard_kind("enumMember"), Some(SyntaxKind::EnumMember));
+        assert_eq!(standard_kind("macro"), Some(SyntaxKind::Macro));
         assert_eq!(standard_token_type("wat"), None);
     }
 }
