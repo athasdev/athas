@@ -156,10 +156,7 @@ impl PanelHeader {
         self
     }
 
-    /// The tool's More actions button, which sits against the name. Everything the menu holds is
-    /// about the thing the name says, so it reads as part of the name rather than as one more
-    /// control in the row; and where the row's other buttons change with what the tool is
-    /// showing, this one is always there, so a fixed place at the end would be the wrong one.
+    /// The tool's More actions button, last in the row after the tool's own buttons.
     pub fn more(mut self, element: impl IntoElement) -> Self {
         self.more = Some(element.into_any_element());
         self
@@ -205,9 +202,10 @@ impl RenderOnce for PanelHeader {
                             .text_color(colors.subtle_foreground)
                             .child(detail)
                     }))
-                    .children(self.more.map(|more| div().flex().flex_none().items_center().child(more)))
                     .child(div().flex_1().min_w_0())
-                    .children(self.trailing.map(|trailing| div().flex().flex_none().items_center().gap(px(2.)).child(trailing))),
+                    .when(self.trailing.is_some() || self.more.is_some(), |this| {
+                        this.child(div().flex().flex_none().items_center().gap(px(2.)).children(self.trailing).children(self.more))
+                    }),
             )
     }
 }
