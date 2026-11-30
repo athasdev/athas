@@ -176,6 +176,7 @@ fn main() -> Result<()> {
             let devices = vec![
                 Device {
                     id: "win".into(),
+                    key: "desktop-4f21qa".into(),
                     name: "DESKTOP-4F21QA".into(),
                     platform: Platform::Windows,
                     here: false,
@@ -191,6 +192,7 @@ fn main() -> Result<()> {
                 },
                 Device {
                     id: "linux".into(),
+                    key: "build-ubuntu-01".into(),
                     name: "build-ubuntu-01".into(),
                     platform: Platform::Linux,
                     here: false,
@@ -199,6 +201,7 @@ fn main() -> Result<()> {
                 },
                 Device {
                     id: collaboration::sharing::device_id(),
+                    key: "mehmets macbook pro".into(),
                     name: "Mehmets MacBook Pro".into(),
                     platform: Platform::Mac,
                     here: true,
