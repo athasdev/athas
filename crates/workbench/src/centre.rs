@@ -339,7 +339,7 @@ impl Workbench {
         let drop_marker = cx.theme().colors.primary;
         let marker_left = -(metrics::chrome_gap() / 2. + px(1.));
         let file_paths: Vec<Option<&str>> = tabs.tabs.iter().map(|item| if let TabItem::File { path } = item { Some(path.as_str()) } else { None }).collect();
-        let display_names = display_names(&file_paths);
+        let tab_details = tab_details(&file_paths);
         // The welcome opens as a tab of its own in the top-left group (`openOnboardingBuffer`).
         let welcome = self.onboarding.as_ref().filter(|_| group_id == layout.leading).map(|(view, _)| view.clone());
         let welcome_active = welcome.is_some() && (self.onboarding_reopened || tabs.tabs.is_empty());
@@ -352,7 +352,6 @@ impl Workbench {
             .enumerate()
             .map(|(index, item)| {
                 let (label, icon) = self.tab_label(item);
-                let label = display_names[index].clone().unwrap_or(label);
                 let active = tabs.active == Some(index) && !welcome_active;
                 let pinned = tabs.is_pinned(index);
                 let (brand, attention) = self.tab_decoration(item);
@@ -365,6 +364,7 @@ impl Workbench {
                 let dragged = DraggedTab { group: group_id, index, label: label.clone(), leading: leading.clone() };
                 let warning = cx.theme().colors.warning;
                 let tab = Tab::new(gpui::ElementId::Name(format!("tab-{group_id}-{index}").into()), label)
+                    .detail(tab_details[index].clone().map(SharedString::from))
                     .when_some(leading, |tab, leading| leading.apply(tab, cx))
                     .when(attention, |tab| tab.indicator(div().flex_none().size(px(8.)).rounded_full().bg(warning)))
                     .dirty(self.dirty_tabs.contains(&crate::centre_views::view_key(group_id, item)))
@@ -1175,10 +1175,10 @@ impl Workbench {
 }
 
 
-/// Tab names that tell same-named files apart (`calculateDisplayNames`): a name shared by
-/// several tabs gets as many parent folders as it takes, as `../src/main.rs`; `None` keeps the
-/// usual label.
-pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
+/// The folders that tell same-named files apart (`calculateDisplayNames`), shown dimmed after
+/// the file name: a name shared by several tabs gets as many parent folders as it takes, as
+/// `src` for `src/main.rs`; `None` for a name no other tab shares.
+pub(crate) fn tab_details(paths: &[Option<&str>]) -> Vec<Option<String>> {
     let split = |path: &str| -> (String, Vec<String>) {
         let normalized = path.replace('\\', "/");
         let mut parts: Vec<String> = normalized.split('/').filter(|part| !part.is_empty()).map(str::to_string).collect();
@@ -1196,16 +1196,16 @@ pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
             None => groups.push((name.clone(), vec![index])),
         }
     }
-    for (name, members) in groups {
+    for (_, members) in groups {
         if members.len() == 1 {
             continue;
         }
         let segments = |index: usize| &entries[index].as_ref().expect("grouped entries are files").1;
         let longest = members.iter().map(|index| segments(*index).len()).max().unwrap_or(0);
-        let label = |index: usize, count: usize| {
+        let detail = |index: usize, count: usize| {
             let parts = segments(index);
             let tail = &parts[parts.len().saturating_sub(count)..];
-            if tail.is_empty() { name.clone() } else { format!("../{}/{name}", tail.join("/")) }
+            (!tail.is_empty()).then(|| tail.join("/"))
         };
         let needed = (1..=longest).find(|count| {
             let mut seen = std::collections::HashSet::new();
@@ -1215,23 +1215,20 @@ pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
             })
         });
         for index in &members {
-            names[*index] = Some(label(*index, needed.unwrap_or(longest)));
+            names[*index] = detail(*index, needed.unwrap_or(longest));
         }
     }
     names
 }
 
 #[cfg(test)]
-mod display_name_tests {
-    use super::display_names;
+mod tab_detail_tests {
+    use super::tab_details;
 
     #[test]
     fn same_named_files_get_the_folders_that_tell_them_apart() {
-        let names = display_names(&[Some("/p/src/main.rs"), Some("/p/tests/main.rs"), Some("/p/lib.rs"), None, Some("/p/a/x/mod.rs"), Some("/p/b/x/mod.rs")]);
-        assert_eq!(
-            names,
-            vec![Some("../src/main.rs".into()), Some("../tests/main.rs".into()), None, None, Some("../a/x/mod.rs".into()), Some("../b/x/mod.rs".into())]
-        );
+        let details = tab_details(&[Some("/p/src/main.rs"), Some("/p/tests/main.rs"), Some("/p/lib.rs"), None, Some("/p/a/x/mod.rs"), Some("/p/b/x/mod.rs")]);
+        assert_eq!(details, vec![Some("src".into()), Some("tests".into()), None, None, Some("a/x".into()), Some("b/x".into())]);
     }
 }
 
