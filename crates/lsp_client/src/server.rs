@@ -108,6 +108,8 @@ impl LanguageServer {
     /// Starts the server process and sends `initialize`.
     pub fn spawn(id: ServerId, name: &str, launch: &Launch, root: &Path, options: Option<Value>, events: EventSink) -> Result<Arc<Self>> {
         let mut command = Command::new(&launch.program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         command.args(&launch.args).envs(launch.env.iter().map(|(key, value)| (key, value))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if root.is_dir() {
             command.current_dir(root);

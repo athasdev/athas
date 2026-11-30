@@ -91,7 +91,7 @@ pub fn remember(connection: &CodexConnection) {
 /// `codex --version`, trimmed.
 #[cfg(not(target_family = "wasm"))]
 pub fn read_version(binary: &Path) -> Option<String> {
-    let output = std::process::Command::new(binary).arg("--version").output().ok()?;
+    let output = background_command(binary).arg("--version").output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|version| !version.is_empty())
 }
 
@@ -256,6 +256,17 @@ pub async fn sign_out(_cwd: PathBuf, _executor: gpui::BackgroundExecutor) -> Res
     Err("Codex is not available in the web build".into())
 }
 
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+#[allow(dead_code)]
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod tests {
     use super::*;

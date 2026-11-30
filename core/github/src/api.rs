@@ -1,4 +1,15 @@
 pub mod delivery;
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+#[allow(dead_code)]
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
@@ -1954,7 +1965,7 @@ pub fn github_checkout_pr(
 }
 
 fn run_git(repo_path: &Path, args: &[&str]) -> Result<(), String> {
-   let output = Command::new("git")
+   let output = background_command("git")
       .current_dir(repo_path)
       .args(args)
       .output()
@@ -1968,7 +1979,7 @@ fn run_git(repo_path: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 fn git_branch_exists(repo_path: &Path, branch: &str) -> bool {
-   Command::new("git")
+   background_command("git")
       .current_dir(repo_path)
       .args(["rev-parse", "--verify", &format!("refs/heads/{branch}")])
       .output()

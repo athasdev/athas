@@ -95,7 +95,7 @@ pub fn resolve(config: &LaunchConfig, cwd: &Path) -> Result<Adapter> {
                 .or_else(|| find_executable("python3"))
                 .or_else(|| find_executable("python"))
                 .ok_or_else(|| anyhow!("Python was not found on PATH. Install Python 3 and `pip install debugpy`."))?;
-            let probe = Command::new(&python).args(["-c", "import debugpy"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let probe = background_command(&python).args(["-c", "import debugpy"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
             if !probe.is_ok_and(|status| status.success()) {
                 bail!("debugpy is not installed for {}. Run `{} -m pip install debugpy`.", python.display(), python.display());
             }
@@ -260,6 +260,17 @@ pub fn installed() -> Vec<(&'static str, PathBuf)> {
     found
 }
 
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+#[allow(dead_code)]
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod tests {
     use serde_json::json;

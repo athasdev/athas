@@ -52,7 +52,7 @@ pub(crate) fn edit_target(call: &ToolCall, root: Option<&Path>) -> Option<PathBu
 /// The committed text of `path` in the repository at `root`.
 fn head_text(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    let output = std::process::Command::new("git").arg("show").arg(format!("HEAD:{}", relative.to_string_lossy().replace('\\', "/"))).current_dir(root).output().ok()?;
+    let output = background_command("git").arg("show").arg(format!("HEAD:{}", relative.to_string_lossy().replace('\\', "/"))).current_dir(root).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -135,6 +135,17 @@ impl SessionView {
     }
 }
 
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+#[allow(dead_code)]
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod tests {
     use super::*;

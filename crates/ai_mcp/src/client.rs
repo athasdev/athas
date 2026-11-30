@@ -222,6 +222,8 @@ impl McpClient {
         }
         let program = resolve(config.setting.command.trim(), resolve_command);
         let mut command = Command::new(&program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         command.args(&config.setting.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = program.parent().filter(|folder| folder.is_absolute()) {
             let mut path = vec![folder.to_path_buf()];

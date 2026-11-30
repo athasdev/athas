@@ -12,6 +12,8 @@ pub fn build_extension_command(
     workspace_folder: Option<&str>,
 ) -> Command {
     let mut command = Command::new(substitute_variables(command, file_path, workspace_folder));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
     configure_background_command(&mut command);
     command.args(args.unwrap_or_default().iter().map(|arg| substitute_variables(arg, file_path, workspace_folder)));
 

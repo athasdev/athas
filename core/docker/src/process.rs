@@ -13,7 +13,12 @@ pub(crate) fn format_docker_launch_error(error: std::io::Error) -> String {
 
 impl Docker {
    pub(crate) fn command(&self) -> Command {
-      Command::new(&self.program)
+      #[allow(unused_mut)]
+      let mut command = Command::new(&self.program);
+      // Docker CLI calls are background work: no console window on Windows.
+      #[cfg(windows)]
+      command.creation_flags(0x0800_0000);
+      command
    }
 
    pub(crate) async fn run(&self, args: &[&str]) -> Result<String, String> {

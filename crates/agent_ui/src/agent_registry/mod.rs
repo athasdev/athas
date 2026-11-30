@@ -523,6 +523,8 @@ impl Installs {
                     (None, ..) => spec.package.clone(),
                 };
                 let mut command = Command::new(&manager.program);
+                #[cfg(windows)]
+                std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
                 if let Some(script) = &manager.script {
                     command.arg(script);
                     // npm's own scripts call `node`: the managed one comes first on PATH.
@@ -794,6 +796,8 @@ pub fn npm_latest(manager: &Manager, package: &str, range: &str, floor: Option<&
     }
     let target = if range == "*" { package.to_string() } else { format!("{package}@{range}") };
     let mut command = Command::new(&manager.program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
     if let Some(script) = &manager.script {
         command.arg(script);
         // npm's own scripts call `node`: the managed one comes first on PATH.

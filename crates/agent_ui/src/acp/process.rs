@@ -36,6 +36,8 @@ impl AgentProcess {
     /// Spawns the agent with its stdio recorded for the ACP inspector.
     pub fn spawn_recorded(command: &AgentCommand, cwd: &Path, tap: Option<Arc<Tap>>) -> Result<(Self, Transport)> {
         let mut cmd = Command::new(&command.program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
         cmd.args(&command.args)
             .current_dir(cwd)
             .stdin(Stdio::piped())

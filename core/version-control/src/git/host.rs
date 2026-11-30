@@ -214,6 +214,8 @@ impl GitCommand {
       match &self.runner {
          GitRunner::Host { directory } => {
             let mut command = Command::new("git");
+            // Background git must never open a console window (the Windows popup loop).
+            athas_wsl::hide_console_window(&mut command);
             command.current_dir(directory);
             for (key, value) in &self.envs {
                command.env(key, value);

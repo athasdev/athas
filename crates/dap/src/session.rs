@@ -553,6 +553,8 @@ impl DebugSession {
     fn spawn_debuggee(&mut self, request: RunInTerminal, cx: &mut Context<Self>) -> Result<Option<u32>> {
         let (program, args) = request.args.split_first().ok_or_else(|| anyhow!("the adapter gave no command to run"))?;
         let mut command = Command::new(program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(cwd) = &request.cwd {
             command.current_dir(cwd);
