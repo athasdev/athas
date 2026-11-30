@@ -116,6 +116,7 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Parameter Hints", &["parameter", "hints", "intellisense", "function"]),
     ("Personal Access Token", &["github", "pat", "token", "personal access token", "org", "sso", "ghp"]),
     ("Plan", &["ai", "athas", "pro", "plan", "billing", "subscription", "intelligence"]),
+    ("Preview Markdown", &["markdown", "preview", "render", "source", "md", "document"]),
     ("Pull With Rebase", &["git", "pull", "rebase", "merge", "sync"]),
     ("Quick File Open", &["keyboard", "shortcut", "file", "open", "picker"]),
     ("Quiet Hours", &["notification", "quiet", "hours", "do not disturb", "dnd", "night", "silence"]),
