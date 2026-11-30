@@ -1099,9 +1099,10 @@ impl Workbench {
             git.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
             return;
         }
-        // GitHub's two open in the secondary column as well, beside the sidebar that opened them.
+        // GitHub's three open in the secondary column as well, beside the sidebar that opened them.
         let Some((github, _)) = self.github_panel.as_ref() else { return };
         let section = match which {
+            "actions" => github_panel::Section::Actions,
             "releases" => github_panel::Section::Releases,
             "deployments" => github_panel::Section::Deployments,
             _ => return,

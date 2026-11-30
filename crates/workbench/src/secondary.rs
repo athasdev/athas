@@ -275,6 +275,7 @@ impl Workbench {
         let github = self.github_panel.as_ref()?.0.clone();
         let body = github.update(cx, |panel, cx| panel.section_body(section, cx));
         let id = match section {
+            github_panel::Section::Actions => "github-actions-panel",
             github_panel::Section::Deployments => "github-deployments-panel",
             _ => "github-releases-panel",
         };
