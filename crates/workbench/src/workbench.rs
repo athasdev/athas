@@ -2790,6 +2790,7 @@ impl Workbench {
                     }
                     agent_ui::review::Store::global().forget(&id.0);
                     this.update_state(cx, |state| state.delete_session(&id));
+                    agent_ui::persistence::delete_saved_session(&id.0, cx);
                 })
                 .ok();
             },
