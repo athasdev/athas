@@ -105,20 +105,22 @@ pub struct SharedItem {
     pub workspace_id: Option<i64>,
 }
 
+/// What a device that never said what it was called is listed as.
+pub const UNNAMED_DEVICE: &str = "Unnamed device";
+
 impl SharedItem {
     /// A session this account syncs from one of its devices, the kind another device may drive.
     pub fn is_synced_session(&self) -> bool {
         self.kind == ShareKind::Agent && self.live && self.visibility == Visibility::Private && self.source_id.is_some() && self.device_id.is_some()
     }
 
-    /// What to call the device this came from, for a list of devices.
+    /// What to call the device this came from, for a list of devices. A snapshot published
+    /// before Athas sent machine names has none; its id is a UUID, which names nothing a person
+    /// would recognise, so it says so instead of spelling out six hex digits.
     pub fn device_label(&self) -> String {
         match self.device_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
             Some(name) => name.to_string(),
-            None => match self.device_id.as_deref() {
-                Some(id) => format!("Device {}", &id[..id.len().min(6)]),
-                None => "Unknown device".into(),
-            },
+            None => UNNAMED_DEVICE.to_string(),
         }
     }
 }
@@ -285,6 +287,17 @@ fn read_machine_name() -> String {
     if let Ok(name) = std::env::var("COMPUTERNAME") {
         return name;
     }
+    // What the Mac calls itself in Sharing settings ("Mehmet's MacBook Pro"). The host name is
+    // whatever the network handed out, which on a home router is something like
+    // `Mac.modem.turktelekom`; this is the name its owner chose.
+    #[cfg(target_os = "macos")]
+    if let Ok(output) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output()
+        && output.status.success()
+        && let Ok(name) = String::from_utf8(output.stdout)
+        && !name.trim().is_empty()
+    {
+        return name;
+    }
     if cfg!(not(target_family = "wasm"))
         && let Ok(output) = std::process::Command::new("hostname").output()
         && output.status.success()
@@ -297,8 +310,16 @@ fn read_machine_name() -> String {
 }
 
 /// `Mehmets-MacBook-Pro.local` as `Mehmets MacBook Pro`; an empty name as the platform's.
+///
+/// A host name a router handed out carries its domain with it (`Mac.modem.turktelekom`): the
+/// machine is the first label, the rest is the network it happened to be on.
 fn tidy_device_name(raw: &str) -> String {
-    let name = raw.trim().trim_end_matches(".local").trim_end_matches(".lan").replace(['-', '_'], " ");
+    let raw = raw.trim();
+    let raw = match raw.split_once('.') {
+        Some((machine, _)) if !machine.trim().is_empty() => machine,
+        _ => raw,
+    };
+    let name = raw.trim().replace(['-', '_'], " ");
     let name: String = name.trim().chars().take(80).collect();
     if !name.is_empty() {
         return name;

@@ -21,6 +21,8 @@
 
 mod call;
 #[cfg(not(target_family = "wasm"))]
+pub mod device_list;
+#[cfg(not(target_family = "wasm"))]
 pub mod devices;
 #[cfg(not(target_family = "wasm"))]
 pub mod live_share;
@@ -41,6 +43,8 @@ mod team_view;
 use account::{AccountStore, ApiError};
 use gpui::{App, AppContext, Task, actions};
 
+#[cfg(not(target_family = "wasm"))]
+pub use device_list::{Device, DeviceSession, Platform, Presence};
 #[cfg(not(target_family = "wasm"))]
 pub use devices::{DEVICE_SESSION_KIND, DEVICES_KIND, DeviceSessionView, DevicesEvent, DevicesView};
 pub use share_dialog::ShareDialog;

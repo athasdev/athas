@@ -3073,9 +3073,8 @@ impl SessionView {
         let option_of = |category| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == category && !option.choices.is_empty());
         let model_option = option_of(crate::chat_preferences::OptionCategory::Model);
         let model = model_option.map(|option| option.current_name().to_string()).filter(|name| !name.is_empty());
-        // The chip reads as the model, so it is the model's maker that belongs beside it. The
-        // agent's own mark is the CLI's -- Claude Code's terminal box, not Claude's -- and next
-        // to "Opus 5.5" that reads as the wrong company.
+        // The chip reads as the model, so it is the model's maker that belongs beside it; the
+        // agent's own mark leads only when the agent has not said which model it runs.
         let model_value = model_option.map(|option| option.current.clone()).filter(|_| model.is_some());
         let effort = option_of(crate::chat_preferences::OptionCategory::ThoughtLevel).map(|option| {
             option.choices.iter().find(|choice| choice.value == option.current).map_or_else(|| option.current_name().to_string(), |choice| crate::chat_preferences::effort_label(&choice.value, &choice.name))
@@ -3098,9 +3097,14 @@ impl SessionView {
             button = button.tooltip(agent);
         }
         pickers.push(button.into_any_element());
-        // Where this session's commands run, always. There is no such thing as a prompt that
-        // runs nowhere: it runs on this computer unless it was sent somewhere else, and the chip
-        // says which without being asked.
+        let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
+        let cloud_session = self.transcript.cloud.is_some();
+        // Shown by the account's cloud-agents capability, whatever the agent: Cloud with an agent
+        // that runs only locally gets the composer notice offering one that does.
+        let cloud_agents = Self::has_cloud_agents(cx);
+        // Where this session's commands run, always, in one chip: there is no such thing as a
+        // prompt that runs nowhere, and this computer, a sandbox and the cloud are three answers
+        // to the one question, not two questions.
         #[cfg(not(target_family = "wasm"))]
         {
             let target = self.sandbox_target();
@@ -3108,6 +3112,7 @@ impl SessionView {
             let ran = self.sandbox_commands_run();
             let live = self.sandbox_live_id();
             let label = match (chosen, &self.sandbox_work()) {
+                _ if cloud_session => "Cloud".to_string(),
                 (Some(choice), Some(work)) => format!("{} · {work}", choice.name),
                 (Some(choice), None) if choice.machine => choice.name.clone(),
                 (Some(choice), None) => format!("{} · {}", choice.name, live.clone().unwrap_or_else(|| "not started".into())),
@@ -3116,6 +3121,7 @@ impl SessionView {
             // The honest answer to "did it really run there", which is a number, and the reason
             // it can be zero: an agent with a shell of its own never asks Athas to run anything.
             let tooltip = match (chosen, ran) {
+                _ if cloud_session => "This session runs in the cloud".to_string(),
                 (None, _) => "Commands run on this computer".to_string(),
                 (Some(choice), 0) => format!(
                     "Nothing has run in {} yet. Only commands the agent asks Athas to run go there; one that runs its own shell does not.",
@@ -3125,6 +3131,7 @@ impl SessionView {
                 (Some(choice), count) => format!("{count} commands have run in {}.", choice.name),
             };
             let icon = match chosen {
+                _ if cloud_session => IconName::Cloud,
                 Some(choice) if choice.machine => IconName::Remote,
                 Some(_) => IconName::Cube,
                 None => IconName::Laptop,
@@ -3138,20 +3145,19 @@ impl SessionView {
                     .into_any_element(),
             );
         }
-        // Once the session has a conversation, where it runs is settled: a local one hides the
-        // chip, a cloud one keeps it, disabled, and its repository and branch move to the dock.
-        let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
-        let cloud_session = self.transcript.cloud.is_some();
-        // Shown by the account's cloud-agents capability, whatever the agent: Cloud with an agent
-        // that runs only locally gets the composer notice offering one that does.
-        let cloud_agents = Self::has_cloud_agents(cx);
+        // On the web there is no sandbox chip to carry the cloud, so it keeps its own.
+        #[cfg(target_family = "wasm")]
         if cloud_agents && !(settled && !cloud_session) {
-            let (label, icon) = if cloud_session { ("Cloud", IconName::Cloud) } else { ("Local", IconName::Laptop) };
+            let (label, icon) = if cloud_session {
+                ("Cloud".to_string(), IconName::Cloud)
+            } else {
+                (crate::session_view::local_machine_name(), IconName::Laptop)
+            };
             pickers.push(
-                picker_button("environment-picker", label.to_string(), Some(icon), true)
+                picker_button("environment-picker", label, Some(icon), true)
                     .disabled(settled)
                     .tooltip(if settled { "This session runs in the cloud" } else { "Where the agent runs" })
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu(event, window, cx)))
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu_at(event.position(), window, cx)))
                     .into_any_element(),
             );
         }

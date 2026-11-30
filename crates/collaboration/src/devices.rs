@@ -54,24 +54,6 @@ fn relative_ms(timestamp: i64) -> String {
     chrono::DateTime::from_timestamp_millis(timestamp).map(|time| widgets::relative_time(Some(&time.to_rfc3339()))).unwrap_or_default()
 }
 
-/// This account's synced sessions grouped by the device they run on, the device used last
-/// first, and this device last of all.
-pub fn by_device(items: &[SharedItem], device_id: &str) -> Vec<(String, bool, Vec<SharedItem>)> {
-    let mut groups: Vec<(String, bool, Vec<SharedItem>)> = Vec::new();
-    let mut sessions: Vec<&SharedItem> = items.iter().filter(|item| item.is_synced_session()).collect();
-    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    for session in sessions {
-        let Some(device) = session.device_id.clone() else { continue };
-        let here = device == device_id;
-        match groups.iter_mut().find(|(id, _, _)| *id == device) {
-            Some((_, _, group)) => group.push(session.clone()),
-            None => groups.push((device, here, vec![session.clone()])),
-        }
-    }
-    groups.sort_by_key(|(_, here, _)| *here);
-    groups
-}
-
 pub struct DevicesView {
     items: Vec<SharedItem>,
     sessions_enabled: bool,
@@ -119,13 +101,14 @@ impl DevicesView {
         });
     }
 
-    fn render_device(&self, index: usize, label: &str, here: bool, sessions: &[SharedItem], cx: &mut Context<Self>) -> AnyElement {
+    fn render_device(&self, index: usize, device: &crate::device_list::Device, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
+        let (label, here, sessions) = (device.name.as_str(), device.here, device.sessions.as_slice());
         let rows: Vec<AnyElement> = sessions
             .iter()
             .enumerate()
             .map(|(row, item)| {
-                let (share_id, title) = (item.id.clone(), item.title.clone());
+                let (share_id, title) = (item.share_id.clone(), item.title.clone());
                 SidebarListItem::new(("device-session", index * 1000 + row), item.title.clone())
                     .in_content()
                     .leading(ui::Icon::new(IconName::Terminal).size(ui::IconSize::Small))
@@ -153,7 +136,7 @@ impl DevicesView {
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.muted_foreground)
-                    .child(ui::Icon::new(if here { IconName::Monitor } else { IconName::Laptop }).size(ui::IconSize::Small))
+                    .child(ui::Icon::new(device.platform.icon()).size(ui::IconSize::Small))
                     .child(SharedString::from(label.to_string()))
                     .child(div().text_color(colors.subtle_foreground).child(sessions.len().to_string()))
                     .child(div().flex_1())
@@ -167,12 +150,9 @@ impl DevicesView {
 impl Render for DevicesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
-        let device_id = sharing::device_id();
-        let groups = by_device(&self.items, &device_id);
-        let elsewhere = groups.iter().filter(|(_, here, _)| !here).count();
-        let label = |group: &(String, bool, Vec<SharedItem>)| group.2.first().map(SharedItem::device_label).unwrap_or_else(|| "Unknown device".into());
-        let sections: Vec<AnyElement> =
-            groups.iter().enumerate().map(|(index, group)| self.render_device(index, &label(group), group.1, &group.2, cx)).collect();
+        let devices = crate::device_list::group(&self.items, &sharing::device_id(), &sharing::device_name());
+        let elsewhere = devices.iter().filter(|device| !device.here).count();
+        let sections: Vec<AnyElement> = devices.iter().enumerate().map(|(index, device)| self.render_device(index, device, cx)).collect();
 
         let body: AnyElement = if !self.loaded {
             div()
@@ -610,21 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn sessions_group_by_device_with_this_one_last() {
-        let items = vec![
-            item("a", "mine", Some("My Mac"), 10),
-            item("b", "theirs", Some("Work PC"), 30),
-            item("c", "theirs", Some("Work PC"), 20),
-            SharedItem { visibility: Visibility::Public, ..item("d", "theirs", None, 40) },
-        ];
-        let groups = by_device(&items, "mine");
-        assert_eq!(groups.len(), 2);
-        assert_eq!((groups[0].0.as_str(), groups[0].1), ("theirs", false));
-        assert_eq!(groups[0].2.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["b", "c"], "newest first, public shares left out");
-        assert_eq!((groups[1].0.as_str(), groups[1].1), ("mine", true));
-    }
-
-    #[test]
     fn a_prompt_stops_showing_as_sent_once_the_host_has_it() {
         let mut pending = vec![Pending { text: "one".into(), prompts_before: 3 }, Pending { text: "two".into(), prompts_before: 4 }];
         settle_pending(&mut pending, 3);
@@ -653,7 +618,7 @@ mod tests {
     #[test]
     fn a_device_without_a_name_is_still_told_apart() {
         assert_eq!(item("a", "mine", Some("My Mac"), 0).device_label(), "My Mac");
-        assert_eq!(item("a", "abcdef0123", None, 0).device_label(), "Device abcdef");
-        assert_eq!(SharedItem::default().device_label(), "Unknown device");
+        assert_eq!(item("a", "abcdef0123", None, 0).device_label(), crate::sharing::UNNAMED_DEVICE);
+        assert_eq!(SharedItem::default().device_label(), crate::sharing::UNNAMED_DEVICE);
     }
 }

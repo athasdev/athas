@@ -13,6 +13,8 @@ account = { path = "../account" }
 agent_ui = { path = "../agent_ui" }
 ai_mcp = { path = "../ai_mcp" }
 claude_ide = { path = "../claude_ide" }
+# The session reads the installed extensions for the sandboxes it could run in.
+extensions = { path = "../extensions" }
 # The mock model and cloud service the scenes talk to.
 ai_providers = { path = "../ai_providers", features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

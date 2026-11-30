@@ -582,6 +582,9 @@ pub struct Workbench {
     pub(crate) expanded_session_lists: std::collections::HashMap<String, usize>,
     /// What the Sessions list is narrowed to, from the sidebar's Filter menu.
     pub(crate) session_filter: crate::sidebar::SessionFilter,
+    /// The devices whose sessions are unfolded in the sidebar, and how many rows each one shows
+    /// past its first few (absent: the first few).
+    pub(crate) expanded_devices: std::collections::HashMap<String, usize>,
     /// The debounced write of the workspace state (`save_soon`).
     save_task: Option<gpui::Task<()>>,
 }
@@ -743,6 +746,8 @@ impl Workbench {
             .detach();
         Self::watch_closed_pull_requests(cx);
         agent_ui::cloud::sidebar::watch(cx);
+        #[cfg(not(target_family = "wasm"))]
+        collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
         let mut this = Self {
             state,
@@ -821,6 +826,7 @@ impl Workbench {
             session_rename: None,
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
+            expanded_devices: Default::default(),
             save_task: None,
             focus_before_overlay: None,
             // Every key is bound in a surface's key context, so a window with nothing focused
