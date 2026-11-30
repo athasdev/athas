@@ -72,7 +72,12 @@
         "string": "#ecc48d",
         "tag": "#7fdbca",
         "type": "#ffcb8b",
-        "variable": "#d6deeb"
+        "variable": "#d6deeb",
+        "variable-builtin": "#7fdbca",
+        "function-builtin": "#c5e478",
+        "type-builtin": "#c5e478",
+        "escape": "#f78c6c",
+        "enum-member": "#c5e478"
       }
     },
     {
@@ -133,7 +138,9 @@
         "string": "#c96765",
         "tag": "#994cc3",
         "type": "#111111",
-        "variable": "#403f53"
+        "variable": "#403f53",
+        "variable-builtin": "#0c969b",
+        "escape": "#aa0982"
       }
     }
   ],

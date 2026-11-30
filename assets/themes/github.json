@@ -40,7 +40,7 @@
         "string": "#0a3069",
         "number": "#0550ae",
         "comment": "#6e7781",
-        "variable": "#953800",
+        "variable": "#24292f",
         "function": "#8250df",
         "constant": "#0550ae",
         "property": "#953800",
@@ -51,7 +51,13 @@
         "null": "#0550ae",
         "regex": "#0a3069",
         "tag": "#22863a",
-        "attribute": "#8250df"
+        "attribute": "#8250df",
+        "parameter": "#953800",
+        "variable-builtin": "#0550ae",
+        "function-builtin": "#0550ae",
+        "type-builtin": "#0550ae",
+        "escape": "#cf222e",
+        "label": "#953800"
       }
     },
     {
@@ -91,7 +97,7 @@
         "string": "#a5d6ff",
         "number": "#79c0ff",
         "comment": "#8b949e",
-        "variable": "#ffa657",
+        "variable": "#e6edf3",
         "function": "#d2a8ff",
         "constant": "#79c0ff",
         "property": "#ffa657",
@@ -102,7 +108,13 @@
         "null": "#79c0ff",
         "regex": "#a5d6ff",
         "tag": "#7ee787",
-        "attribute": "#d2a8ff"
+        "attribute": "#d2a8ff",
+        "parameter": "#ffa657",
+        "variable-builtin": "#79c0ff",
+        "function-builtin": "#79c0ff",
+        "type-builtin": "#79c0ff",
+        "escape": "#ff7b72",
+        "label": "#ffa657"
       }
     },
     {
@@ -142,7 +154,7 @@
         "string": "#96d0ff",
         "number": "#6cb6ff",
         "comment": "#768390",
-        "variable": "#f69d50",
+        "variable": "#adbac7",
         "function": "#dcbdfb",
         "constant": "#6cb6ff",
         "property": "#f69d50",
@@ -153,7 +165,13 @@
         "null": "#6cb6ff",
         "regex": "#96d0ff",
         "tag": "#8ddb8c",
-        "attribute": "#dcbdfb"
+        "attribute": "#dcbdfb",
+        "parameter": "#f69d50",
+        "variable-builtin": "#6cb6ff",
+        "function-builtin": "#6cb6ff",
+        "type-builtin": "#6cb6ff",
+        "escape": "#f47067",
+        "label": "#f69d50"
       }
     }
   ]

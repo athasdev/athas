@@ -51,7 +51,13 @@
         "null": "#bd93f9",
         "regex": "#f1fa8c",
         "tag": "#ff79c6",
-        "attribute": "#50fa7b"
+        "attribute": "#50fa7b",
+        "parameter": "#ffb86c",
+        "variable-builtin": "#bd93f9",
+        "function-builtin": "#8be9fd",
+        "escape": "#ff79c6",
+        "label": "#ff79c6",
+        "enum-member": "#f8f8f2"
       }
     },
     {
@@ -102,7 +108,13 @@
         "null": "#bd93f9",
         "regex": "#f1fa8c",
         "tag": "#ff79c6",
-        "attribute": "#50fa7b"
+        "attribute": "#50fa7b",
+        "parameter": "#ffb86c",
+        "variable-builtin": "#bf9eee",
+        "function-builtin": "#97e1f1",
+        "escape": "#f286c4",
+        "label": "#f286c4",
+        "enum-member": "#f6f6f4"
       }
     }
   ]

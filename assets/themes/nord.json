@@ -40,7 +40,7 @@
         "string": "#a3be8c",
         "number": "#b48ead",
         "comment": "#616e88",
-        "variable": "#d08770",
+        "variable": "#d8dee9",
         "function": "#88c0d0",
         "constant": "#b48ead",
         "property": "#8fbcbb",
@@ -51,7 +51,9 @@
         "null": "#b48ead",
         "regex": "#a3be8c",
         "tag": "#d08770",
-        "attribute": "#81a1c1"
+        "attribute": "#81a1c1",
+        "label": "#81a1c1",
+        "escape": "#ebcb8b"
       }
     },
     {
@@ -102,7 +104,9 @@
         "null": "#d08770",
         "regex": "#a3be8c",
         "tag": "#bf616a",
-        "attribute": "#5e81ac"
+        "attribute": "#5e81ac",
+        "escape": "#ebcb8b",
+        "label": "#bf616a"
       }
     }
   ]

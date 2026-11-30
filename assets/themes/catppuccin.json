@@ -40,7 +40,7 @@
         "string": "#40a02b",
         "number": "#fe640b",
         "comment": "#9ca0b0",
-        "variable": "#d20f39",
+        "variable": "#4c4f69",
         "function": "#1e66f5",
         "constant": "#fe640b",
         "property": "#04a5e5",
@@ -51,7 +51,14 @@
         "null": "#fe640b",
         "regex": "#40a02b",
         "tag": "#d20f39",
-        "attribute": "#8839ef"
+        "attribute": "#8839ef",
+        "parameter": "#e64553",
+        "variable-builtin": "#d20f39",
+        "function-builtin": "#d20f39",
+        "type-builtin": "#8839ef",
+        "label": "#8839ef",
+        "escape": "#ea76cb",
+        "enum-member": "#179299"
       }
     },
     {
@@ -91,7 +98,7 @@
         "string": "#a6d189",
         "number": "#ef9f76",
         "comment": "#737994",
-        "variable": "#e78284",
+        "variable": "#c6d0f5",
         "function": "#8caaee",
         "constant": "#ef9f76",
         "property": "#99d1db",
@@ -102,7 +109,14 @@
         "null": "#ef9f76",
         "regex": "#a6d189",
         "tag": "#e78284",
-        "attribute": "#ca9ee6"
+        "attribute": "#ca9ee6",
+        "parameter": "#ea999c",
+        "variable-builtin": "#e78284",
+        "function-builtin": "#e78284",
+        "type-builtin": "#ca9ee6",
+        "label": "#ca9ee6",
+        "escape": "#f4b8e4",
+        "enum-member": "#81c8be"
       }
     },
     {
@@ -142,7 +156,7 @@
         "string": "#a6da95",
         "number": "#f5a97f",
         "comment": "#6e738d",
-        "variable": "#f5bde6",
+        "variable": "#cad3f5",
         "function": "#8aadf4",
         "constant": "#f5a97f",
         "property": "#8bd5ca",
@@ -153,7 +167,14 @@
         "null": "#f5a97f",
         "regex": "#a6da95",
         "tag": "#f5bde6",
-        "attribute": "#c6a0f6"
+        "attribute": "#c6a0f6",
+        "parameter": "#ee99a0",
+        "variable-builtin": "#ed8796",
+        "function-builtin": "#ed8796",
+        "type-builtin": "#c6a0f6",
+        "label": "#c6a0f6",
+        "escape": "#f5bde6",
+        "enum-member": "#8bd5ca"
       }
     },
     {
@@ -193,7 +214,7 @@
         "string": "#a6e3a1",
         "number": "#fab387",
         "comment": "#6c7086",
-        "variable": "#f38ba8",
+        "variable": "#cdd6f4",
         "function": "#89b4fa",
         "constant": "#fab387",
         "property": "#89dceb",
@@ -204,7 +225,14 @@
         "null": "#fab387",
         "regex": "#a6e3a1",
         "tag": "#f38ba8",
-        "attribute": "#cba6f7"
+        "attribute": "#cba6f7",
+        "parameter": "#eba0ac",
+        "variable-builtin": "#f38ba8",
+        "function-builtin": "#f38ba8",
+        "type-builtin": "#cba6f7",
+        "label": "#cba6f7",
+        "escape": "#f5c2e7",
+        "enum-member": "#94e2d5"
       }
     }
   ]

@@ -231,7 +231,7 @@ impl Theme {
         ];
         let terminal = terminal_names.map(|name| terminal_key(name).unwrap_or(foreground).into());
 
-        let syntax = normalize_syntax(&variant.syntax, foreground, dark)
+        let syntax = normalize_syntax(&variant.syntax, dark)
             .into_iter()
             .filter_map(|(key, value)| Some((key, parse_color(&value)?.into())))
             .collect();
@@ -301,8 +301,7 @@ impl Theme {
     }
 }
 
-/// Syntax colours a theme leaves out, or sets to its text colour, per appearance
-/// (`FALLBACK_SYNTAX_BY_APPEARANCE`).
+/// Syntax colours a theme leaves out, per appearance (`FALLBACK_SYNTAX_BY_APPEARANCE`).
 const FALLBACK_SYNTAX: [(&str, &str, &str); 18] = [
     ("comment", "#8e9299", "#777b84"),
     ("keyword", "#b85d48", "#e0795f"),
@@ -325,8 +324,9 @@ const FALLBACK_SYNTAX: [(&str, &str, &str); 18] = [
 ];
 
 /// `normalizeSyntaxColors`: names without their `--syntax-` prefixes, and the fallback for each
-/// token the theme leaves out or draws in (nearly) its text colour.
-fn normalize_syntax(syntax: &HashMap<String, String>, foreground: Rgba, dark: bool) -> HashMap<String, String> {
+/// token the theme leaves out. A token the theme draws in its text colour keeps it: Dracula and
+/// Rosé Pine leave plain variables uncoloured on purpose, as their VS Code originals do.
+fn normalize_syntax(syntax: &HashMap<String, String>, dark: bool) -> HashMap<String, String> {
     let mut normalized: HashMap<String, String> = syntax
         .iter()
         .map(|(key, value)| {
@@ -334,14 +334,8 @@ fn normalize_syntax(syntax: &HashMap<String, String>, foreground: Rgba, dark: bo
             (key.to_string(), value.clone())
         })
         .collect();
-    let near_text = |value: &str| {
-        parse_color(value).is_some_and(|color| {
-            let distance = ((color.r - foreground.r).powi(2) + (color.g - foreground.g).powi(2) + (color.b - foreground.b).powi(2)).sqrt() * 255.;
-            distance < 28.
-        })
-    };
     for (key, light, dark_value) in FALLBACK_SYNTAX {
-        if normalized.get(key).is_none_or(|value| value.trim().is_empty() || near_text(value)) {
+        if normalized.get(key).is_none_or(|value| value.trim().is_empty()) {
             normalized.insert(key.to_string(), if dark { dark_value } else { light }.to_string());
         }
     }
@@ -524,15 +518,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_or_text_coloured_syntax_falls_back() {
-        let foreground = parse_color("#eeeeee").unwrap();
-        let syntax: HashMap<String, String> =
-            [("--syntax-keyword".to_string(), "#ff79c6".to_string()), ("string".to_string(), "#efefef".to_string())].into_iter().collect();
-        let normalized = normalize_syntax(&syntax, foreground, true);
+    fn missing_syntax_falls_back_and_text_coloured_syntax_stays() {
+        let syntax: HashMap<String, String> = [
+            ("--syntax-keyword".to_string(), "#ff79c6".to_string()),
+            ("variable".to_string(), "#efefef".to_string()),
+            ("string".to_string(), " ".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let normalized = normalize_syntax(&syntax, true);
         assert_eq!(normalized["keyword"], "#ff79c6");
-        assert_eq!(normalized["string"], "#7aa6d8", "too close to the text colour");
+        assert_eq!(normalized["variable"], "#efefef", "the theme's own text colour is kept");
+        assert_eq!(normalized["string"], "#7aa6d8", "blank falls back");
         assert_eq!(normalized["comment"], "#777b84");
-        assert_eq!(normalize_syntax(&HashMap::new(), foreground, false)["comment"], "#8e9299");
+        assert_eq!(normalize_syntax(&HashMap::new(), false)["comment"], "#8e9299");
     }
 
     #[test]
