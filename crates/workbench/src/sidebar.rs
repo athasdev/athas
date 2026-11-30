@@ -453,7 +453,15 @@ impl Workbench {
         }
         // Chats (sessions of no open project) are sessions like any other and share the list.
         let project_id = project.as_ref().map(|project| project.id.clone());
-        let header_actions = div().flex().items_center().gap(px(2.)).child(self.render_session_filter(cx));
+        let new_session = Button::icon("project-new-session", IconName::Plus)
+            .size(ButtonSize::Small)
+            .plane(ui::Plane::Page)
+            .tooltip("New session")
+            .on_click(cx.listener({
+                let project_id = project_id.clone();
+                move |this, _, _, cx| this.start_session(project_id.clone(), cx)
+            }));
+        let header_actions = div().flex().items_center().gap(px(2.)).child(new_session).child(self.render_session_filter(cx));
         let header_more = {
             let menu_key = "sessions-actions".to_string();
             let menu_open = self.menu_is_open(&menu_key);
@@ -484,21 +492,8 @@ impl Workbench {
                 }),
             );
         }
-        section = section.child(
-            Button::new("project-new-session", "New session")
-                .leading_icon(IconName::Plus)
-                .size(ButtonSize::Small)
-                .plane(ui::Plane::Page)
-                .full_width()
-                .align_start()
-                .regular_weight()
-                .on_click(cx.listener({
-                    let project_id = project_id.clone();
-                    move |this, _, _, cx| this.start_session(project_id.clone(), cx)
-                })),
-        );
-        // Pinned sessions sit right under the button, over a line that divides them from the
-        // project's own list.
+        // Pinned sessions sit at the top, over a line that divides them from the project's own
+        // list.
         if !lists.pinned.is_empty() {
             section = section.child(
                 div()
@@ -513,9 +508,9 @@ impl Workbench {
         let mut list = div().flex().flex_col().gap(px(1.));
         let filter = self.session_filter;
         if sessions.is_empty() && outside.is_empty() {
-            // The New session button above says what to do; a row repeating it read as a session.
+            // The header's New session button says what to do; a row repeating it read as a session.
             list = list.child(
-                ui::quiet_note("No sessions yet", cx).px(px(6.)).py(px(2.)),
+                ui::quiet_note("No sessions yet", cx).w_full().text_center().py(px(24.)),
             );
         } else {
             let list_key = project_id.as_ref().map_or_else(|| "chats".to_string(), |id| id.0.clone());
