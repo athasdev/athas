@@ -335,6 +335,11 @@ impl<D: PickerDelegate> Picker<D> {
     }
 
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_next_match(cx);
+    }
+
+    /// Moves the selection one row down, wrapping at the end.
+    pub fn select_next_match(&mut self, cx: &mut Context<Self>) {
         let count = self.delegate.match_count();
         if count > 0 {
             self.select((self.delegate.selected_index() + 1) % count, cx);

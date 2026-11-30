@@ -3452,28 +3452,42 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Where this session's commands run, as menu rows. `local` adds the row for this machine;
-    /// the cloud menu leaves it out, since its own "Local" row already means the same thing.
+    /// Where this session's commands run, as menu rows: this machine first, then the cloud when
+    /// the account has it, then the sandboxes and machines a provider offers. One menu, because
+    /// they all answer the one question the chip asks.
     ///
     /// A hosted provider is a submenu: what runs a command is one of its sandboxes, so its own
     /// are inside it with "New sandbox" to make another. A machine of the user's is a row --
     /// there is nothing to make and nothing to choose between.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sandbox_menu_entries(&self, local: bool, cx: &mut Context<Self>) -> Vec<ui::MenuEntry> {
+    pub(crate) fn sandbox_menu_entries(&self, cx: &mut Context<Self>) -> Vec<ui::MenuEntry> {
         let current = self.sandbox_target();
+        let cloud = self.transcript.cloud.is_some();
         let this = cx.entity();
         let mut entries: Vec<ui::MenuEntry> = Vec::new();
-        if local {
-            let here = this.clone();
-            entries.push(
-                ui::MenuItem::new(local_machine_name())
-                    .icon(ui::IconName::Laptop)
-                    .checked(current.is_none())
-                    .on_select(move |_, cx| {
-                        here.update(cx, |this, cx| this.set_sandbox_target(None, cx));
-                    })
-                    .into(),
-            );
+        let here = this.clone();
+        entries.push(
+            ui::MenuItem::new(local_machine_name())
+                .icon(ui::IconName::Laptop)
+                .checked(current.is_none() && !cloud)
+                .on_select(move |_, cx| {
+                    here.update(cx, |this, cx| {
+                        this.set_environment(false, cx);
+                        this.set_sandbox_target(None, cx);
+                    });
+                })
+                .into(),
+        );
+        // Cloud is not a place on this computer and not a choice made here: a cloud chat starts
+        // from Cloud Agents. A session already running there keeps its rows, so what a run costs
+        // stays where the session says where it runs.
+        if self.transcript.cloud.is_some() {
+            entries.extend(self.cloud_menu_entries(cx));
+        }
+        // A cloud session runs nowhere on this computer, so the places on it are not choices
+        // until it comes back.
+        if cloud {
+            return entries;
         }
         let (machines, hosted): (Vec<_>, Vec<_>) = self.environments().iter().cloned().partition(|choice| choice.machine);
         if !hosted.is_empty() {
@@ -3559,16 +3573,17 @@ impl SessionView {
         entries
     }
 
-    /// The menu behind the Environment box's row and the composer's chip, for an account with no
-    /// cloud agents; with them, the cloud menu carries these rows under its own.
+    /// The menu behind the Environment box's row and the composer's chip: everywhere this
+    /// session could run, the cloud among them.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn deploy_environment_menu(&mut self, position: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = self.sandbox_menu_entries(true, cx);
+        let entries = self.sandbox_menu_entries(cx);
         self.open_menu = Some(OpenMenu::sized(
             "session-environment",
             entries,
-            // Auto-sized, the explanation under the heading set the width for every row.
-            ui::MenuSize::Default,
+            // Wide enough for a row that carries a caption ("Cloud · Opens a pull request");
+            // auto-sizing it instead let one long caption set the width of every row.
+            ui::MenuSize::Wide,
             position,
             gpui::Anchor::TopLeft,
             window,

@@ -57,15 +57,6 @@ impl CloudPreferences {
 }
 
 /// "30 min", "1 hour", "2 hours".
-/// The Local row's caption (`THIS_MACHINE`).
-const THIS_MACHINE: &str = if cfg!(target_os = "macos") {
-    "This Mac"
-} else if cfg!(target_os = "windows") {
-    "This PC"
-} else {
-    "This computer"
-};
-
 pub fn format_minutes(minutes: u64) -> String {
     match minutes {
         60 => "1 hour".into(),
@@ -233,23 +224,22 @@ impl SessionView {
         cx.notify();
     }
 
-    pub(crate) fn open_environment_menu(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_environment_menu_at(event.position(), window, cx);
-    }
-
-    pub(crate) fn open_environment_menu_at(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The Cloud row, and under it what a cloud run may cost once the session goes there. It is
+    /// one part of the environment menu: the places on this computer are the other, and both
+    /// answer the same question, so they share a menu and a chip.
+    pub(crate) fn cloud_menu_entries(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let view = cx.entity();
         let cloud = self.transcript.cloud.is_some();
         let capable = cloud_agent(&self.info.agent).is_some();
-        let local_view = view.clone();
-        let mut entries = vec![
-            MenuEntry::Item(MenuItem::new("Local").icon(IconName::Laptop).trailing_text(THIS_MACHINE).checked(!cloud).on_select(move |_, cx| {
-                local_view.update(cx, |this, cx| this.set_environment(false, cx));
-            })),
-            MenuEntry::Item(MenuItem::new("Cloud").icon(IconName::Cloud).trailing_text("Opens a pull request").checked(cloud).disabled(!capable && !cloud).on_select(move |_, cx| {
+        // A chat that has already said something stays where it started: a cloud run clones the
+        // repository and knows nothing of what was said here.
+        let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
+        let caption = if settled && !cloud { "Only in a new chat" } else { "Opens a pull request" };
+        let mut entries = vec![MenuEntry::Item(
+            MenuItem::new("Cloud").icon(IconName::Cloud).trailing_text(caption).checked(cloud).disabled(!cloud && (!capable || settled)).on_select(move |_, cx| {
                 view.update(cx, |this, cx| this.set_environment(true, cx));
-            })),
-        ];
+            }),
+        )];
         if cloud {
             let preferences = CloudPreferences::read(cx);
             let limits = MAX_MINUTES_OPTIONS
@@ -269,7 +259,26 @@ impl SessionView {
                 CloudPreferences { use_own_key: !preferences.use_own_key, ..preferences }.save(cx);
             })));
         }
-        self.show_menu_at("environment", entries, position, window, cx);
+        entries
+    }
+
+    pub(crate) fn open_environment_menu_at(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.deploy_environment_menu(position, window, cx);
+        // On the web there is nothing on this computer to run in, so the menu is the cloud's
+        // rows under a row for the machine itself.
+        #[cfg(target_family = "wasm")]
+        {
+            let view = cx.entity();
+            let cloud = self.transcript.cloud.is_some();
+            let mut entries = vec![MenuEntry::Item(
+                MenuItem::new(crate::session_view::local_machine_name()).icon(IconName::Laptop).checked(!cloud).on_select(move |_, cx| {
+                    view.update(cx, |this, cx| this.set_environment(false, cx));
+                }),
+            )];
+            entries.extend(self.cloud_menu_entries(cx));
+            self.show_menu_at("environment", entries, position, window, cx);
+        }
     }
 
     /// The repositories the account's GitHub connection reaches, to run on.

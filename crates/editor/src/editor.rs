@@ -616,9 +616,17 @@ impl Editor {
                 editor.drag = None;
                 cx.notify();
             }),
-            cx.observe_global::<settings::SettingsStore>(|editor, cx| {
-                editor.apply_settings(cx);
-                cx.notify();
+            cx.observe_global::<settings::SettingsStore>({
+                let mut markdown_preview = settings::get(cx).markdown_preview;
+                move |editor, cx| {
+                    let wanted = settings::get(cx).markdown_preview;
+                    if wanted != markdown_preview {
+                        markdown_preview = wanted;
+                        editor.show_markdown_as_preview(wanted, cx);
+                    }
+                    editor.apply_settings(cx);
+                    cx.notify();
+                }
             }),
         ];
         let language = syntax::language_for_path(&language_path(&path));
@@ -973,9 +981,7 @@ impl Editor {
                 if let Some(line) = demo_line() {
                     self.go_to_line(line, None, cx);
                 }
-                // A markdown file opens as the document it reads as; the toolbar's Source button
-                // shows the markdown it was written as (`demo("preview")` opened it this way before).
-                if self.document.syntax.language.name == "Markdown" {
+                if self.is_markdown() && settings::get(cx).markdown_preview {
                     self.open_preview_pane(crate::markdown_preview::PreviewMode::Full, cx);
                 }
             }

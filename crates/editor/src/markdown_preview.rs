@@ -774,12 +774,28 @@ impl Editor {
         cx.notify();
     }
 
-    /// Swaps the rendered document for the markdown it was written as, and back.
+    /// Swaps the rendered document for the markdown it was written as, and back, in every
+    /// markdown file: the choice is the `markdownPreview` setting.
     pub fn toggle_markdown_source(&mut self, cx: &mut Context<Self>) {
-        match self.previewing() {
-            true => self.preview = None,
-            false if self.is_markdown() => self.open_preview_pane(PreviewMode::Full, cx),
-            false => {}
+        if !self.is_markdown() {
+            return;
+        }
+        let preview = !self.previewing();
+        // This file may differ from the setting (Go to Line stepped out of the preview), so it
+        // switches itself rather than waiting for a setting that might not change.
+        self.show_markdown_as_preview(preview, cx);
+        settings::update(cx, |settings| settings.markdown_preview = preview);
+    }
+
+    /// Shows the rendered document or the source; a preview beside the text stays.
+    pub(crate) fn show_markdown_as_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if !self.is_markdown() || self.preview.as_ref().is_some_and(|pane| pane.mode == PreviewMode::Split) {
+            return;
+        }
+        match (preview, self.previewing()) {
+            (true, false) => self.open_preview_pane(PreviewMode::Full, cx),
+            (false, true) => self.preview = None,
+            _ => {}
         }
         cx.notify();
     }

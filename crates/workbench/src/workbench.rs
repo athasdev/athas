@@ -582,6 +582,9 @@ pub struct Workbench {
     pub(crate) expanded_session_lists: std::collections::HashMap<String, usize>,
     /// What the Sessions list is narrowed to, from the sidebar's Filter menu.
     pub(crate) session_filter: crate::sidebar::SessionFilter,
+    /// The devices whose sessions are unfolded in the sidebar, and how many rows each one shows
+    /// past its first few (absent: the first few).
+    pub(crate) expanded_devices: std::collections::HashMap<String, usize>,
     /// The debounced write of the workspace state (`save_soon`).
     save_task: Option<gpui::Task<()>>,
 }
@@ -743,6 +746,8 @@ impl Workbench {
             .detach();
         Self::watch_closed_pull_requests(cx);
         agent_ui::cloud::sidebar::watch(cx);
+        #[cfg(not(target_family = "wasm"))]
+        collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
         let mut this = Self {
             state,
@@ -821,6 +826,7 @@ impl Workbench {
             session_rename: None,
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
+            expanded_devices: Default::default(),
             save_task: None,
             focus_before_overlay: None,
             // Every key is bound in a surface's key context, so a window with nothing focused
@@ -868,7 +874,16 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
+            Some(TabItem::File { path }) => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let file_before = front_file(&self.state);
         change(&mut self.state);
+        if let Some(path) = front_file(&self.state).filter(|path| self.store.is_some() && Some(path) != file_before.as_ref()) {
+            let root = self.state.projects.iter().map(|project| PathBuf::from(&project.path)).find(|root| path.starts_with(root));
+            palette::record_active_file(&path, root.as_deref(), cx);
+        }
         if let Some(active) = self.state.focused_panes().map(|panes| panes.active) {
             self.group_history.retain(|group| *group != active);
             self.group_history.insert(0, active);
@@ -2775,6 +2790,7 @@ impl Workbench {
                     }
                     agent_ui::review::Store::global().forget(&id.0);
                     this.update_state(cx, |state| state.delete_session(&id));
+                    agent_ui::persistence::delete_saved_session(&id.0, cx);
                 })
                 .ok();
             },

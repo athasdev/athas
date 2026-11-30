@@ -170,8 +170,12 @@ pub(crate) struct LspState {
     lightbulb_task: Option<Task<()>>,
     pub rename: Option<RenameState>,
     pub snippet: Option<SnippetSession>,
-    /// The word under the mouse with the go-to-definition modifier held.
+    /// What under the mouse leads somewhere with the go-to-definition modifier held.
     pub link: Option<Range<usize>>,
+    /// The word or quoted string under the mouse whose definition was asked for, so the request
+    /// is not sent again on every move within it.
+    link_candidate: Option<Range<usize>>,
+    link_task: Option<Task<()>>,
     /// Where the mouse last moved over the text, to update the link when only a modifier changes.
     mouse_position: Option<Point<Pixels>>,
     link_fallback: Option<crate::document_links::LinkTarget>,
@@ -180,9 +184,10 @@ pub(crate) struct LspState {
 }
 
 impl LspState {
-    /// Whether a mouse move off the text matters (a hover pending or shown, a link drawn).
+    /// Whether a mouse move off the text matters (a hover pending or shown, a link drawn or
+    /// being looked up).
     pub(crate) fn wants_mouse_leave(&self) -> bool {
-        self.hover_task.is_some() || self.hover.is_some() || self.link.is_some()
+        self.hover_task.is_some() || self.hover.is_some() || self.link.is_some() || self.link_task.is_some()
     }
 }
 
@@ -425,6 +430,8 @@ impl Editor {
         self.lsp.hover_pending = None;
         self.lsp.code_actions = None;
         self.lsp.link = None;
+        self.lsp.link_candidate = None;
+        self.lsp.link_task = None;
         self.schedule_inlay_hints(cx);
         self.schedule_code_lens(cx);
         self.fetch_semantic_tokens(true, cx);
@@ -505,18 +512,61 @@ impl Editor {
         self.set_link(offset, modifiers, cx);
     }
 
+    /// A word underlines only once its definition is found, as only then does a click lead
+    /// somewhere.
     fn set_link(&mut self, offset: Option<usize>, modifiers: Modifiers, cx: &mut Context<Self>) {
-        let link = offset.filter(|_| self.definition_modifier(modifiers, cx)).and_then(|offset| {
-            if let Some((range, _)) = self.document_link_at(offset, false) {
-                return Some(range);
-            }
-            self.lsp
-                .document
-                .is_some()
-                .then(|| self.document.buffer.word_range_at(offset))
-                .flatten()
-                .or_else(|| self.document_link_at(offset, true).map(|(range, _)| range))
+        let Some(offset) = offset.filter(|_| self.definition_modifier(modifiers, cx)) else {
+            self.show_link(None, cx);
+            return;
+        };
+        if let Some((range, _)) = self.document_link_at(offset, false) {
+            self.show_link(Some(range), cx);
+            return;
+        }
+        let file = self.document_link_at(offset, true).map(|(range, _)| range);
+        // An import's module path (`"@scope/pkg"`) goes to its definition as a whole, though
+        // its words split at `@`, `.` and `/`.
+        let candidate = self.quoted_range_at(offset).or_else(|| self.document.buffer.word_range_at(offset));
+        let (Some(candidate), Some(server), Some(params)) = (candidate, self.server().cloned(), self.position_params(offset)) else {
+            self.show_link(file, cx);
+            return;
+        };
+        if self.lsp.link_candidate.as_ref() == Some(&candidate) {
+            return;
+        }
+        self.show_link(None, cx);
+        self.lsp.link_candidate = Some(candidate.clone());
+        let request = server.request::<lsp::request::GotoDefinition>(lsp::GotoDefinitionParams {
+            text_document_position_params: params,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
         });
+        self.lsp.link_task = Some(cx.spawn(async move |this, cx| {
+            let response = request.await;
+            this.update(cx, |editor, cx| {
+                if editor.lsp.link_candidate.as_ref() != Some(&candidate) {
+                    return;
+                }
+                let link = match response {
+                    Ok(Some(lsp::GotoDefinitionResponse::Link(links))) if !links.is_empty() => Some(
+                        links[0].origin_selection_range.map_or(candidate, |range| range_to_offsets(editor.document.buffer.rope(), range)),
+                    ),
+                    Ok(Some(lsp::GotoDefinitionResponse::Scalar(_))) => Some(candidate),
+                    Ok(Some(lsp::GotoDefinitionResponse::Array(locations))) if !locations.is_empty() => Some(candidate),
+                    _ => file,
+                };
+                if editor.lsp.link != link {
+                    editor.lsp.link = link;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn show_link(&mut self, link: Option<Range<usize>>, cx: &mut Context<Self>) {
+        self.lsp.link_candidate = None;
+        self.lsp.link_task = None;
         if link != self.lsp.link {
             self.lsp.link = link;
             cx.notify();
@@ -528,9 +578,7 @@ impl Editor {
         self.lsp.mouse_position = None;
         self.lsp.hover_task = None;
         self.lsp.hover_pending = None;
-        if self.lsp.link.take().is_some() {
-            cx.notify();
-        }
+        self.show_link(None, cx);
         if outside && !self.lsp.popover_hovered && self.lsp.hover.take().is_some() {
             cx.notify();
         }
@@ -1134,7 +1182,7 @@ impl Editor {
     /// Cmd-click: open the web address clicked, or go to the definition of what was clicked
     /// (falling back to a quoted file path there). Returns whether there was anything to follow.
     pub(crate) fn definition_click(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.lsp.link = None;
+        self.show_link(None, cx);
         if let Some((_, target)) = self.document_link_at(offset, false) {
             self.open_document_link(target, cx);
             return true;

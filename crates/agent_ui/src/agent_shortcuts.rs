@@ -1,6 +1,6 @@
 //! The empty chat's shortcuts under the composer: suggestions for what the workspace needs now
 //! (its uncommitted changes, problems, the open file), the user's newest skills and general
-//! prompts, then the latest chats.
+//! prompts.
 //!
 //! Ported from Athas's `components/chat/agent-shortcuts.tsx` and `lib/agent-suggestions.ts`.
 
@@ -14,7 +14,6 @@ use ui::{Icon, IconName, IconSize, typography};
 use crate::session_view::SessionView;
 
 const MAX_SUGGESTIONS: usize = 4;
-const RECENT_CHAT_LIMIT: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SuggestionKind {
@@ -169,14 +168,14 @@ impl SessionView {
         window.focus(&focus, cx);
     }
 
-    /// The suggestions and recent chats under an empty chat's composer.
+    /// The suggestions under an empty chat's composer.
     pub(crate) fn render_shortcuts(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.load_changed_files(cx);
-        self.load_saved_sessions(cx);
         let colors = cx.theme().colors.clone();
-        let row = |id: SharedString, icon: IconName, tone: gpui::Hsla, label: String| {
+        let row = |id: SharedString, icon: IconName, label: String| {
             div()
                 .id(id)
+                .group("agent-shortcut")
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -186,49 +185,22 @@ impl SessionView {
                 .text_size(typography::text_sm())
                 .text_color(colors.muted_foreground)
                 .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                .child(Icon::new(icon).size(IconSize::Small).color(tone))
+                .child(Icon::new(icon).size(IconSize::Small).color(colors.muted_foreground).group_hover_color("agent-shortcut", colors.foreground))
                 .child(div().min_w_0().flex_1().truncate().child(label))
         };
-        let prompt_tones = [colors.primary, colors.success, colors.warning, colors.destructive];
         let prompt_icons = [IconName::Sparkle, IconName::Search, IconName::TerminalWindow, IconName::BookOpen];
         let suggestions = self.suggestions(cx).into_iter().enumerate().map(|(index, suggestion)| {
-            let (icon, tone) = match suggestion.kind {
-                SuggestionKind::Review => (IconName::GitDiff, colors.primary),
-                SuggestionKind::Problems => (IconName::Warning, colors.warning),
-                SuggestionKind::File => (IconName::FileCode, colors.success),
-                SuggestionKind::Skill | SuggestionKind::Prompt => (prompt_icons[index % prompt_icons.len()], prompt_tones[index % prompt_tones.len()]),
+            let icon = match suggestion.kind {
+                SuggestionKind::Review => IconName::GitDiff,
+                SuggestionKind::Problems => IconName::Warning,
+                SuggestionKind::File => IconName::FileCode,
+                SuggestionKind::Skill | SuggestionKind::Prompt => prompt_icons[index % prompt_icons.len()],
             };
             let content = suggestion.content.clone();
-            row(SharedString::from(format!("suggestion-{}", suggestion.id)), icon, tone, suggestion.title)
+            row(SharedString::from(format!("suggestion-{}", suggestion.id)), icon, suggestion.title)
                 .on_click(cx.listener(move |this, _, window, cx| this.insert_suggestion(&content, window, cx)))
         });
-        let recent: Vec<_> = self
-            .saved_sessions
-            .as_ref()
-            .map(|sessions| sessions.iter().filter(|session| session.id != self.info.id && session.entries > 0).take(RECENT_CHAT_LIMIT).cloned().collect())
-            .unwrap_or_default();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().flex().flex_col().gap(px(2.)).children(suggestions))
-            .when(!recent.is_empty(), |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(div().px(px(8.)).pb(px(2.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Recent"))
-                        .children(recent.into_iter().map(|session| {
-                            let title = if session.title.is_empty() { "Untitled chat".to_string() } else { session.title.clone() };
-                            let id = session.id.clone();
-                            row(SharedString::from(format!("recent-{}", session.id)), IconName::History, colors.subtle_foreground, title)
-                                .on_click(move |_, _, cx| workbench_api::request(cx, workbench_api::OpenRequest::Session { id: id.clone() }))
-                        })),
-                )
-            })
-            .into_any_element()
+        div().w_full().flex().flex_col().gap(px(2.)).children(suggestions).into_any_element()
     }
 }
 
