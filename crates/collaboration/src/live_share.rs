@@ -162,7 +162,11 @@ impl LiveSync {
                 "deviceName": sharing::device_name(),
             }));
             let signature = changes.to_string();
-            if self.sent.get(&item.id) == Some(&format!("{}:{signature}", item.revision)) {
+            // A session whose content has not changed is not sent again -- unless the name it
+            // carries is not this machine's. A machine whose sessions are all idle would
+            // otherwise stay nameless, and nameless is missing from Devices.
+            let named = item.device_name.as_deref().map(str::trim) == Some(sharing::device_name().trim());
+            if named && self.sent.get(&item.id) == Some(&format!("{}:{signature}", item.revision)) {
                 continue;
             }
             let revision = sharing::update_share(client, token, &item.id, item.revision, changes)?;
@@ -228,11 +232,15 @@ mod tests {
     fn live_shares_are_sent_again_only_when_they_change() {
         let revision = Arc::new(Mutex::new(3));
         let served = revision.clone();
+        // The server keeps the name the first patch gave it, as the real one does.
+        let named = Arc::new(Mutex::new(false));
+        let reported = named.clone();
         let server = MockServer::start(move |request| match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/api/shares") => Response::json(200, json!({
                 "sessionsEnabled": false,
                 "items": [
-                    { "id": "s1", "title": "main.rs", "kind": "buffer", "visibility": "public", "live": true, "sourceId": "/p/main.rs", "deviceId": "dev", "revision": *served.lock().unwrap() },
+                    { "id": "s1", "title": "main.rs", "kind": "buffer", "visibility": "public", "live": true, "sourceId": "/p/main.rs", "deviceId": "dev", "revision": *served.lock().unwrap(),
+                      "deviceName": reported.lock().unwrap().then(sharing::device_name) },
                     { "id": "s2", "title": "other", "kind": "buffer", "visibility": "public", "live": true, "sourceId": "/p/main.rs", "deviceId": "another device", "revision": 1 },
                     { "id": "s3", "title": "snapshot", "kind": "buffer", "visibility": "public", "live": false, "sourceId": "/p/main.rs", "deviceId": "dev", "revision": 1 },
                 ],
@@ -240,6 +248,7 @@ mod tests {
             ("PATCH", "/api/shares/s1") => {
                 let mut revision = served.lock().unwrap();
                 *revision += 1;
+                *named.lock().unwrap() = true;
                 Response::json(200, json!({ "revision": *revision }))
             }
             _ => Response::json(404, json!({ "error": "unexpected" })),
@@ -255,6 +264,9 @@ mod tests {
         assert_eq!(patches[0].json()["revision"], 3);
         // Every pass says which machine this is, so a share published before Athas sent names
         // -- the reason a machine of yours was missing from Devices -- takes one on the next.
+        // The first pass names the share though its content is what it was: a machine whose
+        // sessions all sit idle would otherwise stay nameless, and nameless is missing from
+        // Devices. Once the name is stored, an unchanged share is left alone again.
         assert_eq!(patches[0].json()["deviceName"], sharing::device_name());
 
         let edited = Sources { buffers: vec![buffer("fn main() { run() }")], ..Default::default() };
