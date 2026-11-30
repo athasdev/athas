@@ -149,12 +149,17 @@ impl LiveSync {
             {
                 continue;
             }
+            // The name goes with every pass, not only with the first: a session published
+            // before Athas sent machine names, or by a machine since renamed, would otherwise
+            // carry the wrong name -- or none, which leaves the machine out of Devices -- for
+            // as long as it lives. The server merges the change into what it stored.
             let changes = sharing::without_nulls(json!({
                 "sourceUpdatedAt": draft.source_updated_at,
                 "title": draft.title,
                 "content": draft.content,
                 "messages": draft.messages,
                 "language": draft.language,
+                "deviceName": sharing::device_name(),
             }));
             let signature = changes.to_string();
             if self.sent.get(&item.id) == Some(&format!("{}:{signature}", item.revision)) {
@@ -248,6 +253,9 @@ mod tests {
         assert_eq!(patches.len(), 1, "unchanged content is not sent twice");
         assert_eq!(patches[0].json()["content"], "fn main() {}");
         assert_eq!(patches[0].json()["revision"], 3);
+        // Every pass says which machine this is, so a share published before Athas sent names
+        // -- the reason a machine of yours was missing from Devices -- takes one on the next.
+        assert_eq!(patches[0].json()["deviceName"], sharing::device_name());
 
         let edited = Sources { buffers: vec![buffer("fn main() { run() }")], ..Default::default() };
         live.sync(&client, "tok", "dev", &edited).unwrap();
