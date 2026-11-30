@@ -271,6 +271,8 @@ pub struct Settings {
     pub ollama_base_url: String,
     #[serde(rename = "sidebarWidth")]
     pub sidebar_width: f64,
+    #[serde(rename = "sidebarHoverStyle")]
+    pub sidebar_hover_style: String,
     #[serde(rename = "showGitHubPullRequests")]
     pub show_github_pull_requests: bool,
     #[serde(rename = "showGitHubIssues")]
@@ -513,6 +515,7 @@ impl Default for Settings {
             active_v0_design_system_id: "".into(),
             ollama_base_url: "http://localhost:11434".into(),
             sidebar_width: 220.0,
+            sidebar_hover_style: "fill".into(),
             show_github_pull_requests: true,
             show_github_issues: true,
             show_github_actions: true,
@@ -978,6 +981,13 @@ pub fn reload_from_disk(cx: &mut App) -> Option<std::result::Result<Vec<SettingI
 /// The settings in effect: the user's, with any editor overrides of this session on top.
 pub fn get(cx: &App) -> &Settings {
     &cx.global::<SettingsStore>().effective
+}
+
+/// Whether sidebar rows fill on hover instead of only brightening their text. `ui` asks this
+/// while it renders, and a row can be drawn before the store exists (a test app, a preview), so
+/// it falls back to the default rather than panicking on a missing global.
+pub fn sidebar_fills_on_hover(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.sidebar_hover_style == "fill")
 }
 
 /// The user's settings as saved, without this session's editor overrides.
