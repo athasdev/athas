@@ -10,6 +10,7 @@
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 use theme::ActiveTheme;
 use ui::scale::px;
+use ui::OpenOutbound;
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, SidebarListItem, pane_actions, typography};
 
 use crate::Workbench;
@@ -23,6 +24,13 @@ pub(crate) enum Secondary {
     /// the Command surface -- a palette over the whole window for a list that belongs beside the
     /// sidebar that opened it.
     Git(git_panel::GitSection),
+    /// One of the GitHub footer's lists: releases or deployments. They opened the Command
+    /// surface too, for the same wrong reason.
+    GitHub(github_panel::Section),
+    /// Your other machines and every session they sync. The sidebar's Devices section is the
+    /// short version -- five sessions a machine; this is the whole list, beside it.
+    #[cfg(not(target_family = "wasm"))]
+    Devices,
 }
 
 impl Secondary {
@@ -33,6 +41,9 @@ impl Secondary {
             Secondary::Accounts => "sessions-accounts",
             Secondary::Archived => "sessions-archived",
             Secondary::Git(section) => section.row_id(),
+            Secondary::GitHub(section) => section.row_id(),
+            #[cfg(not(target_family = "wasm"))]
+            Secondary::Devices => "sessions-devices",
         }
     }
 }
@@ -143,7 +154,105 @@ impl Workbench {
             Secondary::Accounts => Some(self.render_accounts_panel(cx)),
             Secondary::Archived => Some(self.render_archived_panel(cx)),
             Secondary::Git(section) => self.render_git_panel_section(*section, cx),
+            Secondary::GitHub(section) => self.render_github_panel_section(*section, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Secondary::Devices => Some(self.render_devices_panel(cx)),
         }
+    }
+
+    /// Devices: every machine of this account's, each with all the sessions it syncs here. The
+    /// sidebar's section folds; this one is already open, because the column has the room.
+    #[cfg(not(target_family = "wasm"))]
+    fn render_devices_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        use collaboration::device_list;
+
+        let colors = cx.theme().colors.clone();
+        let now = workspace::now_ms() as i64;
+        let sync_on = device_list::sync_on(cx);
+        let mut devices = device_list::devices(cx).to_vec();
+        if !devices.iter().any(|device| device.here) {
+            devices.push(device_list::this_device(now));
+        }
+        let elsewhere = devices.iter().filter(|device| !device.here).count();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for device in &devices {
+            let presence = device_list::presence_of(device, now);
+            let dot = match presence {
+                device_list::Presence::Active => colors.success,
+                device_list::Presence::Idle => colors.warning,
+                device_list::Presence::Away => colors.subtle_foreground,
+            };
+            let synced = Some(device.last_seen).filter(|at| *at > 0).map(|at| workspace::relative_time(at as u64, now as u64));
+            let detail = match (device.here, synced) {
+                (true, _) => device.platform.label().to_string(),
+                (false, Some(synced)) => format!("{} · {synced}", device.platform.label()),
+                (false, None) => device.platform.label().to_string(),
+            };
+            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
+            rows.push(
+                SidebarListItem::new(gpui::SharedString::from(format!("devices-panel-{}", device.id)), device.name.clone())
+                    .leading(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.muted_foreground))
+                    .description(detail)
+                    .indicator(Some(div().flex_none().size(px(6.)).rounded_full().bg(dot)))
+                    .trailing(if device.here { "This device".to_string() } else { presence.label().to_string() })
+                    // The same menu the sidebar's row opens: a machine is named in one way
+                    // wherever it is listed.
+                    .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
+                        this.show_menu("device-context", entries, event.position, gpui::Anchor::TopLeft, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+            if device.sessions.is_empty() {
+                rows.push(
+                    div()
+                        .pl(px(14.))
+                        .child(ui::quiet_note(if sync_on { "No sessions synced yet" } else { "Session sync is off" }, cx).px(px(6.)).py(px(2.)))
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let here = device.here;
+            rows.extend(device.sessions.iter().map(|session| {
+                let age = Some(session.updated_at).filter(|at| *at > 0).map(|at| workspace::relative_time(at as u64, now as u64));
+                let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
+                let (share_id, title, source) = (session.share_id.clone(), session.title.clone(), session.source_id.clone());
+                div()
+                    .pl(px(14.))
+                    .child(
+                        SidebarListItem::new(gpui::SharedString::from(format!("devices-panel-session-{}", session.share_id)), label)
+                            .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .trailing(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).children(age))
+                            .on_click(cx.listener(move |this, _, window, cx| match (here, source.clone()) {
+                                (true, Some(id)) => this.open_session(workspace::SessionId(id), window, cx),
+                                (true, None) => {}
+                                (false, _) => {
+                                    let (share_id, title) = (share_id.clone(), title.clone());
+                                    this.update_state(cx, |state| state.open_resource(collaboration::DEVICE_SESSION_KIND, &share_id, &title));
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            }));
+        }
+        let actions = vec![
+            Button::icon("devices-sharing-settings", IconName::Settings)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .tooltip("Sharing settings")
+                .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx)))
+                .into_any_element(),
+        ];
+        let empty = EmptyState::new("No devices yet")
+            .icon(IconName::Laptop)
+            .message("Sign in to Athas on another machine with session sync on, and its sessions show up here.");
+        let detail = match elsewhere {
+            0 => "only this one".to_string(),
+            1 => "1 other".to_string(),
+            count => format!("{count} others"),
+        };
+        panel("devices-panel", "Devices", Some(detail), actions, None, list("devices-list", rows, empty, &self.secondary_scroll, cx), cx)
     }
 
     /// One of the Source Control footer's lists. The panel is the same shell as the rest; the
@@ -156,6 +265,18 @@ impl Workbench {
             git_panel::GitSection::Stashes => "git-stashes-panel",
             git_panel::GitSection::Remotes => "git-remotes-panel",
             git_panel::GitSection::Tags => "git-tags-panel",
+        };
+        Some(panel(id, section.title(), None, body.actions, body.filters, list(id, body.rows, body.empty, &self.secondary_scroll, cx), cx))
+    }
+
+    /// One of the GitHub footer's lists, in the same shell as the rest. The rows and their
+    /// actions come from the GitHub panel, which owns the repository and its token.
+    fn render_github_panel_section(&self, section: github_panel::Section, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let github = self.github_panel.as_ref()?.0.clone();
+        let body = github.update(cx, |panel, cx| panel.section_body(section, cx));
+        let id = match section {
+            github_panel::Section::Deployments => "github-deployments-panel",
+            _ => "github-releases-panel",
         };
         Some(panel(id, section.title(), None, body.actions, body.filters, list(id, body.rows, body.empty, &self.secondary_scroll, cx), cx))
     }
@@ -178,7 +299,7 @@ impl Workbench {
                 }
                 rows.push(match url.is_empty() {
                     true => item.into_any_element(),
-                    false => item.on_click(move |_, _, cx| cx.open_url(&url)).into_any_element(),
+                    false => item.on_click(move |_, _, cx| cx.open_outbound(&url)).into_any_element(),
                 });
             }
         }
@@ -187,7 +308,7 @@ impl Workbench {
             for agent in &spend {
                 rows.push(
                     SidebarListItem::new(gpui::SharedString::from(format!("spend-{}", agent.id)), agent.name.clone())
-                        .leading(Icon::new(agent_ui::model_vendor::provider_icon(&agent.id)).size(IconSize::XSmall).color(colors.subtle_foreground))
+                        .leading(agent_ui::model_vendor::agent_mark(&agent.id, px(12.), colors.subtle_foreground))
                         .description(agent.detail())
                         .trailing(agent.value())
                         .into_any_element(),
@@ -200,7 +321,7 @@ impl Workbench {
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Small)
                 .tooltip("Plan & Billing")
-                .on_click(move |_, _, cx| cx.open_url(&billing))
+                .on_click(move |_, _, cx| cx.open_outbound(&billing))
                 .into_any_element(),
             Button::icon("usage-ai-settings", IconName::Sparkle)
                 .variant(ButtonVariant::Ghost)
@@ -267,7 +388,7 @@ impl Workbench {
                 let trailing = if login.is_empty() { "Connected".to_string() } else { login };
                 github.push(
                     row("account-github".into(), "GitHub".into(), IconName::BrandGithub, Some(trailing))
-                        .on_click(move |_, _, cx| cx.open_url(&profile))
+                        .on_click(move |_, _, cx| cx.open_outbound(&profile))
                         .into_any_element(),
                 );
             }
@@ -275,7 +396,7 @@ impl Workbench {
                 let integrations = urls.integrations();
                 github.push(
                     row("account-github-connect".into(), "Connect GitHub".into(), IconName::BrandGithub, None)
-                        .on_click(move |_, _, cx| cx.open_url(&integrations))
+                        .on_click(move |_, _, cx| cx.open_outbound(&integrations))
                         .into_any_element(),
                 );
             }
@@ -293,7 +414,9 @@ impl Workbench {
         }
         for agent in &agents {
             agent_rows.push(
-                row(format!("account-agent-{}", agent.id), agent.name.clone(), agent_ui::model_vendor::provider_icon(&agent.id), Some(agent.source.clone()))
+                SidebarListItem::new(gpui::SharedString::from(format!("account-agent-{}", agent.id)), agent.name.clone())
+                    .leading(agent_ui::model_vendor::agent_mark(&agent.id, px(12.), colors.subtle_foreground))
+                    .trailing(agent.source.clone())
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("ai"), window, cx)))
                     .into_any_element(),
             );

@@ -80,7 +80,6 @@ actions!(
 const BASE_INDENT: f32 = 6.;
 /// An indent guide runs this far right of its level's start, under the parent's icon.
 const GUIDE_OFFSET: f32 = 7.;
-fn viewport_padding() -> Pixels { px(4.) }
 /// Icons are 1em of the row text.
 fn icon_size() -> Pixels { px(12.) }
 /// A lost focus this soon after a name field opens is a closing menu taking it back, not the
@@ -517,12 +516,47 @@ pub struct FileTree {
     type_to_find: (String, Option<Instant>),
     focus_handle: FocusHandle,
     scroll_handle: UniformListScrollHandle,
-    _watcher: Option<Box<dyn Any>>,
+    _watcher: Option<Box<dyn Any + Send>>,
     /// Watchers of folders added to the workspace, sending into the root watcher's channel.
-    extra_watchers: HashMap<PathBuf, Box<dyn Any>>,
+    extra_watchers: HashMap<PathBuf, Box<dyn Any + Send>>,
+    /// Setting a watch up is the one blocking call the tree makes; these hold those tasks.
+    _watch_setup: Vec<Task<()>>,
     watch_sender: futures::channel::mpsc::UnboundedSender<Changes>,
     _watch_task: Option<Task<()>>,
     _settings_subscription: Option<Subscription>,
+}
+
+/// Registers a watch of `root` off the main thread and keeps its guard once it is up. `extra` is
+/// the key of a folder added to the workspace; `None` is the tree's own root.
+///
+/// `Fs::watch` blocks: on Linux it walks the tree to register a watch per directory, and over a
+/// mounted remote filesystem that walk is network-bound. Called on the main thread it froze the
+/// whole window (#805).
+fn watch_in_background(
+    fs: Arc<dyn Fs>,
+    root: PathBuf,
+    sender: futures::channel::mpsc::UnboundedSender<Changes>,
+    extra: Option<PathBuf>,
+    cx: &mut Context<FileTree>,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        let watcher = cx
+            .background_spawn(async move {
+                fs.watch(&root, Box::new(move |changes| {
+                    sender.unbounded_send(changes).ok();
+                }))
+                .ok()
+            })
+            .await;
+        let Some(watcher) = watcher else { return };
+        this.update(cx, |this, _| match extra {
+            Some(key) => {
+                this.extra_watchers.insert(key, watcher);
+            }
+            None => this._watcher = Some(watcher),
+        })
+        .ok();
+    })
 }
 
 impl EventEmitter<FileTreeEvent> for FileTree {}
@@ -543,14 +577,10 @@ impl FileTree {
         init(cx);
         let (sender, mut receiver) = futures::channel::mpsc::unbounded::<Changes>();
         let watch_sender = sender.clone();
-        let watcher = fs
-            .watch(
-                &root,
-                Box::new(move |changes| {
-                    sender.unbounded_send(changes).ok();
-                }),
-            )
-            .ok();
+        // Not here: on Linux a watch is one registration per directory, so setting one up reads
+        // the whole tree. Over a mounted remote filesystem that read can take minutes, and this
+        // runs while the sidebar builds the tree -- the window froze with it (#805).
+        let watch_setup = watch_in_background(fs.clone(), root.clone(), sender, None, cx);
         let watch_task = cx.spawn(async move |this: WeakEntity<Self>, cx| {
             while let Some(mut changes) = receiver.next().await {
                 while let Ok(more) = receiver.try_recv() {
@@ -611,8 +641,9 @@ impl FileTree {
             type_to_find: (String::new(), None),
             focus_handle: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
-            _watcher: watcher,
+            _watcher: None,
             extra_watchers: HashMap::new(),
+            _watch_setup: vec![watch_setup],
             watch_sender,
             _watch_task: Some(watch_task),
             _settings_subscription: settings_subscription,
@@ -644,11 +675,7 @@ impl FileTree {
             }
             self.model.add_root(root.clone());
             let sender = self.watch_sender.clone();
-            if let Ok(watcher) = self.fs.watch(&root, Box::new(move |changes| {
-                sender.unbounded_send(changes).ok();
-            })) {
-                self.extra_watchers.insert(root.clone(), watcher);
-            }
+            self._watch_setup.push(watch_in_background(self.fs.clone(), root.clone(), sender, Some(root.clone()), cx));
             added.push(root);
         }
         self.load_dirs(added, cx);
@@ -709,12 +736,7 @@ impl FileTree {
 
     /// The tool's buttons at the end of the sidebar's top row.
     pub fn render_header_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let open = |key: &str| self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == key);
-        let (new_open, more_open) = (open("new"), open("more"));
-        let menu_at = |event: &ClickEvent| {
-            let position = event.position();
-            point(position.x + px(8.), position.y + px(8.))
-        };
+        let new_open = self.menu_is_open("new");
         div()
             .flex()
             .items_center()
@@ -725,17 +747,31 @@ impl FileTree {
                     .plane(Plane::Page)
                     .active(new_open)
                     .tooltip("New File or Folder")
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.show_new_menu(menu_at(event), window, cx))),
-            )
-            .child(
-                Button::icon("files-more", IconName::Dots)
-                    .size(ButtonSize::Small)
-                    .plane(Plane::Page)
-                    .active(more_open)
-                    .tooltip("More Actions")
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.show_more_menu(menu_at(event), window, cx))),
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.show_new_menu(Self::menu_at(event), window, cx))),
             )
             .into_any_element()
+    }
+
+    /// More Actions, the button that sits against the tool's name.
+    pub fn render_more_action(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let more_open = self.menu_is_open("more");
+        Button::icon("files-more", IconName::Dots)
+            .size(ButtonSize::Small)
+            .plane(Plane::Page)
+            .active(more_open)
+            .tooltip("More Actions")
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.show_more_menu(Self::menu_at(event), window, cx)))
+            .into_any_element()
+    }
+
+    fn menu_is_open(&self, key: &str) -> bool {
+        self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == key)
+    }
+
+    /// A header menu opens just off the button that asked for it.
+    fn menu_at(event: &ClickEvent) -> Point<Pixels> {
+        let position = event.position();
+        point(position.x + px(8.), position.y + px(8.))
     }
 
     /// New File and New Folder, at the root.
@@ -1310,9 +1346,7 @@ impl FileTree {
         // like a new file, which selected and scrolled back to that file.
         self.pending_reveal = None;
         if row.is_dir {
-            if event.click_count() < 2 {
-                self.toggle_dir(&row.path, cx);
-            }
+            self.toggle_dir(&row.path, cx);
         } else {
             self.open_file(row.path.clone(), cx);
         }
@@ -2152,7 +2186,6 @@ impl FileTree {
     // Rendering.
 
     fn render_rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let last = self.rows.len();
         let focused = self.focus_handle.is_focused(window);
         let highlighted = if focused { self.selected.clone() } else { self.active.clone().or_else(|| self.selected.clone()) };
         range
@@ -2163,7 +2196,7 @@ impl FileTree {
                 let is_highlighted = !row.draft
                     && if self.multi.is_empty() { highlighted.as_ref() == Some(&row.path) } else { self.multi.contains(&row.path) };
                 let has_ring = is_highlighted && focused && self.keyboard_navigation;
-                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, index + 1 == last, cx))
+                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, cx))
             })
             .collect()
     }
@@ -2177,7 +2210,6 @@ impl FileTree {
         next_depth: usize,
         highlighted: bool,
         has_ring: bool,
-        bottom: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -2300,7 +2332,6 @@ impl FileTree {
             .border_1()
             .border_color(if has_ring { colors.focus_ring } else { gpui::transparent_black() })
             .when(highlighted, |this| ui::sidebar_row(this, true, false, cx))
-            .when(bottom, |this| this.rounded_b(metrics::island_radius()))
             .when(row.ignored, |this| this.opacity(0.5))
             .when(cut, |this| this.italic().opacity(0.4))
             .children(arrow)
@@ -2323,7 +2354,7 @@ impl FileTree {
                 } else {
                     // GPUI panics on a second .hover()
                     let foreground = colors.foreground;
-                    if settings::sidebar_hover_fill(cx) {
+                    if settings::sidebar_fills_on_hover(cx) {
                         let hover_fill = ui::sidebar_hover_fill(cx);
                         this.text_color(colors.muted_foreground).hover(move |style| style.bg(hover_fill).text_color(foreground))
                     } else {
@@ -2332,8 +2363,7 @@ impl FileTree {
                 }
             })
             .child(content)
-            .children(guides.into_iter().flatten())
-            .when(bottom, |this| this.rounded_b(metrics::island_radius()));
+            .children(guides.into_iter().flatten());
         if editing.is_none() && !row.draft {
             let clicked = row.clone();
             let hovered = row.clone();
@@ -2351,9 +2381,15 @@ impl FileTree {
                 let paths = self
                     .action_targets(&row.path)
                     .into_iter()
-                    .map(|path| {
-                        let is_dir = self.rows.iter().find(|row| row.path == path).map_or(path.is_dir(), |row| row.is_dir);
-                        (path, is_dir)
+                    .map(|target| {
+                        // Every visible row runs this each frame; only a multi-selection's other
+                        // entries need the scan over all rows.
+                        let is_dir = if target == row.path {
+                            is_dir
+                        } else {
+                            self.rows.iter().find(|row| row.path == target).map_or(target.is_dir(), |row| row.is_dir)
+                        };
+                        (target, is_dir)
                     })
                     .collect();
                 let dragged = DraggedEntry { path: row.path.clone(), is_dir, name: display_name(&row.path), paths };
@@ -2413,11 +2449,11 @@ impl Render for FileTree {
                     uniform_list("file-tree-rows", self.rows.len(), cx.processor(Self::render_rows))
                         .track_scroll(&self.scroll_handle)
                         .flex_1()
-                        .pt(viewport_padding())
                         // The inset every sidebar list uses, so a row's hover sits where the
-                        // sessions' does.
+                        // sessions' does. No room above or below: a row's own height already
+                        // keeps its text off the header's divider and the panel's bottom edge.
                         .px(ui::metrics::sidebar_inset()),
-                    ui::Scrollbar::uniform("file-tree-scrollbar", &self.scroll_handle),
+                    ui::Scrollbar::uniform("file-tree-scrollbar", &self.scroll_handle).flush(),
                 ),
                 &self.scroll_handle,
                 ui::sidebar_fade_plane(cx),

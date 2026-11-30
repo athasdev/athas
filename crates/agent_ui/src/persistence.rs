@@ -25,6 +25,10 @@ pub(crate) fn file_name(session_id: &str) -> String {
     format!("{safe}.json")
 }
 
+pub(crate) fn remove(dir: &Path, session_id: &str) {
+    let _ = std::fs::remove_file(dir.join(file_name(session_id)));
+}
+
 pub fn load(dir: &Path, session_id: &str) -> Option<Transcript> {
     let path = dir.join(file_name(session_id));
     let text = std::fs::read_to_string(&path).ok()?;
@@ -84,6 +88,20 @@ pub(crate) fn remove_json_files(dir: &Path) -> usize {
         })
         .filter(|path| std::fs::remove_file(path).is_ok())
         .count()
+}
+
+/// Deletes a session's saved transcript, so History and a new chat's Recent stop listing a
+/// session the user deleted. Its view, closing with its tab, may save once more: swept twice,
+/// as `clear_chat_history` does.
+pub fn delete_saved_session(session_id: &str, cx: &mut gpui::App) {
+    let Some(dir) = sessions_dir() else { return };
+    let path = dir.join(file_name(session_id));
+    let _ = std::fs::remove_file(&path);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        let _ = std::fs::remove_file(&path);
+    })
+    .detach();
 }
 
 /// Clear chat history (`clearAllChats`): every session leaves the workspace and its transcript

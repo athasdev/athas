@@ -430,8 +430,10 @@ pub struct QuickOpenDelegate {
     /// Project symbols of the last search, kept apart so the file's symbols can be refiltered.
     project_symbols: Vec<WorkspaceSymbol>,
     loads: Vec<Task<()>>,
-    /// Files recently opened from here, of this workspace, highest frecency first.
+    /// Files recently in front, of this workspace, highest frecency first.
     recent: Vec<PathBuf>,
+    /// Every recent file, the one in front most recently first.
+    last_active: Vec<PathBuf>,
     on_open: Rc<dyn Fn(QuickOpenItem, &mut Window, &mut App)>,
 }
 
@@ -497,6 +499,28 @@ fn rank_file_hits(hits: Vec<FffSearchHit>, open: &[PathBuf], recent: &[PathBuf],
     first.into_iter().chain(second).chain(rest).collect()
 }
 
+fn start_indexing(index: &FffSearch, roots: &[PathBuf]) {
+    #[cfg(not(target_family = "wasm"))]
+    let roots: Vec<&Path> = roots.iter().filter(|root| !crate::remote_files::is_remote_root(root)).map(PathBuf::as_path).collect();
+    #[cfg(target_family = "wasm")]
+    let roots: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    index.ensure_workspaces(roots.iter().copied()).ok();
+}
+
+/// The files open in tabs other than the active one, the one in front most recently first (tab
+/// order for those never in front), and the active tab's file.
+fn open_files(tabs: &[QuickOpenTab], last_active: &[PathBuf]) -> (Vec<PathBuf>, Option<PathBuf>) {
+    let active = tabs.iter().find(|tab| tab.active).and_then(|tab| tab.path.clone());
+    let mut open: Vec<PathBuf> = Vec::new();
+    for path in tabs.iter().filter(|tab| !tab.active).filter_map(|tab| tab.path.clone()) {
+        if Some(&path) != active.as_ref() && !open.contains(&path) {
+            open.push(path);
+        }
+    }
+    open.sort_by_key(|path| last_active.iter().position(|recent| recent == path).unwrap_or(usize::MAX));
+    (open, active)
+}
+
 impl QuickOpenDelegate {
     pub fn new(
         roots: Vec<PathBuf>,
@@ -524,20 +548,13 @@ impl QuickOpenDelegate {
             project_symbols: Vec::new(),
             loads: Vec::new(),
             recent: crate::recent_files::recent_files(cx).in_workspace(&roots, crate::recent_files::now_ms()),
+            last_active: crate::recent_files::recent_files(cx).by_recency(),
             on_open: Rc::new(on_open),
         }
     }
 
-    /// The files open in tabs other than the active one, in tab order, and the active tab's file.
     fn open_files(&self) -> (Vec<PathBuf>, Option<PathBuf>) {
-        let active = self.tabs.iter().find(|tab| tab.active).and_then(|tab| tab.path.clone());
-        let mut open: Vec<PathBuf> = Vec::new();
-        for path in self.tabs.iter().filter(|tab| !tab.active).filter_map(|tab| tab.path.clone()) {
-            if Some(&path) != active.as_ref() && !open.contains(&path) {
-                open.push(path);
-            }
-        }
-        (open, active)
+        open_files(&self.tabs, &self.last_active)
     }
 
     /// One "New chat with …" row per agent instead of a single New chat.
@@ -788,31 +805,20 @@ impl PickerDelegate for QuickOpenDelegate {
         false
     }
 
-    fn shows_return_hint(&self) -> bool {
-        false
-    }
-
     fn footer(&self, _: &mut Window, cx: &mut Context<Picker<Self>>) -> Option<AnyElement> {
         let subtle = cx.theme().colors.subtle_foreground;
-        let hint = |keys: &[&'static str], label: &'static str| {
-            div().flex().items_center().gap(px(4.)).children(keys.iter().map(|key| Kbd::new(*key).into_any_element())).child(label)
-        };
-        let prefixes = Section::ALL.iter().filter_map(|section| section.prefixes().first().map(|prefix| (*prefix, section.label())));
+        let hint = |key: &'static str, label: &'static str| div().flex().flex_none().items_center().gap(px(4.)).child(Kbd::new(key)).child(label);
+        let prefixes = Section::ALL.iter().filter_map(|section| section.prefixes().first().map(|prefix| hint(prefix, section.label())));
         Some(
             div()
                 .flex()
-                .w_full()
+                .flex_none()
                 .items_center()
                 .gap(px(12.))
-                .px(px(4.))
                 .text_size(typography::text_caption())
                 .text_color(subtle)
-                .child(hint(&["↑", "↓"], "Navigate"))
-                .child(hint(&["↵"], "Open"))
-                .child(hint(&["Tab"], "Switch section"))
-                .child(div().ml_auto().flex().items_center().gap(px(4.)).children(prefixes.map(|(prefix, label)| {
-                    div().flex().items_center().gap(px(4.)).child(Kbd::new(prefix)).child(label)
-                })))
+                .child(hint("Tab", "Switch section"))
+                .children(prefixes)
                 .into_any_element(),
         )
     }
@@ -830,7 +836,7 @@ impl PickerDelegate for QuickOpenDelegate {
         let (section, query) = self.effective_section(query);
         let query = query.to_string();
         self.symbols = (section == Section::Symbols).then(|| query.trim().to_string());
-        self.matches.clear();
+        let previous = std::mem::take(&mut self.matches);
         self.selected = 0;
         self.searching = None;
         match section {
@@ -932,10 +938,26 @@ impl PickerDelegate for QuickOpenDelegate {
                 }
                 let (index, roots) = (self.index.clone(), self.roots.clone());
                 let (open, active) = self.open_files();
+                if query.trim().is_empty() {
+                    // Only the open and recent files before a query, as VS Code and Zed list them;
+                    // the index starts its scan so the first keystroke finds it ready.
+                    let recent: Vec<PathBuf> = self
+                        .recent
+                        .iter()
+                        .filter(|path| Some(path.as_path()) != active.as_deref() && !open.contains(path))
+                        .filter(|path| crate::recent_files::still_there(path))
+                        .take(crate::recent_files::MAX_RECENT_FILES_NO_QUERY)
+                        .cloned()
+                        .collect();
+                    self.matches = rank_file_hits(Vec::new(), &open, &recent, active.as_deref(), &roots, &query).into_iter().map(Match::File).collect();
+                    cx.background_spawn(async move { start_indexing(&index, &roots) }).detach();
+                    return;
+                }
+                // The last results stay while the new ones are searched for.
+                self.matches = previous.into_iter().filter(|found| matches!(found, Match::File(_))).collect();
                 let recent = self.recent.clone();
                 let search = cx.background_spawn(async move {
                     let hits = Self::search_files(&index, &roots, &query, &stale);
-                    let recent: Vec<PathBuf> = if query.trim().is_empty() { recent.into_iter().filter(|path| crate::recent_files::still_there(path)).collect() } else { recent };
                     rank_file_hits(hits, &open, &recent, active.as_deref(), &roots, &query)
                 });
                 self.searching = Some(cx.spawn_in(window, async move |picker, cx| {
@@ -1174,10 +1196,7 @@ impl PickerDelegate for QuickOpenDelegate {
             Some(Match::NewSession) => QuickOpenItem::NewSession,
             Some(Match::NewAgent(agent_index, _)) => QuickOpenItem::NewAgentSession(self.agents[*agent_index].id.clone()),
             Some(Match::File(hit)) => {
-                let path = PathBuf::from(&hit.path);
-                let workspace = self.roots.iter().find(|root| path.starts_with(root)).or(self.roots.first()).cloned();
-                crate::recent_files::recent_files(cx).record(&path, workspace.as_deref(), crate::recent_files::now_ms());
-                QuickOpenItem::File(path)
+                QuickOpenItem::File(PathBuf::from(&hit.path))
             }
             Some(Match::Symbol(symbol) | Match::FileSymbol(symbol)) => QuickOpenItem::Symbol { path: symbol.path.clone(), line: symbol.line + 1, column: symbol.character + 1 },
             Some(Match::Text(found)) => QuickOpenItem::Text { path: found.path.clone(), line: found.line, column: found.column },
@@ -1253,7 +1272,8 @@ impl PickerDelegate for QuickOpenDelegate {
             },
             Section::Tabs if query.is_empty() => "No open tabs".into(),
             Section::Tabs => "No matching tabs".into(),
-            Section::Files if query.is_empty() => "No files found in project".into(),
+            Section::Files if self.searching.is_some() => "Searching files...".into(),
+            Section::Files if query.is_empty() => "No recently opened files. Type to search the project".into(),
             Section::Files => "No matching files found".into(),
         }
     }
@@ -1354,7 +1374,7 @@ mod web_index {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{FffSearchHit, Section, WorkspaceSymbol, file_symbol_matches, match_prefix, rank_file_hits};
+    use super::{FffSearchHit, Match, QuickOpenDelegate, QuickOpenTab, Section, WorkspaceSymbol, file_symbol_matches, match_prefix, open_files, rank_file_hits};
 
     #[gpui::test]
     fn the_shared_index_answers_a_query_at_once(cx: &mut gpui::TestAppContext) {
@@ -1407,6 +1427,69 @@ mod tests {
         assert!(found("brandnew.rs"));
         assert!(!found("first.rs"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[gpui::test]
+    fn an_empty_query_lists_only_the_open_and_recent_files(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let root = dir.path().to_path_buf();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            let mut recent = crate::RecentFiles::load(None);
+            recent.record(&root.join("c.rs"), Some(&root), 1);
+            cx.set_global(recent);
+        });
+        let tab = |index: usize, name: &str, active: bool| QuickOpenTab {
+            group: 0,
+            index,
+            title: name.into(),
+            description: String::new(),
+            icon: ui::IconName::File,
+            dirty: false,
+            pinned: false,
+            active,
+            path: Some(root.join(name)),
+        };
+        let tabs = vec![tab(0, "a.rs", false), tab(1, "b.rs", true)];
+        let roots = vec![root.clone()];
+        let window = cx.add_window(|window, cx| crate::Picker::new(QuickOpenDelegate::new(roots, Vec::new(), cx, |_, _, _| {}).with_tabs(tabs), window, cx));
+        let listed = |cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |picker, _, _| {
+                    assert!(picker.delegate.searching.is_none());
+                    picker.delegate.matches.iter().filter_map(|found| match found {
+                        Match::File(hit) => Some(PathBuf::from(&hit.path)),
+                        _ => None,
+                    }).collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        assert_eq!(listed(cx), [root.join("a.rs"), root.join("c.rs")]);
+        cx.run_until_parked();
+        assert_eq!(listed(cx), [root.join("a.rs"), root.join("c.rs")], "the rest of the project waits for a query");
+    }
+
+    #[test]
+    fn open_tabs_list_the_one_in_front_most_recently_first() {
+        let tab = |index: usize, path: &str, active: bool| QuickOpenTab {
+            group: 0,
+            index,
+            title: path.into(),
+            description: String::new(),
+            icon: ui::IconName::File,
+            dirty: false,
+            pinned: false,
+            active,
+            path: Some(PathBuf::from(path)),
+        };
+        let tabs = [tab(0, "/p/a.rs", false), tab(1, "/p/b.rs", false), tab(2, "/p/c.rs", true), tab(3, "/p/d.rs", false), tab(4, "/p/e.rs", false)];
+        let last_active = [PathBuf::from("/p/c.rs"), PathBuf::from("/p/d.rs"), PathBuf::from("/q/x.rs"), PathBuf::from("/p/a.rs")];
+        let (open, active) = open_files(&tabs, &last_active);
+        assert_eq!(active.as_deref(), Some(Path::new("/p/c.rs")));
+        assert_eq!(open, ["/p/d.rs", "/p/a.rs", "/p/b.rs", "/p/e.rs"].map(PathBuf::from));
     }
 
     #[test]

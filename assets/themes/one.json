@@ -51,7 +51,13 @@
         "null": "#986801",
         "regex": "#50a14f",
         "tag": "#e45649",
-        "attribute": "#986801"
+        "attribute": "#986801",
+        "parameter": "#383a42",
+        "variable-builtin": "#e45649",
+        "function-builtin": "#0184bc",
+        "type-builtin": "#0184bc",
+        "escape": "#0184bc",
+        "label": "#a626a4"
       }
     },
     {
@@ -102,7 +108,13 @@
         "null": "#d19a66",
         "regex": "#98c379",
         "tag": "#e06c75",
-        "attribute": "#d19a66"
+        "attribute": "#d19a66",
+        "parameter": "#abb2bf",
+        "variable-builtin": "#e06c75",
+        "function-builtin": "#56b6c2",
+        "type-builtin": "#56b6c2",
+        "escape": "#56b6c2",
+        "label": "#c678dd"
       }
     },
     {
@@ -153,7 +165,13 @@
         "null": "#d19a66",
         "regex": "#98c379",
         "tag": "#e06c75",
-        "attribute": "#d19a66"
+        "attribute": "#d19a66",
+        "variable-builtin": "#e5c07b",
+        "function-builtin": "#56b6c2",
+        "escape": "#56b6c2",
+        "enum-member": "#56b6c2",
+        "macro": "#d19a66",
+        "label": "#c678dd"
       }
     }
   ]

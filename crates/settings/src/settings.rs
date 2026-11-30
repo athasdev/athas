@@ -107,6 +107,9 @@ pub struct Settings {
     pub editor_smooth_scrolling: bool,
     #[serde(rename = "editorScrollBeyondLastLine")]
     pub editor_scroll_beyond_last_line: bool,
+    /// Whether a markdown file shows as the rendered document rather than its source.
+    #[serde(rename = "markdownPreview")]
+    pub markdown_preview: bool,
     #[serde(rename = "editorCursorStyle")]
     pub editor_cursor_style: String,
     #[serde(rename = "editorCursorBlinking")]
@@ -404,6 +407,8 @@ pub struct Settings {
     pub github_sidebar_section_order: Vec<String>,
     #[serde(rename = "enableInlineGitBlame")]
     pub enable_inline_git_blame: bool,
+    #[serde(rename = "aiSandboxCommands")]
+    pub ai_sandbox_commands: bool,
     #[serde(rename = "telemetry")]
     pub telemetry: bool,
     /// Keys from other versions, kept so saving does not drop them.
@@ -436,6 +441,7 @@ impl Default for Settings {
             editor_bracket_pair_colorization: true,
             editor_smooth_scrolling: false,
             editor_scroll_beyond_last_line: false,
+            markdown_preview: true,
             editor_cursor_style: "line".into(),
             editor_cursor_blinking: "blink".into(),
             inlay_hints: true,
@@ -494,7 +500,7 @@ impl Default for Settings {
             aidefault_session_mode: "".into(),
             ai_agent_notifications: true,
             ai_agent_finish_notifications: true,
-            ai_agent_notification_sound: false,
+            ai_agent_notification_sound: true,
             notifications_only_in_background: false,
             notification_quiet_hours: false,
             notification_quiet_hours_start: "22:00".into(),
@@ -573,6 +579,7 @@ impl Default for Settings {
             hidden_git_sidebar_items: Vec::new(),
             github_sidebar_section_order: vec!["pull-requests".into(), "issues".into(), "actions".into(), "releases".into(), "deployments".into()],
             enable_inline_git_blame: true,
+            ai_sandbox_commands: false,
             telemetry: false,
             extra: BTreeMap::new(),
         }
@@ -976,9 +983,11 @@ pub fn get(cx: &App) -> &Settings {
     &cx.global::<SettingsStore>().effective
 }
 
-/// Whether sidebar rows fill on hover instead of only brightening their text.
-pub fn sidebar_hover_fill(cx: &App) -> bool {
-    get(cx).sidebar_hover_style == "fill"
+/// Whether sidebar rows fill on hover instead of only brightening their text. `ui` asks this
+/// while it renders, and a row can be drawn before the store exists (a test app, a preview), so
+/// it falls back to the default rather than panicking on a missing global.
+pub fn sidebar_fills_on_hover(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.sidebar_hover_style == "fill")
 }
 
 /// The user's settings as saved, without this session's editor overrides.

@@ -18,16 +18,64 @@ pub(crate) struct DraggedTab {
     group: u64,
     index: usize,
     label: String,
-    icon: IconName,
+    leading: Option<TabLeading>,
 }
 
 /// The tab under the pointer while it is dragged.
 struct DraggedTabPreview(DraggedTab);
 
 impl gpui::Render for DraggedTabPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Tab::new("dragged-tab", self.0.label.clone()).icon(self.0.icon).active(true)
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab = Tab::new("dragged-tab", self.0.label.clone()).active(true);
+        match &self.0.leading {
+            Some(leading) => leading.apply(tab, cx),
+            None => tab,
+        }
     }
+}
+
+#[derive(Clone)]
+enum TabLeading {
+    /// The agent's id, not its mark: a dragged tab carries this and draws the mark later.
+    Brand(String),
+    Favicon(SharedString),
+    File(String),
+    Icon(IconName),
+}
+
+impl TabLeading {
+    fn apply(&self, tab: Tab, cx: &App) -> Tab {
+        match self {
+            TabLeading::Brand(agent) => tab.leading(agent_ui::model_vendor::agent_mark(agent, px(12.), cx.theme().colors.foreground)),
+            TabLeading::Favicon(url) => {
+                let globe = cx.theme().colors.subtle_foreground;
+                let fallback = move || Icon::new(IconName::Globe).size(IconSize::XSmall).color(globe).into_any_element();
+                tab.leading(gpui::img(url.clone()).flex_none().size(px(12.)).object_fit(gpui::ObjectFit::Contain).with_loading(fallback).with_fallback(fallback))
+            }
+            TabLeading::File(name) => match extensions::file_icon(name, px(12.), cx) {
+                Some(icon) => tab.leading(icon),
+                None => tab.icon(IconName::File),
+            },
+            TabLeading::Icon(icon) => tab.icon(*icon),
+        }
+    }
+}
+
+/// Where a dragged tab will land: a 2px bar in the gap before that tab, 4px in from top and
+/// bottom, so the strip does not shift while a tab is dragged.
+fn tab_drop_marker(group: SharedString, color: gpui::Hsla, left: gpui::Pixels) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(4.))
+        .bottom(px(4.))
+        .left(left)
+        .w(px(2.))
+        .bg(color)
+        .invisible()
+        // GPUI applies drag-over styles, group ones included, only to an element with a hitbox;
+        // this no-op `drag_over` gives the bar one, which takes no clicks from the tab under it.
+        .drag_over::<DraggedTab>(|style, _, _, _| style)
+        .group_drag_over::<DraggedTab>(group, |style| style.visible())
 }
 
 /// What every group of the split needs to know about the whole.
@@ -37,13 +85,6 @@ struct PaneLayout<'a> {
     leading: u64,
     /// The group in the top-right corner, which carries the centre's own actions.
     trailing: u64,
-}
-
-/// A file tab's icon from the icon theme (`BufferTypeIcon`).
-fn file_icon(item: &TabItem, cx: &App) -> Option<AnyElement> {
-    let TabItem::File { path } = item else { return None };
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    extensions::file_icon(name, px(12.), cx)
 }
 
 fn top_left(node: &PaneNode) -> u64 {
@@ -192,17 +233,16 @@ impl Workbench {
                         }
                     }))
                     .flex()
-                    .flex_none()
                     .items_center()
                     .justify_center()
                     .group("split-handle")
-                    .when(horizontal, |this| this.w(metrics::workbench_gap()).h_full().cursor_col_resize())
-                    .when(!horizontal, |this| this.h(metrics::workbench_gap()).w_full().cursor_row_resize())
+                    .when(horizontal, |this| this.cursor_col_resize())
+                    .when(!horizontal, |this| this.cursor_row_resize())
                     .child(
                         div()
                             .when(horizontal, |this| this.w(px(1.)).h_full())
                             .when(!horizontal, |this| this.h(px(1.)).w_full())
-                            .bg(if resizing || focused { line } else { divider })
+                            .when(resizing || focused, |this| this.bg(line))
                             .group_hover("split-handle", move |style| style.bg(line)),
                     )
                     .on_mouse_down(
@@ -240,7 +280,7 @@ impl Workbench {
                             .min_h_0()
                             .child(self.render_pane_node(first, layout, window, cx)),
                     )
-                    .child(handle)
+                    .child(crate::resize_edge(horizontal, divider, handle))
                     .child(
                         div()
                             .flex()
@@ -297,8 +337,9 @@ impl Workbench {
             handle.clone()
         };
         let drop_marker = cx.theme().colors.primary;
+        let marker_left = -(metrics::chrome_gap() / 2. + px(1.));
         let file_paths: Vec<Option<&str>> = tabs.tabs.iter().map(|item| if let TabItem::File { path } = item { Some(path.as_str()) } else { None }).collect();
-        let display_names = display_names(&file_paths);
+        let tab_details = tab_details(&file_paths);
         // The welcome opens as a tab of its own in the top-left group (`openOnboardingBuffer`).
         let welcome = self.onboarding.as_ref().filter(|_| group_id == layout.leading).map(|(view, _)| view.clone());
         let welcome_active = welcome.is_some() && (self.onboarding_reopened || tabs.tabs.is_empty());
@@ -311,20 +352,20 @@ impl Workbench {
             .enumerate()
             .map(|(index, item)| {
                 let (label, icon) = self.tab_label(item);
-                let label = display_names[index].clone().unwrap_or(label);
-                let dragged = DraggedTab { group: group_id, index, label: label.clone(), icon };
                 let active = tabs.active == Some(index) && !welcome_active;
                 let pinned = tabs.is_pinned(index);
                 let (brand, attention) = self.tab_decoration(item);
-                let favicon = self.tab_favicon(group_id, item, cx);
+                let leading = show_icons.then(|| match (brand, self.tab_favicon(group_id, item, cx), item) {
+                    (Some(brand), _, _) => TabLeading::Brand(brand),
+                    (None, Some(url), _) => TabLeading::Favicon(url),
+                    (None, None, TabItem::File { path }) => TabLeading::File(path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()),
+                    (None, None, _) => TabLeading::Icon(icon),
+                });
+                let dragged = DraggedTab { group: group_id, index, label: label.clone(), leading: leading.clone() };
                 let warning = cx.theme().colors.warning;
                 let tab = Tab::new(gpui::ElementId::Name(format!("tab-{group_id}-{index}").into()), label)
-                    .when(show_icons, |tab| match (brand, favicon, file_icon(item, cx)) {
-                        (Some(brand), _, _) => tab.leading(brand.size(px(12.))),
-                        (None, Some(favicon), _) => tab.leading(favicon),
-                        (None, None, Some(file)) => tab.leading(file),
-                        (None, None, None) => tab.icon(icon),
-                    })
+                    .detail(tab_details[index].clone().map(SharedString::from))
+                    .when_some(leading, |tab, leading| leading.apply(tab, cx))
                     .when(attention, |tab| tab.indicator(div().flex_none().size(px(8.)).rounded_full().bg(warning)))
                     .dirty(self.dirty_tabs.contains(&crate::centre_views::view_key(group_id, item)))
                     .active(active)
@@ -377,8 +418,6 @@ impl Workbench {
                             this.show_menu("tab-context", entries, event.position, gpui::Anchor::TopLeft, window, cx);
                         }
                     }));
-                // The drop marker is a 2px primary bar over the tab's leading edge, 4px in from
-                // top and bottom, so the strip does not shift while a tab is dragged.
                 let drop_group = SharedString::from(format!("tab-drop-{group_id}-{index}"));
                 div()
                     .id(gpui::ElementId::Name(format!("tab-drag-{group_id}-{index}").into()))
@@ -395,17 +434,7 @@ impl Workbench {
                         this.update_state(cx, |state| state.drop_tab_before(from, from_index, group_id, index));
                     }))
                     .child(tab)
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(4.))
-                            .bottom(px(4.))
-                            .left_0()
-                            .w(px(2.))
-                            .bg(drop_marker)
-                            .invisible()
-                            .group_drag_over::<DraggedTab>(drop_group, |style| style.visible()),
-                    )
+                    .child(tab_drop_marker(drop_group, drop_marker, if index == 0 { px(0.) } else { marker_left }))
                     .into_any_element()
             })
             .collect();
@@ -427,6 +456,25 @@ impl Workbench {
                 .into_any_element(),
             );
         }
+        let tab_count = tabs.tabs.len();
+        let end_group = SharedString::from(format!("tab-drop-{group_id}-end"));
+        tab_elements.push(
+            div()
+                .id(gpui::ElementId::Name(format!("tab-drop-end-{group_id}").into()))
+                .group(end_group.clone())
+                .relative()
+                .flex_1()
+                .min_w(px(24.))
+                .h_full()
+                .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                    cx.stop_propagation();
+                    this.tab_drop_zone = None;
+                    let (from, from_index) = (dragged.group, dragged.index);
+                    this.update_state(cx, |state| state.drop_tab_before(from, from_index, group_id, tab_count));
+                }))
+                .child(tab_drop_marker(end_group, drop_marker, if tab_count == 0 { px(0.) } else { marker_left }))
+                .into_any_element(),
+        );
 
         let vim_editor = tabs
             .active
@@ -439,7 +487,7 @@ impl Workbench {
         };
         // The header moves the window on a press and drag; its buttons keep their press so a
         // slight move between down and up does not swallow the click (Fullscreen, New, More).
-        let actions = pane_actions()
+        let actions = crate::over_drag_region(pane_actions().id(gpui::ElementId::Name(format!("centre-actions-{group_id}").into())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(vim_editor, |this, editor| this.child(editor::VimModeIndicator::new(editor)))
             .when_some(front_session, |this, id| {
@@ -452,6 +500,14 @@ impl Workbench {
                         .active(side_shown)
                         .on_click(|_, _, cx| agent_ui::toggle_session_side_panel(cx)),
                 )
+                .child({
+                    let has_server = self.session_panes.get(&id.0).is_some_and(|panes| panes.server.is_some());
+                    let session = id.0.clone();
+                    Button::icon(gpui::ElementId::Name(format!("session-browser-{}", id.0).into()), IconName::Globe)
+                        .size(ButtonSize::Small)
+                        .tooltip(if has_server { "Open dev server" } else { "Open browser" })
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_session_browser_for(&session, None, true, window, cx)))
+                })
                 .child(
                     Button::icon(gpui::ElementId::Name(key.into()), IconName::Dots)
                         .size(ButtonSize::Small)
@@ -521,7 +577,9 @@ impl Workbench {
                     .h_full()
                     .items_center()
                     .child(
-                        div()
+                        // The strip itself lies above the drag region on Windows, so the wheel
+                        // still scrolls it while a tab takes its own press.
+                        crate::over_drag_region(div()
                             .id(gpui::ElementId::Name(format!("centre-tabs-{group_id}").into()))
                             .flex()
                             .flex_1()
@@ -531,7 +589,7 @@ impl Workbench {
                             .overflow_x_scroll()
                             .when(!settings::get(cx).horizontal_tab_scroll, |this| this.restrict_scroll_to_axis())
                             .track_scroll(&scroll)
-                            .children(tab_elements),
+                            .children(tab_elements)),
                     )
                     .when(offset < px(-1.), |this| this.child(fade(true)))
                     .when(max > px(0.) && -offset < max - px(1.), |this| this.child(fade(false)))
@@ -894,24 +952,22 @@ impl Workbench {
 
     /// `registerTabDecoration("agent", …)`: a chat tab shows its agent's mark, and a dot while
     /// the chat waits on the user.
-    fn tab_decoration(&self, item: &TabItem) -> (Option<ui::BrandMark>, bool) {
+    fn tab_decoration(&self, item: &TabItem) -> (Option<String>, bool) {
         let TabItem::Session { id } = item else { return (None, false) };
         let Some(session) = self.state.session(id) else { return (None, false) };
-        (ui::BrandMark::agent(agent_ui::acp::agents::catalog_id(&session.agent)), session.status == workspace::SessionStatus::NeedsInput)
+        let agent = agent_ui::model_vendor::agent_mark_source(&session.agent).map(|_| session.agent.clone());
+        (agent, session.status == workspace::SessionStatus::NeedsInput)
     }
 
     /// A browser tab's page icon (`BrowserTabIcon`): the globe while it loads or when it fails.
-    fn tab_favicon(&self, group_id: u64, item: &TabItem, cx: &App) -> Option<AnyElement> {
+    fn tab_favicon(&self, group_id: u64, item: &TabItem, cx: &App) -> Option<SharedString> {
         let TabItem::Resource { kind, .. } = item else { return None };
         if kind != browser_view::BROWSER_KIND {
             return None;
         }
         let view = self.centre_views.get(&crate::centre_views::view_key(group_id, item))?;
         let page = view.view.clone().downcast::<browser_view::BrowserPage>().ok()?;
-        let url = page.read(cx).state().favicon.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://"))?;
-        let globe = cx.theme().colors.subtle_foreground;
-        let fallback = move || Icon::new(IconName::Globe).size(IconSize::XSmall).color(globe).into_any_element();
-        Some(gpui::img(SharedString::from(url)).flex_none().size(px(12.)).object_fit(gpui::ObjectFit::Contain).with_loading(fallback).with_fallback(fallback).into_any_element())
+        page.read(cx).state().favicon.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://")).map(SharedString::from)
     }
 
     pub(crate) fn tab_label(&self, item: &TabItem) -> (String, IconName) {
@@ -1066,19 +1122,13 @@ impl Workbench {
             .flex_col()
             .flex_none()
             .h(height)
-            .pt(metrics::workbench_gap())
             // Inside the shell the bottom pane has no edge of its own; a hairline marks where the
             // centre ends, as the sidebar's divider does.
-            .border_t_1()
-            .border_color(cx.theme().colors.border)
-            .child(
+            .child(crate::resize_edge(
+                false,
+                cx.theme().colors.border,
                 div()
                     .id("bottom-resize")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(metrics::workbench_gap())
                     .flex()
                     .items_center()
                     .cursor_row_resize()
@@ -1101,7 +1151,7 @@ impl Workbench {
                             cx.notify();
                         }),
                     ),
-            )
+            ))
             .child(
                 div()
                     .id("bottom-pane-content")
@@ -1125,10 +1175,10 @@ impl Workbench {
 }
 
 
-/// Tab names that tell same-named files apart (`calculateDisplayNames`): a name shared by
-/// several tabs gets as many parent folders as it takes, as `../src/main.rs`; `None` keeps the
-/// usual label.
-pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
+/// The folders that tell same-named files apart (`calculateDisplayNames`), shown dimmed after
+/// the file name: a name shared by several tabs gets as many parent folders as it takes, as
+/// `src` for `src/main.rs`; `None` for a name no other tab shares.
+pub(crate) fn tab_details(paths: &[Option<&str>]) -> Vec<Option<String>> {
     let split = |path: &str| -> (String, Vec<String>) {
         let normalized = path.replace('\\', "/");
         let mut parts: Vec<String> = normalized.split('/').filter(|part| !part.is_empty()).map(str::to_string).collect();
@@ -1146,16 +1196,16 @@ pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
             None => groups.push((name.clone(), vec![index])),
         }
     }
-    for (name, members) in groups {
+    for (_, members) in groups {
         if members.len() == 1 {
             continue;
         }
         let segments = |index: usize| &entries[index].as_ref().expect("grouped entries are files").1;
         let longest = members.iter().map(|index| segments(*index).len()).max().unwrap_or(0);
-        let label = |index: usize, count: usize| {
+        let detail = |index: usize, count: usize| {
             let parts = segments(index);
             let tail = &parts[parts.len().saturating_sub(count)..];
-            if tail.is_empty() { name.clone() } else { format!("../{}/{name}", tail.join("/")) }
+            (!tail.is_empty()).then(|| tail.join("/"))
         };
         let needed = (1..=longest).find(|count| {
             let mut seen = std::collections::HashSet::new();
@@ -1165,23 +1215,20 @@ pub(crate) fn display_names(paths: &[Option<&str>]) -> Vec<Option<String>> {
             })
         });
         for index in &members {
-            names[*index] = Some(label(*index, needed.unwrap_or(longest)));
+            names[*index] = detail(*index, needed.unwrap_or(longest));
         }
     }
     names
 }
 
 #[cfg(test)]
-mod display_name_tests {
-    use super::display_names;
+mod tab_detail_tests {
+    use super::tab_details;
 
     #[test]
     fn same_named_files_get_the_folders_that_tell_them_apart() {
-        let names = display_names(&[Some("/p/src/main.rs"), Some("/p/tests/main.rs"), Some("/p/lib.rs"), None, Some("/p/a/x/mod.rs"), Some("/p/b/x/mod.rs")]);
-        assert_eq!(
-            names,
-            vec![Some("../src/main.rs".into()), Some("../tests/main.rs".into()), None, None, Some("../a/x/mod.rs".into()), Some("../b/x/mod.rs".into())]
-        );
+        let details = tab_details(&[Some("/p/src/main.rs"), Some("/p/tests/main.rs"), Some("/p/lib.rs"), None, Some("/p/a/x/mod.rs"), Some("/p/b/x/mod.rs")]);
+        assert_eq!(details, vec![Some("src".into()), Some("tests".into()), None, None, Some("a/x".into()), Some("b/x".into())]);
     }
 }
 
@@ -1192,8 +1239,8 @@ fn ai_enabled(cx: &App) -> bool {
 const SESSION_MORE_MENU: &str = "session-more-actions";
 
 impl Workbench {
-    /// The session's other actions (`SessionMoreActionsMenu`): the project tools, opened in the
-    /// sidebar, then the conversation's own actions.
+    /// The session's other actions (`SessionMoreActionsMenu`): its plan, then the conversation's
+    /// own actions.
     /// Opens the More actions menu of the session in front of the focused group, hanging from
     /// `position` (the header's … button).
     pub fn show_front_session_more_actions(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1227,52 +1274,9 @@ impl Workbench {
                     .into(),
             );
         }
-        // The session's terminal and browser open in tabs.
-        {
-            let weak = weak.clone();
-            entries.push(
-                ui::MenuItem::new("Open terminal in a tab")
-                    .icon(IconName::Terminal)
-                    .on_select(move |_, cx| {
-                        weak.update(cx, |this, cx| this.open_session_terminal(cx)).ok();
-                    })
-                    .into(),
-            );
+        if !entries.is_empty() {
+            entries.push(ui::MenuEntry::Separator);
         }
-        {
-            let weak = weak.clone();
-            let server = self.session_panes.get(&id.0).and_then(|panes| panes.server.clone());
-            entries.push(
-                ui::MenuItem::new(if server.is_some() { "Open dev server in a tab" } else { "Open browser in a tab" })
-                    .icon(IconName::Globe)
-                    .on_select(move |window, cx| {
-                        weak.update(cx, |this, cx| this.open_session_browser(None, true, window, cx)).ok();
-                    })
-                    .into(),
-            );
-        }
-        entries.push(ui::MenuEntry::Separator);
-        entries.push(ui::MenuEntry::Label("Project tools".into()));
-        for view in workspace::SidebarView::PROJECT_TOOLS.into_iter().filter(|view| self.tool_available(*view, cx)) {
-            let icon = match view {
-                workspace::SidebarView::Files => IconName::Files,
-                workspace::SidebarView::Git => IconName::GitBranch,
-                workspace::SidebarView::GitHub => IconName::Github,
-                workspace::SidebarView::Agents => IconName::ChatBubbleText,
-                workspace::SidebarView::Settings => IconName::Settings,
-                workspace::SidebarView::Notifications => IconName::Bell,
-            };
-            let weak = weak.clone();
-            entries.push(
-                ui::MenuItem::new(view.title())
-                    .icon(icon)
-                    .on_select(move |window, cx| {
-                        weak.update(cx, |this, cx| this.show_sidebar_view(view, window, cx)).ok();
-                    })
-                    .into(),
-            );
-        }
-        entries.push(ui::MenuEntry::Separator);
         let run = |action: Box<dyn gpui::Action>| {
             let weak = weak.clone();
             let id = id.clone();
@@ -1286,9 +1290,9 @@ impl Workbench {
                 window.dispatch_action(action.boxed_clone(), cx);
             }
         };
-        entries.push(ui::MenuItem::new("Open conversation as Markdown").icon(IconName::File).on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript))).into());
-        entries.push(ui::MenuItem::new("Share agent to web").icon(IconName::Upload).disabled(!has_messages).on_select(run(Box::new(collaboration::ShareSession))).into());
-        entries.push(ui::MenuItem::new("Open agent in new window").icon(IconName::WindowExpand).on_select(run(Box::new(crate::agent_commands::OpenAgentInNewWindow))).into());
+        entries.push(ui::MenuItem::new("Open as Markdown").icon(IconName::File).on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript))).into());
+        entries.push(ui::MenuItem::new("Share").icon(IconName::Upload).disabled(!has_messages).on_select(run(Box::new(collaboration::ShareSession))).into());
+        entries.push(ui::MenuItem::new("Open in New Window").icon(IconName::WindowExpand).on_select(run(Box::new(crate::agent_commands::OpenAgentInNewWindow))).into());
         self.open_menu = Some(ui::OpenMenu::sized(SESSION_MORE_MENU, entries, ui::MenuSize::Default, position, gpui::Anchor::TopRight, window, cx, |this, _| this.open_menu = None));
         cx.notify();
     }

@@ -34,10 +34,10 @@ actions!(
 /// Groups workbench windows into one set of native tabs; detached windows would leave it unset.
 pub const TABBING_IDENTIFIER: &str = "dev.athas.workspace";
 
-/// The window tab strip's height, with the tabs a little down from the top so a tab's centre
-/// lines up with the traffic lights (`--athas-window-tabs-height`, `--athas-window-tabs-top`).
-pub fn window_tabs_height() -> gpui::Pixels { px(42.) }
-fn window_tabs_top() -> gpui::Pixels { px(5.) }
+/// The window tab strip's height: the title strip's, with the tabs centred in it. The window
+/// buttons are centred on that same height (`metrics::workbench_traffic_lights`), so a tab and
+/// the buttons beside it share a centre line at every zoom.
+pub fn window_tabs_height() -> gpui::Pixels { metrics::pane_header() }
 
 pub type WindowSetup = Box<dyn FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>)>;
 
@@ -62,7 +62,10 @@ pub fn set_window_opener(cx: &mut App, opener: impl Fn(NewWindowRequest, &mut Ap
 
 pub fn open_window(request: NewWindowRequest, cx: &mut App) {
     match cx.try_global::<WindowOpener>().cloned() {
-        Some(opener) => (opener.0)(request, cx),
+        // Callers are mostly inside a workbench's update, and opening reads the window in front
+        // (is it full screen? which tab group?): that is the same workbench, so it waits for the
+        // update to end (#810).
+        Some(opener) => cx.defer(move |cx| (opener.0)(request, cx)),
         None => {
             notifications::info(cx, "New windows need the desktop app");
         }
@@ -213,7 +216,7 @@ impl Workbench {
 
     /// With Open Folders in New Window on and a project already open here, a folder picked in
     /// the dialog or the recents opens in a new window (`handleOpenFolder`, `openRecentFolder`).
-    pub(crate) fn opens_folders_elsewhere(&self, cx: &App) -> bool {
+    pub fn opens_folders_elsewhere(&self, cx: &App) -> bool {
         self.platform != Platform::Web && settings::get(cx).open_folders_in_new_window && !self.state.projects.is_empty()
     }
 
@@ -317,7 +320,7 @@ impl Workbench {
         let only_tab = tabs.len() == 1;
         let inset = if window.is_fullscreen() { metrics::workbench_gap() + metrics::chrome_padding_inline() } else { metrics::traffic_lights_inset() };
         let muted = cx.theme().colors.subtle_foreground;
-        let keep_press = || div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let keep_press = || crate::over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let items: Vec<gpui::AnyElement> = tabs
             .into_iter()
             .map(|tab| {
@@ -366,7 +369,6 @@ impl Workbench {
             .items_center()
             .gap(metrics::chrome_gap())
             .h(window_tabs_height())
-            .pt(window_tabs_top())
             .pl(inset)
             .pr(metrics::workbench_gap())
             .w_full()

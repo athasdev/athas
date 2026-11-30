@@ -63,6 +63,7 @@ use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 use file_tree::{FileTree, FileTreeEvent};
 use git_panel::{GitPanel, GitPanelEvent};
 use ui::scale::px;
+use ui::OpenOutbound;
 use gpui::{
     Anchor, AnyView, App, Bounds, ClipboardItem, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
@@ -581,6 +582,12 @@ pub struct Workbench {
     pub(crate) expanded_session_lists: std::collections::HashMap<String, usize>,
     /// What the Sessions list is narrowed to, from the sidebar's Filter menu.
     pub(crate) session_filter: crate::sidebar::SessionFilter,
+    /// The devices whose sessions are unfolded in the sidebar, and how many rows each one shows
+    /// past its first few (absent: the first few).
+    pub(crate) expanded_devices: std::collections::HashMap<String, usize>,
+    /// The device whose sidebar row is being renamed, and its field.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) device_rename: Option<(String, Entity<ui::TextInput>, Subscription, std::time::Instant)>,
     /// The debounced write of the workspace state (`save_soon`).
     save_task: Option<gpui::Task<()>>,
 }
@@ -742,6 +749,8 @@ impl Workbench {
             .detach();
         Self::watch_closed_pull_requests(cx);
         agent_ui::cloud::sidebar::watch(cx);
+        #[cfg(not(target_family = "wasm"))]
+        collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
         let mut this = Self {
             state,
@@ -820,6 +829,9 @@ impl Workbench {
             session_rename: None,
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
+            expanded_devices: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            device_rename: None,
             save_task: None,
             focus_before_overlay: None,
             // Every key is bound in a surface's key context, so a window with nothing focused
@@ -867,7 +879,16 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
+            Some(TabItem::File { path }) => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let file_before = front_file(&self.state);
         change(&mut self.state);
+        if let Some(path) = front_file(&self.state).filter(|path| self.store.is_some() && Some(path) != file_before.as_ref()) {
+            let root = self.state.projects.iter().map(|project| PathBuf::from(&project.path)).find(|root| path.starts_with(root));
+            palette::record_active_file(&path, root.as_deref(), cx);
+        }
         if let Some(active) = self.state.focused_panes().map(|panes| panes.active) {
             self.group_history.retain(|group| *group != active);
             self.group_history.insert(0, active);
@@ -1083,6 +1104,11 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 github_panel::GitHubEvent::OpenInNewWindow { kind, id, title } => this.open_resource_in_detached_window(kind, id, title, cx),
+                // The footer rows drive the column the sessions and Source Control footers drive.
+                github_panel::GitHubEvent::OpenSection(section) => {
+                    this.secondary = section.map(crate::secondary::Secondary::GitHub);
+                    cx.notify();
+                }
             });
             self.github_panel = Some((github, subscription));
         }
@@ -1328,7 +1354,7 @@ impl Workbench {
     pub fn show_help_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let urls = account::urls(cx);
         let open = |label: &'static str, icon: ui::IconName, url: String| -> MenuEntry {
-            MenuItem::new(label).icon(icon).external().on_select(move |_, cx| cx.open_url(&url)).into()
+            MenuItem::new(label).icon(icon).external().on_select(move |_, cx| cx.open_outbound(&url)).into()
         };
         let entries = vec![
             MenuItem::new("What's New")
@@ -1545,9 +1571,22 @@ impl Workbench {
 
     fn start_session(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         self.centre_maximized = false;
+        let agent = self.new_session_agent(cx);
         self.update_state(cx, |state| {
-            state.new_session(project, DEFAULT_AGENT);
+            state.new_session(project, &agent);
         });
+    }
+
+    /// The agent a new session starts with: the one used last, while this machine can run it,
+    /// else Athas Agent, which it always can.
+    pub(crate) fn new_session_agent(&self, cx: &mut Context<Self>) -> String {
+        self.state
+            .sessions
+            .iter()
+            .max_by_key(|session| session.last_activity_at)
+            .map(|session| session.agent.clone())
+            .filter(|agent| agent_ui::agent_is_usable(agent, cx))
+            .unwrap_or_else(|| agent_ui::builtin::AGENT_ID.to_string())
     }
 
     fn open_project(&mut self, _: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {
@@ -1964,11 +2003,15 @@ impl Workbench {
     /// The Git panel draws its own footer, so it keeps its own note of which list is open to
     /// light the row. This puts it out when the column shows something else or closes.
     pub(crate) fn clear_git_section(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.secondary, Some(crate::secondary::Secondary::Git(_))) {
-            return;
-        }
-        if let Some((git, _)) = self.git_panel.as_ref() {
+        if !matches!(self.secondary, Some(crate::secondary::Secondary::Git(_)))
+            && let Some((git, _)) = self.git_panel.as_ref()
+        {
             git.clone().update(cx, |panel, cx| panel.open_section(None, cx));
+        }
+        if !matches!(self.secondary, Some(crate::secondary::Secondary::GitHub(_)))
+            && let Some((github, _)) = self.github_panel.as_ref()
+        {
+            github.clone().update(cx, |panel, cx| panel.open_section(None, cx));
         }
     }
 
@@ -1982,22 +2025,17 @@ impl Workbench {
         let hairline = cx.theme().colors.border;
         Some(
             div()
-                .relative()
                 .flex()
-                .flex_col()
+                .flex_row()
                 .flex_none()
                 .h_full()
                 .w(px(self.state.layout.inbox_width.clamp(INBOX_MIN_WIDTH, INBOX_MAX_WIDTH)))
-                .pr(metrics::workbench_gap())
-                .child(panel)
-                .child(
+                .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(panel))
+                .child(resize_edge(
+                    true,
+                    hairline,
                     div()
                         .id("inbox-resize")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .w(metrics::workbench_gap())
                         .flex()
                         .justify_center()
                         .cursor_col_resize()
@@ -2006,7 +2044,6 @@ impl Workbench {
                             div()
                                 .w(px(1.))
                                 .h_full()
-                                .bg(hairline)
                                 .when(resizing, |this| this.bg(line))
                                 .group_hover("inbox-resize", move |style| style.bg(line)),
                         )
@@ -2023,7 +2060,7 @@ impl Workbench {
                                 this.update_state(cx, |state| state.layout.inbox_width = f32::from(notifications::inbox_width()));
                             }
                         })),
-                ),
+                )),
         )
     }
 
@@ -2037,7 +2074,7 @@ impl Workbench {
             div()
                 .absolute()
                 .inset_0()
-                .child(div().id("inbox-backdrop").absolute().inset_0().on_click(cx.listener(|this, _, window, cx| this.close_secondary(window, cx))))
+                .child(div().id("inbox-backdrop").absolute().inset_0().occlude().on_click(cx.listener(|this, _, window, cx| this.close_secondary(window, cx))))
                 .child(
                     div()
                         .absolute()
@@ -2419,6 +2456,7 @@ impl Workbench {
             match event {
                 account::AccountMenuEvent::OpenSettings(page) => this.open_settings_page(*page, window, cx),
                 account::AccountMenuEvent::OpenTeam => this.update_state(cx, |state| state.open_resource("team", "", "Team")),
+                account::AccountMenuEvent::OpenDevices => this.open_devices(cx),
             }
             cx.notify();
         });
@@ -2770,6 +2808,7 @@ impl Workbench {
                     }
                     agent_ui::review::Store::global().forget(&id.0);
                     this.update_state(cx, |state| state.delete_session(&id));
+                    agent_ui::persistence::delete_saved_session(&id.0, cx);
                 })
                 .ok();
             },
@@ -2780,7 +2819,8 @@ impl Workbench {
 
     // Window chrome.
 
-    /// Makes an element a place to drag the window from, as the title rows are.
+    /// Makes an element a place to drag the window from, as the title rows are. Controls inside
+    /// one go through [`over_drag_region`].
     fn drag_region<E: InteractiveElement + StatefulInteractiveElement>(&self, element: E, cx: &mut Context<Self>) -> E {
         element
             .window_control_area(gpui::WindowControlArea::Drag)
@@ -2885,6 +2925,7 @@ impl Render for Workbench {
         let shell = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
             .when(!narrow && !pane_fullscreen, |this| this.children(self.render_inbox_column(cx)))
+            .relative()
             .child(self.render_centre(window, cx))
             .children(self.render_sidebar_overlay(narrow, window, cx));
         let body = div()
@@ -3027,6 +3068,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &collaboration::OpenTeam, _, cx| {
                 this.update_state(cx, |state| state.open_resource("team", "", "Team"))
             }))
+            .on_action(cx.listener(|this, _: &collaboration::OpenDevices, _, cx| this.open_devices(cx)))
             .on_action(cx.listener(Self::share_session))
             .on_action(cx.listener(|this, _: &collaboration::ShareBuffer, window, cx| this.share_editor(false, window, cx)))
             .on_action(cx.listener(|this, _: &collaboration::ShareSelection, window, cx| this.share_editor(true, window, cx)))
@@ -3138,6 +3180,12 @@ impl Render for Workbench {
                         .absolute()
                         .inset_0()
                         .bg(theme.colors.scrim)
+                        // The scrim covers the window, so it takes the mouse with it: without
+                        // this the press that closes the modal also lands on whatever is under
+                        // it, rows below light up on hover, and the editor's I-beam shows
+                        // through the dimmed area, since a cursor is read off the topmost
+                        // element that asks for one, not the topmost element.
+                        .occlude()
                         .flex()
                         .justify_center()
                         .map(|this| if centred { this.items_center() } else { this.items_start().pt(viewport.height * 0.1) })
@@ -3167,6 +3215,34 @@ pub(crate) fn bounds_right(bounds: Bounds<Pixels>) -> Pixels {
     bounds.origin.x + bounds.size.width
 }
 
+/// A 1px divider between two areas, flush with both, and `grab`, the wider strip that resizes
+/// them, laid over it. The strip is deferred so it paints after the areas on both sides: it
+/// takes no room of its own, and its hit area wins over theirs.
+pub(crate) fn resize_edge(vertical: bool, hairline: gpui::Hsla, grab: gpui::Stateful<gpui::Div>) -> gpui::Div {
+    let reach = metrics::workbench_gap();
+    let overhang = -(reach - px(1.)) / 2.;
+    div()
+        .relative()
+        .flex_none()
+        .bg(hairline)
+        .when(vertical, |this| this.w(px(1.)).h_full())
+        .when(!vertical, |this| this.h(px(1.)).w_full())
+        .child(gpui::deferred(
+            grab.absolute()
+                .when(vertical, |this| this.top_0().bottom_0().left(overhang).w(reach))
+                .when(!vertical, |this| this.left_0().right_0().top(overhang).h(reach)),
+        ))
+}
+
+
+/// A control, or a group of them, inside a [`Workbench::drag_region`]. On Windows a drag region
+/// answers the system's hit test as the title bar, and the system then runs its own move loop
+/// on a press there: the press reached the button, the release never did, and a click on a
+/// title-bar button did nothing (#804). Over these the region gives way, so the press is the
+/// button's. Elsewhere the region moves the window itself, from a drag rather than a press.
+pub(crate) fn over_drag_region<E: InteractiveElement>(element: E) -> E {
+    if cfg!(target_os = "windows") { element.occlude() } else { element }
+}
 
 /// A workspace with projects and sessions in it, for previews and screenshots.
 pub fn demo_state() -> WorkspaceState {
@@ -3308,6 +3384,9 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
             .absolute()
             .bottom(px(24.))
             .right(px(24.))
+            // Toasts float over the editor and the chat: without a cursor of their own they
+            // wear the I-beam of the text they cover.
+            .cursor(gpui::CursorStyle::Arrow)
             .on_hover(|hovered, window, cx| {
                 cx.set_global(notifications::ToastStackHover(*hovered));
                 window.refresh();

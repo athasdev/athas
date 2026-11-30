@@ -201,6 +201,8 @@ fn main() -> Result<()> {
         ui::init(cx);
         settings::init(cx, settings, None);
         theme::init(cx, None, appearance, false);
+        // No installed extensions and no CDN: the scenes stand on the bundled catalog alone.
+        extensions::init_with(cx, None, None);
         agent_ui::init(cx);
         let registry = cx.new(|cx| AgentRegistry::new(Some(temp.join("agents")), false, cx));
         AgentRegistry::set_global(registry, cx);

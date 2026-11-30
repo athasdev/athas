@@ -30,3 +30,6 @@ browser_view = { path = "../browser_view" }
 github_panel = { path = "../github_panel", features = ["snapshot"] }
 # The command palette's Docker page (`docker-palette`).
 docker_view = { path = "../docker_view" }
+# Stand-in machines for the sidebar's Devices section (`ATHAS_SNAPSHOT_DEVICES`).
+collaboration = { path = "../collaboration" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

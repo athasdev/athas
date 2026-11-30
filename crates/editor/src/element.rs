@@ -29,14 +29,12 @@ use crate::{
     syntax::SyntaxKind,
 };
 
-/// Space between the gutter and the first column.
-fn text_padding() -> Pixels { px(6.) }
-/// The gutter, left to right: breakpoints (and diagnostics), folds, line numbers with git changes
-/// in their right padding.
-fn breakpoint_lane() -> Pixels { px(18.) }
-fn fold_lane() -> Pixels { px(10.) }
-fn number_pad_left() -> Pixels { px(16.) }
-fn number_gap() -> Pixels { px(12.) }
+/// The gutter, left to right: breakpoints (and diagnostics), line numbers, git changes in the gap
+/// after them, then folds next to the text, as VS Code lays it out.
+fn breakpoint_lane() -> Pixels { px(16.) }
+fn fold_lane() -> Pixels { px(16.) }
+fn number_pad_left() -> Pixels { px(4.) }
+fn number_gap() -> Pixels { px(6.) }
 fn git_bar() -> Pixels { px(3.) }
 fn scrollbar_width() -> Pixels { px(10.) }
 /// The minimap is at most this wide, and a sixth of the editor when that is narrower.
@@ -443,9 +441,17 @@ impl EditorElement {
         window.on_mouse_event({
             let editor = self.editor.clone();
             let text = text.clone();
+            let gutter = gutter.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
+                }
+                let over_gutter = gutter.is_hovered(window);
+                if editor.read(cx).gutter_hovered != over_gutter {
+                    editor.update(cx, |editor, cx| {
+                        editor.gutter_hovered = over_gutter;
+                        cx.notify();
+                    });
                 }
                 let over_minimap = editor.read(cx).layout.as_ref().and_then(|layout| layout.minimap).is_some_and(|minimap| minimap.bounds.contains(&event.position));
                 if editor.read(cx).minimap_hovered != over_minimap {
@@ -651,16 +657,16 @@ impl Editor {
         let buffer = self.document.buffer.clone();
         let line_count = buffer.line_count();
         let digits = line_count.to_string().len().max(2);
-        let numbers_width = if frame.line_numbers { number_pad_left() + char_width * digits as f32 + number_gap() } else { git_bar() * 2. };
-        let gutter_width = breakpoint_lane() + fold_lane() + numbers_width;
+        let numbers_width = if frame.line_numbers { number_pad_left() + char_width * digits as f32 } else { px(0.) } + number_gap();
+        let gutter_width = breakpoint_lane() + numbers_width + fold_lane();
         let gutter_bounds = Bounds::new(bounds.origin, size(gutter_width, bounds.size.height));
-        let fold_left = gutter_bounds.left() + breakpoint_lane();
-        let numbers_right = gutter_bounds.right() - if frame.line_numbers { number_gap() } else { git_bar() * 2. };
-        let git_left = gutter_bounds.right() - git_bar() * 2.;
+        let fold_left = gutter_bounds.left() + breakpoint_lane() + numbers_width;
+        let numbers_right = fold_left - number_gap();
+        let git_left = fold_left - (number_gap() + git_bar()) / 2.;
         let minimap_width = if frame.minimap && bounds.size.width > px(240.) { minimap_max_width().min(bounds.size.width / 6.).round() } else { px(0.) };
         let text_right = bounds.right() - if minimap_width > px(0.) { minimap_width + scrollbar_width() } else { px(0.) };
         let text_bounds = Bounds::from_corners(point(bounds.left() + gutter_width, bounds.top()), point(text_right, bounds.bottom()));
-        let text_width = text_bounds.size.width - text_padding() - if minimap_width > px(0.) { px(0.) } else { scrollbar_width() };
+        let text_width = text_bounds.size.width - if minimap_width > px(0.) { px(0.) } else { scrollbar_width() };
         let viewport_height = bounds.size.height;
 
         let wrap = self.soft_wrap(cx);
@@ -992,7 +998,7 @@ impl Editor {
             }
         }
         self.scroll.x = self.scroll.x.clamp(px(0.), max_scroll_x.max(self.scroll.x.min(px(0.))));
-        let origin = point(text_bounds.left() + text_padding() - self.scroll.x, text_bounds.top() - self.scroll.y);
+        let origin = point(text_bounds.left() - self.scroll.x, text_bounds.top() - self.scroll.y);
         let row_origin = |row: &RowHit| point(origin.x, row.top);
 
         // Decorations under the text.
@@ -1092,7 +1098,8 @@ impl Editor {
         }
 
         // The server's highlights of the symbol at the caret, or else words like it.
-        if frame.occurrences && self.focused && !self.lsp.highlights.is_empty() {
+        let occurrences = frame.occurrences && self.focused && self.occurrences_armed;
+        if occurrences && !self.lsp.highlights.is_empty() {
             for (range, kind) in &self.lsp.highlights {
                 if range.end < visible.start || range.start > visible.end {
                     continue;
@@ -1100,7 +1107,7 @@ impl Editor {
                 let border = (*kind == HighlightKind::Write).then_some(colors.border_strong);
                 span_quads(range, colors.selected, border, &mut underlays);
             }
-        } else if frame.occurrences && self.focused && !visible.is_empty() && visible.len() <= MAX_HIGHLIGHT_RANGE {
+        } else if occurrences && !visible.is_empty() && visible.len() <= MAX_HIGHLIGHT_RANGE {
             let newest = self.document.newest_selection().clone();
             let caret_word = newest.is_empty().then(|| buffer.word_range_at(newest.head)).flatten();
             let needle = if newest.is_empty() {
@@ -1316,7 +1323,7 @@ impl Editor {
                 gutter_icons.push((Bounds::new(point(lane_center - icon / 2., middle - icon / 2.), size(icon, icon)), IconName::ArrowRight.path().into(), colors.warning));
             }
             let folded = self.folds.is_folded(plan.line);
-            if folded || fold_ranges.iter().any(|range| range.start == plan.line) {
+            if folded || (self.gutter_hovered && fold_ranges.iter().any(|range| range.start == plan.line)) {
                 let icon = px(12.);
                 let path = if folded { IconName::ChevronRight } else { IconName::ChevronDown }.path();
                 let color = if folded { colors.foreground } else { colors.subtle_foreground };
@@ -1587,7 +1594,7 @@ impl Editor {
                         runs.push(TextRun { len: display_at(text.len()) - display_at(at), font: frame.font.clone(), color: colors.foreground, background_color: None, underline: None, strikethrough: None });
                     }
                     let shaped = text_system.shape_line(SharedString::from(display), font_size, &runs, None);
-                    sticky_rows.push((shaped, point(text_bounds.left() + text_padding() - self.scroll.x, top)));
+                    sticky_rows.push((shaped, point(text_bounds.left() - self.scroll.x, top)));
                     if frame.line_numbers {
                         let number = shape_number(*line, false);
                         sticky_rows.push((number.clone(), point(numbers_right - number.width, top)));
@@ -1634,12 +1641,17 @@ impl Editor {
         let mut scrollbar = Vec::new();
         let mut scrollbar_layout = None;
         if content_height > viewport_height && max_scroll_y > px(0.) {
-            let track = Bounds::new(point(bounds.right() - scrollbar_width(), bounds.top()), size(scrollbar_width(), viewport_height));
-            let thumb_height = (viewport_height * (viewport_height / content_height)).max(px(24.)).min(viewport_height);
-            let thumb_top = track.top() + (viewport_height - thumb_height) * (self.scroll.y / max_scroll_y);
-            let thumb = Bounds::new(point(track.left() + px(2.), thumb_top), size(scrollbar_width() - px(4.), thumb_height));
+            let thumb_width = scrollbar_width() - px(4.);
+            let thumb_radius = thumb_width / 2.;
+            // The thumb stops where its rounded end is concentric with the island's bottom-right
+            // corner, touching it at the edge instead of crossing the curve.
+            let track_height = (viewport_height - (ui::metrics::island_radius() - thumb_radius)).max(px(0.));
+            let track = Bounds::new(point(bounds.right() - scrollbar_width(), bounds.top()), size(scrollbar_width(), track_height));
+            let thumb_height = (track_height * (viewport_height / content_height)).max(px(24.)).min(track_height);
+            let thumb_top = track.top() + (track_height - thumb_height) * (self.scroll.y / max_scroll_y);
+            let thumb = Bounds::new(point(track.right() - thumb_width, thumb_top), size(thumb_width, thumb_height));
             let dragging = matches!(self.drag, Some(Drag::Scrollbar { .. }));
-            let mark_y = |offset: usize| track.top() + viewport_height * (map.to_display(offset).row as f32 / row_count.max(1) as f32);
+            let mark_y = |offset: usize| track.top() + track_height * (map.to_display(offset).row as f32 / row_count.max(1) as f32);
             if self.find_open
                 && let Some(find) = &self.find
             {
@@ -1657,15 +1669,15 @@ impl Editor {
                     HunkKind::Modified => colors.git_modified,
                     HunkKind::Deleted => colors.git_deleted,
                 };
-                let top = track.top() + viewport_height * (map.first_row_of_line(hunk.lines.start) as f32 / row_count.max(1) as f32);
+                let top = track.top() + track_height * (map.first_row_of_line(hunk.lines.start) as f32 / row_count.max(1) as f32);
                 let lines = hunk.lines.len().max(1);
-                let height = (viewport_height * (lines as f32 / row_count.max(1) as f32)).max(px(2.));
+                let height = (track_height * (lines as f32 / row_count.max(1) as f32)).max(px(2.));
                 scrollbar.push(fill(Bounds::new(point(track.left(), top), size(px(3.), height)), color));
             }
             for selection in selections.iter().take(500) {
                 scrollbar.push(fill(Bounds::new(point(track.left(), mark_y(selection.head)), size(scrollbar_width(), px(2.))), colors.foreground.opacity(0.35)));
             }
-            scrollbar.push(fill(thumb, colors.foreground.opacity(if dragging { 0.28 } else { 0.14 })).corner_radii(px(3.)));
+            scrollbar.push(fill(thumb, colors.foreground.opacity(if dragging { 0.28 } else { 0.14 })).corner_radii(thumb_radius));
             scrollbar_layout = Some(ScrollbarLayout { track, thumb });
         }
 

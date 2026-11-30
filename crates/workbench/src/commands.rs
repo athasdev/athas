@@ -92,7 +92,18 @@ impl Workbench {
         }
     }
 
+    /// Moves down the open picker of delegate `D`, when one is open: its shortcut pressed again
+    /// steps through the list instead of building a new one over it.
+    fn select_next_in_open_picker<D: palette::PickerDelegate>(&self, cx: &mut Context<Self>) -> bool {
+        let Some(picker) = self.modal.as_ref().and_then(|(view, _)| view.clone().downcast::<Picker<D>>().ok()) else { return false };
+        picker.update(cx, |picker, cx| picker.select_next_match(cx));
+        true
+    }
+
     pub fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+        if self.select_next_in_open_picker::<CommandPaletteDelegate>(cx) {
+            return;
+        }
         // Commands the palette's order names come first, so when several ids run one action the
         // listed one is the id kept.
         let mut ids = cx.default_global::<keymap::CommandRegistry>().ids().to_vec();
@@ -165,6 +176,9 @@ impl Workbench {
     }
 
     pub fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.select_next_in_open_picker::<QuickOpenDelegate>(cx) {
+            return;
+        }
         let roots: Vec<PathBuf> = self.state.active_project().map(|project| project.roots().into_iter().map(PathBuf::from).collect()).unwrap_or_default();
         let sessions = self
             .state
@@ -334,6 +348,16 @@ impl Workbench {
         self.settings_panel = Some((view.clone(), vec![dismiss]));
         view
     }
+
+    /// Opens the Devices view: the sessions this account syncs from your other machines, and the
+    /// one you pick, to drive. The web build has no devices of its own to show.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn open_devices(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| state.open_resource(collaboration::DEVICES_KIND, "", "Devices"));
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn open_devices(&mut self, _cx: &mut Context<Self>) {}
 
     /// Opens Settings on a page: `general`, `appearance`, `keyboard`, …
     pub fn open_settings_page(&mut self, page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {

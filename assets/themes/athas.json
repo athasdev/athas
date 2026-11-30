@@ -67,7 +67,10 @@
         "null": "#7656a8",
         "regex": "#287d3c",
         "jsx": "#14777d",
-        "jsx-attribute": "#a15c00"
+        "jsx-attribute": "#a15c00",
+        "parameter": "#b5473f",
+        "escape": "#a15c00",
+        "label": "#b83280"
       }
     },
     {
@@ -134,7 +137,10 @@
         "null": "#c8a2f4",
         "regex": "#8ccf9f",
         "jsx": "#61c0bf",
-        "jsx-attribute": "#e2a96b"
+        "jsx-attribute": "#e2a96b",
+        "parameter": "#f2a1a1",
+        "escape": "#e2a96b",
+        "label": "#e879c6"
       }
     }
   ]

@@ -18,6 +18,7 @@ type MouseHandler = Rc<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 pub struct Tab {
     id: ElementId,
     label: SharedString,
+    detail: Option<SharedString>,
     icon: Option<IconName>,
     leading: Option<gpui::AnyElement>,
     indicator: Option<gpui::AnyElement>,
@@ -40,6 +41,7 @@ impl Tab {
         Self {
             id: id.into(),
             label: label.into(),
+            detail: None,
             icon: None,
             leading: None,
             indicator: None,
@@ -109,6 +111,13 @@ impl Tab {
         self
     }
 
+    /// Dimmed text after the label, such as the folders that tell same-named files apart; it is
+    /// cut short before the label is.
+    pub fn detail(mut self, detail: Option<SharedString>) -> Self {
+        self.detail = detail;
+        self
+    }
+
     /// Shares the strip's width with the other stretched tabs, its label centred, as window
     /// tabs do.
     pub fn stretch(mut self) -> Self {
@@ -155,13 +164,15 @@ impl RenderOnce for Tab {
         let close_id = ElementId::Name(format!("{}-close", self.id).into());
         let hover_fg = colors.foreground;
         let hover_bg = colors.segment_track;
-        let close_hover = colors.accent;
+        // Translucent, so it shows over the active tab's raised fill as well as a hovered tab's.
+        let close_hover = colors.foreground.opacity(0.12);
         let forced = self.forced_hover && !self.active;
         let show_close = self.show_close.unwrap_or(self.active) || self.forced_hover;
         let text = if forced { hover_fg } else { text };
 
-        // `TabItem`: 12px in front, 24px behind for the close button, which sits 4px from the
-        // end as an extra-small ghost icon button (20px, subtle, accent fill on hover). Unsaved
+        // `TabItem`: 12px in front, 28px behind for the close button, which sits 4px from the
+        // end as an extra-small ghost icon button (20px, subtle, a fill on hover) with 4px
+        // between it and the label. Unsaved
         // changes show as an 8px primary dot after the label (`tab-bar-item.tsx`).
         let subtle = colors.subtle_foreground;
         let close_group = group.clone();
@@ -174,7 +185,7 @@ impl RenderOnce for Tab {
             .gap(metrics::chrome_gap())
             .h(metrics::tab())
             .when(self.stretch, |this| this.flex_1().min_w_0().justify_center().px(px(20.)))
-            .when(!self.stretch, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(8.)).pr(px(24.)))
+            .when(!self.stretch, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(8.)).pr(px(28.)))
             .rounded(metrics::radius_md())
             .text_size(typography::text_chrome())
             .text_color(text)
@@ -186,7 +197,27 @@ impl RenderOnce for Tab {
             .when(forced, |this| this.bg(hover_bg))
             .children(self.leading)
             .children(self.icon.map(|icon| Icon::new(icon).size(IconSize::XSmall).color(text)))
-            .child(div().min_w_0().when(!self.stretch, |this| this.flex_1()).truncate().when(self.preview, |this| this.italic()).child(self.label))
+            .child(match self.detail {
+                None => div().min_w_0().when(!self.stretch, |this| this.flex_1()).truncate().when(self.preview, |this| this.italic()).child(self.label),
+                Some(detail) => div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(!self.stretch, |this| this.flex_1())
+                    .when(self.preview, |this| this.italic())
+                    .child(div().flex_none().max_w_full().truncate().child(self.label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_size(typography::text_caption())
+                            .text_color(text.opacity(0.6))
+                            .child(detail),
+                    ),
+            })
             .when(self.dirty, |this| this.child(div().flex_none().size(px(8.)).rounded_full().bg(colors.primary)))
             .children(self.indicator)
             .child(

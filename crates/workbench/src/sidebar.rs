@@ -184,6 +184,9 @@ const PROJECT_SESSION_LIMIT: usize = 5;
 /// How many more rows each "Show more" adds. Every row of the sidebar is built on every frame,
 /// so a list of hundreds is paged rather than opened whole.
 const SESSION_PAGE: usize = 25;
+/// Sessions a device shows under it before "Show more", and how many more each press adds.
+const DEVICE_SESSION_LIMIT: usize = 5;
+const DEVICE_SESSION_PAGE: usize = 5;
 /// How long a new rename field keeps its focus through the menu closing.
 const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -205,13 +208,12 @@ impl Workbench {
             .flex_row()
             .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_sidebar(false, window, cx)))
             // Inside the shell the sidebar and the centre share a surface; a hairline divides
-            // them, in a gutter of its own so nothing in the sidebar sits over the grab area.
-            .child(
+            // them, and both sit flush against it.
+            .child(crate::resize_edge(
+                true,
+                hairline,
                 div()
                     .id("sidebar-resize")
-                    .flex_none()
-                    .h_full()
-                    .w(metrics::workbench_gap())
                     .flex()
                     .justify_center()
                     .cursor_col_resize()
@@ -220,7 +222,6 @@ impl Workbench {
                         div()
                             .w(px(1.))
                             .h_full()
-                            .bg(hairline)
                             .when(resizing, |this| this.bg(line))
                             .group_hover("sidebar-resize", move |style| style.bg(line)),
                     )
@@ -242,10 +243,16 @@ impl Workbench {
                             });
                         }
                     })),
-            )
+            ))
     }
 
     /// In a narrow window the sidebar floats over the centre, below the title row.
+    /// Opens the sidebar floating over a narrow window, for previews.
+    pub fn show_sidebar_overlay(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_overlay_open = true;
+        cx.notify();
+    }
+
     pub(crate) fn render_sidebar_overlay(
         &self,
         narrow: bool,
@@ -255,22 +262,40 @@ impl Workbench {
         if !narrow || !self.sidebar_overlay_open {
             return None;
         }
+        // It lies inside the shell, flush with its edges, so the title row and its sidebar
+        // toggle stay above it and take their own clicks (#817).
         Some(
             island(cx)
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(px(self.state.layout.sidebar_width))
-                .rounded(metrics::island_radius() + px(1.))
-                // Solid even with glass on: it floats over the centre, not the desktop,
-                // and a see-through surface showed the editor's text under the tool.
-                .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
-                .border_1()
-                .border_color(cx.theme().colors.border)
-                .shadow(vec![])
-                .occlude()
-                .child(self.render_sidebar(false, window, cx)),
+                .inset_0()
+                .child(
+                    div()
+                        .id("sidebar-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar_overlay_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    island(cx)
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(self.state.layout.sidebar_width))
+                        .rounded(metrics::island_radius())
+                        // Solid even with glass on: it floats over the centre, not the desktop,
+                        // and a see-through surface showed the editor's text under the tool.
+                        .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
+                        .border_r_1()
+                        .border_color(cx.theme().colors.border)
+                        .shadow(cx.theme().shadows.popover.clone())
+                        .occlude()
+                        .child(self.render_sidebar(false, window, cx)),
+                ),
         )
     }
 
@@ -284,7 +309,7 @@ impl Workbench {
             SidebarView::Files => self
                 .file_tree
                 .as_ref()
-                .map(|(tree, _)| tree.update(cx, |tree, cx| tree.render_header_actions(window, cx))),
+                .map(|(tree, _)| tree.update(cx, |tree, cx| (tree.render_more_action(cx), tree.render_header_actions(window, cx)))),
             // Source Control and GitHub put their buttons in their own header, beside the
             // section switcher.
             _ => None,
@@ -299,9 +324,9 @@ impl Workbench {
         // Files gets a titled header, as the Sessions list has: its two buttons (New, More) stay
         // visible, where a hidden row of five used to leave an empty band over the tree.
         let files_header = view == SidebarView::Files && extension_view.is_none();
-        let toolbar = actions.map(|actions| {
+        let toolbar = actions.map(|(more, actions)| {
             if files_header {
-                return ui::PanelHeader::new("Files").trailing(actions).into_any_element();
+                return ui::PanelHeader::new("Files").flush().more(more).trailing(actions).into_any_element();
             }
             div()
                 .flex()
@@ -313,6 +338,7 @@ impl Workbench {
                 .invisible()
                 .group_hover("sidebar-pane", |style| style.visible())
                 .child(actions)
+                .child(more)
                 .into_any_element()
         });
         let body = match view {
@@ -413,7 +439,9 @@ impl Workbench {
         };
         let mut cloud = self.cloud_sidebar_groups(cx);
 
-        let mut content = div().flex().flex_col().gap(px(12.)).px(metrics::sidebar_inset()).pb(px(8.));
+        // The header is a line of its own, not a label stuck to the first row: the list starts a
+        // gap below it, the same gap the footer keeps at the bottom.
+        let mut content = div().flex().flex_col().gap(px(12.)).px(metrics::sidebar_inset()).pt(metrics::workbench_gap()).pb(px(8.));
 
         let project = self.state.active_project().cloned();
         if project.is_none() {
@@ -425,24 +453,30 @@ impl Workbench {
         }
         // Chats (sessions of no open project) are sessions like any other and share the list.
         let project_id = project.as_ref().map(|project| project.id.clone());
-        let mut header_actions = div().flex().items_center().gap(px(2.)).child(self.render_session_filter(cx));
-        {
+        let new_session = Button::icon("project-new-session", IconName::Plus)
+            .size(ButtonSize::Small)
+            .plane(ui::Plane::Page)
+            .tooltip("New session")
+            .on_click(cx.listener({
+                let project_id = project_id.clone();
+                move |this, _, _, cx| this.start_session(project_id.clone(), cx)
+            }));
+        let header_actions = div().flex().items_center().gap(px(2.)).child(new_session).child(self.render_session_filter(cx));
+        let header_more = {
             let menu_key = "sessions-actions".to_string();
             let menu_open = self.menu_is_open(&menu_key);
-            header_actions = header_actions.child(
-                Button::icon("session-actions", IconName::Dots)
-                    .size(ButtonSize::Small)
-                    .plane(ui::Plane::Page)
-                    .active(menu_open)
-                    .tooltip("Session actions")
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        let entries = this.session_list_menu_entries(cx);
-                        let position = event.position();
-                        let position = point(position.x + px(8.), position.y + px(8.));
-                        this.show_menu(&menu_key, entries, position, Anchor::TopRight, window, cx);
-                    })),
-            );
-        }
+            Button::icon("session-actions", IconName::Dots)
+                .size(ButtonSize::Small)
+                .plane(ui::Plane::Page)
+                .active(menu_open)
+                .tooltip("Session actions")
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let entries = this.session_list_menu_entries(cx);
+                    let position = event.position();
+                    let position = point(position.x + px(8.), position.y + px(8.));
+                    this.show_menu(&menu_key, entries, position, Anchor::TopRight, window, cx);
+                }))
+        };
         let sessions: Vec<&Session> = lists.project.iter().chain(lists.chats.iter()).copied().collect();
         let outside = project
             .as_ref()
@@ -458,21 +492,8 @@ impl Workbench {
                 }),
             );
         }
-        section = section.child(
-            Button::new("project-new-session", "New session")
-                .leading_icon(IconName::Plus)
-                .size(ButtonSize::Small)
-                .plane(ui::Plane::Page)
-                .full_width()
-                .align_start()
-                .regular_weight()
-                .on_click(cx.listener({
-                    let project_id = project_id.clone();
-                    move |this, _, _, cx| this.start_session(project_id.clone(), cx)
-                })),
-        );
-        // Pinned sessions sit right under the button, over a line that divides them from the
-        // project's own list.
+        // Pinned sessions sit at the top, over a line that divides them from the project's own
+        // list.
         if !lists.pinned.is_empty() {
             section = section.child(
                 div()
@@ -487,9 +508,9 @@ impl Workbench {
         let mut list = div().flex().flex_col().gap(px(1.));
         let filter = self.session_filter;
         if sessions.is_empty() && outside.is_empty() {
-            // The New session button above says what to do; a row repeating it read as a session.
+            // The header's New session button says what to do; a row repeating it read as a session.
             list = list.child(
-                ui::quiet_note("No sessions yet", cx).px(px(6.)).py(px(2.)),
+                ui::quiet_note("No sessions yet", cx).w_full().text_center().py(px(24.)),
             );
         } else {
             let list_key = project_id.as_ref().map_or_else(|| "chats".to_string(), |id| id.0.clone());
@@ -564,6 +585,11 @@ impl Workbench {
             );
         }
 
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(devices) = self.render_devices_section(cx) {
+            content = content.child(devices);
+        }
+
         let scroll = window.use_keyed_state("sessions-scroll-handle", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
         let list = div()
             .id("sessions-scroll")
@@ -606,9 +632,306 @@ impl Workbench {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(ui::PanelHeader::new("Sessions").trailing(header_actions))
-            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll)), &scroll, ui::sidebar_fade_plane(cx)).flex_1())
+            .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
+            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush()), &scroll, ui::sidebar_fade_plane(cx)).flex_1())
             .child(self.render_sessions_footer(cx))
+    }
+
+    /// Your other machines under the session list: each one a row that unfolds into the sessions
+    /// it syncs here (`collaboration::device_list`). A session of another machine opens as a
+    /// tab that drives it; one of this machine's is the session already in the list above.
+    #[cfg(not(target_family = "wasm"))]
+    fn render_devices_section(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use collaboration::device_list;
+
+        let colors = cx.theme().colors.clone();
+        let now = now_ms() as i64;
+        let sync_on = device_list::sync_on(cx);
+        // Signed out there is no account to have machines: the row says so and opens the page
+        // that signs in, rather than a list that is empty for a reason it does not give.
+        if !account::AccountStore::global(cx).is_some_and(|store| store.read(cx).is_signed_in()) {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(SectionLabel::new("Devices"))
+                    .child(
+                        SidebarListItem::new("devices-signed-out", "Sign in to see your machines")
+                            .leading(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let mut devices = device_list::devices(cx).to_vec();
+        // The machine in front of you is always one of your machines, whether or not it syncs
+        // anything yet. Without it the section is empty on the day it matters most: before the
+        // second machine has ever synced.
+        if !devices.iter().any(|device| device.here) {
+            devices.push(device_list::this_device(now));
+        }
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for device in &devices {
+            let presence = device_list::presence_of(device, now);
+            let (dot, tone) = match presence {
+                device_list::Presence::Active => (colors.success, colors.foreground),
+                device_list::Presence::Idle => (colors.warning, colors.muted_foreground),
+                device_list::Presence::Away => (colors.subtle_foreground, colors.subtle_foreground),
+            };
+            let shown = self.expanded_devices.get(&device.id).copied();
+            let open = shown.is_some();
+            let last_synced = Some(device.last_seen).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
+            let leading = div()
+                .flex()
+                .items_center()
+                .gap(px(3.))
+                .child(
+                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .size(IconSize::XSmall)
+                        .color(colors.subtle_foreground),
+                )
+                .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(tone));
+            let toggle_id = device.id.clone();
+            if let Some((_, input, _, _)) = self.device_rename.as_ref().filter(|(key, ..)| *key == device.key) {
+                rows.push(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .gap(metrics::chrome_gap())
+                        .min_h(metrics::list_row())
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(metrics::radius_md())
+                        .bg(colors.selected)
+                        .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
+                        .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
+            let row = SidebarListItem::new(gpui::ElementId::Name(format!("device-{}", device.id).into()), device.name.clone())
+                .leading(leading)
+                .detail(if device.here { "This device".to_string() } else { last_synced.clone().unwrap_or_default() })
+                .indicator(Some(div().flex_none().size(px(6.)).rounded_full().bg(dot)))
+                .trailing(device.sessions.len().to_string())
+                .active(open)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match this.expanded_devices.contains_key(&toggle_id) {
+                        true => {
+                            this.expanded_devices.remove(&toggle_id);
+                        }
+                        false => {
+                            this.expanded_devices.insert(toggle_id.clone(), DEVICE_SESSION_LIMIT);
+                        }
+                    }
+                    cx.notify();
+                }))
+                .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
+                    this.show_menu("device-context", entries, event.position, Anchor::TopLeft, window, cx);
+                }));
+            // What the row's parts mean, said once where a person would ask: the system, whether
+            // the machine is still syncing, and when it last did.
+            let tooltip = match (device.here, last_synced.clone()) {
+                (true, _) => format!("{} · this machine", device.platform.label()),
+                (false, Some(synced)) => format!("{} · {} · last synced {synced} ago", device.platform.label(), presence.label()),
+                (false, None) => format!("{} · {}", device.platform.label(), presence.label()),
+            };
+            rows.push(
+                div()
+                    .id(gpui::ElementId::Name(format!("device-row-{}", device.id).into()))
+                    .tooltip(ui::Tooltip::text(tooltip))
+                    .child(row)
+                    .into_any_element(),
+            );
+            let Some(shown) = shown else { continue };
+            if device.sessions.is_empty() {
+                rows.push(
+                    div()
+                        .pl(px(14.))
+                        .child(ui::quiet_note(if sync_on { "No sessions synced yet" } else { "Session sync is off" }, cx).px(px(6.)).py(px(2.)))
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let visible = device.sessions.len().min(shown);
+            let hidden = device.sessions.len() - visible;
+            let here = device.here;
+            rows.extend(device.sessions.iter().take(visible).map(|session| {
+                let age = Some(session.updated_at).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
+                let (share_id, title) = (session.share_id.clone(), session.title.clone());
+                let source = session.source_id.clone();
+                let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
+                let whole = session.title.clone();
+                div()
+                    .id(gpui::ElementId::Name(format!("device-session-row-{}", session.share_id).into()))
+                    .pl(px(14.))
+                    .when(!whole.trim().is_empty(), |this| this.tooltip(ui::Tooltip::text(whole)))
+                    .child(
+                        SidebarListItem::new(gpui::ElementId::Name(format!("device-session-{}", session.share_id).into()), label)
+                            .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .trailing(
+                                div()
+                                    .text_size(ui::typography::text_caption())
+                                    .text_color(colors.subtle_foreground)
+                                    .children(age),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                // A session of this machine is one of the list above; the tab
+                                // that drives a session is for the machines that are not here.
+                                match (here, source.clone()) {
+                                    (true, Some(id)) => this.open_session(workspace::SessionId(id), window, cx),
+                                    (true, None) => {}
+                                    (false, _) => {
+                                        let (share_id, title) = (share_id.clone(), title.clone());
+                                        this.update_state(cx, |state| {
+                                            state.open_resource(collaboration::DEVICE_SESSION_KIND, &share_id, &title)
+                                        });
+                                    }
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            }));
+            if hidden > 0 || shown > DEVICE_SESSION_LIMIT {
+                let step = hidden.min(DEVICE_SESSION_PAGE);
+                let label = if hidden == 0 { "Show less".to_string() } else { format!("Show {step} more") };
+                let more_id = device.id.clone();
+                rows.push(
+                    div()
+                        .pl(px(14.))
+                        .child(
+                            SidebarListItem::new(gpui::ElementId::Name(format!("device-more-{}", device.id).into()), label)
+                                .leading(
+                                    Icon::new(if hidden == 0 { IconName::ChevronUp } else { IconName::ChevronDown })
+                                        .size(IconSize::XSmall)
+                                        .color(colors.subtle_foreground),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let shown = this.expanded_devices.entry(more_id.clone()).or_insert(DEVICE_SESSION_LIMIT);
+                                    *shown = if hidden == 0 { DEVICE_SESSION_LIMIT } else { *shown + DEVICE_SESSION_PAGE };
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    SectionLabel::new("Devices").trailing(
+                        Button::icon("devices-open", IconName::SidebarRight)
+                            .size(ButtonSize::Small)
+                            .plane(ui::Plane::Page)
+                            .active(self.secondary_is("sessions-devices"))
+                            .tooltip("All devices")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_secondary(crate::secondary::Secondary::Devices, window, cx)
+                            })),
+                    ),
+                )
+                .child(div().flex().flex_col().gap(px(1.)).children(rows))
+                .when(!sync_on, |this| {
+                    this.child(
+                        SidebarListItem::new("devices-sync-off", "Turn on session sync")
+                            .leading(Icon::new(IconName::CloudSlash).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// What a device's row offers: the name it goes by here. This machine takes the name with
+    /// it -- it publishes under the new one, so every device of the account sees it. Another
+    /// machine is named here only; it goes on calling itself whatever its owner called it.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn device_menu_entries(&self, key: &str, name: &str, cx: &mut Context<Self>) -> Vec<ui::MenuEntry> {
+        let this = cx.weak_entity();
+        let (rename_key, reset_key) = (key.to_string(), key.to_string());
+        let named = collaboration::device_list::chosen_name(key, cx).is_some();
+        let mut entries = vec![
+            ui::MenuItem::new("Rename…")
+                .icon(IconName::PencilLine)
+                .on_select(move |window, cx| {
+                    let key = rename_key.clone();
+                    this.update(cx, |this, cx| this.start_device_rename(&key, window, cx)).ok();
+                })
+                .into(),
+        ];
+        if named {
+            let this = cx.weak_entity();
+            entries.push(
+                ui::MenuItem::new("Use the name it reports")
+                    .icon(IconName::ArrowCounterClockwise)
+                    .on_select(move |_, cx| {
+                        let key = reset_key.clone();
+                        this.update(cx, |_, cx| collaboration::device_list::rename(&key, None, cx)).ok();
+                    })
+                    .into(),
+            );
+        }
+        let _ = name;
+        entries
+    }
+
+    /// Turns a device's row into a field, as a session's row does.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn start_device_rename(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = collaboration::device_list::devices(cx)
+            .iter()
+            .find(|device| device.key == key)
+            .map(|device| device.name.clone())
+            .unwrap_or_else(|| key.to_string());
+        let input = cx.new(|cx| {
+            let mut input = ui::TextInput::new(window, cx).appearance(ui::InputAppearance::Bare).placeholder("Device name");
+            input.set_text(name, cx);
+            input.select_all_text(cx);
+            input
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &ui::TextInputEvent, window, cx| match event {
+            ui::TextInputEvent::Confirmed => this.finish_device_rename(true, cx),
+            ui::TextInputEvent::Cancelled => this.finish_device_rename(false, cx),
+            ui::TextInputEvent::Blurred => {
+                let Some((_, input, _, opened)) = &this.device_rename else { return };
+                if opened.elapsed() < RENAME_FOCUS_SETTLE {
+                    let input = input.clone();
+                    window.defer(cx, move |window, cx| {
+                        let handle = input.focus_handle(cx);
+                        window.focus(&handle, cx);
+                    });
+                } else {
+                    this.finish_device_rename(true, cx);
+                }
+            }
+            _ => {}
+        });
+        let focus = input.clone();
+        window.defer(cx, move |window, cx| {
+            let handle = focus.focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        self.device_rename = Some((key.to_string(), input, subscription, std::time::Instant::now()));
+        cx.notify();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn finish_device_rename(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some((key, input, _, _)) = self.device_rename.take() else { return };
+        let name = input.read(cx).text().trim().to_string();
+        if keep {
+            // An empty field is the machine asking for its own name back.
+            collaboration::device_list::rename(&key, Some(name).filter(|name| !name.is_empty()), cx);
+        }
+        cx.notify();
     }
 
     /// The rows under the session list: Usage and Accounts each open their menu where they were
@@ -776,9 +1099,14 @@ impl Workbench {
             git.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
             return;
         }
+        // GitHub's two open in the secondary column as well, beside the sidebar that opened them.
         let Some((github, _)) = self.github_panel.as_ref() else { return };
-        let Some(list) = github.clone().update(cx, |panel, cx| panel.command_surface(which, cx)) else { return };
-        palette::show_command_list(cx, list);
+        let section = match which {
+            "releases" => github_panel::Section::Releases,
+            "deployments" => github_panel::Section::Deployments,
+            _ => return,
+        };
+        github.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
     }
 
     /// A search field over an open menu's rows, as the Source Control menus have.

@@ -71,7 +71,12 @@
         "string": "#98bb6c",
         "tag": "#e46876",
         "type": "#7aa89f",
-        "variable": "#dcd7ba"
+        "variable": "#dcd7ba",
+        "variable-builtin": "#ff5d62",
+        "macro": "#ffa066",
+        "namespace": "#dcd7ba",
+        "label": "#7aa89f",
+        "escape": "#7fb4ca"
       }
     }
   ],

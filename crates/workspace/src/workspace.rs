@@ -1260,6 +1260,12 @@ impl WorkspaceState {
         }
     }
 
+    pub fn set_session_agent(&mut self, id: &SessionId, agent: &str) {
+        if let Some(session) = self.session_mut(id) {
+            session.agent = agent.to_string();
+        }
+    }
+
     pub fn set_session_status(&mut self, id: &SessionId, status: SessionStatus) {
         if let Some(session) = self.session_mut(id) {
             session.status = status;
@@ -1934,6 +1940,12 @@ impl WorkspaceState {
     pub fn sidebar_sessions(&self) -> SidebarSessions<'_> {
         let mut lists = SidebarSessions::default();
         for session in &self.sessions {
+            // A session that was never written in is not history: it is the New session button
+            // having been pressed, and its tab is already on screen. It joins the list when it
+            // has a first prompt to be named after.
+            if session.is_unused() {
+                continue;
+            }
             if session.archived_at.is_some() {
                 lists.archived.push(session);
             } else if session.pinned {
@@ -2300,6 +2312,9 @@ mod tests {
         let session = state.new_session(Some(athas.clone()), "claude-code");
         let chat = state.new_session(None, "claude-code");
         assert_eq!(state.focus, Some(Owner::Session(chat.clone())));
+        // Both have been written in: an untouched session is not listed (`unused_sessions_are_not_history`).
+        state.touch_session(&session, now_ms());
+        state.touch_session(&chat, now_ms());
         let lists = state.sidebar_sessions();
         assert_eq!(lists.project.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&session]);
         assert_eq!(lists.chats.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&chat]);
@@ -2308,6 +2323,17 @@ mod tests {
         assert!(state.sidebar_sessions().chats.iter().any(|s| s.id == session));
         state.open_project("/code/athas");
         assert!(state.sidebar_sessions().project.iter().any(|s| s.id == session));
+    }
+
+    #[test]
+    fn unused_sessions_are_not_history() {
+        let mut state = WorkspaceState::default();
+        let athas = state.open_project("/code/athas");
+        let session = state.new_session(Some(athas), "claude-code");
+        let lists = state.sidebar_sessions();
+        assert!(lists.project.is_empty() && lists.chats.is_empty(), "a session nobody wrote in is not listed");
+        state.touch_session(&session, now_ms());
+        assert_eq!(state.sidebar_sessions().project.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&session]);
     }
 
     #[test]

@@ -37,13 +37,11 @@ pub fn url_at(line: &str, column: usize) -> Option<(Range<usize>, String)> {
 /// The quoted file path around byte `column` of `line`, resolved against the file it is in (or the
 /// project root for a path starting with `/`). Only quotes that read like a path to a file count.
 pub fn file_reference_at(line: &str, column: usize, source: &Path, root: Option<&Path>) -> Option<(Range<usize>, PathBuf)> {
-    let found = QUOTED.captures_iter(line).find_map(|captures| {
-        let raw = captures.get(1).or_else(|| captures.get(2)).or_else(|| captures.get(3))?;
-        (raw.start() <= column && column <= raw.end()).then_some(raw)
-    })?;
-    let lookup = strip_suffix(found.as_str().trim());
+    let range = quoted_at(line, column)?;
+    let quoted = &line[range.clone()];
+    let lookup = strip_suffix(quoted.trim());
     let lookup = percent_decode(lookup);
-    if lookup.is_empty() || is_external(found.as_str()) || is_external(&lookup) || !FILE_PATH.is_match(&lookup) {
+    if lookup.is_empty() || is_external(quoted) || is_external(&lookup) || !FILE_PATH.is_match(&lookup) {
         return None;
     }
     let target = if DRIVE.is_match(&lookup) {
@@ -53,7 +51,15 @@ pub fn file_reference_at(line: &str, column: usize, source: &Path, root: Option<
     } else {
         normalize(&source.parent()?.join(&lookup))
     };
-    Some((found.range(), target))
+    Some((range, target))
+}
+
+/// The inside of the quoted string around byte `column` of `line`, without its quotes.
+pub fn quoted_at(line: &str, column: usize) -> Option<Range<usize>> {
+    QUOTED.captures_iter(line).find_map(|captures| {
+        let raw = captures.get(1).or_else(|| captures.get(2)).or_else(|| captures.get(3))?;
+        (raw.start() <= column && column <= raw.end()).then(|| raw.range())
+    })
 }
 
 fn strip_suffix(value: &str) -> &str {
@@ -119,6 +125,15 @@ impl Editor {
         Some((start + range.start..start + range.end, LinkTarget::File(path)))
     }
 
+    /// The inside of the quoted string around `offset`, such as an import's module path.
+    pub(crate) fn quoted_range_at(&self, offset: usize) -> Option<Range<usize>> {
+        let buffer = &self.document.buffer;
+        let line = buffer.line_of(offset);
+        let start = buffer.line_start(line);
+        let range = quoted_at(&buffer.line(line), offset - start)?;
+        Some(start + range.start..start + range.end)
+    }
+
     pub(crate) fn open_document_link(&mut self, target: LinkTarget, cx: &mut Context<Self>) {
         match target {
             LinkTarget::Url(url) => cx.open_url(&url),
@@ -138,6 +153,14 @@ mod tests {
         assert_eq!(url_at(line, 10), Some((4..26, "https://athas.dev/docs".into())));
         assert_eq!(url_at(line, 2), None);
         assert_eq!(url_at(line, 35).map(|(_, url)| url), Some("mailto:hi@athas.dev".into()));
+    }
+
+    #[test]
+    fn a_quoted_module_path_is_one_range() {
+        let line = r#"import { x } from "@flint.fyi/core";"#;
+        assert_eq!(quoted_at(line, 21), Some(19..34));
+        assert_eq!(quoted_at(line, 33), Some(19..34));
+        assert_eq!(quoted_at(line, 10), None);
     }
 
     #[test]

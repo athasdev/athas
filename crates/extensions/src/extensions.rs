@@ -69,6 +69,8 @@ pub struct ExtensionStatus {
     pub error: Option<SharedString>,
     /// Why the enterprise policy blocks installing it.
     pub blocked: bool,
+    /// An agent found on the machine rather than installed here: nothing of it is ours to remove.
+    pub external: bool,
 }
 
 pub struct Extensions {
@@ -98,6 +100,39 @@ pub struct Extensions {
 }
 
 impl Global for Extensions {}
+
+/// What the agent host knows of an agent's program.
+#[derive(Clone, Debug, Default)]
+pub struct AgentInstall {
+    pub installed: bool,
+    /// Found on the machine rather than installed by this app, which does not remove it.
+    pub external: bool,
+    pub version: Option<String>,
+    pub update_available: bool,
+    pub operation: Option<Operation>,
+    pub error: Option<SharedString>,
+}
+
+/// The one place that knows whether an agent is installed: the host that runs agents. An agent
+/// extension keeps no install record of its own, so the two cannot disagree; it asks here.
+pub struct AgentHost {
+    pub status: std::rc::Rc<dyn Fn(&str, &App) -> AgentInstall>,
+    pub install: std::rc::Rc<dyn Fn(&str, &mut App)>,
+    pub uninstall: std::rc::Rc<dyn Fn(&str, &mut App)>,
+}
+
+impl Global for AgentHost {}
+
+pub fn set_agent_host(host: AgentHost, cx: &mut App) {
+    cx.set_global(host);
+}
+
+/// Tells the extension views an agent's install state changed, so they draw it again.
+pub fn agent_host_changed(cx: &mut App) {
+    if cx.has_global::<Extensions>() {
+        cx.update_global::<Extensions, _>(|_, _| {});
+    }
+}
 
 impl Extensions {
     fn new(dir: Option<PathBuf>, cdn_base_url: Option<String>) -> Self {
@@ -247,7 +282,26 @@ impl Extensions {
         Some((entry.manifest.id.clone(), entry.manifest.display_name.clone()))
     }
 
-    pub fn status(&self, id: &str, settings: &settings::Settings) -> ExtensionStatus {
+    /// The agent an extension contributes, when a host answers for its install state.
+    fn hosted_agent(&self, id: &str, cx: &App) -> Option<String> {
+        cx.try_global::<AgentHost>()?;
+        self.catalog.get(id)?.manifest.agents().next().map(|agent| agent.id.clone())
+    }
+
+    pub fn status(&self, id: &str, settings: &settings::Settings, cx: &App) -> ExtensionStatus {
+        if let Some(agent) = self.hosted_agent(id, cx) {
+            let install = (cx.global::<AgentHost>().status)(&agent, cx);
+            return ExtensionStatus {
+                installed: install.installed,
+                enabled: install.installed,
+                installed_version: install.version,
+                update_available: install.update_available,
+                operation: install.operation,
+                error: install.error,
+                blocked: !allowed_by_policy(id, settings),
+                external: install.external,
+            };
+        }
         let record = self.store.get(id);
         let available = self.catalog.get(id).map(|entry| entry.manifest.version.as_str());
         ExtensionStatus {
@@ -260,11 +314,20 @@ impl Extensions {
             operation: self.operations.get(id).copied(),
             error: self.errors.get(id).cloned(),
             blocked: !allowed_by_policy(id, settings),
+            external: false,
         }
     }
 
-    pub fn installed_count(&self) -> usize {
-        self.store.records().count()
+    pub fn installed_count(&self, cx: &App) -> usize {
+        let hosted = cx.try_global::<AgentHost>();
+        let agents = self
+            .catalog
+            .entries()
+            .iter()
+            .filter_map(|entry| entry.manifest.agents().next())
+            .filter(|agent| hosted.is_some_and(|host| (host.status)(&agent.id, cx).installed))
+            .count();
+        self.store.records().filter(|(id, _)| self.hosted_agent(id, cx).is_none()).count() + agents
     }
 
     pub fn icon_themes(&self) -> &[Arc<IconTheme>] {
@@ -297,6 +360,13 @@ impl Extensions {
             .entries()
             .iter()
             .flat_map(|entry| entry.manifest.mcp_servers().map(|server| (entry.manifest.id.clone(), server.clone())).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// The sandbox providers of enabled extensions, with the extension each comes from.
+    pub fn sandbox_providers(&self) -> Vec<(String, manifest::SandboxProviderContribution)> {
+        self.active_manifests()
+            .flat_map(|(id, manifest)| manifest.sandbox_providers().map(|provider| (id.to_string(), provider.clone())).collect::<Vec<_>>())
             .collect()
     }
 
@@ -461,7 +531,7 @@ pub fn refresh_catalog(cx: &mut App) -> Task<()> {
                 let extensions = get(cx);
                 let settings = settings::get(cx);
                 let installed = installed_versions(extensions);
-                let updates: Vec<String> = installed.iter().map(|(id, _)| id.clone()).filter(|id| extensions.status(id, settings).update_available).collect();
+                let updates: Vec<String> = installed.iter().map(|(id, _)| id.clone()).filter(|id| extensions.status(id, settings, cx).update_available).collect();
                 telemetry::record_extension_update_check(cx, &installed, &updates);
             });
         }
@@ -480,6 +550,11 @@ pub fn install(id: &str, cx: &mut App) -> Task<Result<()>> {
             extensions.errors.insert(id.clone(), error.to_string().into());
         });
         return Task::ready(Err(error));
+    }
+    if let Some(agent) = extensions.hosted_agent(&id, cx) {
+        let install = cx.global::<AgentHost>().install.clone();
+        install(&agent, cx);
+        return Task::ready(Ok(()));
     }
     if extensions.operations.contains_key(&id) {
         return Task::ready(Ok(()));
@@ -566,7 +641,12 @@ pub fn install(id: &str, cx: &mut App) -> Task<Result<()>> {
 #[cfg(not(target_family = "wasm"))]
 pub fn uninstall(id: &str, cx: &mut App) -> Task<Result<()>> {
     let id = id.to_string();
+    if let Some(agent) = get(cx).hosted_agent(&id, cx) {
+        let uninstall = cx.global::<AgentHost>().uninstall.clone();
+        uninstall(&agent, cx);
+    }
     let extensions = get(cx);
+    // An agent extension has a record only from a version that kept one; it goes with the agent.
     if !extensions.store.is_installed(&id) || extensions.operations.contains_key(&id) {
         return Task::ready(Ok(()));
     }
@@ -754,7 +834,7 @@ pub fn update_all(cx: &mut App) -> Task<Result<()>> {
         .entries()
         .iter()
         .map(|entry| entry.manifest.id.clone())
-        .filter(|id| extensions.status(id, settings).update_available)
+        .filter(|id| extensions.status(id, settings, cx).update_available)
         .collect();
     let tasks: Vec<Task<Result<()>>> = ids.iter().map(|id| install(id, cx)).collect();
     cx.spawn(async move |_| {
@@ -1111,7 +1191,7 @@ mod tests {
         cx.update(|cx| {
             assert!(theme::registry(cx).get("test-dark").is_some());
             assert!(theme::registry(cx).get("athas-dark").is_some());
-            let status = get(cx).status("athas.theme.test", settings::get(cx));
+            let status = get(cx).status("athas.theme.test", settings::get(cx), cx);
             assert!(status.installed && status.enabled && status.operation.is_none());
 
             settings::update(cx, |settings| {
@@ -1135,9 +1215,75 @@ mod tests {
         task.await.unwrap();
         cx.update(|cx| {
             assert!(theme::registry(cx).get("test-dark").is_none());
-            assert!(!get(cx).status("athas.theme.test", settings::get(cx)).installed);
+            assert!(!get(cx).status("athas.theme.test", settings::get(cx), cx).installed);
         });
         assert!(!dir.path().join("athas.theme.test").exists());
+    }
+
+    /// A sandbox provider ships no files -- the provider is built into Athas -- so installing it
+    /// downloads nothing and writes its manifest straight into the extensions folder. Nothing
+    /// has to exist on the CDN for it to install.
+    #[gpui::test]
+    async fn installs_a_provider_that_has_no_package(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        setup(cx, Some(dir.path().to_path_buf()));
+        let id = "athas.sandbox.e2b";
+        cx.update(|cx| {
+            let entry = get(cx).catalog.get(id).expect("the bundled catalog offers it");
+            assert_eq!(entry.kind, ExtensionKind::Sandbox);
+            assert!(!entry.manifest.has_package());
+            assert!(!get(cx).status(id, settings::get(cx), cx).installed);
+        });
+
+        cx.executor().allow_parking();
+        cx.update(|cx| install(id, cx)).await.unwrap();
+
+        cx.update(|cx| {
+            let status = get(cx).status(id, settings::get(cx), cx);
+            assert!(status.installed && status.enabled && status.operation.is_none());
+            assert_eq!(get(cx).manifest(id).map(|manifest| manifest.sandbox_providers().count()), Some(1));
+        });
+        assert!(dir.path().join(id).join("extension.json").exists(), "the manifest is kept where the app reads it");
+
+        // It survives a restart, as every other install does.
+        setup(cx, Some(dir.path().to_path_buf()));
+        assert!(cx.update(|cx| get(cx).status(id, settings::get(cx), cx).installed));
+    }
+
+    #[gpui::test]
+    async fn an_agent_extension_is_installed_when_its_host_says_so(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        setup(cx, Some(dir.path().to_path_buf()));
+        let id = "athas.agent.gemini-cli";
+        let programs: Rc<RefCell<Vec<String>>> = Rc::default();
+        cx.update(|cx| {
+            let (status, install, uninstall) = (programs.clone(), programs.clone(), programs.clone());
+            set_agent_host(
+                AgentHost {
+                    status: Rc::new(move |agent, _| AgentInstall { installed: status.borrow().iter().any(|id| id == agent), ..AgentInstall::default() }),
+                    install: Rc::new(move |agent, _| install.borrow_mut().push(agent.to_string())),
+                    uninstall: Rc::new(move |agent, _| uninstall.borrow_mut().retain(|id| id != agent)),
+                },
+                cx,
+            );
+            assert!(!get(cx).status(id, settings::get(cx), cx).installed);
+            assert_eq!(get(cx).installed_count(cx), 0);
+        });
+
+        cx.update(|cx| install(id, cx)).await.unwrap();
+        cx.update(|cx| {
+            assert_eq!(*programs.borrow(), ["gemini-cli"]);
+            assert!(get(cx).status(id, settings::get(cx), cx).installed);
+            assert_eq!(get(cx).installed_count(cx), 1);
+            assert!(!get(cx).store.is_installed(id), "the host keeps the install; the extension keeps no record of it");
+        });
+
+        cx.update(|cx| uninstall(id, cx)).await.unwrap();
+        cx.update(|cx| {
+            assert!(programs.borrow().is_empty());
+            assert!(!get(cx).status(id, settings::get(cx), cx).installed);
+        });
     }
 
     #[gpui::test]
@@ -1159,7 +1305,7 @@ mod tests {
         let task = cx.update(|cx| install("athas.theme.test", cx));
         assert!(task.await.is_err());
         cx.update(|cx| {
-            let status = get(cx).status("athas.theme.test", settings::get(cx));
+            let status = get(cx).status("athas.theme.test", settings::get(cx), cx);
             assert!(!status.installed);
             assert!(status.error.unwrap().contains("checksum mismatch"));
         });
@@ -1185,7 +1331,7 @@ mod tests {
 
             set_enabled("athas.mcp.github", false, cx).unwrap();
             assert!(get(cx).mcp_servers().is_empty());
-            assert!(get(cx).status("athas.mcp.github", settings::get(cx)).installed);
+            assert!(get(cx).status("athas.mcp.github", settings::get(cx), cx).installed);
         });
     }
 
@@ -1228,7 +1374,7 @@ mod tests {
         task.await.unwrap();
         cx.update(|cx| {
             let extensions = get(cx);
-            assert!(extensions.status("athas.fixture", settings::get(cx)).installed);
+            assert!(extensions.status("athas.fixture", settings::get(cx), cx).installed);
             let statuses = extensions.tool_statuses("athas.fixture").unwrap();
             assert_eq!(statuses.lsp, Some(ToolState::Installed));
             assert!(matches!(statuses.formatter, Some(ToolState::Failed(_))), "a formatter that fails leaves an issue");
@@ -1262,7 +1408,7 @@ mod tests {
         let task = cx.update(|cx| install("athas.fixture", cx));
         assert!(task.await.is_err());
         cx.update(|cx| {
-            let status = get(cx).status("athas.fixture", settings::get(cx));
+            let status = get(cx).status("athas.fixture", settings::get(cx), cx);
             assert!(!status.installed);
             assert!(status.error.unwrap().contains("404"));
         });
@@ -1298,8 +1444,8 @@ mod tests {
                 settings.enterprise_require_extension_allowlist = true;
                 settings.enterprise_allowed_extension_ids = vec!["athas.rust".into()];
             });
-            assert!(get(cx).status("athas.mcp.github", settings::get(cx)).blocked);
-            assert!(!get(cx).status("athas.rust", settings::get(cx)).blocked);
+            assert!(get(cx).status("athas.mcp.github", settings::get(cx), cx).blocked);
+            assert!(!get(cx).status("athas.rust", settings::get(cx), cx).blocked);
             install("athas.mcp.github", cx)
         });
         assert!(futures::FutureExt::now_or_never(error).unwrap().is_err());

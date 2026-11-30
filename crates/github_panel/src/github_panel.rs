@@ -6,7 +6,7 @@
 //! or page reopens at once and refreshes behind the scenes.
 
 pub mod auth;
-mod command_surface;
+mod section_panel;
 mod create_view;
 mod delivery_view;
 mod diff;
@@ -30,7 +30,6 @@ mod pr_view;
 pub mod quick_open;
 pub mod relay;
 mod repo;
-mod rich;
 mod run_view;
 #[cfg(target_family = "wasm")]
 #[path = "../../../core/github/src/serde_helpers.rs"]
@@ -147,6 +146,8 @@ pub enum GitHubEvent {
     OpenFile(PathBuf),
     /// Open a pull request, issue or run in a window of its own (`openGitHubContentInNewWindow`).
     OpenInNewWindow { kind: String, id: String, title: String },
+    /// Show one of the footer's lists in the secondary column, or close the column when `None`.
+    OpenSection(Option<Section>),
 }
 
 /// The kinds of centre views GitHub opens.
@@ -160,7 +161,7 @@ const STALE_AFTER: Duration = Duration::from_secs(60);
 const RELEASE_PAGE: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Section {
+pub enum Section {
     PullRequests,
     Issues,
     Actions,
@@ -169,7 +170,7 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    pub(crate) const ALL: [Section; 5] = [Section::PullRequests, Section::Issues, Section::Actions, Section::Releases, Section::Deployments];
+    pub const ALL: [Section; 5] = [Section::PullRequests, Section::Issues, Section::Actions, Section::Releases, Section::Deployments];
 
     /// Whether the section sits in the sidebar's footer, as a row that opens its command
     /// surface, instead of folding open in the list. Releases and deployments are read rarely
@@ -179,6 +180,14 @@ impl Section {
     }
 
     /// The section's id in `githubSidebarSectionOrder`.
+    /// The footer row that opens it, for the row to light up while its panel is open.
+    pub fn row_id(self) -> &'static str {
+        match self {
+            Section::Releases => "github-footer-releases",
+            _ => "github-footer-deployments",
+        }
+    }
+
     pub(crate) fn id(self) -> &'static str {
         match self {
             Section::PullRequests => "pull-requests",
@@ -262,6 +271,8 @@ pub(crate) struct Notice {
 
 /// The sidebar view: the project's pull requests, issues, workflow runs, releases and deployments.
 pub struct GitHubPanel {
+    /// The footer list the secondary column shows, so its row reads as pressed while it is open.
+    open_footer_section: Option<Section>,
     root: PathBuf,
     /// A repository picked with Browse Repository; detection runs from here instead of the root.
     manual_root: Option<PathBuf>,
@@ -366,6 +377,7 @@ impl GitHubPanel {
             }
         });
         let mut panel = Self {
+            open_footer_section: None,
             root,
             manual_root: None,
             selecting_repo: false,
@@ -460,7 +472,36 @@ impl GitHubPanel {
 
     /// The tool's buttons in the sidebar's tool row.
     pub fn render_header_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.render_header_buttons(cx)
+        use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+        let more = self.render_more_button(cx);
+        gpui::div().flex().items_center().gap(ui::scale::px(2.)).child(self.render_header_buttons(cx)).child(more).into_any_element()
+    }
+
+    /// Which footer list the secondary column is showing, if it is showing one of ours.
+    pub fn open_footer_section(&self) -> Option<Section> {
+        self.open_footer_section
+    }
+
+    /// Follows the secondary column: the workbench calls this when the column closes or shows
+    /// something else, so a footer row never reads as pressed over a column that moved on.
+    pub fn open_section(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
+        if self.open_footer_section == section {
+            return;
+        }
+        self.open_footer_section = section;
+        // A list nobody has asked GitHub for yet is fetched the moment it is opened.
+        if let Some(section) = section {
+            let empty = match section {
+                Section::Releases => self.releases.items.is_none(),
+                Section::Deployments => self.deployments.items.is_none(),
+                _ => false,
+            };
+            if empty {
+                self.load_section(section, cx);
+            }
+        }
+        cx.emit(GitHubEvent::OpenSection(section));
+        cx.notify();
     }
 
     pub(crate) fn repository(&self) -> Option<&Repository> {
@@ -636,7 +677,20 @@ impl GitHubPanel {
     }
 
     pub(crate) fn load_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        let (Some(path), Some(token), Some(key)) = (self.repo_path(), self.auth.token(), self.list_key(section)) else { return };
+        let (repo, token, key) = (self.repo_path(), self.auth.token(), self.list_key(section));
+        let (Some(path), Some(token), Some(key)) = (repo.clone(), token, key) else {
+            // Returning here used to leave no trace, so a list that was never asked for looked
+            // exactly like one GitHub said was empty.
+            log::warn!(
+                "GitHub {section:?} was not loaded: {}",
+                match (repo.is_some(), matches!(self.auth, crate::auth::Auth::Checking)) {
+                    (false, _) => "this folder has no GitHub repository".to_string(),
+                    (true, true) => "the token is still being checked".to_string(),
+                    (true, false) => format!("no usable token ({:?})", self.auth),
+                }
+            );
+            return;
+        };
         match section {
             Section::PullRequests => {
                 let filter = self.pr_filter.api_value().to_string();

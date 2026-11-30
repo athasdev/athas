@@ -1,6 +1,7 @@
 use crate::scale::px;
 use gpui::{
     AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 use theme::ActiveTheme;
 
@@ -34,11 +35,11 @@ pub fn shell(cx: &App, border_width: gpui::Pixels) -> Div {
         .min_h_0()
         .min_w_0()
         .overflow_hidden()
-        // inner radius = outer radius - border width
+        // inner radius = outer radius - border width. The border takes its own room in the
+        // layout, so the panes meet its inner edge and their dividers reach it.
         .rounded(metrics::island_radius() + border_width)
         .border(border_width)
         .border_color(theme.colors.border)
-        .p(border_width)
         .bg(theme.colors.background)
 }
 
@@ -128,17 +129,25 @@ impl RenderOnce for PaneTitle {
 /// lists the sessions footer opens) wore `pane_header` with a `PaneTitle` and a divider beneath.
 /// Side by side they read as two different apps. This is the sidebar's version, because that is
 /// the quieter of the two and there are more of them: no icon (the rail and the row that opened
-/// the panel both show it already) and no rule (nothing else in a sidebar has one).
+/// the panel both show it already), and one full-width rule under the row to close it off.
 #[derive(IntoElement)]
 pub struct PanelHeader {
     label: SharedString,
     detail: Option<SharedString>,
+    more: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    flush: bool,
 }
 
 impl PanelHeader {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), detail: None, trailing: None }
+        Self { label: label.into(), detail: None, more: None, trailing: None, flush: false }
+    }
+
+    /// No room under the rule, for a list whose rows (and scrollbar) start right at it.
+    pub fn flush(mut self) -> Self {
+        self.flush = true;
+        self
     }
 
     /// A quiet reading after the name: "3 new", "2 selected", "12 archived".
@@ -147,6 +156,13 @@ impl PanelHeader {
         self
     }
 
+    /// The tool's More actions button, last in the row after the tool's own buttons.
+    pub fn more(mut self, element: impl IntoElement) -> Self {
+        self.more = Some(element.into_any_element());
+        self
+    }
+
+    /// The tool's own buttons, at the row's end.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
         self
@@ -156,32 +172,41 @@ impl PanelHeader {
 impl RenderOnce for PanelHeader {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
-        div().flex_none().px(metrics::sidebar_inset()).pb(px(2.)).child(
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .h(metrics::chrome_control())
-                .gap(metrics::chrome_gap())
-                .pl(px(6.))
-                .pr(px(2.))
-                .text_size(typography::text_sm())
-                .font_weight(typography::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(div().flex_none().truncate().child(self.label))
-                .children(self.detail.map(|detail| {
-                    div()
-                        .flex_none()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .text_size(typography::text_caption())
-                        .text_color(colors.subtle_foreground)
-                        .child(detail)
-                }))
-                .child(div().flex_1().min_w_0())
-                .children(self.trailing.map(|trailing| div().flex().flex_none().items_center().gap(px(2.)).child(trailing))),
-        )
+        // The row keeps the sidebar's inset; the rule does not, so it runs the panel's full width.
+        div()
+            .flex_none()
+            .pb(px(4.))
+            .when(!self.flush, |this| this.mb(px(4.)))
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .h(metrics::chrome_control())
+                    .gap(metrics::chrome_gap())
+                    .pl(metrics::sidebar_inset() + px(6.))
+                    .pr(metrics::sidebar_inset() + px(2.))
+                    .text_size(typography::text_sm())
+                    .font_weight(typography::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .child(div().flex_none().min_w_0().truncate().child(self.label))
+                    .children(self.detail.map(|detail| {
+                        div()
+                            .flex_none()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_size(typography::text_caption())
+                            .text_color(colors.subtle_foreground)
+                            .child(detail)
+                    }))
+                    .child(div().flex_1().min_w_0())
+                    .when(self.trailing.is_some() || self.more.is_some(), |this| {
+                        this.child(div().flex().flex_none().items_center().gap(px(2.)).children(self.trailing).children(self.more))
+                    }),
+            )
     }
 }
 

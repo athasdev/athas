@@ -29,6 +29,7 @@
 //! `ATHAS_SNAPSHOT_SIDEBAR_MENU=usage:x,y` (a Sessions sidebar menu: `usage`, `accounts`,
 //!   `archived`, `archived-filter`, `filter`),
 //! `ATHAS_SNAPSHOT_COMMAND_SURFACE=stashes` (a sidebar tool's command surface),
+//! `ATHAS_SNAPSHOT_DEVICES=1` (stand-in machines in the sidebar's Devices section),
 //! `ATHAS_SNAPSHOT_SESSIONS=250` (that many sessions in the workspace), `ATHAS_SNAPSHOT_KEYS` (keystrokes typed after
 //! it, separated by spaces), `ATHAS_SNAPSHOT_RUN_ACTION=new` (the New run action dialog), and `ATHAS_SNAPSHOT_AGENT_EDIT=1`, which
 //! logs an agent edit of `ATHAS_SNAPSHOT_FILE` for session `s2` so its review and the editor's
@@ -44,6 +45,9 @@ use workbench::Workbench;
 use workspace::{MemoryStore, SessionId, StateStore, WorkspaceState};
 
 fn main() -> Result<()> {
+    // Nothing headless touches the keychain: it would prompt, and a prompt nobody can answer
+    // hangs the run. Set before any thread starts, which is what makes this sound.
+    unsafe { std::env::set_var("ATHAS_NO_KEYCHAIN", "1") };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = args.first().cloned().unwrap_or_else(|| "snapshot.png".into());
     let appearance = match args.get(1).map(String::as_str) {
@@ -157,6 +161,55 @@ fn main() -> Result<()> {
                 }),
                 cx,
             );
+        }
+        if std::env::var_os("ATHAS_SNAPSHOT_DEVICES").is_some() {
+            // Two machines of this account's, with the sessions they sync, so the sidebar's
+            // Devices section has something to fold open.
+            use collaboration::device_list::{Device, DeviceSession, Platform};
+            let now = chrono::Utc::now().timestamp_millis();
+            let session = |id: &str, title: &str, ago_ms: i64| DeviceSession {
+                share_id: id.into(),
+                source_id: Some(format!("session-{id}")),
+                title: title.into(),
+                updated_at: now - ago_ms,
+            };
+            let devices = vec![
+                Device {
+                    id: "win".into(),
+                    key: "desktop-4f21qa".into(),
+                    name: "DESKTOP-4F21QA".into(),
+                    platform: Platform::Windows,
+                    here: false,
+                    last_seen: now - 40_000,
+                    sessions: vec![
+                        session("w1", "Port the installer to WiX", 40_000),
+                        session("w2", "Fix the high-DPI title bar", 20 * 60_000),
+                        session("w3", "Windows CI is red", 3 * 3_600_000),
+                        session("w4", "Speed up the first paint", 26 * 3_600_000),
+                        session("w5", "Crash on wake from sleep", 2 * 86_400_000),
+                        session("w6", "Bump the Rust toolchain", 5 * 86_400_000),
+                    ],
+                },
+                Device {
+                    id: "linux".into(),
+                    key: "build-ubuntu-01".into(),
+                    name: "build-ubuntu-01".into(),
+                    platform: Platform::Linux,
+                    here: false,
+                    last_seen: now - 9 * 60_000,
+                    sessions: vec![session("l1", "Nightly build keeps timing out", 9 * 60_000)],
+                },
+                Device {
+                    id: collaboration::sharing::device_id(),
+                    key: "mehmets macbook pro".into(),
+                    name: "Mehmets MacBook Pro".into(),
+                    platform: Platform::Mac,
+                    here: true,
+                    last_seen: now - 5_000,
+                    sessions: vec![session("m1", "Devices in the sessions sidebar", 5_000)],
+                },
+            ];
+            collaboration::device_list::seed(devices, true, cx);
         }
         if std::env::var_os("ATHAS_SNAPSHOT_AGENT_EDIT").is_some()
             && let Ok(path) = std::env::var("ATHAS_SNAPSHOT_FILE")
@@ -386,6 +439,13 @@ fn main() -> Result<()> {
         cx.run_until_parked();
         cx.update(|cx| {
             window.update(cx, |workbench, window, cx| workbench.show_tab_menu(index, gpui::point(px(420.), px(84.)), window, cx)).ok();
+        });
+    }
+    // `ATHAS_SNAPSHOT_SIDEBAR_OVERLAY=1`: the sidebar floating over a narrow window.
+    if std::env::var_os("ATHAS_SNAPSHOT_SIDEBAR_OVERLAY").is_some() {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            window.update(cx, |workbench, _, cx| workbench.show_sidebar_overlay(cx)).ok();
         });
     }
     // `ATHAS_SNAPSHOT_SESSION_MENU=x,y`: the session in front's More actions menu, from that point.

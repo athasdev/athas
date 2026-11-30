@@ -36,7 +36,7 @@
         "terminal-bright-white": "#393a34"
       },
       "syntax": {
-        "keyword": "#1e754f",
+        "keyword": "#ab5959",
         "string": "#b56959",
         "number": "#2f798a",
         "comment": "#a0ada0",
@@ -51,7 +51,13 @@
         "null": "#ab5959",
         "regex": "#ab5e3f",
         "tag": "#1e754f",
-        "attribute": "#59873a"
+        "attribute": "#59873a",
+        "keyword-control": "#1e754f",
+        "variable-builtin": "#a65e2b",
+        "function-builtin": "#998418",
+        "namespace": "#b05a78",
+        "label": "#ab5959",
+        "escape": "#a65e2b"
       }
     },
     {
@@ -87,7 +93,7 @@
         "terminal-bright-white": "#393a34"
       },
       "syntax": {
-        "keyword": "#1e754f",
+        "keyword": "#ab5959",
         "string": "#b56959",
         "number": "#2f798a",
         "comment": "#a0ada0",
@@ -102,7 +108,13 @@
         "null": "#ab5959",
         "regex": "#ab5e3f",
         "tag": "#1e754f",
-        "attribute": "#59873a"
+        "attribute": "#59873a",
+        "keyword-control": "#1e754f",
+        "variable-builtin": "#a65e2b",
+        "function-builtin": "#998418",
+        "namespace": "#b05a78",
+        "label": "#ab5959",
+        "escape": "#a65e2b"
       }
     },
     {
@@ -138,7 +150,7 @@
         "terminal-bright-white": "#ffffff"
       },
       "syntax": {
-        "keyword": "#4d9375",
+        "keyword": "#cb7676",
         "string": "#c98a7d",
         "number": "#4C9A91",
         "comment": "#758575dd",
@@ -153,7 +165,13 @@
         "null": "#cb7676",
         "regex": "#c4704f",
         "tag": "#4d9375",
-        "attribute": "#80a665"
+        "attribute": "#80a665",
+        "keyword-control": "#4d9375",
+        "variable-builtin": "#c99076",
+        "function-builtin": "#b8a965",
+        "namespace": "#db889a",
+        "label": "#cb7676",
+        "escape": "#c99076"
       }
     },
     {
@@ -189,7 +207,7 @@
         "terminal-bright-white": "#ffffff"
       },
       "syntax": {
-        "keyword": "#4d9375",
+        "keyword": "#cb7676",
         "string": "#c98a7d",
         "number": "#4C9A91",
         "comment": "#758575dd",
@@ -204,7 +222,13 @@
         "null": "#cb7676",
         "regex": "#c4704f",
         "tag": "#4d9375",
-        "attribute": "#80a665"
+        "attribute": "#80a665",
+        "keyword-control": "#4d9375",
+        "variable-builtin": "#c99076",
+        "function-builtin": "#b8a965",
+        "namespace": "#db889a",
+        "label": "#cb7676",
+        "escape": "#c99076"
       }
     },
     {
@@ -240,7 +264,7 @@
         "terminal-bright-white": "#ffffff"
       },
       "syntax": {
-        "keyword": "#4d9375",
+        "keyword": "#cb7676",
         "string": "#c98a7d",
         "number": "#4C9A91",
         "comment": "#758575dd",
@@ -255,7 +279,13 @@
         "null": "#cb7676",
         "regex": "#c4704f",
         "tag": "#4d9375",
-        "attribute": "#80a665"
+        "attribute": "#80a665",
+        "keyword-control": "#4d9375",
+        "variable-builtin": "#c99076",
+        "function-builtin": "#b8a965",
+        "namespace": "#db889a",
+        "label": "#cb7676",
+        "escape": "#c99076"
       }
     }
   ]

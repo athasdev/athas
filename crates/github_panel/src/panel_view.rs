@@ -1,6 +1,7 @@
 //! Drawing the sidebar, after `github-prs-view.tsx` and the stream list it is built from.
 
 use ui::TooltipExt as _;
+use ui::OpenOutbound;
 use crate::gh::{Deployment, IssueListItem, PullRequest, Release, WorkflowRunListItem};
 use chrono::Utc;
 use ui::scale::px;
@@ -57,7 +58,7 @@ fn bar_height() -> gpui::Pixels { px(32.) }
 const SHOWN: usize = 5;
 
 impl Section {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Section::PullRequests => "PRs",
             Section::Issues => "Issues",
@@ -80,7 +81,6 @@ impl Section {
 
 impl GitHubPanel {
     pub(crate) fn render_header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let menu_open = menus::is_open(&self.open_menu, "github-actions");
         div()
             .flex()
             .items_center()
@@ -93,17 +93,21 @@ impl GitHubPanel {
                     .disabled(self.is_loading())
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
-            .child(
-                Button::icon("github-actions", IconName::Dots)
-                    .size(ButtonSize::Small)
-                    .plane(Plane::Page)
-                    .active(menu_open)
-                    .tooltip("GitHub actions")
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        let entries = this.actions_menu(cx);
-                        menus::show(this, "github-actions", entries, below(event), Anchor::TopRight, window, cx);
-                    })),
-            )
+            .into_any_element()
+    }
+
+    /// GitHub actions, the button that sits against the tool's name.
+    pub(crate) fn render_more_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let menu_open = menus::is_open(&self.open_menu, "github-actions");
+        Button::icon("github-actions", IconName::Dots)
+            .size(ButtonSize::Small)
+            .plane(Plane::Page)
+            .active(menu_open)
+            .tooltip("GitHub actions")
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                let entries = this.actions_menu(cx);
+                menus::show(this, "github-actions", entries, below(event), Anchor::TopRight, window, cx);
+            }))
             .into_any_element()
     }
 
@@ -166,7 +170,7 @@ impl GitHubPanel {
                         Button::new("github-install-gh", "Get GitHub CLI")
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Small)
-                            .on_click(|_, _, cx| cx.open_url("https://cli.github.com")),
+                            .on_click(|_, _, cx| cx.open_outbound("https://cli.github.com")),
                     );
                 }
                 state
@@ -212,24 +216,24 @@ impl GitHubPanel {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .child(ui::with_scrollbar(column, ui::Scrollbar::new("github-list-scrollbar", &self.list_scroll)))
+            .child(ui::with_scrollbar(column, ui::Scrollbar::new("github-list-scrollbar", &self.list_scroll).flush()))
     }
 
     /// The rows under the list: releases and deployments, each opening its command surface
     /// where the Source Control sidebar's stashes open theirs.
     fn render_footer(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows: Vec<AnyElement> = Vec::new();
+        let open_section = self.open_footer_section();
         for section in self.sections.iter().copied().filter(|section| section.in_footer()) {
-            let open: fn(&GitHubPanel, &Context<GitHubPanel>) -> palette::CommandList = match section {
-                Section::Deployments => GitHubPanel::deployments_surface,
-                _ => GitHubPanel::releases_surface,
-            };
             let item = ui::SidebarListItem::new(SharedString::from(format!("github-footer-{}", section.id())), section.title())
                 .leading(Icon::new(section.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
                 .trailing(self.section_count(section).to_string())
+                .active(open_section == Some(section))
                 .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                    let list = open(panel, cx);
-                    palette::show_command_list(cx, list);
+                    // Clicking the row that is already open closes the column, as the Source
+                    // Control footer's rows do.
+                    let next = (panel.open_footer_section() != Some(section)).then_some(section);
+                    panel.open_section(next, cx);
                 }));
             rows.push(div().flex_none().px(px(8.)).child(item).into_any_element());
         }
@@ -292,7 +296,8 @@ impl GitHubPanel {
     /// the tool's name, so the sidebar's tools all start the same way.
     fn render_title_only(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = self.render_header_buttons(cx);
-        ui::PanelHeader::new("GitHub").trailing(actions)
+        let more = self.render_more_button(cx);
+        ui::PanelHeader::new("GitHub").more(more).trailing(actions)
     }
 
     fn render_bar(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
@@ -591,7 +596,7 @@ impl GitHubPanel {
         row.action = Some(self.new_window_action("github-pr", number, title.clone(), cx));
         let menu_pr = pr.clone();
         let dragged = ui::DraggedResource::new("github-pr", number.to_string(), title.clone(), format!("#{number} {title}"), IconName::GitPullRequest);
-        row.render(colors, cx)
+        row.render(colors)
             .hoverable_tooltip(preview.tooltip())
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -675,7 +680,7 @@ impl GitHubPanel {
         let (number, title, url, copy_title) = (issue.number, issue.title.clone(), issue.url.clone(), issue.title.clone());
         row.action = Some(self.new_window_action("github-issue", number, title.clone(), cx));
         let dragged = ui::DraggedResource::new("github-issue", number.to_string(), title.clone(), format!("#{number} {title}"), IconName::CircleDot);
-        row.render(colors, cx)
+        row.render(colors)
             .tooltip(preview.tooltip())
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -772,7 +777,7 @@ impl GitHubPanel {
         row.action = Some(self.new_window_action("github-run", id, title.clone(), cx));
         let menu_run = run.clone();
         let dragged = ui::DraggedResource::new("github-run", id.to_string(), title.clone(), title.clone(), IconName::PlayCircle);
-        row.render(colors, cx)
+        row.render(colors)
             .tooltip(preview.tooltip())
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -841,7 +846,7 @@ impl GitHubPanel {
         row.meta = Some(div().child(model::sidebar_time(&when, now)).into_any_element());
         row.selected = self.selected == Some((Section::Releases, id));
         let dragged = ui::DraggedResource::new("github-release", id.to_string(), title.clone(), title.clone(), IconName::Tag);
-        row.render(colors, cx)
+        row.render(colors)
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, _, _, cx| this.open(Section::Releases, "github-release", id, title.clone(), cx)))
             .into_any_element()
@@ -873,7 +878,7 @@ impl GitHubPanel {
         row.meta = Some(div().child(model::sidebar_time(&deployment.created_at, now)).into_any_element());
         row.selected = self.selected == Some((Section::Deployments, id));
         let dragged = ui::DraggedResource::new("github-deployment", id.to_string(), title.clone(), title.clone(), IconName::Rocket);
-        row.render(colors, cx)
+        row.render(colors)
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, _, _, cx| this.open(Section::Deployments, "github-deployment", id, title.clone(), cx)))
             .into_any_element()

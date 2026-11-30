@@ -73,7 +73,11 @@
         "string": "#f6c177",
         "tag": "#eb6f92",
         "type": "#9ccfd8",
-        "variable": "#e0def4"
+        "variable": "#e0def4",
+        "parameter": "#c4a7e7",
+        "function-builtin": "#eb6f92",
+        "label": "#ebbcba",
+        "escape": "#31748f"
       }
     },
     {
@@ -134,7 +138,11 @@
         "string": "#f6c177",
         "tag": "#eb6f92",
         "type": "#9ccfd8",
-        "variable": "#e0def4"
+        "variable": "#e0def4",
+        "parameter": "#c4a7e7",
+        "function-builtin": "#eb6f92",
+        "label": "#ea9a97",
+        "escape": "#3e8fb0"
       }
     },
     {
@@ -195,7 +203,11 @@
         "string": "#ea9d34",
         "tag": "#b4637a",
         "type": "#56949f",
-        "variable": "#575279"
+        "variable": "#575279",
+        "parameter": "#907aa9",
+        "function-builtin": "#b4637a",
+        "label": "#d7827e",
+        "escape": "#286983"
       }
     }
   ],

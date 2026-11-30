@@ -6,6 +6,7 @@
 use std::{path::PathBuf, rc::Rc};
 
 use ui::scale::px;
+use ui::OpenOutbound;
 use gpui::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText, IntoElement,
     MouseButton, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window, div, list, prelude::*,
@@ -50,6 +51,7 @@ impl Render for SessionView {
         }
         self.schedule_elapsed_tick(cx);
         self.schedule_waiting_tick(cx);
+        self.sync_composer_block(cx);
         if builtin::is_builtin(&self.info.agent) {
             self.load_rules_budget(cx);
         }
@@ -162,16 +164,22 @@ impl Render for SessionView {
             .on_drop(cx.listener(|this, entry: &file_tree::DraggedEntry, _, cx| this.attach_dragged_entry(entry, cx)))
             // A press anywhere puts the transcript's selection away, unless it is about to
             // extend it; the run of text pressed then starts a new one as the press bubbles.
-            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                if event.button == MouseButton::Left {
+            // The capture phase runs before the quote card's own buttons and occlusion does not
+            // stop it, so a press on the card would otherwise close it before Quote was heard.
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Left && !ui::occlusion::over_overlay(event.position, window, cx) {
                     this.clear_text_selection(event.modifiers.shift, cx);
                     this.close_quote_card(cx);
                 }
             }))
-            // Letting go of a selection raises the Copy/Quote card where the pointer was.
+            // Letting go of a selection raises the quote card where the pointer was. Letting go
+            // over the card is a press on it, not the end of a drag through the text.
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                    if ui::occlusion::over_overlay(event.position, window, cx) {
+                        return;
+                    }
                     this.end_text_selection();
                     this.open_quote_card(event.position, cx);
                 }),
@@ -408,7 +416,7 @@ impl SessionView {
                         }),
                         Recovery::OpenBilling(url) => {
                             let urls = account::urls(cx);
-                            cx.open_url(&crate::turn_error::resolve_billing_url(url.as_deref(), &urls.api_base, &urls.website, &urls.billing()));
+                            cx.open_outbound(&crate::turn_error::resolve_billing_url(url.as_deref(), &urls.api_base, &urls.website, &urls.billing()));
                         }
                         Recovery::SignIn => {
                             if let Some(store) = account::AccountStore::global(cx) {
@@ -1521,12 +1529,13 @@ impl SessionView {
                 this.child(
                     div()
                         .id(("diff", index * 100 + content_index))
+                        .flex()
                         .overflow_x_scroll()
                         .bg(colors.background)
                         .font_family(typography::MONO_FONT)
                         .text_size(typography::text_caption())
                         .line_height(px(DIFF_ROW_HEIGHT))
-                        .child(div().flex().flex_col().min_w_full().children(lines)),
+                        .child(div().flex().flex_col().flex_none().min_w_full().children(lines)),
                 )
             });
         div()
@@ -1600,16 +1609,7 @@ impl SessionView {
     fn render_agent_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = colors(cx);
         match &self.agent {
-            AgentState::NotInstalled { name, hint } => Some({
-                let registry = crate::agent_registry::AgentRegistry::global(cx);
-                let id = agents::catalog_id(&self.info.agent).to_string();
-                let (installing, install_error, installable) = {
-                    let registry = registry.read(cx);
-                    let installable = registry.agent(&id).is_some_and(|agent| agent.unavailable.is_none() && agent.install.is_some());
-                    let missing = registry.agent(&id).and_then(|agent| agent.install.as_ref()).and_then(|install| registry.tools().missing_for(&install.runtime));
-                    let error = registry.error(&id).map(str::to_string).or_else(|| missing.map(|missing| format!("{missing} to install it here.")));
-                    (registry.operation(&id).is_some(), error, installable && missing.is_none())
-                };
+            AgentState::NotInstalled { name, .. } => Some(
                 div()
                     .flex()
                     .items_center()
@@ -1626,24 +1626,17 @@ impl SessionView {
                             .gap(px(2.))
                             .min_w_0()
                             .child(div().font_weight(typography::MEDIUM).child(format!("{name} is not installed")))
-                            .child(div().text_color(colors.muted_foreground).child(format!(
-                                "Install it here or from Settings > AI > Agents, or run: {hint}"
-                            )))
-                            .children(install_error.map(ui::ErrorText::new)),
+                            .child(div().text_color(colors.muted_foreground).child("Install it from Integrations, or pick another agent.")),
                     )
                     .child(div().flex_1())
-                    .when(installable, |this| {
-                        this.child(
-                            Button::new("install-agent", if installing { "Installing…" } else { "Install" })
-                                .variant(ButtonVariant::Default)
-                                .size(ButtonSize::Small)
-                                .leading_icon(IconName::Download)
-                                .disabled(installing)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_agent(cx))),
-                        )
-                    })
-                    .into_any_element()
-            }),
+                    .child(
+                        Button::new("open-agent-integrations", "Integrations")
+                            .variant(ButtonVariant::Default)
+                            .size(ButtonSize::Small)
+                            .on_click(|_: &ClickEvent, _, cx| crate::open_agent_integrations(cx)),
+                    )
+                    .into_any_element(),
+            ),
             AgentState::Starting => Some(
                 div()
                     .flex()
@@ -1908,7 +1901,6 @@ impl SessionView {
         let queued = self.elicitations.len().checked_sub(1)?;
         let agent = self.agent_name();
         let colors = colors(cx);
-        let view = cx.entity().downgrade();
         let pending = self.elicitations.front_mut()?;
         if let Mode::Form { questions, .. } = &pending.elicitation.mode
             && let Some(question) = questions.get(pending.step)
@@ -1938,10 +1930,15 @@ impl SessionView {
                     input.set_text(text, cx);
                     input
                 });
-                let view = view.clone();
-                cx.subscribe(&input, move |_, _, event: &ui::TextInputEvent, cx| {
+                // The handler already holds the session; going through the entity again would
+                // be updating it while it is being updated, which panics.
+                cx.subscribe(&input, move |this, _, event: &ui::TextInputEvent, cx| {
                     if matches!(event, ui::TextInputEvent::Confirmed) {
-                        let _ = view.update(cx, |this, cx| if last { this.answer_elicitation("accept", cx) } else { this.elicitation_step(true, false, cx) });
+                        if last {
+                            this.answer_elicitation("accept", cx);
+                        } else {
+                            this.elicitation_step(true, false, cx);
+                        }
                     }
                 })
                 .detach();
@@ -2104,7 +2101,7 @@ impl SessionView {
                                 .gap(px(8.))
                                 .px(px(8.))
                                 .py(px(4.))
-                                .rounded(metrics::radius_lg())
+                                .rounded(metrics::radius_md())
                                 .when(chosen, |this| this.bg(colors.selected))
                                 .hover(|this| this.bg(colors.accent))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_elicitation_option(&name, &value, cx)))
@@ -2321,7 +2318,7 @@ impl SessionView {
                     .rounded(metrics::radius_md())
                     .text_size(typography::text_sm())
                     .text_color(if active { colors.foreground } else { colors.muted_foreground })
-                    .when(active, |this| this.bg(colors.accent))
+                    .when(active, |this| this.bg(colors.selected))
                     .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_attachment_group = if this.open_attachment_group == Some(kind) { None } else { Some(kind) };
@@ -2423,7 +2420,7 @@ impl SessionView {
                             this.remove_attachments(&indices, cx);
                         })),
                 )
-                .when_some(open, |this, open| this.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(open, |this, open| this.on_click(move |_: &ClickEvent, _, cx| open(cx)))
                 .into_any_element(),
         )
     }
@@ -2475,7 +2472,7 @@ impl SessionView {
                             this.remove_attachments(&indices, cx);
                         })),
                 )
-                .when_some(open, |this, open| this.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(open, |this, open| this.on_click(move |_: &ClickEvent, _, cx| open(cx)))
                 .into_any_element(),
         )
     }
@@ -3059,33 +3056,93 @@ impl SessionView {
         // Reads as the model and its effort ("Opus 5.5 Medium"); the agent's mark leads it, and
         // before the agent offers a model it shows the agent's name.
         let option_of = |category| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == category && !option.choices.is_empty());
-        let model = option_of(crate::chat_preferences::OptionCategory::Model).map(|option| option.current_name().to_string()).filter(|name| !name.is_empty());
+        let model_option = option_of(crate::chat_preferences::OptionCategory::Model);
+        let model = model_option.map(|option| option.current_name().to_string()).filter(|name| !name.is_empty());
+        // The chip reads as the model, so it is the model's maker that belongs beside it; the
+        // agent's own mark leads only when the agent has not said which model it runs.
+        let model_value = model_option.map(|option| option.current.clone()).filter(|_| model.is_some());
         let effort = option_of(crate::chat_preferences::OptionCategory::ThoughtLevel).map(|option| {
             option.choices.iter().find(|choice| choice.value == option.current).map_or_else(|| option.current_name().to_string(), |choice| crate::chat_preferences::effort_label(&choice.value, &choice.name))
         });
-        let label = model.unwrap_or_else(|| self.agent_name());
-        pickers.push(
-            picker_button("agent-picker", label, None, true)
-                .secondary_label(effort.unwrap_or_default())
-                .tooltip(self.agent_name())
-                .leading(crate::model_vendor::agent_mark(&self.info.agent, px(14.), colors(cx).muted_foreground))
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_preferences_menu(event.position(), window, cx)))
-                .into_any_element(),
-        );
-        // Once the session has a conversation, where it runs is settled: a local one hides the
-        // chip, a cloud one keeps it, disabled, and its repository and branch move to the dock.
+        let agent = self.agent_name();
+        let label = model.unwrap_or_else(|| agent.clone());
+        let mut button = picker_button("agent-picker", label.clone(), None, true)
+            .secondary_label(effort.unwrap_or_default())
+            .leading(match &model_value {
+                Some(value) => ui::Icon::new(crate::model_vendor::model_icon(&self.info.agent, value))
+                    .size(ui::IconSize::Custom(px(14.)))
+                    .color(colors(cx).muted_foreground)
+                    .into_any_element(),
+                None => crate::model_vendor::agent_mark(&self.info.agent, px(14.), colors(cx).muted_foreground),
+            })
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_preferences_menu(event.position(), window, cx)));
+        // The agent's name as the tooltip, but only when the chip shows a model instead: a
+        // tooltip that repeats the label says nothing.
+        if label != agent {
+            button = button.tooltip(agent);
+        }
+        pickers.push(button.into_any_element());
         let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
         let cloud_session = self.transcript.cloud.is_some();
         // Shown by the account's cloud-agents capability, whatever the agent: Cloud with an agent
         // that runs only locally gets the composer notice offering one that does.
         let cloud_agents = Self::has_cloud_agents(cx);
-        if cloud_agents && !(settled && !cloud_session) {
-            let (label, icon) = if cloud_session { ("Cloud", IconName::Cloud) } else { ("Local", IconName::Laptop) };
+        // Where this session's commands run, always, in one chip: there is no such thing as a
+        // prompt that runs nowhere, and this computer, a sandbox and the cloud are three answers
+        // to the one question, not two questions.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let target = self.sandbox_target();
+            let chosen = target.as_ref().and_then(|target| self.environments().iter().find(|choice| choice.id == target.provider));
+            let ran = self.sandbox_commands_run();
+            let live = self.sandbox_live_id();
+            let label = match (chosen, &self.sandbox_work()) {
+                _ if cloud_session => "Cloud".to_string(),
+                (Some(choice), Some(work)) => format!("{} · {work}", choice.name),
+                (Some(choice), None) if choice.machine => choice.name.clone(),
+                (Some(choice), None) => format!("{} · {}", choice.name, live.clone().unwrap_or_else(|| "not started".into())),
+                (None, _) => crate::session_view::local_machine_name(),
+            };
+            // The honest answer to "did it really run there", which is a number, and the reason
+            // it can be zero: an agent with a shell of its own never asks Athas to run anything.
+            let tooltip = match (chosen, ran) {
+                _ if cloud_session => "This session runs in the cloud".to_string(),
+                (None, _) => "Commands run on this computer".to_string(),
+                (Some(choice), 0) => format!(
+                    "Nothing has run in {} yet. Only commands the agent asks Athas to run go there; one that runs its own shell does not.",
+                    choice.name
+                ),
+                (Some(choice), 1) => format!("1 command has run in {}.", choice.name),
+                (Some(choice), count) => format!("{count} commands have run in {}.", choice.name),
+            };
+            let icon = match chosen {
+                _ if cloud_session => IconName::Cloud,
+                Some(choice) if choice.machine => IconName::Remote,
+                Some(_) => IconName::Cube,
+                None => IconName::Laptop,
+            };
             pickers.push(
-                picker_button("environment-picker", label.to_string(), Some(icon), true)
+                picker_button("sandbox-picker", label, Some(icon), true)
+                    .tooltip(tooltip)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.deploy_environment_menu(event.position(), window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // On the web there is no sandbox chip to carry the cloud, so it keeps its own.
+        #[cfg(target_family = "wasm")]
+        if cloud_agents && !(settled && !cloud_session) {
+            let (label, icon) = if cloud_session {
+                ("Cloud".to_string(), IconName::Cloud)
+            } else {
+                (crate::session_view::local_machine_name(), IconName::Laptop)
+            };
+            pickers.push(
+                picker_button("environment-picker", label, Some(icon), true)
                     .disabled(settled)
                     .tooltip(if settled { "This session runs in the cloud" } else { "Where the agent runs" })
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu(event, window, cx)))
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu_at(event.position(), window, cx)))
                     .into_any_element(),
             );
         }
@@ -3604,6 +3661,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                 .child(
                     div()
                         .id(SharedString::from(format!("code-{path}")))
+                        .flex()
                         .overflow_x_scroll()
                         .px(px(10.))
                         .pb(px(8.))
@@ -3626,7 +3684,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                                     crate::selection::draggable(div().min_h(px(19.)), line_path, layout, cx).child(text).into_any_element()
                                 })
                                 .collect();
-                            div().flex().flex_col().children(lines)
+                            div().flex().flex_col().flex_none().min_w_full().children(lines)
                         }),
                 )
                 .into_any_element()
@@ -4049,7 +4107,8 @@ pub(crate) fn code_line_spans(language: Option<&str>, code: &str) -> LineSpans {
 }
 
 impl SessionView {
-    /// The agent picker's choices: providers for the built-in agent, then every agent.
+    /// The agent picker's choices: Athas Agent and the agents this machine can run. Installing
+    /// more is Integrations' job, which the last row opens.
     pub(crate) fn agent_choice_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let current = if builtin::is_builtin(&self.info.agent) {
             builtin::AGENT_ID.to_string()
@@ -4058,59 +4117,29 @@ impl SessionView {
         } else {
             agents::catalog_id(&self.info.agent).to_string()
         };
-        let registry = crate::agent_registry::AgentRegistry::global(cx);
-        let mut choices: Vec<(String, String)> = agents::KNOWN_AGENTS.iter().map(|agent| (agent.id.to_string(), agent.name.to_string())).collect();
-        // Agents this app installed from the catalog or the ACP Registry.
-        for agent in registry.read(cx).agents() {
-            if !choices.iter().any(|(id, _)| *id == agent.id) && registry.read(cx).state(&agent.id).is_installed() {
-                choices.push((agent.id.clone(), agent.name.clone()));
-            }
+        let mut choices: Vec<String> = crate::agent_registry::new_chat_agents(cx).into_iter().map(|(id, ..)| id).collect();
+        if !choices.iter().any(|id| id == crate::codex::AGENT_ID) && crate::codex::is_installed() {
+            choices.insert(1.min(choices.len()), crate::codex::AGENT_ID.to_string());
         }
-        let builtin_entry = {
+        // The session's own agent stays listed, checked, even once it is no longer installed.
+        if !choices.contains(&current) {
+            choices.push(current.clone());
+        }
+        let mut entries = vec![MenuEntry::Label("Agents".into())];
+        entries.extend(choices.into_iter().map(|id| {
             let view = cx.entity();
-            MenuEntry::Item(MenuItem::new(builtin::NAME).icon(IconName::Sparkle).checked(current == builtin::AGENT_ID).on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.set_agent(builtin::AGENT_ID.to_string(), cx));
+            let item = if id == crate::codex::AGENT_ID {
+                MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai)
+            } else if id == builtin::AGENT_ID {
+                crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID)
+            } else {
+                crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id)
+            };
+            MenuEntry::Item(item.checked(current == id).on_select(move |_, cx| {
+                view.update(cx, |this, cx| this.set_agent(id.clone(), cx));
             }))
-        };
-        let mut entries: Vec<MenuEntry> = std::iter::once(builtin_entry)
-            .chain(choices.into_iter().map(|(id, name)| {
-                let view = cx.entity();
-                let (state, operation, installable) = {
-                    let registry = registry.read(cx);
-                    let installable = registry.agent(&id).is_some_and(|agent| {
-                        agent.unavailable.is_none() && agent.install.as_ref().is_some_and(|install| registry.tools().missing_for(&install.runtime).is_none())
-                    });
-                    (registry.state(&id), registry.operation(&id), installable)
-                };
-                let mut item = MenuItem::new(name).icon(crate::model_vendor::provider_icon(&id)).checked(current == id);
-                if operation == Some(crate::agent_registry::Operation::Installing) {
-                    item = item.shortcut("Installing…");
-                } else if !state.is_installed() {
-                    item = item.shortcut(if installable { "Install" } else { "Not installed" });
-                }
-                let install = !state.is_installed() && installable && operation.is_none();
-                MenuEntry::Item(item.on_select(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.set_agent(id.clone(), cx);
-                        if install {
-                            this.install_agent(cx);
-                        }
-                    });
-                }))
-            }))
-            .collect();
-        let codex_entry = {
-            let view = cx.entity();
-            let mut item = MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai).checked(current == crate::codex::AGENT_ID);
-            if !crate::codex::is_installed() {
-                item = item.shortcut("Not installed");
-            }
-            MenuEntry::Item(item.on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.set_agent(crate::codex::AGENT_ID.to_string(), cx));
-            }))
-        };
-        entries.insert(1, codex_entry);
-        entries.insert(0, MenuEntry::Label("Agents".into()));
+        }));
+        entries.push(MenuEntry::Item(MenuItem::new("More agents…").icon(IconName::Plus).on_select(|_, cx| crate::open_agent_integrations(cx))));
         entries
     }
 }

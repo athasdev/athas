@@ -16,7 +16,8 @@ use theme::ActiveTheme;
 use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, WithScrollbar, typography};
 use workspace::{now_ms, relative_time};
 
-/// The history keeps this many, newest first, as the web workbench does.
+/// The history keeps this many of each category, newest first, so a busy source (GitHub's
+/// inbox) cannot push the others out.
 const MAX_NOTIFICATIONS: usize = 20;
 /// How long a toast stays before it fades.
 pub const TOAST_MS: u64 = 4000;
@@ -216,8 +217,7 @@ pub fn notify_with(
         on_dismiss: options.on_dismiss,
     };
     if kept {
-        store.items.insert(0, notification);
-        store.items.truncate(MAX_NOTIFICATIONS);
+        insert_newest(&mut store.items, notification);
     } else {
         store.passing.push(notification);
     }
@@ -258,11 +258,21 @@ pub fn record(
     };
     match store.items.iter_mut().find(|item| item.id == id) {
         Some(existing) => *existing = Notification { read: existing.read, created_at: existing.created_at, ..notification },
-        None => {
-            store.items.insert(0, notification);
-            store.items.truncate(MAX_NOTIFICATIONS);
-        }
+        None => insert_newest(&mut store.items, notification),
     }
+}
+
+fn insert_newest(items: &mut Vec<Notification>, notification: Notification) {
+    let category = notification.category;
+    items.insert(0, notification);
+    let mut kept = 0;
+    items.retain(|item| {
+        if item.category != category {
+            return true;
+        }
+        kept += 1;
+        kept <= MAX_NOTIFICATIONS
+    });
 }
 
 pub fn info(cx: &mut App, message: impl Into<SharedString>) -> SharedString {
@@ -297,6 +307,15 @@ pub fn set_loading(cx: &mut App, category: NotificationCategory, loading: bool) 
     store.loading.retain(|item| *item != category);
     if loading {
         store.loading.push(category);
+    }
+}
+
+pub fn mark_read(cx: &mut App, id: &SharedString) {
+    if !cx.try_global::<Notifications>().and_then(|store| store.items.iter().find(|item| item.id == *id)).is_some_and(|item| !item.read) {
+        return;
+    }
+    if let Some(item) = cx.default_global::<Notifications>().items.iter_mut().find(|item| item.id == *id) {
+        item.read = true;
     }
 }
 
@@ -356,30 +375,33 @@ pub fn send_os_notification(cx: &App, title: &str, body: &str) -> bool {
     os_notify(title, body)
 }
 
-/// [`send_os_notification`] with the system notification sound when `sound` is set (macOS; other
-/// systems play their own).
-pub fn send_os_notification_with_sound(cx: &App, title: &str, body: &str, sound: bool) -> bool {
+/// [`send_os_notification`] with a second line under the title (macOS only) and the system
+/// notification sound when `sound` is set (macOS; other systems play their own).
+pub fn send_os_notification_with(cx: &App, title: &str, subtitle: Option<&str>, body: &str, sound: bool) -> bool {
     if !can_send_os_notification(cx) {
         return false;
     }
-    os_notify_with_sound(title, body, sound)
+    os_notify_with_sound(title, subtitle, body, sound)
 }
 
 #[cfg(target_os = "macos")]
 fn os_notify(title: &str, body: &str) -> bool {
-    os_notify_with_sound(title, body, false)
+    os_notify_with_sound(title, None, body, false)
 }
 
 #[cfg(target_os = "macos")]
-fn os_notify_with_sound(title: &str, body: &str, sound: bool) -> bool {
+fn os_notify_with_sound(title: &str, subtitle: Option<&str>, body: &str, sound: bool) -> bool {
     // In the app bundle the banner is Athas's own, so clicking it brings Athas forward as the
     // original's (Tauri's notification plugin) does; a bare binary falls back to `osascript`.
     if native::bundled() {
-        native::send(title, body, sound);
+        native::send(title, subtitle, body, sound);
         return true;
     }
     let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
     let mut script = format!("display notification \"{}\" with title \"{}\"", quote(body), quote(title));
+    if let Some(subtitle) = subtitle.filter(|subtitle| !subtitle.is_empty()) {
+        script.push_str(&format!(" subtitle \"{}\"", quote(subtitle)));
+    }
     if sound {
         script.push_str(" sound name \"Glass\"");
     }
@@ -387,7 +409,7 @@ fn os_notify_with_sound(title: &str, body: &str, sound: bool) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn os_notify_with_sound(title: &str, body: &str, _sound: bool) -> bool {
+fn os_notify_with_sound(title: &str, _subtitle: Option<&str>, body: &str, _sound: bool) -> bool {
     os_notify(title, body)
 }
 
@@ -498,11 +520,11 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
                 .items_center()
                 .justify_center()
                 .size(px(18.))
-                .rounded(ui::metrics::radius())
+                .rounded(ui::metrics::radius_md())
                 .invisible()
                 .group_hover(group, |style| style.visible())
                 .hover(|style| style.bg(colors.accent))
-                .child(Icon::new(IconName::X).size(IconSize::Custom(px(14.))).color(colors.subtle_foreground))
+                .child(Icon::new(IconName::X).size(IconSize::Small).color(colors.subtle_foreground))
                 .on_click(move |_, window, cx| close(window, cx)),
         )
         .into_any_element()
@@ -595,7 +617,6 @@ fn visible(items: &[Notification], category: Option<NotificationCategory>, query
 impl NotificationsDelegate {
     pub fn new(cx: &mut App) -> Self {
         let items = cx.default_global::<Notifications>().items.clone();
-        mark_all_read(cx);
         Self { items, category: None, matches: Vec::new(), selected: 0, query: String::new(), details: None, copied: false }
     }
 
@@ -788,6 +809,7 @@ impl PickerDelegate for NotificationsDelegate {
             return false;
         }
         let Some(item) = self.matches.get(index).map(|index| self.items[*index].clone()) else { return false };
+        mark_read(cx, &item.id);
         if let Some(action) = item.action.clone() {
             (action.handler)(window, cx);
             return true;
@@ -896,32 +918,37 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_inbox_reads_new_notifications_without_looping(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            error(cx, "before", None);
-        });
+    fn opening_the_inbox_leaves_notifications_unread_until_each_is_read(cx: &mut gpui::TestAppContext) {
+        let first = cx.update(|cx| error(cx, "before", None));
         let _inbox = cx.new(InboxPanel::new);
-        cx.update(|cx| {
-            assert_eq!(cx.global::<Notifications>().unread(), 0, "opening the Inbox reads what is there");
-            error(cx, "while open", None);
-        });
+        cx.update(|cx| error(cx, "while open", None));
         cx.run_until_parked();
-        cx.update(|cx| assert_eq!(cx.global::<Notifications>().unread(), 0, "what arrives while it is open is read too"));
+        cx.update(|cx| {
+            assert_eq!(cx.global::<Notifications>().unread(), 2);
+            mark_read(cx, &first);
+            let store = cx.global::<Notifications>();
+            assert_eq!(store.unread(), 1);
+            assert!(store.get(&first).is_some_and(|item| item.read));
+            mark_all_read(cx);
+            assert_eq!(cx.global::<Notifications>().unread(), 0);
+        });
     }
 
     #[gpui::test]
-    fn notify_keeps_a_short_history(cx: &mut gpui::TestAppContext) {
+    fn notify_keeps_a_short_history_per_category(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
+            notify(cx, NotificationKind::Error, NotificationCategory::Agent, "agent", None, None);
             for index in 0..25 {
                 error(cx, format!("message {index}"), None);
+                record(cx, NotificationKind::Info, NotificationCategory::GitHub, format!("pr {index}"), None, format!("gh-{index}").into(), None);
             }
             let store = cx.global::<Notifications>();
-            assert_eq!(store.items().len(), MAX_NOTIFICATIONS);
-            assert_eq!(store.items()[0].message.as_ref(), "message 24");
+            let count = |category| store.items().iter().filter(|item| item.category == category).count();
+            assert_eq!(count(NotificationCategory::Athas), MAX_NOTIFICATIONS);
+            assert_eq!(count(NotificationCategory::GitHub), MAX_NOTIFICATIONS);
+            assert_eq!(count(NotificationCategory::Agent), 1, "a busy source does not push the others out");
+            assert_eq!(store.items()[0].message.as_ref(), "pr 24");
             assert_eq!(store.toasts().count(), 3);
-            assert_eq!(store.unread(), MAX_NOTIFICATIONS);
-            mark_all_read(cx);
-            assert_eq!(cx.global::<Notifications>().unread(), 0);
         });
     }
 

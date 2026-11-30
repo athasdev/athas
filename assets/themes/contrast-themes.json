@@ -51,7 +51,9 @@
         "null": "#cc6600",
         "regex": "#008800",
         "tag": "#0066cc",
-        "attribute": "#8800cc"
+        "attribute": "#8800cc",
+        "escape": "#cc6600",
+        "label": "#0000ff"
       }
     },
     {
@@ -102,7 +104,9 @@
         "null": "#ffcc66",
         "regex": "#66ff66",
         "tag": "#66ccff",
-        "attribute": "#cc99ff"
+        "attribute": "#cc99ff",
+        "escape": "#ffcc66",
+        "label": "#66ccff"
       }
     },
     {

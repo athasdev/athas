@@ -173,7 +173,7 @@ impl RenderOnce for SidebarListItem {
         let has_hover_trailing = self.hover_trailing.is_some();
         let outline = self.active && theme::accessibility(cx).differentiate_without_color;
         let raised_pill = self.on_page && !theme::glass(cx);
-        let hover_fill = settings::sidebar_hover_fill(cx);
+        let hover_fill = settings::sidebar_fills_on_hover(cx);
         let fill = sidebar_hover_fill(cx);
 
         div()
@@ -292,7 +292,7 @@ pub fn sidebar_row<E: Styled + InteractiveElement>(row: E, active: bool, emphasi
     let foreground = colors.foreground;
     if !active {
         let row = row.text_color(colors.muted_foreground);
-        if settings::sidebar_hover_fill(cx) {
+        if settings::sidebar_fills_on_hover(cx) {
             let fill = sidebar_hover_fill(cx);
             return row.hover(move |style| style.bg(fill).text_color(foreground));
         }

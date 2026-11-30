@@ -13,6 +13,16 @@ use agent_client_protocol_schema::MaybeUndefined;
 
 use crate::acp::schema as acp;
 
+/// Whose sandbox a session's commands run in, and which of theirs. No sandbox named means a
+/// fresh one, made when the session needs it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SandboxTarget {
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Transcript {
@@ -33,6 +43,11 @@ pub struct Transcript {
     /// Where the session's prompts run when it runs in the cloud.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud: Option<crate::cloud::session::CloudEnvironment>,
+    /// Where the session's commands run, when they do not run on this machine. Saved with the
+    /// session: Athas restarts often, and a choice that disappears with the window is one the
+    /// user has to make again every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxTarget>,
     /// The session's browser opened itself on a dev server once (`autoOpened`), so it does not
     /// again after a restart.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -590,9 +605,11 @@ impl Transcript {
                 };
                 let text = if image.is_some() { String::new() } else { content_text(&chunk.content) };
                 let applied = self.append_agent(message_id, &text);
-                if let Some(image) = image
-                    && let Some(Entry::Agent(message)) = self.entries.last_mut()
-                {
+                let written = applied.entry.and_then(|index| match self.entries.get_mut(index) {
+                    Some(Entry::Agent(message)) => Some(message),
+                    _ => None,
+                });
+                if let (Some(image), Some(message)) = (image, written) {
                     message.images.push(image);
                 }
                 let views = match chunk.meta.as_ref().and_then(|meta| meta.get("athasUi")) {
@@ -601,7 +618,7 @@ impl Transcript {
                     _ => Vec::new(),
                 };
                 if !views.is_empty()
-                    && let Some(Entry::Agent(message)) = self.entries.last_mut()
+                    && let Some(Entry::Agent(message)) = applied.entry.and_then(|index| self.entries.get_mut(index))
                 {
                     message.ui.extend(views);
                 }
@@ -763,18 +780,48 @@ impl Transcript {
     }
 
     fn append_agent(&mut self, message_id: Option<String>, text: &str) -> Applied {
-        match self.entries.last_mut() {
-            Some(Entry::Agent(message)) if message_id.is_none() || message.message_id.is_none() || message.message_id == message_id => {
-                message.text.push_str(text);
-                if message.message_id.is_none() {
-                    message.message_id = message_id;
-                }
+        let index = match self.writing_message(message_id.as_deref()) {
+            Some(index) => index,
+            None => {
+                self.entries.push(Entry::Agent(AgentMessage { message_id, text: text.to_string(), received_at: Some(now_ms()), ..Default::default() }));
+                return Applied { entry: Some(self.entries.len() - 1), session: false };
             }
-            _ => self
-                .entries
-                .push(Entry::Agent(AgentMessage { message_id, text: text.to_string(), received_at: Some(now_ms()), ..Default::default() })),
+        };
+        if let Some(Entry::Agent(message)) = self.entries.get_mut(index) {
+            message.text.push_str(text);
+            if message.message_id.is_none() {
+                message.message_id = message_id;
+            }
         }
-        Applied { entry: Some(self.entries.len() - 1), session: false }
+        Applied { entry: Some(index), session: false }
+    }
+
+    /// The message these chunks belong in, when the transcript already holds it.
+    ///
+    /// Normally that is the last entry. It is not when a step landed between two chunks of one
+    /// message -- a background subagent's tool call, a late update -- and the rest of the
+    /// sentence belongs in the message it was cut from, not in a second bubble starting
+    /// mid-word. Only an id that matches reaches back over a step; without ids, or past the
+    /// prompt that began the turn, a new message starts.
+    fn writing_message(&self, message_id: Option<&str>) -> Option<usize> {
+        for (index, entry) in self.entries.iter().enumerate().rev() {
+            match entry {
+                Entry::Agent(message) => {
+                    let same = message.message_id.as_deref() == message_id;
+                    // The message still being written takes whatever comes next, ids or no ids.
+                    if index + 1 == self.entries.len() {
+                        return (same || message.message_id.is_none() || message_id.is_none()).then_some(index);
+                    }
+                    // Reaching back over a step takes an id that says it is the same message;
+                    // an agent that sends none gets the old behaviour, a new message.
+                    return (same && message_id.is_some()).then_some(index);
+                }
+                // The prompt ends the search: a turn never writes into the one before it.
+                Entry::User(_) => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     fn append_thought(&mut self, text: &str, new_thought: bool) -> Applied {
@@ -1002,6 +1049,36 @@ mod tests {
         transcript.apply(chunk("m1", " more"));
         transcript.apply(chunk("m2", "Two"));
         assert_eq!(transcript.entries.len(), 2);
+    }
+
+    /// A background subagent's step arriving mid-sentence used to cut the message in two, the
+    /// second half starting inside a word.
+    #[test]
+    fn a_step_between_two_chunks_does_not_cut_the_message() {
+        let mut transcript = Transcript::default();
+        let chunk = |id: &str, text: &str| {
+            update(json!({ "sessionUpdate": "agent_message_chunk", "messageId": id, "content": { "type": "text", "text": text } }))
+        };
+        let step = || update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "grep", "kind": "execute", "status": "pending" }));
+        transcript.apply(chunk("m1", "iki b"));
+        transcript.apply(step());
+        let applied = transcript.apply(chunk("m1", "ilgisayar"));
+
+        assert_eq!(applied.entry, Some(0));
+        assert_eq!(transcript.entries.len(), 2);
+        assert!(matches!(&transcript.entries[0], Entry::Agent(message) if message.text == "iki bilgisayar"));
+        assert!(matches!(&transcript.entries[1], Entry::ToolCall(_)));
+
+        // The agent's own next message is still its own, step or no step.
+        transcript.apply(chunk("m2", "Next"));
+        assert_eq!(transcript.entries.len(), 3);
+        assert!(matches!(&transcript.entries[2], Entry::Agent(message) if message.text == "Next"));
+
+        // And a turn never writes into the one before it.
+        transcript.apply(update(json!({ "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": "again" } })));
+        transcript.apply(chunk("m2", "Fresh"));
+        assert_eq!(transcript.entries.len(), 5);
+        assert!(matches!(&transcript.entries[4], Entry::Agent(message) if message.text == "Fresh"));
     }
 
     #[test]

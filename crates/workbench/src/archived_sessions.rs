@@ -113,6 +113,11 @@ impl Workbench {
                 }
             }
         });
+        if delete {
+            for id in &chosen {
+                agent_ui::persistence::delete_saved_session(&id.0, cx);
+            }
+        }
         self.archived_selected.clear();
         let what = if chosen.len() == 1 { "session".to_string() } else { format!("{} sessions", chosen.len()) };
         notifications::info(cx, if delete { format!("Deleted {what}") } else { format!("Restored {what}") });
