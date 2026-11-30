@@ -20,6 +20,12 @@ use serde_json::Value;
 pub use jsonc::parse_jsonc;
 pub use schema::SETTING_DEFS;
 
+/// Build output, dependency and tool folders the Git repository scan skips by default.
+pub const DEFAULT_REPOSITORY_SCAN_EXCLUDE: &[&str] = &[
+    "node_modules", "bin", "obj", "target", "vendor", "build", "dist", "out", "coverage", ".next", ".nuxt", ".turbo", ".yarn", ".pnpm",
+    ".cache", "__pycache__", ".venv", "venv", ".gradle", ".dart_tool", "Pods", ".terraform", ".idea", ".vscode", ".vs",
+];
+
 /// Which parts of the workbench are on (Settings > Advanced > Features).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -403,6 +409,20 @@ pub struct Settings {
     pub hidden_git_sidebar_items: Vec<String>,
     #[serde(rename = "githubSidebarSectionOrder")]
     pub github_sidebar_section_order: Vec<String>,
+    /// Source Control lists every Git repository found inside the workspace folder
+    /// (nested repositories, submodules and worktrees), each in its own section.
+    #[serde(rename = "gitMultiRepository")]
+    pub git_multi_repository: bool,
+    /// How many folder levels below the workspace folder the repository scan looks.
+    #[serde(rename = "gitRepositoryScanDepth")]
+    pub git_repository_scan_depth: f64,
+    /// Folder names the repository scan never enters (case-insensitive).
+    #[serde(rename = "gitRepositoryScanExclude")]
+    pub git_repository_scan_exclude: Vec<String>,
+    /// Also search folders the enclosing repository ignores (scratch and cache folders
+    /// often hold throwaway repositories). A folder that is itself a repository is always listed.
+    #[serde(rename = "gitRepositoryScanIgnoredFolders")]
+    pub git_repository_scan_ignored_folders: bool,
     #[serde(rename = "enableInlineGitBlame")]
     pub enable_inline_git_blame: bool,
     #[serde(rename = "aiSandboxCommands")]
@@ -575,6 +595,10 @@ impl Default for Settings {
             git_sidebar_tab_order: vec!["changes".into(), "history".into()],
             hidden_git_sidebar_items: Vec::new(),
             github_sidebar_section_order: vec!["pull-requests".into(), "issues".into(), "actions".into(), "releases".into(), "deployments".into()],
+            git_multi_repository: true,
+            git_repository_scan_depth: 6.0,
+            git_repository_scan_ignored_folders: false,
+            git_repository_scan_exclude: DEFAULT_REPOSITORY_SCAN_EXCLUDE.iter().map(|name| name.to_string()).collect(),
             enable_inline_git_blame: true,
             ai_sandbox_commands: false,
             telemetry: false,
