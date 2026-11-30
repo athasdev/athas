@@ -563,6 +563,14 @@ impl DebugSession {
                 None => command.env_remove(key),
             };
         }
+        // Its output is piped into the debug console, so Windows must not also give it a console
+        // window of its own.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = command.spawn().map_err(|error| anyhow!("could not start {program}: {error}"))?;
         let pid = child.id();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<(OutputCategory, String)>();
