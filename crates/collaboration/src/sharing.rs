@@ -276,9 +276,33 @@ pub fn device_id() -> String {
     ID.get_or_init(read_or_create_device_id).clone()
 }
 
-/// What this machine is called where its sessions are listed on your other devices: its host
-/// name without the `.local` suffix, falling back to the platform's name.
+/// The name the user gave this machine, which stands in for the host name everywhere the
+/// machine says what it is called. Set from settings at startup and whenever it is renamed.
+static CHOSEN_NAME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Renames this machine, or (with `None`) gives it its host name back. The next sync pass
+/// carries the new name to every session it syncs, so your other devices see it too.
+pub fn set_device_name(name: Option<String>) {
+    let name = name.map(|name| name.trim().chars().take(80).collect::<String>()).filter(|name| !name.is_empty());
+    if let Ok(mut chosen) = CHOSEN_NAME.write() {
+        *chosen = name;
+    }
+}
+
+/// What this machine is called where its sessions are listed on your other devices: the name
+/// the user gave it, else its host name without the `.local` suffix, falling back to the
+/// platform's name.
 pub fn device_name() -> String {
+    if let Ok(chosen) = CHOSEN_NAME.read()
+        && let Some(name) = chosen.as_ref()
+    {
+        return name.clone();
+    }
+    host_device_name()
+}
+
+/// What this machine calls itself without anybody renaming it.
+pub fn host_device_name() -> String {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| tidy_device_name(&read_machine_name())).clone()
 }

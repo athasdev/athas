@@ -178,6 +178,9 @@ impl LiveSync {
 
 /// Starts the sync loop with what the workbench can share; calling it again only swaps the
 /// provider.
+/// What the log says when there is no account to sync for.
+const SIGNED_OUT: &str = "signed out, nothing is synced";
+
 pub fn start(provider: SourcesProvider, cx: &mut App) {
     if cx.has_global::<LiveShare>() {
         cx.global_mut::<LiveShare>().provider = provider;
@@ -185,6 +188,9 @@ pub fn start(provider: SourcesProvider, cx: &mut App) {
     }
     let task = cx.spawn(async move |cx| {
         let mut live = LiveSync::default();
+        // The same failure every three seconds is one line, not a log full of them.
+        let mut said: Option<String> = None;
+        let mut passes: u64 = 0;
         loop {
             cx.background_executor().timer(SYNC_INTERVAL).await;
             let pass = cx.update(|cx| {
@@ -196,17 +202,40 @@ pub fn start(provider: SourcesProvider, cx: &mut App) {
             });
             let Some((client, token, sources)) = pass else {
                 // Signed out: the rooms this device was listening on belong to that account.
+                // It says so once, because a device that syncs nothing looks the same from the
+                // outside whether it is signed out or simply has nothing to send.
+                if said.as_deref() != Some(SIGNED_OUT) {
+                    log::info!("session sync: {SIGNED_OUT}");
+                    said = Some(SIGNED_OUT.to_string());
+                }
                 cx.update(remote_control::stop_hosting);
                 continue;
             };
-            let (next, options) = cx
+            let (next, options, failure, sessions_count) = cx
                 .background_executor()
                 .spawn(async move {
-                    let options = live.sync(&client, &token, &sharing::device_id(), &sources).ok();
-                    (live, options.map(|options| (options, sources.sessions)))
+                    let (options, failure) = match live.sync(&client, &token, &sharing::device_id(), &sources) {
+                        Ok(options) => (Some(options), None),
+                        Err(error) => (None, Some(error.to_string())),
+                    };
+                    let counted = sources.sessions.len();
+                    (live, options.map(|options| (options, sources.sessions)), failure, counted)
                 })
                 .await;
             live = next;
+            // A pass that cannot finish leaves sessions unsynced and this device out of the
+            // Devices list on the others; saying nothing made that look like nothing happening.
+            if said != failure {
+                match &failure {
+                    Some(failure) => log::warn!("session sync: {failure}"),
+                    // The first pass says what it is working with, so a device that lists none
+                    // of its sessions elsewhere can be told from one that is not syncing.
+                    None if passes == 0 => log::info!("session sync: {} sessions", sessions_count),
+                    None => log::info!("session sync: working again"),
+                }
+                said = failure;
+            }
+            passes += 1;
             if let Some((options, sessions)) = options {
                 cx.update(|cx| remote_control::sync(&options, &sessions, cx));
             }

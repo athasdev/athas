@@ -19,6 +19,7 @@ ui = { path = "../ui" }
 keymap = { path = "../keymap" }
 notifications = { path = "../notifications" }
 settings = { path = "../settings" }
+log = "0.4"
 account = { path = "../account" }
 # The persisted session transcript a share is made from.
 agent_ui = { path = "../agent_ui" }

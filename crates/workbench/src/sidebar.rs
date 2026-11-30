@@ -652,6 +652,23 @@ impl Workbench {
         let colors = cx.theme().colors.clone();
         let now = now_ms() as i64;
         let sync_on = device_list::sync_on(cx);
+        // Signed out there is no account to have machines: the row says so and opens the page
+        // that signs in, rather than a list that is empty for a reason it does not give.
+        if !account::AccountStore::global(cx).is_some_and(|store| store.read(cx).is_signed_in()) {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(SectionLabel::new("Devices"))
+                    .child(
+                        SidebarListItem::new("devices-signed-out", "Sign in to see your machines")
+                            .leading(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
         let mut devices = device_list::devices(cx).to_vec();
         // The machine in front of you is always one of your machines, whether or not it syncs
         // anything yet. Without it the section is empty on the day it matters most: before the
@@ -661,7 +678,7 @@ impl Workbench {
         }
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for device in &devices {
-            let presence = device_list::presence(device.last_seen, now);
+            let presence = device_list::presence_of(device, now);
             let (dot, tone) = match presence {
                 device_list::Presence::Active => (colors.success, colors.foreground),
                 device_list::Presence::Idle => (colors.warning, colors.muted_foreground),
@@ -681,6 +698,25 @@ impl Workbench {
                 )
                 .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(tone));
             let toggle_id = device.id.clone();
+            if let Some((_, input, _, _)) = self.device_rename.as_ref().filter(|(key, ..)| *key == device.key) {
+                rows.push(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .gap(metrics::chrome_gap())
+                        .min_h(metrics::list_row())
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(metrics::radius_md())
+                        .bg(colors.selected)
+                        .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
+                        .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
             let row = SidebarListItem::new(gpui::ElementId::Name(format!("device-{}", device.id).into()), device.name.clone())
                 .leading(leading)
                 .detail(if device.here { "This device".to_string() } else { last_synced.clone().unwrap_or_default() })
@@ -697,6 +733,11 @@ impl Workbench {
                         }
                     }
                     cx.notify();
+                }))
+                .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
+                    this.show_menu("device-context", entries, event.position, Anchor::TopLeft, window, cx);
                 }));
             // What the row's parts mean, said once where a person would ask: the system, whether
             // the machine is still syncing, and when it last did.
@@ -730,8 +771,11 @@ impl Workbench {
                 let (share_id, title) = (session.share_id.clone(), session.title.clone());
                 let source = session.source_id.clone();
                 let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
+                let whole = session.title.clone();
                 div()
+                    .id(gpui::ElementId::Name(format!("device-session-row-{}", session.share_id).into()))
                     .pl(px(14.))
+                    .when(!whole.trim().is_empty(), |this| this.tooltip(ui::Tooltip::text(whole)))
                     .child(
                         SidebarListItem::new(gpui::ElementId::Name(format!("device-session-{}", session.share_id).into()), label)
                             .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))
@@ -809,6 +853,90 @@ impl Workbench {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// What a device's row offers: the name it goes by here. This machine takes the name with
+    /// it -- it publishes under the new one, so every device of the account sees it. Another
+    /// machine is named here only; it goes on calling itself whatever its owner called it.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn device_menu_entries(&self, key: &str, name: &str, cx: &mut Context<Self>) -> Vec<ui::MenuEntry> {
+        let this = cx.weak_entity();
+        let (rename_key, reset_key) = (key.to_string(), key.to_string());
+        let named = collaboration::device_list::chosen_name(key, cx).is_some();
+        let mut entries = vec![
+            ui::MenuItem::new("Rename…")
+                .icon(IconName::PencilLine)
+                .on_select(move |window, cx| {
+                    let key = rename_key.clone();
+                    this.update(cx, |this, cx| this.start_device_rename(&key, window, cx)).ok();
+                })
+                .into(),
+        ];
+        if named {
+            let this = cx.weak_entity();
+            entries.push(
+                ui::MenuItem::new("Use the name it reports")
+                    .icon(IconName::ArrowCounterClockwise)
+                    .on_select(move |_, cx| {
+                        let key = reset_key.clone();
+                        this.update(cx, |_, cx| collaboration::device_list::rename(&key, None, cx)).ok();
+                    })
+                    .into(),
+            );
+        }
+        let _ = name;
+        entries
+    }
+
+    /// Turns a device's row into a field, as a session's row does.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn start_device_rename(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = collaboration::device_list::devices(cx)
+            .iter()
+            .find(|device| device.key == key)
+            .map(|device| device.name.clone())
+            .unwrap_or_else(|| key.to_string());
+        let input = cx.new(|cx| {
+            let mut input = ui::TextInput::new(window, cx).appearance(ui::InputAppearance::Bare).placeholder("Device name");
+            input.set_text(name, cx);
+            input.select_all_text(cx);
+            input
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &ui::TextInputEvent, window, cx| match event {
+            ui::TextInputEvent::Confirmed => this.finish_device_rename(true, cx),
+            ui::TextInputEvent::Cancelled => this.finish_device_rename(false, cx),
+            ui::TextInputEvent::Blurred => {
+                let Some((_, input, _, opened)) = &this.device_rename else { return };
+                if opened.elapsed() < RENAME_FOCUS_SETTLE {
+                    let input = input.clone();
+                    window.defer(cx, move |window, cx| {
+                        let handle = input.focus_handle(cx);
+                        window.focus(&handle, cx);
+                    });
+                } else {
+                    this.finish_device_rename(true, cx);
+                }
+            }
+            _ => {}
+        });
+        let focus = input.clone();
+        window.defer(cx, move |window, cx| {
+            let handle = focus.focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        self.device_rename = Some((key.to_string(), input, subscription, std::time::Instant::now()));
+        cx.notify();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn finish_device_rename(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some((key, input, _, _)) = self.device_rename.take() else { return };
+        let name = input.read(cx).text().trim().to_string();
+        if keep {
+            // An empty field is the machine asking for its own name back.
+            collaboration::device_list::rename(&key, Some(name).filter(|name| !name.is_empty()), cx);
+        }
+        cx.notify();
     }
 
     /// The rows under the session list: Usage and Accounts each open their menu where they were

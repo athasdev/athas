@@ -585,6 +585,9 @@ pub struct Workbench {
     /// The devices whose sessions are unfolded in the sidebar, and how many rows each one shows
     /// past its first few (absent: the first few).
     pub(crate) expanded_devices: std::collections::HashMap<String, usize>,
+    /// The device whose sidebar row is being renamed, and its field.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) device_rename: Option<(String, Entity<ui::TextInput>, Subscription, std::time::Instant)>,
     /// The debounced write of the workspace state (`save_soon`).
     save_task: Option<gpui::Task<()>>,
 }
@@ -827,6 +830,8 @@ impl Workbench {
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
             expanded_devices: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            device_rename: None,
             save_task: None,
             focus_before_overlay: None,
             // Every key is bound in a surface's key context, so a window with nothing focused

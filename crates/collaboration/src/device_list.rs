@@ -155,6 +155,12 @@ pub fn presence(last_seen: i64, now: i64) -> Presence {
     }
 }
 
+/// How a device in the list reads now. The machine in front of you is awake whatever its
+/// sessions last said: it is drawing this row.
+pub fn presence_of(device: &Device, now: i64) -> Presence {
+    if device.here { Presence::Active } else { presence(device.last_seen, now) }
+}
+
 /// The synced sessions grouped by the machine that runs them, the machine heard from last
 /// first and this one last of all.
 ///
@@ -166,6 +172,19 @@ pub fn presence(last_seen: i64, now: i64) -> Presence {
 /// be driven from another machine: listing them as machines you can reach would be a row of hex
 /// that answers nothing and does nothing. Their sessions are still in the web library.
 pub fn group(items: &[SharedItem], device_id: &str, this_name: &str) -> Vec<Device> {
+    group_named(items, device_id, this_name, &|_| None)
+}
+
+/// [`group`], with the names the user gave the machines ([`chosen_name`]) in place of the ones
+/// they publish.
+pub fn group_with_names(items: &[SharedItem], device_id: &str, this_name: &str, cx: &App) -> Vec<Device> {
+    let names = names(cx);
+    group_named(items, device_id, this_name, &|key: &str| {
+        names.get(key).and_then(|value| value.as_str()).map(str::to_string).filter(|name| !name.is_empty())
+    })
+}
+
+fn group_named(items: &[SharedItem], device_id: &str, this_name: &str, chosen: &dyn Fn(&str) -> Option<String>) -> Vec<Device> {
     let mut devices: Vec<Device> = Vec::new();
     let mut sessions: Vec<&SharedItem> = items.iter().filter(|item| item.is_synced_session()).collect();
     sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -183,10 +202,14 @@ pub fn group(items: &[SharedItem], device_id: &str, this_name: &str) -> Vec<Devi
                 device.sessions.push(session);
             }
             None => {
-                let name = item.device_label();
+                let published = item.device_label();
+                // The mark goes with the machine, not with what it was called here: a Windows
+                // box renamed "work" is still a Windows box.
+                let platform = platform_of(&published);
+                let name = chosen(&key).unwrap_or(published);
                 devices.push(Device {
                     here,
-                    platform: platform_of(&name),
+                    platform,
                     last_seen: item.updated_at,
                     name,
                     key,
@@ -198,6 +221,59 @@ pub fn group(items: &[SharedItem], device_id: &str, this_name: &str) -> Vec<Devi
     }
     devices.sort_by_key(|device| device.here);
     devices
+}
+
+/// Where the names the user gave machines are kept, by the name the machine itself publishes.
+const NAMES_KEY: &str = "deviceNames";
+
+fn names(cx: &App) -> serde_json::Map<String, serde_json::Value> {
+    if cx.try_global::<settings::SettingsStore>().is_none() {
+        return Default::default();
+    }
+    match settings::get(cx).extra.get(NAMES_KEY) {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        _ => Default::default(),
+    }
+}
+
+/// The name the user gave the machine that publishes under `published`, if they gave it one.
+pub fn chosen_name(published: &str, cx: &App) -> Option<String> {
+    names(cx).get(&published.trim().to_lowercase()).and_then(|value| value.as_str()).map(str::to_string).filter(|name| !name.is_empty())
+}
+
+/// Renames a machine, or (with `None`) gives back the name it publishes.
+///
+/// This machine takes the name with it: it publishes under the new one, so every device of this
+/// account sees the change. Another machine is renamed here only -- it goes on publishing what
+/// it calls itself, and the machine in front of its owner is the one that may rename it.
+pub fn rename(published: &str, name: Option<String>, cx: &mut App) {
+    let key = published.trim().to_lowercase();
+    let host = sharing::host_device_name().trim().to_lowercase();
+    // This machine is kept under the name it was born with, which never changes; renaming it
+    // twice would otherwise leave the first name behind to be read again at the next start.
+    let this = key == host || key == sharing::device_name().trim().to_lowercase();
+    let key = if this { host } else { key };
+    let name = name.map(|name| name.trim().chars().take(80).collect::<String>()).filter(|name| !name.is_empty());
+    if cx.try_global::<settings::SettingsStore>().is_some() {
+        let mut map = names(cx);
+        match &name {
+            Some(name) => map.insert(key.clone(), serde_json::Value::String(name.clone())),
+            None => map.remove(&key),
+        };
+        settings::update(cx, move |settings| {
+            settings.extra.insert(NAMES_KEY.into(), serde_json::Value::Object(map));
+        });
+    }
+    if this {
+        sharing::set_device_name(name);
+    }
+    refresh(cx);
+}
+
+/// Puts the name this machine was given back in place of its host name, at startup.
+pub fn apply_chosen_name(cx: &App) {
+    let host = sharing::host_device_name();
+    sharing::set_device_name(chosen_name(&host, cx));
 }
 
 /// The devices as they were last read, for anything that draws them.
@@ -238,14 +314,17 @@ pub fn watch(cx: &mut App) {
         return;
     }
     cx.default_global::<DeviceList>().watching = true;
+    apply_chosen_name(cx);
     cx.spawn(async move |cx| {
         loop {
             match cx.update(|cx| session(cx)) {
                 Some((client, token)) => {
                     let options = cx.background_spawn(async move { sharing::fetch_options(&client, &token) }).await;
                     if let Ok(options) = options {
-                        let devices = group(&options.items, &sharing::device_id(), &sharing::device_name());
-                        cx.update(|cx| set(devices, options.sessions_enabled, cx));
+                        cx.update(|cx| {
+                            let devices = group_with_names(&options.items, &sharing::device_id(), &sharing::device_name(), cx);
+                            set(devices, options.sessions_enabled, cx);
+                        });
                     }
                 }
                 // Signed out: the list is not stale, it is empty.
@@ -271,8 +350,10 @@ pub fn refresh(cx: &mut App) {
     cx.spawn(async move |cx| {
         let options = cx.background_spawn(async move { sharing::fetch_options(&client, &token) }).await;
         if let Ok(options) = options {
-            let devices = group(&options.items, &sharing::device_id(), &sharing::device_name());
-            cx.update(|cx| set(devices, options.sessions_enabled, cx));
+            cx.update(|cx| {
+                let devices = group_with_names(&options.items, &sharing::device_id(), &sharing::device_name(), cx);
+                set(devices, options.sessions_enabled, cx);
+            });
         }
     })
     .detach();
@@ -368,6 +449,24 @@ mod tests {
 
         assert_eq!(devices.len(), 1, "an install that cannot say which machine it is, is not one");
         assert_eq!(devices[0].name, "DESKTOP-4F21QA");
+    }
+
+    #[test]
+    fn a_name_the_user_gave_stands_in_for_the_one_a_machine_publishes() {
+        let items = vec![item("a", "win", "DESKTOP-4F21QA", 300)];
+        let devices = group_named(&items, "here", "This Mac", &|key| (key == "desktop-4f21qa").then(|| "Masaüstü".to_string()));
+        assert_eq!(devices[0].name, "Masaüstü");
+        assert_eq!(devices[0].key, "desktop-4f21qa", "the machine still publishes what it calls itself");
+        assert_eq!(devices[0].platform, Platform::Windows, "a renamed machine keeps the mark of what it runs");
+    }
+
+    #[test]
+    fn the_machine_in_front_of_you_is_awake() {
+        let mut device = this_device(0);
+        device.last_seen = 0;
+        assert_eq!(presence_of(&device, 10 * 60_000), Presence::Active, "it is drawing the row");
+        device.here = false;
+        assert_eq!(presence_of(&device, 10 * 60_000), Presence::Away);
     }
 
     #[test]

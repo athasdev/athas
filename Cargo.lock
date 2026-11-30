@@ -1688,6 +1688,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "keymap",
+ "log",
  "notifications",
  "paths",
  "regex",

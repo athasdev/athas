@@ -176,7 +176,7 @@ impl Workbench {
         let elsewhere = devices.iter().filter(|device| !device.here).count();
         let mut rows: Vec<AnyElement> = Vec::new();
         for device in &devices {
-            let presence = device_list::presence(device.last_seen, now);
+            let presence = device_list::presence_of(device, now);
             let dot = match presence {
                 device_list::Presence::Active => colors.success,
                 device_list::Presence::Idle => colors.warning,
@@ -188,12 +188,20 @@ impl Workbench {
                 (false, Some(synced)) => format!("{} · {synced}", device.platform.label()),
                 (false, None) => device.platform.label().to_string(),
             };
+            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
             rows.push(
                 SidebarListItem::new(gpui::SharedString::from(format!("devices-panel-{}", device.id)), device.name.clone())
                     .leading(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.muted_foreground))
                     .description(detail)
                     .indicator(Some(div().flex_none().size(px(6.)).rounded_full().bg(dot)))
                     .trailing(if device.here { "This device".to_string() } else { presence.label().to_string() })
+                    // The same menu the sidebar's row opens: a machine is named in one way
+                    // wherever it is listed.
+                    .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
+                        this.show_menu("device-context", entries, event.position, gpui::Anchor::TopLeft, window, cx);
+                    }))
                     .into_any_element(),
             );
             if device.sessions.is_empty() {
