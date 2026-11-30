@@ -68,6 +68,8 @@ pub struct Composer {
     focus_handle: FocusHandle,
     content: String,
     placeholder: SharedString,
+    /// Takes no typing or pasting: the session cannot send yet.
+    disabled: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -151,6 +153,7 @@ impl Composer {
             focus_handle: cx.focus_handle(),
             content: String::new(),
             placeholder: SharedString::default(),
+            disabled: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -209,6 +212,15 @@ impl Composer {
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
         cx.notify();
     }
 
@@ -352,6 +364,9 @@ impl Composer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
@@ -495,6 +510,9 @@ impl Composer {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         window.focus(&self.focus_handle, cx);
         let Some(origin) = self.layout.as_ref().map(|layout| layout.bounds.origin) else { return };
         let offset = self.offset_for_position(event.position - origin);
@@ -537,6 +555,9 @@ impl Composer {
 
     /// Pastes text, or hands an image or files on the clipboard to the session to attach.
     fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let item = cx.read_from_clipboard();
         let entries = item.as_ref().map(|item| item.entries()).unwrap_or_default();
         let image = entries.iter().find_map(|entry| match entry {
@@ -569,6 +590,9 @@ impl Composer {
     /// The right-click menu: Cut, Copy, Paste and Select All. A click outside the selection
     /// moves the caret there first.
     fn on_right_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         window.focus(&self.focus_handle, cx);
         if let Some(origin) = self.layout.as_ref().map(|layout| layout.bounds.origin) {
             let offset = self.offset_for_position(event.position - origin);
@@ -684,6 +708,9 @@ impl EntityInputHandler for Composer {
     }
 
     fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range))
@@ -704,6 +731,9 @@ impl EntityInputHandler for Composer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range))
@@ -931,6 +961,7 @@ impl Element for ComposerText {
             .collect();
         let selected = composer.selected_range.clone();
         let cursor_offset = if empty { 0 } else { composer.cursor_offset() };
+        let disabled = composer.disabled;
         let mut layout = TextLayout { lines, bounds, line_height: line_height() };
 
         // Keep the cursor's row in view when the text is taller than the box.
@@ -1000,7 +1031,7 @@ impl Element for ComposerText {
                 }
                 y += line_height();
             }
-        } else {
+        } else if !disabled {
             let position = layout.position_for_offset(cursor_offset);
             if let Some(position) = position {
                 cursor = Some(fill(Bounds::new(origin + position + point(px(0.), px(2.)), size(px(1.5), line_height() - px(4.))), colors.cursor));
@@ -1064,7 +1095,7 @@ impl Render for Composer {
             .w_full()
             .min_w_0()
             .track_focus(&self.focus_handle)
-            .cursor(CursorStyle::IBeam)
+            .cursor(if self.disabled { CursorStyle::OperationNotAllowed } else { CursorStyle::IBeam })
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))

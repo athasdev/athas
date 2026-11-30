@@ -1260,6 +1260,12 @@ impl WorkspaceState {
         }
     }
 
+    pub fn set_session_agent(&mut self, id: &SessionId, agent: &str) {
+        if let Some(session) = self.session_mut(id) {
+            session.agent = agent.to_string();
+        }
+    }
+
     pub fn set_session_status(&mut self, id: &SessionId, status: SessionStatus) {
         if let Some(session) = self.session_mut(id) {
             session.status = status;

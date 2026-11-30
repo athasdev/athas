@@ -124,8 +124,9 @@ impl Workbench {
             }
             None => {
                 let project = self.state.active_project.clone();
+                let agent = self.new_session_agent(cx);
                 let mut created = None;
-                self.update_state(cx, |state| created = Some(state.new_session(project, crate::DEFAULT_AGENT)));
+                self.update_state(cx, |state| created = Some(state.new_session(project, &agent)));
                 if let (Some(id), Some(selection)) = (created, selection) {
                     self.pending_selections.insert(id.0, selection);
                 }
