@@ -319,7 +319,19 @@ pub fn parse_with(source: &str, options: &ParseOptions) -> Vec<Block> {
         html_style: SpanStyle::default(),
         options,
     };
-    for (event, range) in Parser::new_ext(source, parser_options).into_offset_iter() {
+    let front = front_matter(source);
+    // pulldown-cmark's own metadata blocks also match a `---` pair mid-document. Blanking the
+    // front matter byte for byte keeps every later block's range pointing into `source`.
+    let blanked = front.as_ref().map(|(.., range)| {
+        let blank: String = source[range.clone()].bytes().map(|byte| if byte == b'\n' { '\n' } else { ' ' }).collect();
+        blank + &source[range.end..]
+    });
+    if let Some((language, body, range)) = front
+        && !body.trim().is_empty()
+    {
+        builder.push_block(BlockKind::Code { language: Some(language.to_string()), code: body.to_string() }, range);
+    }
+    for (event, range) in Parser::new_ext(blanked.as_deref().unwrap_or(source), parser_options).into_offset_iter() {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -490,6 +502,25 @@ pub fn parse_with(source: &str, options: &ParseOptions) -> Vec<Block> {
         Some(Frame::Blocks(blocks)) => blocks,
         _ => Vec::new(),
     }
+}
+
+/// The `---` (YAML) or `+++` (TOML) block a file opens with: its language, body and range.
+fn front_matter(source: &str) -> Option<(&'static str, &str, Range<usize>)> {
+    let (fence, language) = [("---", "yaml"), ("+++", "toml")].into_iter().find(|(fence, _)| source.starts_with(fence))?;
+    let mut lines = source.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end() != fence {
+        return None;
+    }
+    let mut at = first.len();
+    for line in lines {
+        let closing = line.trim_end();
+        if closing == fence || (language == "yaml" && closing == "...") {
+            return Some((language, source[first.len()..at].trim_end(), 0..at + line.len()));
+        }
+        at += line.len();
+    }
+    None
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {
@@ -810,6 +841,29 @@ mod tests {
         assert!(matches!(&blocks[1].kind, BlockKind::Quote { callout: None, blocks } if text(&blocks[0]) == "quoted"));
         assert!(matches!(&blocks[2].kind, BlockKind::Quote { callout: Some(Callout::Warning), blocks } if text(&blocks[0]) == "Careful"));
         assert_eq!(blocks[3].kind, BlockKind::Rule);
+    }
+
+    #[test]
+    fn front_matter_reads_as_its_own_code_block() {
+        let source = "---\n\"@flint.fyi/cli\": minor\n\"flint\": minor\n---\n\nUse Formatly.\n";
+        let blocks = parse(source);
+        assert_eq!(blocks[0].kind, BlockKind::Code { language: Some("yaml".into()), code: "\"@flint.fyi/cli\": minor\n\"flint\": minor".into() });
+        assert!(source[blocks[0].source.clone()].starts_with("---\n"));
+        assert_eq!(text(&blocks[1]), "Use Formatly.");
+        assert_eq!(blocks.len(), 2);
+
+        let blocks = parse("+++\ntitle = \"x\"\n+++\n");
+        assert_eq!(blocks[0].kind, BlockKind::Code { language: Some("toml".into()), code: "title = \"x\"".into() });
+
+        let blocks = parse("text\n\n---\na: b\n---\n");
+        assert!(!blocks.iter().any(|block| matches!(&block.kind, BlockKind::Code { .. })), "{blocks:?}");
+
+        let blocks = parse("---\n---\n\nEmpty changeset.\n");
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        assert_eq!(text(&blocks[0]), "Empty changeset.");
+
+        let blocks = parse("---\nno closing fence\n");
+        assert_eq!(blocks[0].kind, BlockKind::Rule);
     }
 
     #[test]
