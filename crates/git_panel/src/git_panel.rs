@@ -82,12 +82,6 @@ pub(crate) struct GitSettings {
     pub hidden_items: Vec<String>,
     /// Every repository in the workspace folder, each in its own section.
     pub multi_repository: bool,
-    /// Folder levels the repository scan descends.
-    pub scan_depth: usize,
-    /// Folder names the repository scan skips, lowercased.
-    pub scan_exclude: Vec<String>,
-    /// Also search folders the enclosing repository ignores.
-    pub scan_ignored: bool,
 }
 
 impl GitSettings {
@@ -107,9 +101,6 @@ impl GitSettings {
             compact_badges: settings.compact_git_status_badges,
             hidden_items: settings.hidden_git_sidebar_items.clone(),
             multi_repository: settings.git_multi_repository,
-            scan_depth: settings.git_repository_scan_depth.clamp(1.0, 32.0) as usize,
-            scan_ignored: settings.git_repository_scan_ignored_folders,
-            scan_exclude: settings.git_repository_scan_exclude.iter().map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect(),
         }
     }
 
@@ -607,12 +598,7 @@ impl GitPanel {
             return;
         }
         let old = std::mem::replace(&mut self.settings, settings);
-        if !self.embedded
-            && (old.multi_repository != self.settings.multi_repository
-                || old.scan_depth != self.settings.scan_depth
-                || old.scan_exclude != self.settings.scan_exclude
-                || old.scan_ignored != self.settings.scan_ignored)
-        {
+        if !self.embedded && old.multi_repository != self.settings.multi_repository {
             self.scan_repositories(self.root.clone(), window, cx);
         }
         if old.show_untracked != self.settings.show_untracked {
@@ -1394,9 +1380,10 @@ impl GitPanel {
                 return;
             }
             let discover = self.discover.clone();
-            let depth = self.settings.scan_depth;
-            let exclude = self.settings.scan_exclude.clone();
-            let skip_ignored = !self.settings.scan_ignored;
+            // How far down to look, and what never to look in: the shape of a project tree, not
+            // a thing to tune. A folder that is itself a repository is listed even when ignored.
+            let (depth, exclude, skip_ignored) = (multi_repo::SCAN_DEPTH, settings::DEFAULT_REPOSITORY_SCAN_EXCLUDE, true);
+            let exclude: Vec<String> = exclude.iter().map(|name| name.to_lowercase()).collect();
             let task = cx.background_spawn(async move {
                 let started = web_time::Instant::now();
                 let scanned = multi_repo::scan(&root, depth, &exclude, skip_ignored);

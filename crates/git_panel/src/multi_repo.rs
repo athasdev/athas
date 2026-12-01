@@ -104,6 +104,10 @@ fn repo_kind(dot_git: &Path, is_dir: bool) -> RepoKind {
     }
 }
 
+/// Folder levels below the workspace folder the scan descends. Six reaches `a/b/c/d/e/f`, which
+/// is deeper than any layout that groups repositories in practice.
+pub(crate) const SCAN_DEPTH: usize = 6;
+
 /// Every folder under `root` (itself included) that holds a `.git`, breadth first: `depth` levels
 /// down at most, never into `exclude` folders (lowercase names), symlinks or junctions, which
 /// on Windows can lead back into the tree. Repositories inside repositories are found too.
@@ -113,6 +117,7 @@ fn repo_kind(dot_git: &Path, is_dir: bool) -> RepoKind {
 /// (throwaway test repositories, caches) and is neither listed nor walked. The workspace's own
 /// repository never hides anything: its `.gitignore` listing `/Backend/` or `/Services/` is how a
 /// parent keeps its nested repositories out of its history.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn scan(root: &Path, depth: usize, exclude: &[String], skip_ignored: bool) -> Vec<ScannedRepo> {
     // The repository enclosing each queued folder (with its folder as the scan spells it, so
     // relative paths never depend on how libgit2 spells its workdir), shared by the folders below.
@@ -160,6 +165,7 @@ pub(crate) fn scan(root: &Path, depth: usize, exclude: &[String], skip_ignored: 
 
 /// Whether `repo`'s ignore rules (its `.gitignore` files, `info/exclude`, the global excludes)
 /// leave out the folder `path`, which lies inside `repo_dir` (the repository's folder).
+#[cfg(not(target_family = "wasm"))]
 fn is_ignored(repo: &git2::Repository, repo_dir: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(repo_dir) else { return false };
     let relative = relative.to_string_lossy().replace('\\', "/");

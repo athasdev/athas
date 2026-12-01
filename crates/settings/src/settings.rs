@@ -415,16 +415,6 @@ pub struct Settings {
     /// (nested repositories, submodules and worktrees), each in its own section.
     #[serde(rename = "gitMultiRepository")]
     pub git_multi_repository: bool,
-    /// How many folder levels below the workspace folder the repository scan looks.
-    #[serde(rename = "gitRepositoryScanDepth")]
-    pub git_repository_scan_depth: f64,
-    /// Folder names the repository scan never enters (case-insensitive).
-    #[serde(rename = "gitRepositoryScanExclude")]
-    pub git_repository_scan_exclude: Vec<String>,
-    /// Also search folders the enclosing repository ignores (scratch and cache folders
-    /// often hold throwaway repositories). A folder that is itself a repository is always listed.
-    #[serde(rename = "gitRepositoryScanIgnoredFolders")]
-    pub git_repository_scan_ignored_folders: bool,
     #[serde(rename = "enableInlineGitBlame")]
     pub enable_inline_git_blame: bool,
     #[serde(rename = "aiSandboxCommands")]
@@ -599,9 +589,6 @@ impl Default for Settings {
             hidden_git_sidebar_items: Vec::new(),
             github_sidebar_section_order: vec!["pull-requests".into(), "issues".into(), "actions".into(), "releases".into(), "deployments".into()],
             git_multi_repository: true,
-            git_repository_scan_depth: 6.0,
-            git_repository_scan_ignored_folders: false,
-            git_repository_scan_exclude: DEFAULT_REPOSITORY_SCAN_EXCLUDE.iter().map(|name| name.to_string()).collect(),
             enable_inline_git_blame: true,
             ai_sandbox_commands: false,
             telemetry: false,
