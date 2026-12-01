@@ -52,8 +52,6 @@ pub(crate) fn matching_rows(rows: &[SearchRow], query: &str, panel: &gpui::WeakE
         .collect()
 }
 
-/// The repository row and the filter row.
-fn bar_height() -> gpui::Pixels { px(32.) }
 /// Rows a section shows before "Show more", as the git sidebar's history does.
 const SHOWN: usize = 5;
 
@@ -300,44 +298,97 @@ impl GitHubPanel {
         ui::PanelHeader::new("GitHub").more(more).trailing(actions)
     }
 
-    fn render_bar(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The header once there is a repository: the repository and its branch stand in for the
+    /// tool's name, and Filter sits with Refresh, so the list starts one row down instead of
+    /// three.
+    fn render_header(&mut self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+        let selector = self.render_repo_selector(colors, cx);
+        let more = self.render_more_button(cx);
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(self.render_filter_button(cx))
+            .child(self.render_header_buttons(cx));
+        ui::PanelHeader::new("GitHub").title(selector).more(more).trailing(actions)
+    }
+
+    /// One Filter for the list: what pull requests and issues to show, and -- once something is
+    /// typed in its field -- everything the repository has that matches, section by section, so
+    /// the search lives where the filter does, as the Sessions sidebar's does.
+    fn render_filter_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let filtered = self.pr_filter != PrFilter::default() || self.issue_filter != IssueFilter::default();
+        let tooltip = if filtered {
+            format!("Filter: {} · {}", self.pr_filter.label(), self.issue_filter.label())
+        } else {
+            "Filter and search".to_string()
+        };
+        Button::icon("github-filter", IconName::Filter)
+            .size(ButtonSize::Small)
+            .plane(Plane::Page)
+            .active(filtered || menus::is_open(&self.open_menu, "github-filter"))
+            .tooltip(tooltip)
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                let entries = this.list_filter_menu(cx);
+                menus::show(this, "github-filter", entries, below(event), Anchor::TopRight, window, cx);
+                menus::make_searchable(this, "github-filter", "Search GitHub…", "No matches", cx);
+                let rows: Vec<SearchRow> = Section::ALL.iter().flat_map(|section| this.section_rows(*section)).collect();
+                let weak = cx.weak_entity();
+                menus::set_query_source(this, "github-filter", move |query, _, _| matching_rows(&rows, query, &weak), cx);
+            }))
+    }
+
+    /// The filters of the two sections the list holds, each under its own heading.
+    fn list_filter_menu(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let mut entries: Vec<MenuEntry> = vec![MenuEntry::Label("Pull requests".into())];
+        entries.extend(
+            PrFilter::ALL.map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_pr_filter(filter, cx)).checked(filter == self.pr_filter).into()),
+        );
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Label("Issues".into()));
+        entries.extend(
+            IssueFilter::ALL
+                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_issue_filter(filter, cx)).checked(filter == self.issue_filter).into()),
+        );
+        entries
+    }
+
+    /// The repository and its branch, in the header where the tool's name would be: a button
+    /// that drops the repository menu, as the window's project button does.
+    fn render_repo_selector(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let (name, branch) = match self.repository() {
             Some(repo) => (repo.slug.name.clone(), repo.branch.clone()),
             None => ("No repository".to_string(), None),
         };
         let accent = colors.accent;
         let tooltip = self.repository().map(|repo| format!("{}\n{}", repo.slug.full_name(), repo.root.display())).unwrap_or_default();
-        div().flex().flex_none().items_center().gap(px(2.)).h(bar_height()).px(px(8.)).child(
-            div()
-                .id("github-repo-button")
-                .flex()
-                .min_w_0()
-                .items_center()
-                .gap(px(6.))
-                .h(metrics::chrome_control())
-                .px(px(6.))
-                .rounded(metrics::radius_md())
-                .text_size(typography::text_sm())
-                .hover(move |style| style.bg(accent))
-                .when(menus::is_open(&self.open_menu, "github-repo"), |this| this.bg(accent))
-                .child(Icon::new(IconName::Github).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(div().flex_none().font_weight(typography::MEDIUM).text_color(colors.foreground).child(name))
-                        .children(branch.map(|branch| div().min_w_0().truncate().text_color(colors.subtle_foreground).child(format!(" / {branch}")))),
-                )
-                .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .anchored_tooltip(move || ui::Tooltip::new(tooltip.clone()))
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    let entries = this.repo_menu(cx);
-                    menus::show(this, "github-repo", entries, below(event), Anchor::TopLeft, window, cx);
-                })),
-        )
-        .child(div().flex_1())
+        div()
+            .id("github-repo-button")
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(4.))
+            .h(metrics::chrome_control())
+            .px(px(4.))
+            .rounded(metrics::radius_md())
+            .hover(move |style| style.bg(accent))
+            .when(menus::is_open(&self.open_menu, "github-repo"), |this| this.bg(accent))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(div().flex_none().min_w_0().truncate().text_color(colors.foreground).child(name))
+                    .children(branch.map(|branch| div().min_w_0().truncate().font_weight(gpui::FontWeight::NORMAL).text_color(colors.subtle_foreground).child(format!(" / {branch}")))),
+            )
+            .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(colors.subtle_foreground))
+            .anchored_tooltip(move || ui::Tooltip::new(tooltip.clone()))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                let entries = this.repo_menu(cx);
+                menus::show(this, "github-repo", entries, below(event), Anchor::TopLeft, window, cx);
+            }))
+            .into_any_element()
     }
 
     fn repo_menu(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
@@ -464,14 +515,6 @@ impl GitHubPanel {
         }
     }
 
-    fn render_toolbar(&self) -> impl IntoElement {
-        div().flex().flex_none().items_center().h(bar_height()).pl(px(12.)).pr(px(8.)).child(div().flex_1().min_w_0().child(self.filter_input.clone()))
-    }
-
-    fn query(&self, cx: &Context<Self>) -> String {
-        self.filter_input.read(cx).text().trim().to_lowercase()
-    }
-
     /// The list's state when it has nothing to show, or `None` when it does.
     fn list_status<T>(&self, section: Section, list: &crate::List<T>, shown: usize, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let noun = section.noun();
@@ -507,8 +550,7 @@ impl GitHubPanel {
         cx: &mut Context<Self>,
         row: impl Fn(&Self, &T, &ThemeColors, &mut Context<Self>) -> AnyElement,
     ) -> Vec<AnyElement> {
-        let searching = !self.query(cx).is_empty();
-        let expanded = searching || self.expanded.contains(&section);
+        let expanded = self.expanded.contains(&section);
         let shown = if expanded { matching.len() } else { matching.len().min(SHOWN) };
         let mut children: Vec<AnyElement> = matching.iter().take(shown).map(|item| row(self, item, colors, cx)).collect();
         if !expanded {
@@ -519,10 +561,10 @@ impl GitHubPanel {
             return children;
         }
         // Expanded, the rest of a paged list is one more click away, and the list folds back.
-        if let Some((false, loading)) = paging.filter(|_| !searching) {
+        if let Some((false, loading)) = paging {
             children.push(self.render_more_row(section, if loading { "Loading…" } else { "Load more" }, None, true, cx));
         }
-        if !searching && matching.len() > SHOWN {
+        if matching.len() > SHOWN {
             children.push(self.render_more_row(section, "Show less", None, false, cx));
         }
         children
@@ -547,9 +589,8 @@ impl GitHubPanel {
     }
 
     fn render_pull_requests(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
         let items = self.pulls.items.clone().unwrap_or_default();
-        let matching: Vec<&PullRequest> = items.iter().filter(|pr| model::pr_matches(pr, &query)).collect();
+        let matching: Vec<&PullRequest> = items.iter().filter(|pr| model::pr_matches(pr, "")).collect();
         if let Some(status) = self.list_status(Section::PullRequests, &self.pulls, matching.len(), colors, cx) {
             return vec![status];
         }
@@ -643,9 +684,8 @@ impl GitHubPanel {
     }
 
     fn render_issues(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
         let items = self.issues.items.clone().unwrap_or_default();
-        let matching: Vec<&IssueListItem> = items.iter().filter(|issue| model::issue_matches(issue, &query)).collect();
+        let matching: Vec<&IssueListItem> = items.iter().filter(|issue| model::issue_matches(issue, "")).collect();
         if let Some(status) = self.list_status(Section::Issues, &self.issues, matching.len(), colors, cx) {
             return vec![status];
         }
@@ -708,9 +748,8 @@ impl GitHubPanel {
     }
 
     fn render_runs(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
         let items = self.runs.items.clone().unwrap_or_default();
-        let mut matching: Vec<&WorkflowRunListItem> = items.iter().filter(|run| self.run_filter.matches(run) && model::run_matches(run, &query)).collect();
+        let mut matching: Vec<&WorkflowRunListItem> = items.iter().filter(|run| self.run_filter.matches(run) && model::run_matches(run, "")).collect();
         // The newest runs first, whatever order they arrived in: only the first few are shown.
         matching.sort_by_key(|run| std::cmp::Reverse(run.created_at.as_deref().or(run.updated_at.as_deref()).and_then(model::parse_time)));
         if let Some(status) = self.list_status(Section::Actions, &self.runs, matching.len(), colors, cx) {
@@ -824,13 +863,12 @@ impl GitHubPanel {
     }
 
     fn render_releases(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
         let items = self.releases.items.clone().unwrap_or_default();
-        let matching: Vec<&Release> = items.iter().filter(|release| model::release_matches(release, self.release_filter, &query)).collect();
+        let matching: Vec<&Release> = items.iter().filter(|release| model::release_matches(release, self.release_filter, "")).collect();
         if let Some(status) = self.list_status(Section::Releases, &self.releases, matching.len(), colors, cx) {
             return vec![status];
         }
-        let paging = (query.is_empty() && items.len() >= crate::RELEASE_PAGE).then_some((self.releases_exhausted, self.releases.loading));
+        let paging = (items.len() >= crate::RELEASE_PAGE).then_some((self.releases_exhausted, self.releases.loading));
         self.render_rows(Section::Releases, matching, paging, colors, cx, Self::render_release_row)
     }
 
@@ -853,14 +891,13 @@ impl GitHubPanel {
     }
 
     fn render_deployments(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
         let items = self.deployments.items.clone().unwrap_or_default();
         let matching: Vec<&Deployment> =
-            items.iter().filter(|deployment| model::deployment_matches(deployment, self.deployment_filter, delivery_view::deployment_state(deployment).2, &query)).collect();
+            items.iter().filter(|deployment| model::deployment_matches(deployment, self.deployment_filter, delivery_view::deployment_state(deployment).2, "")).collect();
         if let Some(status) = self.list_status(Section::Deployments, &self.deployments, matching.len(), colors, cx) {
             return vec![status];
         }
-        let paging = (query.is_empty() && items.len() >= crate::RELEASE_PAGE).then_some((self.deployments_exhausted, self.deployments.loading));
+        let paging = (items.len() >= crate::RELEASE_PAGE).then_some((self.deployments_exhausted, self.deployments.loading));
         self.render_rows(Section::Deployments, matching, paging, colors, cx, Self::render_deployment_row)
     }
 
@@ -933,11 +970,9 @@ impl Render for GitHubPanel {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    // The tool's name first, as Files' and Sessions' is; the repository keeps its
-                    // own row under it.
-                    .child(self.render_title_only(cx))
-                    .child(self.render_bar(&colors, cx))
-                    .child(self.render_toolbar())
+                    // The repository stands in for the tool's name, so the list starts right
+                    // under the one header row.
+                    .child(self.render_header(&colors, cx))
                     .child(self.render_accordion(&colors, cx))
                     .child(self.render_footer(&colors, cx))
                     .into_any_element()

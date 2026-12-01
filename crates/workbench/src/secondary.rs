@@ -103,7 +103,7 @@ pub(crate) fn list(id: &'static str, rows: Vec<AnyElement>, empty: EmptyState, s
         .pb(px(8.))
         .gap(px(2.))
         .children(rows);
-    ui::faded_scroll(body, scroll, cx.theme().colors.background).flex_1().into_any_element()
+    ui::faded_scroll(body, scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
 }
 
 /// A heading between groups of rows, as the Inbox's categories read.
@@ -275,6 +275,7 @@ impl Workbench {
         let github = self.github_panel.as_ref()?.0.clone();
         let body = github.update(cx, |panel, cx| panel.section_body(section, cx));
         let id = match section {
+            github_panel::Section::Actions => "github-actions-panel",
             github_panel::Section::Deployments => "github-deployments-panel",
             _ => "github-releases-panel",
         };

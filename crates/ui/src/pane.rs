@@ -133,6 +133,7 @@ impl RenderOnce for PaneTitle {
 #[derive(IntoElement)]
 pub struct PanelHeader {
     label: SharedString,
+    title: Option<AnyElement>,
     detail: Option<SharedString>,
     more: Option<AnyElement>,
     trailing: Option<AnyElement>,
@@ -141,7 +142,14 @@ pub struct PanelHeader {
 
 impl PanelHeader {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), detail: None, more: None, trailing: None, flush: false }
+        Self { label: label.into(), title: None, detail: None, more: None, trailing: None, flush: false }
+    }
+
+    /// Something in the name's place, for a tool whose name is the thing it is pointed at:
+    /// GitHub puts the repository and its branch here, which saves it a row of its own.
+    pub fn title(mut self, title: impl IntoElement) -> Self {
+        self.title = Some(title.into_any_element());
+        self
     }
 
     /// No room under the rule, for a list whose rows (and scrollbar) start right at it.
@@ -191,7 +199,10 @@ impl RenderOnce for PanelHeader {
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.muted_foreground)
-                    .child(div().flex_none().min_w_0().truncate().child(self.label))
+                    .child(match self.title {
+                        Some(title) => div().flex().min_w_0().items_center().child(title),
+                        None => div().flex_none().min_w_0().truncate().child(self.label),
+                    })
                     .children(self.detail.map(|detail| {
                         div()
                             .flex_none()
