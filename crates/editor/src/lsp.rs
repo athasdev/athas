@@ -12,7 +12,7 @@ use std::{
 
 use futures::future::{Either, select};
 use ui::scale::px;
-use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Global, Modifiers, Pixels, Point, Subscription, Task, Window,};
+use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Global, Modifiers, Pixels, Point, ScrollHandle, Subscription, Task, Window,};
 use lsp_client::{
     DiagnosticsStore, Document, FileLocation, LanguageServer, LspStore, LspStoreEvent, OpenError, Severity,
     lsp,
@@ -158,6 +158,14 @@ pub(crate) enum HighlightKind {
 }
 
 #[derive(Default)]
+pub(crate) struct PopoverScroll {
+    pub hover: ScrollHandle,
+    pub completion_docs: ScrollHandle,
+    pub code_actions: ScrollHandle,
+    pub signature: ScrollHandle,
+}
+
+#[derive(Default)]
 pub(crate) struct LspState {
     pub document: Option<Arc<Document>>,
     pub status: Option<LspStatus>,
@@ -197,6 +205,7 @@ pub(crate) struct LspState {
     mouse_position: Option<Point<Pixels>>,
     link_fallback: Option<crate::document_links::LinkTarget>,
     pub(crate) request_task: Option<Task<()>>,
+    pub popover_scroll: PopoverScroll,
     subscriptions: Vec<Subscription>,
 }
 

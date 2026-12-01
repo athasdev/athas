@@ -5,12 +5,12 @@ use std::ops::Range;
 
 use ui::scale::px;
 use gpui::{
-    AnyElement, Anchor, Bounds, Context, Div, Font, FontWeight, Hsla, MouseButton, Pixels, SharedString, StyledText, TextRun,
+    AnyElement, Anchor, Bounds, Context, Div, Font, FontWeight, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, StyledText, TextRun,
     Window, anchored, deferred, div, font, point, prelude::*, size,
 };
 use lsp_client::{Severity, lsp};
 use theme::{ActiveTheme, Theme};
-use ui::{Icon, IconName, IconSize, typography};
+use ui::{Icon, IconName, IconSize, Scrollbar, typography};
 
 use crate::{
     Editor,
@@ -28,6 +28,12 @@ fn popover_room(window: &Window) -> Pixels {
 
 fn popover_max_width(window: &Window) -> Pixels {
     px(560.).min(popover_room(window))
+}
+
+/// `priority` is the card's own deferred priority: the bar is deferred too, and below the card's
+/// priority it would paint under the card.
+fn popover_scrollbar(id: &'static str, handle: &ScrollHandle, priority: usize) -> Scrollbar {
+    Scrollbar::new(id, handle).inside().always().priority(priority)
 }
 
 pub(crate) fn severity_color(severity: Severity, theme: &Theme) -> Hsla {
@@ -158,7 +164,7 @@ impl Editor {
     fn render_hover(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hover = self.lsp.hover.as_ref()?;
         let bounds = self.offset_bounds(hover.range.start)?;
-        let mut content = card(theme).id("editor-hover").occlude().max_w(popover_max_width(window)).max_h(px(340.)).overflow_y_scroll().on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
+        let mut content = card(theme).id("editor-hover").occlude().max_w(popover_max_width(window)).max_h(px(340.)).overflow_y_scroll().track_scroll(&self.lsp.popover_scroll.hover).on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
             editor.lsp.popover_hovered = *hovered;
             if !*hovered {
                 cx.notify();
@@ -173,6 +179,7 @@ impl Editor {
             }
             content = content.child(div().flex().flex_col().gap(px(8.)).px(px(10.)).py(px(8.)).children(popover_markdown(&hover.blocks, cx)));
         }
+        let content = content.child(popover_scrollbar("editor-hover-scrollbar", &self.lsp.popover_scroll.hover, 1));
         Some(deferred(anchored().anchor(Anchor::BottomLeft).attach(bounds, Anchor::TopLeft).snap_to_window_with_margin(px(POPOVER_WINDOW_MARGIN)).child(content)).with_priority(1).into_any_element())
     }
 
@@ -239,10 +246,12 @@ impl Editor {
                     .w(docs_width)
                     .max_h(px(MENU_ROWS as f32 * 24. + 8.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.lsp.popover_scroll.completion_docs)
                     .px(px(10.))
                     .py(px(8.))
                     .gap(px(6.))
                     .children(popover_markdown(&blocks, cx))
+                    .child(popover_scrollbar("editor-completion-docs-scrollbar", &self.lsp.popover_scroll.completion_docs, 2))
             })
         });
         let menu = div().flex().when(!docs_beside, |menu| menu.flex_col()).items_start().gap(px(4.)).child(list).children(docs);
@@ -275,7 +284,7 @@ impl Editor {
                 .child(div().flex_1().min_w_0().truncate().child(title))
                 .children(kind.map(|kind| div().flex_none().text_color(colors.subtle_foreground).text_size(typography::text_caption()).child(kind)))
         });
-        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().p(px(4.)).children(rows);
+        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().track_scroll(&self.lsp.popover_scroll.code_actions).p(px(4.)).children(rows).child(popover_scrollbar("editor-code-actions-scrollbar", &self.lsp.popover_scroll.code_actions, 2));
         Some(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(0.), px(2.))).child(list)).with_priority(2).into_any_element())
     }
 
@@ -332,6 +341,7 @@ impl Editor {
             .max_w(popover_max_width(window))
             .max_h(px(220.))
             .overflow_y_scroll()
+            .track_scroll(&self.lsp.popover_scroll.signature)
             .px(px(10.))
             .py(px(6.))
             .gap(px(6.))
@@ -342,7 +352,8 @@ impl Editor {
                     .children(counter.map(|counter| div().flex_none().text_color(theme.colors.subtle_foreground).child(counter)))
                     .child(div().min_w_0().child(StyledText::new(signature.label.clone()).with_runs(runs))),
             )
-            .children(popover_markdown(&docs, cx));
+            .children(popover_markdown(&docs, cx))
+            .child(popover_scrollbar("editor-signature-scrollbar", &self.lsp.popover_scroll.signature, 1));
         Some(deferred(anchored().anchor(Anchor::BottomLeft).attach(bounds, Anchor::TopLeft).offset(point(px(0.), px(-2.))).child(content)).with_priority(1).into_any_element())
     }
 }
