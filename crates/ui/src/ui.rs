@@ -78,7 +78,7 @@ pub use questionnaire::{Questionnaire, QuestionnaireChoice, QuestionnaireEvent, 
 pub use resource_drag::{DraggedResource, DraggedResourcePreview, WORKTREE_KIND};
 pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar};
 pub use scroll_fade::{faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll};
-pub use select::{Select, SelectEvent, SelectOption, SelectSearch, SelectVariant, SelectWidth};
+pub use select::{Select, SelectEvent, SelectOption, SelectSearch, SelectVariant, SelectWidth, trigger_inset};
 pub use step_slider::{StepSlider, StepSliderStep};
 pub use surfaces::{
     BrandMark, HoverCard, Table, TableColumn, TableRow, ViewerErrorState, ViewerLayout, ViewerLoadingState, ViewerState, checkerboard,
