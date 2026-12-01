@@ -196,7 +196,7 @@ impl Workbench {
         let width = px(self.state.layout.sidebar_width);
         let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-        let hairline = cx.theme().colors.border;
+        let hairline = cx.theme().colors.divider;
         div()
             .relative()
             .flex()

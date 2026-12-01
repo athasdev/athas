@@ -214,7 +214,7 @@ impl Workbench {
                 // Primary while dragged; hovered or focused (it takes focus for the arrow keys) it
                 // shows the strong border, so a finished drag does not leave it lit.
                 let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-                let divider = cx.theme().colors.border;
+                let divider = cx.theme().colors.divider;
                 let handle = div()
                     .id(("split-handle", split_id as usize))
                     .track_focus(&focus.tab_stop(true))
@@ -611,7 +611,7 @@ impl Workbench {
                 .flex_1()
                 .min_h_0()
                 .child(div().flex().flex_col().flex_1().min_w_0().child(body))
-                .child(div().flex().flex_col().flex_none().w(px(256.)).min_w_0().border_l_1().border_color(cx.theme().colors.border).child(outline))
+                .child(div().flex().flex_col().flex_none().w(px(256.)).min_w_0().border_l_1().border_color(cx.theme().colors.divider).child(outline))
                 .into_any_element(),
             None => body,
         };
@@ -1126,7 +1126,7 @@ impl Workbench {
             // centre ends, as the sidebar's divider does.
             .child(crate::resize_edge(
                 false,
-                cx.theme().colors.border,
+                cx.theme().colors.divider,
                 div()
                     .id("bottom-resize")
                     .flex()

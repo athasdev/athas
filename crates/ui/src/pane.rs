@@ -39,7 +39,7 @@ pub fn shell(cx: &App, border_width: gpui::Pixels) -> Div {
         // layout, so the panes meet its inner edge and their dividers reach it.
         .rounded(metrics::island_radius() + border_width)
         .border(border_width)
-        .border_color(theme.colors.border)
+        .border_color(theme.colors.divider)
         .bg(theme.colors.background)
 }
 
@@ -186,7 +186,7 @@ impl RenderOnce for PanelHeader {
             .pb(px(4.))
             .when(!self.flush, |this| this.mb(px(4.)))
             .border_b_1()
-            .border_color(colors.border)
+            .border_color(colors.divider)
             .child(
                 div()
                     .flex()
