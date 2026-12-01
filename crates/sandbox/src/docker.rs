@@ -70,7 +70,11 @@ impl Docker {
     /// Spawns the command, feeds it `stdin` and reads both its streams at once. Reading one to
     /// the end first is what deadlocks a `docker exec` whose other stream fills its pipe.
     fn spawn(&self, args: &[&str], stdin: Option<&[u8]>, timeout: Duration, what: &str) -> Result<Finished> {
-        let mut child = Command::new(&self.binary)
+        let mut command = Command::new(&self.binary);
+        // Background work: no console window on Windows (CREATE_NO_WINDOW).
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        let mut child = command
             .args(args)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
