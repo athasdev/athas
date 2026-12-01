@@ -5,7 +5,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
 };
 
 /// Token budgets per reference, so one never crowds out the rest of the request.
@@ -277,7 +276,7 @@ pub fn resolve_folder_within(path: &Path, policy: Option<&ai_tools::ContextPolic
 }
 
 pub(crate) fn git(repo: &Path, args: &[&str]) -> Option<String> {
-    let output = background_command("git").arg("-C").arg(repo).args(["--no-pager", "-c", "core.quotepath=off"]).args(args).output().ok()?;
+    let output = crate::background_command("git").arg("-C").arg(repo).args(["--no-pager", "-c", "core.quotepath=off"]).args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -489,18 +488,6 @@ pub fn format_selection(path: &Path, text: &str) -> String {
     let language = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
     fit(&format!("```{language}\n{text}\n```"), SELECTION_BUDGET).0
 }
-
-
-/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
-/// child would otherwise open a visible CMD / Windows Terminal window.
-#[allow(dead_code)]
-fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[allow(unused_mut)]
-    let mut command = std::process::Command::new(program);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    command
-}
 #[cfg(test)]
 mod tab_tests {
     use super::*;
@@ -568,7 +555,7 @@ mod tests {
     fn git_diffs_go_file_by_file_without_what_the_policy_keeps_out() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success());
+        let run = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap().status.success());
         run(&["init", "-q"]);
         run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
         std::fs::write(root.join("a.txt"), "one\n").unwrap();

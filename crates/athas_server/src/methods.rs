@@ -5,7 +5,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::UNIX_EPOCH,
 };
 
@@ -120,7 +119,7 @@ fn io_error(path: &str) -> impl Fn(std::io::Error) -> CallError + '_ {
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<std::process::Output, CallError> {
-    background_command("git").args(args).current_dir(root).output().map_err(|error| CallError::new("git_failed", format!("Could not run git: {error}")))
+    crate::background_command("git").args(args).current_dir(root).output().map_err(|error| CallError::new("git_failed", format!("Could not run git: {error}")))
 }
 
 fn git_run(root: &Path, args: &[&str]) -> Result<String, CallError> {
@@ -138,7 +137,7 @@ fn git_run(root: &Path, args: &[&str]) -> Result<String, CallError> {
 fn git_input(root: &Path, args: &[&str], input: &str) -> Result<String, CallError> {
     use std::io::Write as _;
     let failed = |error: std::io::Error| CallError::new("git_failed", format!("Could not run git: {error}"));
-    let mut child = background_command("git")
+    let mut child = crate::background_command("git")
         .args(args)
         .current_dir(root)
         .stdin(std::process::Stdio::piped())
@@ -683,15 +682,4 @@ pub(crate) fn call(workspace: &Workspace, method: &str, params: &Params) -> Resu
         }
         _ => Err(CallError::new("unknown_method", format!("Unknown method {method}."))),
     }
-}
-
-/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
-/// child would otherwise open a visible CMD / Windows Terminal window.
-#[allow(dead_code)]
-fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[allow(unused_mut)]
-    let mut command = std::process::Command::new(program);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    command
 }

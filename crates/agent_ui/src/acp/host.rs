@@ -264,14 +264,10 @@ impl ClientHost for LocalHost {
         // Like a shell would run it: agents send `command` with `args`, or one shell line.
         let mut command = if request.args.is_empty() {
             let mut command = Command::new(if cfg!(windows) { "cmd" } else { "/bin/sh" });
-            #[cfg(windows)]
-            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
             command.arg(if cfg!(windows) { "/C" } else { "-c" }).arg(&request.command);
             command
         } else {
             let mut command = Command::new(&request.command);
-            #[cfg(windows)]
-            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
             command.args(&request.args);
             command
         };

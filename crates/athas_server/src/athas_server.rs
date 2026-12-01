@@ -18,7 +18,6 @@ mod terminals;
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
 };
@@ -217,8 +216,7 @@ fn change_batch(root: &Path, changes: Changes) -> ServerMessage {
 
 /// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
 /// child would otherwise open a visible CMD / Windows Terminal window.
-#[allow(dead_code)]
-fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+pub(crate) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
     #[cfg(windows)]

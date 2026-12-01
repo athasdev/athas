@@ -2,7 +2,6 @@ pub mod delivery;
 
 /// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
 /// child would otherwise open a visible CMD / Windows Terminal window.
-#[allow(dead_code)]
 fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
@@ -28,7 +27,6 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use std::{
    path::Path,
-   process::Command,
    sync::{LazyLock, Mutex},
    thread,
    time::{Duration, Instant},
