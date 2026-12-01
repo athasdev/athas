@@ -1,14 +1,15 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::scale::px;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder,
+    MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, prelude::FluentBuilder,
 };
 use theme::ActiveTheme;
 
-use crate::{Icon, IconName, IconSize, metrics, typography};
+use crate::{Icon, IconName, IconSize, Tooltip, TooltipAnchor, TooltipExt, metrics, typography};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MouseHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -44,6 +45,8 @@ pub struct SidebarListItem {
     forced_hover: bool,
     on_click: Option<ClickHandler>,
     on_secondary: Option<MouseHandler>,
+    clipped: Option<Rc<Cell<bool>>>,
+    text_tooltip: Option<SharedString>,
 }
 
 impl SidebarListItem {
@@ -65,6 +68,8 @@ impl SidebarListItem {
             forced_hover: false,
             on_click: None,
             on_secondary: None,
+            clipped: None,
+            text_tooltip: None,
         }
     }
 
@@ -145,6 +150,20 @@ impl SidebarListItem {
         self
     }
 
+    /// A tooltip for the label and its detail in full, there only while they are cut short and
+    /// only over them: the rest of the row (its meta, its actions) says other things.
+    pub fn text_tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.text_tooltip = Some(text.into());
+        self
+    }
+
+    /// Sets `clipped` each frame to whether the label and its detail are cut short.
+    #[cfg(test)]
+    fn clipped(mut self, clipped: &Rc<Cell<bool>>) -> Self {
+        self.clipped = Some(clipped.clone());
+        self
+    }
+
     pub fn on_secondary_mouse_down(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -158,6 +177,35 @@ impl RenderOnce for SidebarListItem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
+        let clipped = self.clipped.clone().or_else(|| self.text_tooltip.is_some().then(Rc::default));
+        let text_tooltip = self.text_tooltip.clone().zip(clipped.clone());
+        // The tooltip opens over the row, centred as a tooltip on the row itself would be.
+        let row_anchor = text_tooltip.is_some().then(TooltipAnchor::new);
+        let row_probe = row_anchor.as_ref().map(|anchor| anchor.probe().into_any_element());
+        let clip_probe = clipped.map(|clipped| {
+            let (label, detail) = (self.label.clone(), self.detail.clone().map(single_line));
+            let weight = self.description.is_some().then_some(typography::MEDIUM);
+            canvas(
+                move |bounds, window, _| {
+                    let style = window.text_style();
+                    let width = |text: SharedString, size: Pixels, weight: Option<gpui::FontWeight>| {
+                        let mut run = style.to_run(text.len());
+                        run.font.weight = weight.unwrap_or(run.font.weight);
+                        window.text_system().shape_line(text, size, &[run], None).width
+                    };
+                    let mut natural = width(label, style.font_size.to_pixels(window.rem_size()), weight);
+                    if let Some(detail) = detail {
+                        natural += px(6.) + width(detail, typography::text_caption(), None);
+                    }
+                    clipped.set(natural > bounds.size.width + px(0.5));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
         let group = SharedString::from(format!("row-{}", self.id));
         let forced = self.forced_hover && !self.active;
         let toned = match self.tone {
@@ -221,6 +269,7 @@ impl RenderOnce for SidebarListItem {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
+                    .when_some(clip_probe, |this, probe| this.relative().child(probe))
                     .child(
                         div()
                             .flex()
@@ -248,7 +297,20 @@ impl RenderOnce for SidebarListItem {
                             .truncate()
                             .text_color(colors.subtle_foreground)
                             .child(description)
-                    })),
+                    }))
+                    .map(|this| match text_tooltip {
+                        Some((text, clipped)) => this
+                            .id("text")
+                            .anchored_tooltip(move || {
+                                let tooltip = Tooltip::new(text.clone()).enabled(clipped.get());
+                                match &row_anchor {
+                                    Some(row) => tooltip.over(row),
+                                    None => tooltip,
+                                }
+                            })
+                            .into_any_element(),
+                        None => this.into_any_element(),
+                    })
             )
             .children(self.indicator.map(|indicator| div().flex().flex_none().items_center().child(indicator)))
             .children(self.trailing.map(|trailing| {
@@ -272,6 +334,7 @@ impl RenderOnce for SidebarListItem {
                     .child(actions)
             }))
             .relative()
+            .children(row_probe)
             .when_some(self.on_click, |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
@@ -356,66 +419,16 @@ impl RenderOnce for SectionLabel {
     }
 }
 
-/// One section of a sidebar tool, as a row of an accordion: a chevron, the section's icon and
-/// name, a quiet count, and (while open) the tool's buttons at the end. The open section's
-/// content follows the row.
-#[derive(IntoElement)]
-pub struct AccordionRow {
-    id: ElementId,
-    label: SharedString,
-    icon: IconName,
-    count: usize,
-    open: bool,
-    nested: bool,
-    on_click: ClickHandler,
-    trailing: Option<AnyElement>,
-}
-
-impl AccordionRow {
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, icon: IconName, open: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        Self { id: id.into(), label: label.into(), icon, count: 0, open, nested: false, on_click: Rc::new(on_click), trailing: None }
-    }
-
-    pub fn count(mut self, count: usize) -> Self {
-        self.count = count;
-        self
-    }
-
-    /// A row inside another section's content, set in one step.
-    pub fn nested(mut self, nested: bool) -> Self {
-        self.nested = nested;
-        self
-    }
-
-    /// Shown in place of the count while the pointer is over an open row.
-    pub fn trailing(mut self, element: impl IntoElement) -> Self {
-        self.trailing = Some(element.into_any_element());
-        self
-    }
-}
-
-impl RenderOnce for AccordionRow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let (open, count, nested, handler) = (self.open, self.count, self.nested, self.on_click.clone());
-        let mut item = SidebarListItem::new(self.id, self.label)
-            .leading(Icon::new(self.icon).size(IconSize::XSmall).filled(open))
-            .active(open)
-            .on_click(move |event, window, cx| handler(event, window, cx));
-        if count > 0 {
-            item = item.trailing(count.to_string());
-        }
-        if let Some(actions) = self.trailing.filter(|_| open) {
-            item = item.hover_trailing(actions);
-        }
-        div().flex_none().px(px(8.)).when(nested, |this| this.pl(px(16.))).child(item)
-    }
-}
-
-/// A section that folds: its title with a chevron that turns while folded.
+/// A group of a sidebar list under its caption: a chevron that turns while the group is folded,
+/// the title and a count in the caption's quiet type, and the group's actions at the end while
+/// the pointer is on the row. The whole row folds the group and takes the rows' hover, on the
+/// sidebar's inset. Source Control's "Changes" and GitHub's "PRs" are both this, so a sidebar's
+/// groups look and answer alike.
 #[derive(IntoElement)]
 pub struct SectionHeader {
     id: ElementId,
     label: SharedString,
+    count: Option<usize>,
     expanded: bool,
     on_toggle: Option<ClickHandler>,
     trailing: Option<AnyElement>,
@@ -423,7 +436,13 @@ pub struct SectionHeader {
 
 impl SectionHeader {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, expanded: bool) -> Self {
-        Self { id: id.into(), label: label.into(), expanded, on_toggle: None, trailing: None }
+        Self { id: id.into(), label: label.into(), count: None, expanded, on_toggle: None, trailing: None }
+    }
+
+    /// How many the section holds, quiet after its title.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = Some(count);
+        self
     }
 
     pub fn on_toggle(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -431,6 +450,8 @@ impl SectionHeader {
         self
     }
 
+    /// The section's actions, at the row's end while the pointer is on it. A click on one is
+    /// its own and does not fold the section.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
         self
@@ -439,37 +460,88 @@ impl SectionHeader {
 
 impl RenderOnce for SectionHeader {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.theme().colors;
-        let hover = colors.foreground;
-        let chevron = if self.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .min_h(metrics::chrome_control())
-            .min_w_0()
-            .child(
-                div()
-                    .id(self.id)
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .gap(metrics::chrome_gap())
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(metrics::radius_md())
-                    .text_size(typography::text_sm())
-                    .font_weight(typography::MEDIUM)
-                    .text_color(colors.muted_foreground)
-                    .hover(move |style| style.text_color(hover))
-                    .child(Icon::new(chevron).size(IconSize::XSmall).color(colors.subtle_foreground))
-                    .child(div().min_w_0().truncate().child(self.label))
-                    .when_some(self.on_toggle, |this, handler| {
-                        this.on_click(move |event, window, cx| handler(event, window, cx))
-                    }),
-            )
-            .children(self.trailing)
+        let subtle = cx.theme().colors.subtle_foreground;
+        let group = SharedString::from(format!("section-{}", self.id));
+        div().flex_none().px(metrics::sidebar_inset()).child(
+            fold_row(self.id, self.expanded, cx)
+                .group(group.clone())
+                .text_size(typography::text_caption())
+                .child(div().min_w_0().truncate().text_color(subtle).child(self.label))
+                .children(self.count.map(|count| div().flex_none().text_color(subtle).child(count.to_string())))
+                .child(div().flex_1())
+                .children(self.trailing.map(|actions| {
+                    div()
+                        .id("actions")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .invisible()
+                        .group_hover(group, |style| style.visible())
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(actions)
+                }))
+                .when_some(self.on_toggle, |this, handler| this.on_click(move |event, window, cx| handler(event, window, cx))),
+        )
     }
+}
+
+/// A folder's row over the files grouped under it in a sidebar list: the fold chevron, the folder
+/// open or shut, its path and how many it holds. It folds on a click and takes the rows' hover.
+/// Its box is a list row's and it brings no inset of its own, so it lines up with the rows of the
+/// list it is put in.
+#[derive(IntoElement)]
+pub struct FolderRow {
+    id: ElementId,
+    label: SharedString,
+    count: Option<usize>,
+    expanded: bool,
+    on_toggle: Option<ClickHandler>,
+}
+
+impl FolderRow {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, expanded: bool) -> Self {
+        Self { id: id.into(), label: label.into(), count: None, expanded, on_toggle: None }
+    }
+
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = Some(count);
+        self
+    }
+
+    pub fn on_toggle(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for FolderRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = &cx.theme().colors;
+        let (subtle, muted) = (colors.subtle_foreground, colors.muted_foreground);
+        let folder = if self.expanded { IconName::FolderOpen } else { IconName::Folder };
+        fold_row(self.id, self.expanded, cx)
+            .child(Icon::new(folder).size(IconSize::XSmall).color(subtle))
+            .child(div().min_w_0().truncate().text_size(typography::text_sm()).text_color(muted).child(self.label))
+            .children(self.count.map(|count| div().flex_none().text_size(typography::text_caption()).text_color(subtle).child(count.to_string())))
+            .when_some(self.on_toggle, |this, handler| this.on_click(move |event, window, cx| handler(event, window, cx)))
+    }
+}
+
+/// What every row that folds the rows under it starts from, so a section's caption and a
+/// folder's row have one box, one hover and one chevron: a list row with the chevron first.
+fn fold_row(id: ElementId, expanded: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(metrics::list_row())
+        .px(px(6.))
+        .rounded(metrics::radius_md())
+        .map(|this| sidebar_row(this, false, false, cx))
+        .child(Icon::new(chevron).size(IconSize::XSmall).color(cx.theme().colors.subtle_foreground))
 }
 
 /// Joins a multi-line label into one line so a row never grows taller than one line of text.
@@ -478,4 +550,130 @@ fn single_line(text: SharedString) -> SharedString {
         return text;
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Render};
+
+    use super::*;
+
+    const LABEL: &str = "markdown_preview.rs";
+    const DETAIL: &str = "crates/editor/src";
+
+    struct Rows {
+        text_width: Rc<Cell<Pixels>>,
+        short: Rc<Cell<bool>>,
+        enough: Rc<Cell<bool>>,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let padding = px(12.);
+            let row = |id: &'static str, width: Pixels, clipped: &Rc<Cell<bool>>| {
+                div().w(width).child(SidebarListItem::new(id, LABEL).detail(DETAIL).clipped(clipped))
+            };
+            div()
+                .size_full()
+                .child(row("short", self.text_width.get() + padding - px(4.), &self.short))
+                .child(row("enough", self.text_width.get() + padding + px(4.), &self.enough))
+        }
+    }
+
+    struct Group {
+        toggled: Rc<Cell<usize>>,
+        acted: Rc<Cell<usize>>,
+    }
+
+    impl Render for Group {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let (toggled, acted) = (self.toggled.clone(), self.acted.clone());
+            let action = div().id("action").size(px(16.)).on_click(move |_, _, _| acted.set(acted.get() + 1));
+            div().w(px(300.)).child(SectionHeader::new("group", "Changes", true).count(3).on_toggle(move |_, _, _| toggled.set(toggled.get() + 1)).trailing(action))
+        }
+    }
+
+    #[gpui::test]
+    fn a_section_header_folds_on_its_row_and_not_on_its_actions(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let (toggled, acted) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (_group, cx) = cx.add_window_view({
+            let (toggled, acted) = (toggled.clone(), acted.clone());
+            |_, _| Group { toggled, acted }
+        });
+        cx.run_until_parked();
+        let middle = metrics::list_row() / 2.;
+        let click = |x: f32, cx: &mut gpui::VisualTestContext| {
+            // The actions show once the pointer is on the row.
+            cx.simulate_mouse_move(gpui::point(px(x), middle), None, gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.simulate_click(gpui::point(px(x), middle), gpui::Modifiers::default());
+            cx.run_until_parked();
+        };
+        click(60., cx);
+        assert_eq!((toggled.get(), acted.get()), (1, 0), "on the title");
+        click(200., cx);
+        assert_eq!((toggled.get(), acted.get()), (2, 0), "on the row's empty part");
+        // The 16px action ends 6px inside the row, which ends 8px inside the 300px column.
+        click(300. - 8. - 6. - 8., cx);
+        assert_eq!((toggled.get(), acted.get()), (2, 1), "on the action");
+    }
+
+    struct OneRow {
+        width: Rc<Cell<Pixels>>,
+    }
+
+    impl Render for OneRow {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(self.width.get()).child(SidebarListItem::new("row", LABEL).detail(DETAIL).trailing(div().w(px(40.)).child("M")).text_tooltip("the whole path"))
+        }
+    }
+
+    #[gpui::test]
+    fn the_text_tooltip_belongs_to_the_cut_text_and_not_the_rest_of_the_row(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let width = Rc::new(Cell::new(px(200.)));
+        let (_row, cx) = cx.add_window_view({
+            let width = width.clone();
+            |_, _| OneRow { width }
+        });
+        cx.run_until_parked();
+        let asked_at = |x: Pixels, cx: &mut gpui::VisualTestContext| {
+            crate::tooltip::BUILT.with_borrow_mut(|built| built.clear());
+            // Off the row first, so gpui lets go of the tooltip it had.
+            for at in [gpui::point(px(10.), px(300.)), gpui::point(x, px(12.))] {
+                cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+                cx.run_until_parked();
+            }
+            crate::tooltip::BUILT.with_borrow(|built| built.clone())
+        };
+        assert_eq!(asked_at(px(180.), cx), [], "over the row's meta");
+        assert_eq!(asked_at(px(60.), cx), [("the whole path".into(), true)], "over the cut text");
+
+        width.set(px(700.));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(asked_at(px(680.), cx), [], "over the row's meta");
+        assert_eq!(asked_at(px(60.), cx), [("the whole path".into(), false)], "the text shows in full: nothing to add");
+    }
+
+    #[gpui::test]
+    fn a_row_reports_whether_its_text_is_cut_short(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let (text_width, short, enough) = (Rc::new(Cell::new(px(0.))), Rc::new(Cell::new(false)), Rc::new(Cell::new(true)));
+        let (_rows, cx) = cx.add_window_view({
+            let (text_width, short, enough) = (text_width.clone(), short.clone(), enough.clone());
+            |_, _| Rows { text_width, short, enough }
+        });
+        let natural = cx.update(|window, _| {
+            let style = window.text_style();
+            let width = |text: &'static str, size: Pixels| window.text_system().shape_line(text.into(), size, &[style.to_run(text.len())], None).width;
+            width(LABEL, typography::text_sm()) + px(6.) + width(DETAIL, typography::text_caption())
+        });
+        text_width.set(natural);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(short.get(), "4px short of the name and its folder");
+        assert!(!enough.get(), "4px to spare");
+    }
 }

@@ -441,7 +441,7 @@ impl Workbench {
 
         // The header is a line of its own, not a label stuck to the first row: the list starts a
         // gap below it, the same gap the footer keeps at the bottom.
-        let mut content = div().flex().flex_col().gap(px(12.)).px(metrics::sidebar_inset()).pt(metrics::workbench_gap()).pb(px(8.));
+        let mut content = div().flex().flex_col().gap(px(12.)).px(metrics::sidebar_inset()).pt(metrics::sidebar_list_top()).pb(px(8.));
 
         let project = self.state.active_project().cloned();
         if project.is_none() {

@@ -65,7 +65,7 @@ pub use icon::{Icon, IconName, IconSize};
 pub use item::{GroupedSection, GroupedSectionVariant, Item, ItemMedia, ItemSize, ItemVariant, item_group};
 pub use kbd::{Kbd, shortcut_text};
 pub use link::{OpenOutbound, outbound};
-pub use list::{SectionHeader, SectionLabel, AccordionRow, SidebarListItem, SidebarListItemTone, sidebar_hover_fill, sidebar_row};
+pub use list::{FolderRow, SectionHeader, SectionLabel, SidebarListItem, SidebarListItemTone, sidebar_hover_fill, sidebar_row};
 pub use loading::{Shimmer, Skeleton, Spinner, ThinkingOrb, ThinkingOrbState, shimmer_band};
 pub use menu::{CloseSubmenu, Menu, MenuAction, MenuEntry, MenuItem, MenuItemTone, MenuQuerySource, MenuSize, overlay_max_height, overlay_max_width, OpenMenu};
 pub use message::{Attachment, AttachmentState, Message, ResourceSection, ResourceSummary, message_action};

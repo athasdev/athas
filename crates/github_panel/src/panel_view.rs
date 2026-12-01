@@ -177,25 +177,21 @@ impl GitHubPanel {
         div().flex().flex_1().min_h_0().items_center().justify_center().child(state).into_any_element()
     }
 
-    /// The sections as an accordion: each folds open under its row, one under the other, all in
-    /// one scrolling column. An open row shows its filter and create buttons on hover.
+    /// The sections one under the other in one scrolling column, each under the sidebar's quiet
+    /// title with a chevron that folds it. A title shows its section's filter and create buttons
+    /// on hover, folded or not, as Source Control's do.
     fn render_accordion(&mut self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut column = div().id("github-list").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.list_scroll).gap(px(2.)).pb(px(12.));
+        let mut column =
+            div().id("github-list").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.list_scroll).gap(px(2.)).pt(ui::metrics::sidebar_list_top()).pb(px(12.));
         for section in self.sections.clone().into_iter().filter(|section| !section.in_footer()) {
             let open = self.open_sections.contains(&section);
             let count = self.section_count(section);
-            let mut row = ui::AccordionRow::new(
-                gpui::ElementId::Name(format!("github-section-{}", section.id()).into()),
-                section.title(),
-                section.icon(),
-                open,
-                cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_section(section, cx)),
-            )
-            .count(count);
-            if open {
-                row = row.trailing(self.render_section_buttons(section, cx));
+            let mut header = ui::SectionHeader::new(SharedString::from(format!("github-section-{}", section.id())), section.title(), open)
+                .on_toggle(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_section(section, cx)));
+            if count > 0 {
+                header = header.count(count);
             }
-            column = column.child(row);
+            column = column.child(header.trailing(self.render_section_buttons(section, cx)));
             if open {
                 let rows = match (&self.repo, section) {
                     (RepoState::Missing(error), _) => vec![self.render_repo_missing(error.clone(), colors, cx)],
@@ -295,7 +291,7 @@ impl GitHubPanel {
     fn render_title_only(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = self.render_header_buttons(cx);
         let more = self.render_more_button(cx);
-        ui::PanelHeader::new("GitHub").more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().more(more).trailing(actions)
     }
 
     /// The header once there is a repository: the repository and its branch stand in for the
@@ -310,7 +306,7 @@ impl GitHubPanel {
             .gap(px(2.))
             .child(self.render_filter_button(cx))
             .child(self.render_header_buttons(cx));
-        ui::PanelHeader::new("GitHub").title(selector).more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().title(selector).more(more).trailing(actions)
     }
 
     /// One Filter for the list: what pull requests and issues to show, and -- once something is
