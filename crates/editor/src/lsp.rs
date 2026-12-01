@@ -78,6 +78,23 @@ pub(crate) struct DiagnosticSpan {
     pub message: String,
     pub origin: Option<String>,
     pub raw: lsp::Diagnostic,
+    /// A second range of another diagnostic (see [`echoes_another`]): it keeps its hover and its
+    /// quick fix and draws no underline.
+    pub echo: bool,
+}
+
+/// Whether `hint` is a second range a server gave a more severe diagnostic of the same file,
+/// which its related information points back at. rust-analyzer reports a compiler suggestion
+/// this way: "remove the unused import" over the import and its comma, beside the warning on
+/// the import. Underlining both reads as two problems.
+fn echoes_another(hint: &lsp::Diagnostic, reported: &[lsp::Diagnostic]) -> bool {
+    if hint.severity != Some(lsp::DiagnosticSeverity::HINT) {
+        return false;
+    }
+    hint.related_information
+        .iter()
+        .flatten()
+        .any(|related| reported.iter().any(|other| other.severity != hint.severity && other.range == related.location.range))
 }
 
 pub(crate) struct HoverState {
@@ -383,12 +400,14 @@ impl Editor {
         }
         self.lsp.diagnostics_generation = Some(generation);
         let rope = self.document.buffer.rope();
-        self.lsp.diagnostics = store
-            .for_path(&self.path)
+        let reported = store.for_path(&self.path);
+        let raw: Vec<lsp::Diagnostic> = reported.iter().map(|diagnostic| diagnostic.raw.clone()).collect();
+        self.lsp.diagnostics = reported
             .into_iter()
             .map(|diagnostic| {
                 let range = range_to_offsets(rope, diagnostic.range);
-                DiagnosticSpan { range, severity: diagnostic.severity, origin: diagnostic.origin(), message: diagnostic.message, raw: diagnostic.raw }
+                let echo = echoes_another(&diagnostic.raw, &raw);
+                DiagnosticSpan { range, severity: diagnostic.severity, origin: diagnostic.origin(), message: diagnostic.message, raw: diagnostic.raw, echo }
             })
             .collect();
         self.schedule_lightbulb(cx);
@@ -1901,6 +1920,42 @@ mod format_tests {
         assert_eq!(changed_span("let x=1;", "let x = 1;"), Some((5..6, " = ".into())));
         assert_eq!(changed_span("é1", "é2"), Some((2..3, "2".into())));
         assert_eq!(changed_span("aa", "a"), Some((1..2, String::new())));
+    }
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::{echoes_another, lsp};
+
+    fn range(start: u32, end: u32) -> lsp::Range {
+        lsp::Range::new(lsp::Position::new(4199, start), lsp::Position::new(4199, end))
+    }
+
+    fn diagnostic(severity: lsp::DiagnosticSeverity, range: lsp::Range, points_at: Option<lsp::Range>) -> lsp::Diagnostic {
+        lsp::Diagnostic {
+            range,
+            severity: Some(severity),
+            related_information: points_at.map(|range| {
+                vec![lsp::DiagnosticRelatedInformation {
+                    location: lsp::Location { uri: "file:///p/a.rs".parse().unwrap(), range },
+                    message: "original diagnostic".into(),
+                }]
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_hint_pointing_at_a_warning_of_the_file_is_its_echo() {
+        let warning = diagnostic(lsp::DiagnosticSeverity::WARNING, range(59, 72), Some(range(57, 72)));
+        let suggestion = diagnostic(lsp::DiagnosticSeverity::HINT, range(57, 72), Some(range(59, 72)));
+        let on_its_own = diagnostic(lsp::DiagnosticSeverity::HINT, range(10, 13), None);
+        let pointing_elsewhere = diagnostic(lsp::DiagnosticSeverity::HINT, range(20, 24), Some(range(0, 3)));
+        let reported = [warning.clone(), suggestion.clone(), on_its_own.clone(), pointing_elsewhere.clone()];
+        assert!(echoes_another(&suggestion, &reported));
+        assert!(!echoes_another(&warning, &reported));
+        assert!(!echoes_another(&on_its_own, &reported));
+        assert!(!echoes_another(&pointing_elsewhere, &reported));
     }
 }
 
