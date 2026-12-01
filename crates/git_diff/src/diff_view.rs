@@ -141,6 +141,13 @@ pub struct DiffView {
     /// For a whole working tree diff, whether each file is its staged side.
     sides: Vec<bool>,
     show_whitespace: bool,
+    /// How far the lines' text is moved left under their line numbers. Lines do not wrap, so
+    /// this is the only way to the end of one wider than the view.
+    scroll_x: Pixels,
+    /// The widest line's overhang past its cell at the last render; `scroll_x` stays under it.
+    max_scroll_x: Pixels,
+    /// The widest line of `rows`, in columns.
+    widest_line: usize,
     image_zoom: f32,
     /// Syntax colours per file, filled in the background after a load.
     syntax: Vec<crate::highlight::FileSyntax>,
@@ -150,6 +157,8 @@ pub struct DiffView {
     commit: Option<(SharedString, SharedString, String)>,
     /// Bumped per load, so a late result of an older load is dropped.
     generation: usize,
+    /// Counts the colourings begun, so only the latest one's result is taken.
+    syntax_generation: usize,
     busy: bool,
     error: Option<SharedString>,
     open_menu: Option<OpenMenu>,
@@ -203,12 +212,16 @@ impl DiffView {
             file_ranges: Vec::new(),
             sides: Vec::new(),
             show_whitespace: false,
+            scroll_x: px(0.),
+            max_scroll_x: px(0.),
+            widest_line: 0,
             image_zoom: 1.,
             syntax: Vec::new(),
             find: None,
             github_url: None,
             commit: None,
             generation: 0,
+            syntax_generation: 0,
             busy: false,
             error: None,
             open_menu: None,
@@ -293,7 +306,7 @@ impl DiffView {
                             this.sides = sides;
                             this.state = State::Ready;
                             this.rebuild();
-                            this.highlight(generation, cx);
+                            this.highlight(cx);
                         }
                     }
                     Err(error) => this.state = State::Failed(format!("{error:#}").into()),
@@ -306,13 +319,17 @@ impl DiffView {
     }
 
     /// Colours the files' lines in the background.
-    fn highlight(&mut self, generation: usize, cx: &mut Context<Self>) {
+    fn highlight(&mut self, cx: &mut Context<Self>) {
+        // Its own count, not the load's: a reload that finds the same files starts no colouring,
+        // and must not make the one on its way out of date.
+        self.syntax_generation += 1;
+        let generation = self.syntax_generation;
         let files = self.files.clone();
         let task = cx.background_spawn(async move { files.iter().map(crate::highlight::file_syntax).collect::<Vec<_>>() });
         cx.spawn(async move |this, cx| {
             let syntax = task.await;
             this.update(cx, |this, cx| {
-                if this.generation == generation {
+                if this.syntax_generation == generation {
                     this.syntax = syntax;
                     cx.notify();
                 }
@@ -335,6 +352,7 @@ impl DiffView {
     fn rebuild(&mut self) {
         self.text_selection = None;
         self.rows = model::build_rows(&self.files, self.layout, &self.folds, false);
+        self.widest_line = widest_line(&self.rows);
         self.hunk_rows = model::hunk_rows(&self.rows);
         self.file_ranges = (0..self.files.len()).map(|_| 0..0).collect();
         let mut start = 0;
@@ -1174,6 +1192,7 @@ impl DiffView {
         let text = if text.is_empty() { " ".to_string() } else { text };
         let styled = StyledText::new(text).with_highlights(highlights);
         let (down, moved) = (styled.layout().clone(), styled.layout().clone());
+        let styled = div().flex_none().relative().left(-self.scroll_x).child(styled);
         div()
             .flex_1()
             .min_w_0()
@@ -1200,6 +1219,33 @@ impl DiffView {
             }))
             .child(styled)
             .into_any_element()
+    }
+
+    /// How far the widest line runs past the cell its text is drawn in, in a list `viewport` wide.
+    fn text_overhang(&self, viewport: Pixels, window: &Window) -> Pixels {
+        let text_system = window.text_system();
+        let size = typography::text_sm();
+        let column = text_system.advance(text_system.resolve_font(&gpui::font(typography::MONO_FONT)), size, 'm').map(|advance| advance.width).unwrap_or(size * 0.6);
+        let sign = px(16.);
+        let cell = match self.layout {
+            Layout::Unified => viewport - number_width() * 2. - sign,
+            Layout::Split => (viewport - px(1.)) / 2. - number_width() - sign,
+        };
+        let padding = px(16.);
+        (column * self.widest_line as f32 + padding - cell).max(px(0.))
+    }
+
+    fn on_wheel(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.max_scroll_x <= px(0.) {
+            return;
+        }
+        let Some(delta) = sideways(event.delta.pixel_delta(line_height()), event.modifiers.shift) else { return };
+        cx.stop_propagation();
+        let next = (self.scroll_x - delta).clamp(px(0.), self.max_scroll_x);
+        if next != self.scroll_x {
+            self.scroll_x = next;
+            cx.notify();
+        }
     }
 
     fn line_base(colors: &ThemeColors) -> gpui::Div {
@@ -1278,6 +1324,29 @@ impl DiffView {
             },
         }
     }
+}
+
+/// The widest line among `rows` in monospace columns: a tab is the four it is drawn as, and a
+/// character outside ASCII counts as two so a line of full-width text is never left cut short.
+fn widest_line(rows: &[Row]) -> usize {
+    let columns = |cell: &Cell| cell.text.trim_end_matches('\r').chars().map(|ch| if ch == '\t' { 4 } else if ch.is_ascii() { 1 } else { 2 }).sum::<usize>();
+    rows.iter()
+        .map(|row| match row {
+            Row::Line { cell, .. } => columns(cell),
+            Row::Split { left, right, .. } => left.iter().chain(right).map(columns).max().unwrap_or(0),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// How far a wheel event moves the text sideways: a swipe more across than along, or the wheel
+/// with Shift held. `None` for a vertical one, which is the list's.
+fn sideways(delta: Point<Pixels>, shift: bool) -> Option<Pixels> {
+    if shift && delta.x == px(0.) {
+        return (delta.y != px(0.)).then_some(delta.y);
+    }
+    (delta.x.abs() > delta.y.abs()).then_some(delta.x)
 }
 
 /// Word highlights with search highlights over them: where they overlap the search one wins, as
@@ -1513,11 +1582,20 @@ impl Render for DiffView {
                     )
                 } else {
                     let state = self.multibuffer.list().clone();
+                    // Not before the list has a width: its first layout would send the text home.
+                    let viewport = state.viewport_bounds().size.width;
+                    if viewport > px(0.) {
+                        self.max_scroll_x = self.text_overhang(viewport, window);
+                        self.scroll_x = self.scroll_x.clamp(px(0.), self.max_scroll_x);
+                    }
                     ui::with_scrollbar(
                         list(state.clone(), cx.processor(|this, index: usize, _window, cx| this.render_entry(index, cx))).flex_1().size_full(),
                         ui::Scrollbar::list("diff-scrollbar", &state),
                     )
                     .size_full()
+                    // Over the list, so it hears the wheel before the list does and can keep a
+                    // sideways swipe from also moving the list by its slight vertical part.
+                    .child(div().absolute().top_0().left_0().size_full().on_scroll(cx.listener(Self::on_wheel)))
                     .into_any_element()
                 };
                 let sticky = self.multibuffer.sticky_section().map(|file| self.render_file_header(file, cx));
@@ -1632,6 +1710,121 @@ mod tests {
         assert_eq!(found("val.e", FindOptions { regex: true, ..Default::default() }).len(), 4);
         assert!(find_regex("(", FindOptions { regex: true, ..Default::default() }).unwrap().is_err());
         assert!(find_regex("", FindOptions::default()).is_none());
+    }
+
+    #[test]
+    fn a_sideways_swipe_or_the_wheel_with_shift_moves_the_text() {
+        let delta = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert_eq!(sideways(delta(-30., 4.), false), Some(px(-30.)));
+        assert_eq!(sideways(delta(4., -30.), false), None);
+        assert_eq!(sideways(delta(0., -30.), true), Some(px(-30.)));
+        assert_eq!(sideways(delta(0., 0.), true), None);
+    }
+
+    #[test]
+    fn the_widest_line_counts_tabs_as_drawn_and_both_sides_of_a_split() {
+        let rows = vec![
+            Row::Hunk { file: 0, hunk: 0 },
+            Row::Line { file: 0, hunk: Some(0), cell: cell(LineKind::Added, "\tlet a = 1;\r") },
+            Row::Split { file: 0, hunk: Some(0), left: Some(cell(LineKind::Context, "short")), right: Some(cell(LineKind::Context, "a much longer right side")) },
+        ];
+        assert_eq!(widest_line(&rows), 24);
+        assert_eq!(widest_line(&rows[..2]), 14);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        assert!(std::process::Command::new("git").args(args).current_dir(dir).status().unwrap().success(), "git {args:?}");
+    }
+
+    #[gpui::test]
+    fn long_lines_scroll_sideways_and_the_list_keeps_its_place(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        git(dir.path(), &["config", "user.name", "Test"]);
+        git(dir.path(), &["config", "user.email", "test@example.com"]);
+        git(dir.path(), &["config", "commit.gpgsign", "false"]);
+        let lines = |long: &str| (0..200).map(|index| if index % 10 == 0 { format!("{long} {index}\n") } else { format!("line {index}\n") }).collect::<String>();
+        std::fs::write(dir.path().join("a.txt"), lines("short")).unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "Start"]);
+        std::fs::write(dir.path().join("a.txt"), lines(&"wide ".repeat(400))).unwrap();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().to_path_buf();
+        let (view, cx) = cx.add_window_view(|window, cx| DiffView::new(root, DiffTarget::Working { path: "a.txt".into() }, window, cx));
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| matches!(view.state, State::Ready) && !view.rows.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let wheel = |x: f32, y: f32, shift: bool, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(400.), px(400.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                modifiers: gpui::Modifiers { shift, ..Default::default() },
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| (view.scroll_x, view.multibuffer.list().logical_scroll_top().item_ix))
+        };
+        let (overhang, start) = view.read_with(cx, |view, _| (view.max_scroll_x, view.multibuffer.list().logical_scroll_top().item_ix));
+        assert!(overhang > px(1000.), "a 2000-column line runs far past the view: {overhang:?}");
+
+        assert_eq!(wheel(-120., -8., false, cx), (px(120.), start), "a sideways swipe moves the text and not the list");
+        assert_eq!(wheel(0., -40., true, cx), (px(160.), start), "so does the wheel with Shift");
+        let (x, top) = wheel(0., -200., false, cx);
+        assert_eq!(x, px(160.));
+        assert!(top > start, "the wheel alone still scrolls the list");
+        assert_eq!(wheel(100000., 0., false, cx).0, px(0.));
+        assert_eq!(wheel(-100000., 0., false, cx).0, overhang);
+    }
+
+    #[gpui::test]
+    fn a_reload_that_finds_nothing_new_keeps_the_colours_on_their_way(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        git(dir.path(), &["config", "user.name", "Test"]);
+        git(dir.path(), &["config", "user.email", "test@example.com"]);
+        git(dir.path(), &["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.path().join("a.rs"), "fn one() {}\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "Start"]);
+        std::fs::write(dir.path().join("a.rs"), "fn one() {}\nfn two() -> u8 { 2 }\n").unwrap();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().to_path_buf();
+        let (view, cx) = cx.add_window_view(|window, cx| DiffView::new(root, DiffTarget::Working { path: "a.rs".into() }, window, cx));
+        let coloured = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.syntax.first().is_some_and(|syntax| !syntax.new.is_empty()));
+        let settle = |cx: &mut gpui::VisualTestContext, done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            for _ in 0..300 {
+                cx.run_until_parked();
+                if done(cx) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(settle(cx, &coloured), "the first load colours the file");
+
+        // The colours are being worked out again when the window comes back to the front and
+        // the diff is read once more, to find the same files.
+        view.update(cx, |view, cx| {
+            view.syntax.clear();
+            view.highlight(cx);
+            view.load(cx);
+        });
+        assert!(settle(cx, &coloured), "the colours arrive although a reload began meanwhile");
     }
 
     #[test]
