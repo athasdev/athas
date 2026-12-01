@@ -120,6 +120,10 @@ pub fn chrome_padding_inline() -> Pixels { scale::px(6.) }
 /// How far a sidebar's rows and its heading sit from the pane's edge. One number, so Files,
 /// Sessions, Source Control, GitHub and the side panels all line up.
 pub fn sidebar_inset() -> Pixels { scale::px(8.) }
+/// The room a sidebar list keeps above its first row, as its content's own top padding and not
+/// as room under the header: the first row's fill rests clear of the header's rule, and rows
+/// still scroll up to the rule itself. One number, so Files, Sessions and GitHub start level.
+pub fn sidebar_list_top() -> Pixels { workbench_gap() }
 
 /// The spacing ladder, for the room between things.
 ///

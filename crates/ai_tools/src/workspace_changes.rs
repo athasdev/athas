@@ -14,7 +14,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::SystemTime,
 };
 
@@ -89,7 +89,7 @@ pub struct WorkspaceChanges {
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
+    let output = background_command("git")
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
         .args(args)
         .current_dir(root)
@@ -236,6 +236,16 @@ pub fn diff_workspace(snapshot: &WorkspaceSnapshot) -> Result<WorkspaceChanges, 
     Ok(result)
 }
 
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,6 +13,8 @@ const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 fn gh_command() -> Option<Command> {
    let binary = find_executable("gh")?;
    let mut command = Command::new(binary);
+   #[cfg(windows)]
+   std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
    // A GUI launch inherits a minimal PATH, so `gh` would not find `git`.
    if let Some(path) = user_shell_path() {
       command.env("PATH", path);

@@ -222,10 +222,11 @@ impl DraftKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Section {
     Staged,
     Changes,
+    Untracked,
     History,
 }
 
@@ -367,12 +368,18 @@ pub struct GitPanel {
     history_filter_open: bool,
     /// Folder captions closed in the folder view of Changes and Staged (`staged:dir`, `changes:dir`).
     pub(crate) collapsed_folders: HashSet<String>,
+    /// Groups folded by their caption. A group on its own has no caption, so it always shows.
+    collapsed_sections: HashSet<Section>,
     /// Whether the open commit's tab has been in front since it was opened, so leaving it collapses
     /// the commit (`activeCommitDiff`).
     commit_shown: bool,
     /// Where the Changes list has scrolled, for its sticky section headers.
     pub(crate) changes_scroll: gpui::ScrollHandle,
     busy_keys: HashSet<String>,
+    /// Rows staged or unstaged whose new place is not on screen yet. They stay in `busy_keys`
+    /// until a status read begun after the operation lands; freed when git returned, they lit up
+    /// where they were for the length of a reload and then moved, which read as a flicker.
+    settling_keys: Vec<String>,
     remote_action: Option<RemoteOp>,
     committing: bool,
     generating: bool,
@@ -545,9 +552,11 @@ impl GitPanel {
             filter_open: false,
             history_filter_open: false,
             collapsed_folders: HashSet::new(),
+            collapsed_sections: HashSet::new(),
             commit_shown: false,
             changes_scroll: gpui::ScrollHandle::new(),
             busy_keys: HashSet::new(),
+            settling_keys: Vec::new(),
             remote_action: None,
             committing: false,
             generating: false,
@@ -755,6 +764,8 @@ impl GitPanel {
         self.repo = RepoState::Discovering;
         self.reloading = false;
         self.queued_reload = None;
+        self.busy_keys.clear();
+        self.settling_keys.clear();
         if path.as_os_str().is_empty() {
             self.repo = RepoState::Missing { error: None };
             cx.notify();
@@ -804,6 +815,7 @@ impl GitPanel {
         if kind == Reload::Full {
             self.last_full_reload = Some(web_time::Instant::now());
         }
+        let settled = std::mem::take(&mut self.settling_keys);
         let generation = self.generation;
         let commit_count = self.commits.len().max(COMMIT_PAGE);
         let started = web_time::Instant::now();
@@ -824,6 +836,9 @@ impl GitPanel {
             this.update(cx, |this, cx| {
                 log::debug!("[git] {:?} reload of {} took {} ms", kind, this.root.display(), started.elapsed().as_millis());
                 if this.generation == generation {
+                    for key in &settled {
+                        this.busy_keys.remove(key);
+                    }
                     this.apply_reload(tree, refs, commit_count, cx);
                 }
             })
@@ -980,11 +995,12 @@ impl GitPanel {
         cx.notify();
         self.run(
             move |repo| repo.set_staged(&paths, staged),
-            move |this, result, cx| {
-                for key in &keys {
-                    this.busy_keys.remove(key);
-                }
-                if let Err(error) = result {
+            move |this, result, cx| match result {
+                Ok(_) => this.settling_keys.extend(keys),
+                Err(error) => {
+                    for key in &keys {
+                        this.busy_keys.remove(key);
+                    }
                     this.report_error(if staged { "Failed to stage" } else { "Failed to unstage" }, error, cx);
                 }
             },
@@ -2006,6 +2022,13 @@ impl GitPanel {
         cx.notify();
     }
 
+    fn toggle_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if !self.collapsed_sections.remove(&section) {
+            self.collapsed_sections.insert(section);
+        }
+        cx.notify();
+    }
+
     /// A footer row: opens its list in the secondary column, or closes the column when it is the
     /// one already open.
     pub(crate) fn toggle_git_section(&mut self, section: GitSection, cx: &mut Context<Self>) {
@@ -2501,6 +2524,37 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].0.ends_with("a.txt"));
         assert_eq!(kept[0].1, "one\ntwo\n");
+    }
+
+    #[gpui::test]
+    fn staged_rows_stay_muted_until_they_move(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        std::fs::write(dir.path().join("new.txt"), "x\n").unwrap();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().to_path_buf();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root, window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.unstaged.len() == 2 && !panel.reloading));
+        let files = panel.read_with(cx, |panel, _| panel.groups.unstaged.clone());
+
+        let lit_in_place: Arc<std::sync::Mutex<Vec<usize>>> = Arc::default();
+        let record = lit_in_place.clone();
+        let _watch = cx.update(|_, cx| {
+            cx.observe(&panel, move |panel, cx| {
+                let panel = panel.read(cx);
+                record.lock().unwrap().push(panel.groups.unstaged.iter().filter(|file| !panel.busy_keys.contains(&file.key)).count());
+            })
+        });
+        panel.update(cx, |panel, cx| panel.set_staged(files, true, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.staged.len() == 2 && !panel.reloading));
+
+        let lit_in_place = lit_in_place.lock().unwrap();
+        assert!(lit_in_place.len() >= 2, "the panel redraws when staging starts and when the rows move");
+        assert!(lit_in_place.iter().all(|count| *count == 0), "{lit_in_place:?}");
+        assert!(panel.read_with(cx, |panel, _| panel.busy_keys.is_empty()));
     }
 
     #[gpui::test]

@@ -52,7 +52,7 @@ pub(crate) fn edit_target(call: &ToolCall, root: Option<&Path>) -> Option<PathBu
 /// The committed text of `path` in the repository at `root`.
 fn head_text(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    let output = std::process::Command::new("git").arg("show").arg(format!("HEAD:{}", relative.to_string_lossy().replace('\\', "/"))).current_dir(root).output().ok()?;
+    let output = crate::background_command("git").arg("show").arg(format!("HEAD:{}", relative.to_string_lossy().replace('\\', "/"))).current_dir(root).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -134,7 +134,6 @@ impl SessionView {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2449,10 +2449,10 @@ impl Render for FileTree {
                     uniform_list("file-tree-rows", self.rows.len(), cx.processor(Self::render_rows))
                         .track_scroll(&self.scroll_handle)
                         .flex_1()
-                        // The inset every sidebar list uses, so a row's hover sits where the
-                        // sessions' does. No room above or below: a row's own height already
-                        // keeps its text off the header's divider and the panel's bottom edge.
-                        .px(ui::metrics::sidebar_inset()),
+                        // The insets every sidebar list uses, so a row's hover sits where the
+                        // sessions' does.
+                        .px(ui::metrics::sidebar_inset())
+                        .pt(ui::metrics::sidebar_list_top()),
                     ui::Scrollbar::uniform("file-tree-scrollbar", &self.scroll_handle).flush(),
                 ),
                 &self.scroll_handle,

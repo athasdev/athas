@@ -16,7 +16,7 @@ use crate::{
     auth::Auth,
     menus::{self, below},
     delivery_view,
-    model::{self, DeploymentFilter, IssueFilter, PrFilter, ReleaseFilter, RunFilter, Tone},
+    model::{self, IssueFilter, PrFilter, Tone},
     widgets::{self, Preview, PreviewLeading, Row, list_message, tone_color},
 };
 
@@ -177,25 +177,21 @@ impl GitHubPanel {
         div().flex().flex_1().min_h_0().items_center().justify_center().child(state).into_any_element()
     }
 
-    /// The sections as an accordion: each folds open under its row, one under the other, all in
-    /// one scrolling column. An open row shows its filter and create buttons on hover.
+    /// The sections one under the other in one scrolling column, each under the sidebar's quiet
+    /// title with a chevron that folds it. A title shows its section's create button on hover,
+    /// folded or not, as Source Control's do.
     fn render_accordion(&mut self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut column = div().id("github-list").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.list_scroll).gap(px(2.)).pb(px(12.));
+        let mut column =
+            div().id("github-list").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.list_scroll).gap(px(2.)).pt(ui::metrics::sidebar_list_top()).pb(px(12.));
         for section in self.sections.clone().into_iter().filter(|section| !section.in_footer()) {
             let open = self.open_sections.contains(&section);
             let count = self.section_count(section);
-            let mut row = ui::AccordionRow::new(
-                gpui::ElementId::Name(format!("github-section-{}", section.id()).into()),
-                section.title(),
-                section.icon(),
-                open,
-                cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_section(section, cx)),
-            )
-            .count(count);
-            if open {
-                row = row.trailing(self.render_section_buttons(section, cx));
+            let mut header = ui::SectionHeader::new(SharedString::from(format!("github-section-{}", section.id())), section.title(), open)
+                .on_toggle(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_section(section, cx)));
+            if count > 0 {
+                header = header.count(count);
             }
-            column = column.child(row);
+            column = column.child(header.trailing(self.render_section_buttons(section, cx)));
             if open {
                 let rows = match (&self.repo, section) {
                     (RepoState::Missing(error), _) => vec![self.render_repo_missing(error.clone(), colors, cx)],
@@ -250,10 +246,9 @@ impl GitHubPanel {
     }
 
     /// A section's filter and create buttons.
+    /// A section's create button, shown on its caption. Filtering is one button in the header,
+    /// over both sections at once, so a caption carries no filter of its own.
     fn render_section_buttons(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label, filtered) = self.filter_label(section);
-        let key = SharedString::from(format!("github-filter-{}", section.id()));
-        let menu_key = key.clone();
         let create = self.repository().and_then(|_| match section {
             Section::PullRequests => Some(("New pull request", "github-new", "pull-request")),
             Section::Issues => Some(("New issue", "github-new", "issue")),
@@ -261,33 +256,12 @@ impl GitHubPanel {
             Section::Releases => Some(("New release", "github-release", "new")),
             Section::Deployments => None,
         });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                Button::icon(key.clone(), IconName::Filter)
-                    .size(ButtonSize::XSmall)
-                    .active(filtered || menus::is_open(&self.open_menu, &key))
-                    .tooltip(format!("Filter: {label}"))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        let entries = this.filter_menu(section, cx);
-                        menus::show(this, &menu_key, entries, below(event), Anchor::TopRight, window, cx);
-                        // As the Sessions sidebar's Filter: the states to show, and a field that
-                        // searches the section itself once something is typed.
-                        let noun = section.noun();
-                        menus::make_searchable(this, &menu_key, format!("Search {noun}…"), format!("No matching {noun}"), cx);
-                        let rows = this.section_rows(section);
-                        let weak = cx.weak_entity();
-                        menus::set_query_source(this, &menu_key, move |query, _, _| matching_rows(&rows, query, &weak), cx);
-                    })),
-            )
-            .children(create.map(|(label, kind, id)| {
-                Button::icon(SharedString::from(format!("github-create-{}", section.id())), IconName::Plus)
-                    .size(ButtonSize::XSmall)
-                    .tooltip(label)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(crate::GitHubEvent::OpenResource { kind: kind.into(), id: id.into(), title: label.into() })))
-            }))
+        div().flex().items_center().gap(px(2.)).children(create.map(|(label, kind, id)| {
+            Button::icon(SharedString::from(format!("github-create-{}", section.id())), IconName::Plus)
+                .size(ButtonSize::XSmall)
+                .tooltip(label)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(crate::GitHubEvent::OpenResource { kind: kind.into(), id: id.into(), title: label.into() })))
+        }))
     }
 
     /// The header before there are sections to switch between (signed out, still checking):
@@ -295,7 +269,7 @@ impl GitHubPanel {
     fn render_title_only(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = self.render_header_buttons(cx);
         let more = self.render_more_button(cx);
-        ui::PanelHeader::new("GitHub").more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().more(more).trailing(actions)
     }
 
     /// The header once there is a repository: the repository and its branch stand in for the
@@ -310,7 +284,7 @@ impl GitHubPanel {
             .gap(px(2.))
             .child(self.render_filter_button(cx))
             .child(self.render_header_buttons(cx));
-        ui::PanelHeader::new("GitHub").title(selector).more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().title(selector).more(more).trailing(actions)
     }
 
     /// One Filter for the list: what pull requests and issues to show, and -- once something is
@@ -428,16 +402,6 @@ impl GitHubPanel {
         list_message(error.title(), Some(hint), Some(action.into_any_element()), colors).into_any_element()
     }
 
-    fn filter_label(&self, section: Section) -> (&'static str, bool) {
-        match section {
-            Section::PullRequests => (self.pr_filter.label(), self.pr_filter != PrFilter::default()),
-            Section::Issues => (self.issue_filter.label(), self.issue_filter != IssueFilter::default()),
-            Section::Actions => (self.run_filter.label(), self.run_filter != RunFilter::default()),
-            Section::Releases => (self.release_filter.label(), self.release_filter != ReleaseFilter::default()),
-            Section::Deployments => (self.deployment_filter.label(), self.deployment_filter != DeploymentFilter::default()),
-        }
-    }
-
     /// Every item of a section, for the Filter menu's search.
     fn section_rows(&self, section: Section) -> Vec<SearchRow> {
         let now = Utc::now();
@@ -492,26 +456,6 @@ impl GitHubPanel {
                 .collect(),
             // The footer's sections search inside their own command surface.
             Section::Releases | Section::Deployments => Vec::new(),
-        }
-    }
-
-    fn filter_menu(&self, section: Section, cx: &Context<Self>) -> Vec<MenuEntry> {
-        match section {
-            Section::PullRequests => PrFilter::ALL
-                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_pr_filter(filter, cx)).checked(filter == self.pr_filter).into())
-                .into(),
-            Section::Issues => IssueFilter::ALL
-                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_issue_filter(filter, cx)).checked(filter == self.issue_filter).into())
-                .into(),
-            Section::Actions => RunFilter::ALL
-                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_run_filter(filter, cx)).checked(filter == self.run_filter).into())
-                .into(),
-            Section::Releases => ReleaseFilter::ALL
-                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_release_filter(filter, cx)).checked(filter == self.release_filter).into())
-                .into(),
-            Section::Deployments => DeploymentFilter::ALL
-                .map(|filter| menus::item(filter.label(), cx, move |this, _, cx| this.set_deployment_filter(filter, cx)).checked(filter == self.deployment_filter).into())
-                .into(),
         }
     }
 

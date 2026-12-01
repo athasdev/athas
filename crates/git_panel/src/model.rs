@@ -54,19 +54,25 @@ pub fn change_files(entries: &[StatusEntry], stats: &[DiffStat]) -> Vec<ChangeFi
         .collect()
 }
 
-/// The two lists Athas shows: what the next commit takes, and everything else (untracked files
-/// included), each in path order.
+/// The two lists Athas keeps: what the next commit takes, and everything else. Each is in path
+/// order, and `unstaged` holds its tracked changes before its untracked files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Groups {
     pub staged: Vec<ChangeFile>,
     pub unstaged: Vec<ChangeFile>,
 }
 
+impl Groups {
+    /// `unstaged` as the panel shows it: the changes to tracked files, then the untracked files.
+    pub fn split_unstaged(&self) -> (&[ChangeFile], &[ChangeFile]) {
+        self.unstaged.split_at(self.unstaged.partition_point(|file| file.status != FileStatus::Untracked))
+    }
+}
+
 pub fn group(files: Vec<ChangeFile>) -> Groups {
     let (mut staged, mut unstaged): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| file.staged);
-    let order = |a: &ChangeFile, b: &ChangeFile| a.path.cmp(&b.path);
-    staged.sort_by(order);
-    unstaged.sort_by(order);
+    staged.sort_by(|a, b| a.path.cmp(&b.path));
+    unstaged.sort_by(|a, b| (a.status == FileStatus::Untracked, &a.path).cmp(&(b.status == FileStatus::Untracked, &b.path)));
     Groups { staged, unstaged }
 }
 
@@ -405,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_staged_and_unstaged_in_path_order() {
+    fn groups_staged_and_unstaged_in_path_order_with_untracked_last() {
         let entries = [
             entry("z.rs", FileStatus::Modified, false),
             entry("b/a.rs", FileStatus::Added, true),
@@ -417,7 +423,10 @@ mod tests {
         let groups = group(change_files(&entries, &stats));
         let paths = |files: &[ChangeFile]| files.iter().map(|file| file.path.clone()).collect::<Vec<_>>();
         assert_eq!(paths(&groups.staged), ["a.rs", "b/a.rs"]);
-        assert_eq!(paths(&groups.unstaged), ["a.rs", "new.txt", "z.rs"]);
+        assert_eq!(paths(&groups.unstaged), ["a.rs", "z.rs", "new.txt"]);
+        let (changed, untracked) = groups.split_unstaged();
+        assert_eq!(paths(changed), ["a.rs", "z.rs"]);
+        assert_eq!(paths(untracked), ["new.txt"]);
         assert_eq!(groups.staged[0].key, "staged:a.rs");
         assert_eq!((groups.staged[0].additions, groups.staged[0].deletions), (3, 1));
         assert_eq!(groups.unstaged[0].additions, 0, "stats belong to one side only");

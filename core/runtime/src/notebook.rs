@@ -96,6 +96,8 @@ impl NotebookKernel {
       setup_code: Option<String>,
    ) -> Result<NotebookRunResult, String> {
       let mut command = Command::new(&self.python);
+      #[cfg(windows)]
+      command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
       command
          .arg("-c")
          .arg(PYTHON_CELL_RUNNER)
@@ -142,6 +144,8 @@ impl NotebookKernel {
          .map_err(|error| format!("Failed to write R runner script: {error}"))?;
 
       let mut command = Command::new(&self.rscript);
+      #[cfg(windows)]
+      command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
       command.arg("--vanilla").arg(&runner_path);
       set_working_dir(&mut command, cwd);
       let child = command

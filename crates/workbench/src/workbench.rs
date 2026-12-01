@@ -2022,7 +2022,7 @@ impl Workbench {
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
         // The hairline is always there, as the sidebar's is: the column has no surface of its
         // own, so without it there is nothing between it and the centre.
-        let hairline = cx.theme().colors.border;
+        let hairline = cx.theme().colors.divider;
         Some(
             div()
                 .flex()

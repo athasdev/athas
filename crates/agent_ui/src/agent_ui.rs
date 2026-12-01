@@ -256,3 +256,13 @@ pub fn open_resource_with_focus(kind: &str, id: &str, window: &mut Window, cx: &
 pub fn open_resource(kind: &str, id: &str, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     open_resource_with_focus(kind, id, window, cx).map(|(view, _)| view)
 }
+
+/// `Command::new` for a process the user never sees. Athas is a GUI-subsystem app on Windows, so
+/// a console-subsystem child (git, node) would open a console window of its own.
+pub(crate) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}

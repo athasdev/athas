@@ -65,6 +65,8 @@ impl UserCommand {
         let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/sh".into());
         let mut process = if cfg!(windows) {
             let mut process = Command::new("cmd");
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut process, 0x0800_0000); // CREATE_NO_WINDOW
             process.args(["/C", command]);
             process
         } else {

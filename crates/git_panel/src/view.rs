@@ -103,6 +103,8 @@ struct Row {
     struck: bool,
     /// The row's right-click menu, opened where the pointer is.
     context: Option<RowMenu>,
+    /// The title and its detail in full, shown over them while they are cut short.
+    text_tooltip: Option<SharedString>,
 }
 
 /// Opens a row's menu at a point of the window.
@@ -121,6 +123,7 @@ impl Row {
             muted: false,
             struck: false,
             context: None,
+            text_tooltip: None,
         }
     }
 
@@ -133,6 +136,9 @@ impl Row {
         }
         if let Some(secondary) = self.secondary {
             item = item.detail(secondary);
+        }
+        if let Some(text) = self.text_tooltip {
+            item = item.text_tooltip(text);
         }
         if !self.meta.is_empty() {
             item = item.trailing(div().flex().items_center().gap(px(6.)).text_size(typography::text_caption()).children(self.meta));
@@ -569,7 +575,7 @@ impl GitPanel {
                 ]
             }
             Section::Changes => {
-                let all = self.groups.unstaged.clone();
+                let all = self.groups.split_unstaged().0.to_vec();
                 let discardable: Vec<ChangeFile> = all.iter().filter(|file| can_discard(file)).cloned().collect();
                 vec![
                     row_button("git-stash-all", IconName::Stack, "Stash all", cx, |this, _, _, cx| this.stash("WIP from sidebar".into(), None, cx))
@@ -582,6 +588,13 @@ impl GitPanel {
                         .into_any_element(),
                 ]
             }
+            Section::Untracked => {
+                let all = self.groups.split_unstaged().1.to_vec();
+                vec![
+                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), true, cx))
+                        .into_any_element(),
+                ]
+            }
             Section::History => Vec::new(),
         }
     }
@@ -590,6 +603,7 @@ impl GitPanel {
         match section {
             Section::Staged => "Staged",
             Section::Changes => "Changes",
+            Section::Untracked => "Untracked",
             Section::History => "History",
         }
     }
@@ -597,7 +611,8 @@ impl GitPanel {
     fn section_count(&self, section: Section) -> usize {
         match section {
             Section::Staged => self.groups.staged.len(),
-            Section::Changes => self.groups.unstaged.len(),
+            Section::Changes => self.groups.split_unstaged().0.len(),
+            Section::Untracked => self.groups.split_unstaged().1.len(),
             Section::History => self.commits.len(),
         }
     }
@@ -608,35 +623,19 @@ impl GitPanel {
         section == Section::History && self.commits.len() > 5
     }
 
-    /// A section's caption: Staged over Changes when both are there. It was an accordion row you
-    /// clicked to unfold what was already the panel's whole point, so it folds no more -- a
-    /// caption that tells the two groups apart, with the section's actions on hover.
-    fn render_section_header(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let group = SharedString::from(format!("git-section-{}", Self::section_title(section)));
+    /// A section's caption, there only when the panel has more than one group. It tells the
+    /// groups apart, carries the section's actions on hover, and folds its group on a click so a
+    /// long list can be put aside to reach the one under it.
+    fn render_section_header(&self, section: Section, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let title = Self::section_title(section);
         let actions = self.section_actions(section, cx);
-        div()
-            .group(group.clone())
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .h(metrics::list_row())
-            .pl(px(14.))
-            .pr(px(8.))
-            .child(caption(Self::section_title(section), &colors))
-            .child(caption(self.section_count(section).to_string(), &colors))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .invisible()
-                    .group_hover(group, |style| style.visible())
-                    .children(actions),
-            )
-            .into_any_element()
+        let mut header = ui::SectionHeader::new(SharedString::from(format!("git-section-{title}")), title, !collapsed)
+            .count(self.section_count(section))
+            .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_section(section, cx)));
+        if !actions.is_empty() {
+            header = header.trailing(div().flex().items_center().gap(px(2.)).children(actions));
+        }
+        header.into_any_element()
     }
 
     /// The History search bar under its header.
@@ -653,31 +652,20 @@ impl GitPanel {
         if !self.settings.folder_view {
             return rows.children(files.iter().map(|file| self.render_file_row(file, true, colors, cx))).into_any_element();
         }
-        let prefix = if section == Section::Staged { "staged" } else { "changes" };
+        let prefix = match section {
+            Section::Staged => "staged",
+            Section::Untracked => "untracked",
+            Section::Changes | Section::History => "changes",
+        };
         for (dir, files) in model::folder_groups(files) {
             let nested = !dir.is_empty();
             let key = format!("{prefix}:{dir}");
             let collapsed = nested && self.collapsed_folders.contains(&key);
             if nested {
                 rows = rows.child(
-                    div()
-                        .id(SharedString::from(format!("git-folder-{key}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(metrics::list_row())
-                        .px(px(6.))
-                        .rounded(metrics::radius_md())
-                        .map(|this| ui::sidebar_row(this, false, false, cx))
-                        .child(
-                            Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown })
-                                .size(IconSize::XSmall)
-                                .color(colors.subtle_foreground),
-                        )
-                        .child(Icon::new(if collapsed { IconName::Folder } else { IconName::FolderOpen }).size(IconSize::XSmall).color(colors.subtle_foreground))
-                        .child(div().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(dir))
-                        .child(caption(files.len().to_string(), colors).flex_none())
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(key.clone(), cx))),
+                    ui::FolderRow::new(SharedString::from(format!("git-folder-{key}")), dir, !collapsed)
+                        .count(files.len())
+                        .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_folder(key.clone(), cx))),
                 );
             }
             if collapsed {
@@ -747,14 +735,13 @@ impl GitPanel {
         row.meta = meta;
         row.actions = actions;
         row.muted = self.busy_keys.contains(&file.key);
+        row.text_tooltip = Some(file.path.clone().into());
         row.struck = file.status == FileStatus::Deleted;
 
         let open = file.clone();
         let menu_file = file.clone();
-        let path = file.path.clone();
         let dragged = self.diff_drag(file);
         row.render(colors)
-            .anchored_tooltip(move || ui::Tooltip::new(path.clone()))
             .when_some(dragged, |row, dragged| row.on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_change(&open, cx)))
             .on_mouse_down(
@@ -770,7 +757,8 @@ impl GitPanel {
     fn render_changes(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.filter_input.read(cx).text().to_string();
         let staged = filter_files(&self.groups.staged, &query);
-        let unstaged = filter_files(&self.groups.unstaged, &query);
+        let (changed, untracked) = self.groups.split_unstaged();
+        let (changed, untracked) = (filter_files(changed, &query), filter_files(untracked, &query));
         let now = now_seconds();
 
         let mut children: Vec<AnyElement> = Vec::new();
@@ -793,15 +781,16 @@ impl GitPanel {
             );
         }
         if show_changes {
+            let (all_changed, all_untracked) = self.groups.split_unstaged();
             let mut file_sections = Vec::new();
-            if !self.groups.staged.is_empty() {
-                file_sections.push(Section::Staged);
-            }
-            if !self.groups.unstaged.is_empty() {
+            if !all_changed.is_empty() {
                 file_sections.push(Section::Changes);
             }
-            if !self.settings.staged_first {
-                file_sections.reverse();
+            if !all_untracked.is_empty() {
+                file_sections.push(Section::Untracked);
+            }
+            if !self.groups.staged.is_empty() {
+                file_sections.insert(if self.settings.staged_first { 0 } else { file_sections.len() }, Section::Staged);
             }
             sections.extend(file_sections);
         }
@@ -810,16 +799,22 @@ impl GitPanel {
         // only list there is a label for the obvious.
         let captioned = sections.len() > 1;
         for section in sections {
+            let collapsed = captioned && self.collapsed_sections.contains(&section);
             let mut block = div().flex().flex_col();
             if captioned {
-                block = block.child(self.render_section_header(section, cx));
+                block = block.child(self.render_section_header(section, collapsed, cx));
+            }
+            if collapsed {
+                children.push(block.into_any_element());
+                continue;
             }
             if self.section_has_toolbar(section) {
                 block = block.child(self.render_history_toolbar());
             }
             block = block.child(div().child(match section {
                 Section::Staged => self.render_file_rows(Section::Staged, &staged, colors, cx),
-                Section::Changes => self.render_file_rows(Section::Changes, &unstaged, colors, cx),
+                Section::Changes => self.render_file_rows(Section::Changes, &changed, colors, cx),
+                Section::Untracked => self.render_file_rows(Section::Untracked, &untracked, colors, cx),
                 Section::History => self.render_history(now, colors, cx).into_any_element(),
             }));
             children.push(block.into_any_element());

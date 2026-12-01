@@ -133,6 +133,8 @@ impl Relays {
             return Err(CallError::invalid(format!("At most {} {}s can run.", kind.limit(), kind.noun())));
         }
         let mut command = Command::new(&options.command);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         command
             .args(&options.args)
             .envs(options.env.iter().map(|(key, value)| (key, value)))

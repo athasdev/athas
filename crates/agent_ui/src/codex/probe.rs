@@ -91,7 +91,7 @@ pub fn remember(connection: &CodexConnection) {
 /// `codex --version`, trimmed.
 #[cfg(not(target_family = "wasm"))]
 pub fn read_version(binary: &Path) -> Option<String> {
-    let output = std::process::Command::new(binary).arg("--version").output().ok()?;
+    let output = crate::background_command(binary).arg("--version").output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|version| !version.is_empty())
 }
 
@@ -255,7 +255,6 @@ pub async fn sign_in(_cwd: PathBuf, _executor: gpui::BackgroundExecutor) -> Resu
 pub async fn sign_out(_cwd: PathBuf, _executor: gpui::BackgroundExecutor) -> Result<(), String> {
     Err("Codex is not available in the web build".into())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
