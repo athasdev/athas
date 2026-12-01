@@ -177,6 +177,23 @@ impl DiagnosticsStore {
         })
     }
 
+    /// The files in one of `roots`, as `files` gives them. Each window's language servers publish
+    /// into this one store, so a window reads only its own project's folders; no roots (a window
+    /// without a project) reads every file.
+    pub fn files_within<'a>(&'a self, roots: &'a [PathBuf]) -> impl Iterator<Item = (&'a Path, Vec<&'a Diagnostic>)> + 'a {
+        self.files().filter(move |(path, _)| roots.is_empty() || roots.iter().any(|root| path.starts_with(root)))
+    }
+
+    pub fn counts_within(&self, roots: &[PathBuf]) -> Counts {
+        let mut counts = Counts::default();
+        for (_, diagnostics) in self.files_within(roots) {
+            for diagnostic in diagnostics {
+                counts.add(diagnostic.severity);
+            }
+        }
+        counts
+    }
+
     pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         for servers in self.files.values() {
@@ -229,5 +246,18 @@ mod tests {
         let generation = store.generation();
         publish(&mut store, 1, "/p/b.rs", Vec::new());
         assert_eq!(store.generation(), generation, "clearing nothing changes nothing");
+    }
+
+    #[test]
+    fn a_window_reads_only_its_own_folders() {
+        let mut store = DiagnosticsStore::default();
+        publish(&mut store, 1, "/work/app/src/main.rs", vec![diagnostic(1, Some(DiagnosticSeverity::ERROR), "app")]);
+        publish(&mut store, 1, "/work/lib/lib.rs", vec![diagnostic(1, Some(DiagnosticSeverity::WARNING), "lib")]);
+        publish(&mut store, 2, "/work/application/main.rs", vec![diagnostic(1, Some(DiagnosticSeverity::WARNING), "other")]);
+        let app = [PathBuf::from("/work/app")];
+        assert_eq!(store.files_within(&app).map(|(path, _)| path.to_path_buf()).collect::<Vec<_>>(), [PathBuf::from("/work/app/src/main.rs")]);
+        assert_eq!(store.counts_within(&app), Counts { errors: 1, warnings: 0, infos: 0, hints: 0 });
+        assert_eq!(store.counts_within(&[PathBuf::from("/work/app"), PathBuf::from("/work/lib")]).warnings, 1);
+        assert_eq!(store.counts_within(&[]), store.counts());
     }
 }

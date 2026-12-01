@@ -37,7 +37,7 @@ pub(crate) fn diagnostics_activity_status(enabled: bool, errors: usize, warnings
 impl Workbench {
     /// `DiagnosticsActivityControl`: opens Problems, highlighted while it is the tab in front.
     fn render_diagnostics_control(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let counts = cx.try_global::<lsp_client::DiagnosticsStore>().map(|store| store.counts()).unwrap_or_default();
+        let counts = cx.try_global::<lsp_client::DiagnosticsStore>().map(|store| store.counts_within(&self.diagnostics_roots())).unwrap_or_default();
         let enabled = settings::get(cx).core_features.diagnostics;
         let (tone, tooltip) = diagnostics_activity_status(enabled, counts.errors, counts.warnings, counts.infos + counts.hints)?;
         let active = matches!(

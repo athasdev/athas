@@ -132,6 +132,7 @@ fn preferences_path() -> Option<PathBuf> {
 pub struct DiagnosticsPanel {
     focus_handle: FocusHandle,
     project_root: Option<PathBuf>,
+    roots: Vec<PathBuf>,
     narrowing: Narrowing,
     preferences: Preferences,
     search: Entity<TextInput>,
@@ -166,7 +167,8 @@ impl Focusable for DiagnosticsPanel {
 }
 
 impl DiagnosticsPanel {
-    pub fn new(project_root: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `roots` are the project's folders, its own first; the panel lists only their files.
+    pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         lsp_client::init(cx);
         let search = cx.new(|cx| TextInput::new(window, cx).placeholder("Search problems").appearance(InputAppearance::Bare));
         let subscriptions = vec![
@@ -186,7 +188,8 @@ impl DiagnosticsPanel {
         ];
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
-            project_root,
+            project_root: roots.first().cloned(),
+            roots,
             narrowing: Narrowing::default(),
             preferences: preferences_path().map(|path| model::read_preferences(&path)).unwrap_or_default(),
             search,
@@ -219,8 +222,9 @@ impl DiagnosticsPanel {
         panel
     }
 
-    pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.project_root = root;
+    pub fn set_project_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.project_root = roots.first().cloned();
+        self.roots = roots;
         self.regroup(cx);
         cx.notify();
     }
@@ -310,7 +314,7 @@ impl DiagnosticsPanel {
     }
 
     fn regroup(&mut self, cx: &App) {
-        let (all, total) = model::all_problems(cx.global::<DiagnosticsStore>());
+        let (all, total) = model::all_problems(cx.global::<DiagnosticsStore>(), &self.roots);
         self.total = total;
         self.problems = model::narrow(&all, &self.narrowing, &self.preferences, usize::MAX);
         self.visible = model::count(&self.problems);
@@ -983,7 +987,7 @@ mod tests {
                 publish(store, "/p/a.rs", &[DiagnosticSeverity::HINT]);
             });
         });
-        let (panel, cx) = cx.add_window_view(|window, cx| DiagnosticsPanel::new(Some("/p".into()), window, cx));
+        let (panel, cx) = cx.add_window_view(|window, cx| DiagnosticsPanel::new(vec!["/p".into()], window, cx));
         panel.update(cx, |panel, cx| {
             assert_eq!(panel.problems().len(), 3);
             panel.set_query("problem 1", cx);
