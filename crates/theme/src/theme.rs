@@ -196,7 +196,7 @@ impl Theme {
                 mix(background, 0.92, foreground),
                 mix(background, 0.94, foreground),
                 Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.4 },
-                mix(border, 0.8, TRANSPARENT),
+                mix(border, 0.5, TRANSPARENT),
                 // Under `raised`, not level with it: a segmented control is chrome, and at the
                 // same weight as a content card it reads as the heaviest thing on the page.
                 mix(foreground, 0.04, TRANSPARENT),

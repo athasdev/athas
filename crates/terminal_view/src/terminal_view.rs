@@ -1837,7 +1837,7 @@ impl TerminalPanel {
                 div()
                     .when(horizontal, |this| this.w(px(1.)).h_full())
                     .when(!horizontal, |this| this.h(px(1.)).w_full())
-                    .bg(cx.theme().colors.border)
+                    .bg(cx.theme().colors.divider)
                     .when(resizing, |this| this.bg(line))
                     .group_hover(group, move |style| style.bg(line)),
             )
