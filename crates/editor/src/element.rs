@@ -208,6 +208,8 @@ pub struct PaintState {
     /// Drawn under the text: current line, guides, rulers, selections, matches.
     underlays: Vec<PaintQuad>,
     rows: Vec<(ShapedLine, Point<Pixels>)>,
+    /// The three dots under the start of each hint.
+    hint_dots: Vec<PaintQuad>,
     glyphs: Vec<(ShapedLine, Point<Pixels>)>,
     /// The lines of a multi-line AI suggestion after its first, over the rows below the caret.
     ghost_quads: Vec<PaintQuad>,
@@ -323,6 +325,9 @@ impl Element for EditorElement {
             }
             for (line, origin) in &state.rows {
                 line.paint(*origin, line_height, TextAlign::Left, None, window, cx).ok();
+            }
+            for quad in state.hint_dots {
+                window.paint_quad(quad);
             }
             for (glyph, origin) in &state.glyphs {
                 glyph.paint(*origin, line_height, TextAlign::Left, None, window, cx).ok();
@@ -824,7 +829,7 @@ impl Editor {
             .lsp
             .diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.range.end >= visible.start && diagnostic.range.start <= visible.end)
+            .filter(|diagnostic| !diagnostic.echo && diagnostic.range.end >= visible.start && diagnostic.range.start <= visible.end)
             .map(|diagnostic| {
                 let mut range = diagnostic.range.clone();
                 if range.is_empty() {
@@ -838,6 +843,16 @@ impl Editor {
                 (range, diagnostic.severity)
             })
             .collect();
+        // A hint is not a problem to fix: three dots under where it starts, as VS Code marks one,
+        // in place of a line under all of it. None where a squiggle already runs.
+        let hint_starts: Vec<usize> = squiggles
+            .iter()
+            .filter(|(range, severity)| {
+                *severity == Severity::Hint && !squiggles.iter().any(|(other, severity)| *severity != Severity::Hint && other.contains(&range.start))
+            })
+            .map(|(range, _)| range.start)
+            .collect();
+        squiggles.retain(|(_, severity)| *severity != Severity::Hint);
         // The most severe last, so it paints over the others.
         squiggles.sort_by_key(|(_, severity)| std::cmp::Reverse(*severity));
         let link = self.lsp.link.clone();
@@ -851,7 +866,6 @@ impl Editor {
             match mark {
                 Mark::None => None,
                 Mark::Link => Some(UnderlineStyle { color: Some(colors.primary), thickness: px(1.), wavy: false }),
-                Mark::Diagnostic(Severity::Hint) => Some(UnderlineStyle { color: Some(colors.subtle_foreground.opacity(0.6)), thickness: px(1.), wavy: false }),
                 Mark::Diagnostic(severity) => Some(UnderlineStyle { color: Some(severity_color(severity, &theme)), thickness: px(1.), wavy: true }),
             }
         };
@@ -1000,6 +1014,19 @@ impl Editor {
         self.scroll.x = self.scroll.x.clamp(px(0.), max_scroll_x.max(self.scroll.x.min(px(0.))));
         let origin = point(text_bounds.left() - self.scroll.x, text_bounds.top() - self.scroll.y);
         let row_origin = |row: &RowHit| point(origin.x, row.top);
+
+        let mut hint_dots: Vec<PaintQuad> = Vec::new();
+        let dot = px(2.);
+        for start in hint_starts {
+            let Some(row) = rows.iter().find(|row| row.holds(start)) else { continue };
+            let left = origin.x + row.x_for(start, char_width);
+            // Where gpui draws a run's underline: 0.618 of the descent under the baseline.
+            let top = row.top + (line_height - row.shaped.ascent - row.shaped.descent) / 2. + row.shaped.ascent + row.shaped.descent * 0.618;
+            for index in 0..3 {
+                let bounds = Bounds::new(point(left + dot * 2. * index as f32, top), size(dot, dot));
+                hint_dots.push(fill(bounds, colors.subtle_foreground).corner_radii(dot / 2.));
+            }
+        }
 
         // Decorations under the text.
         let mut underlays: Vec<PaintQuad> = Vec::new();
@@ -1715,6 +1742,7 @@ impl Editor {
             line_height,
             underlays,
             rows: text_rows,
+            hint_dots,
             glyphs,
             ghost_quads,
             ghost_rows,
