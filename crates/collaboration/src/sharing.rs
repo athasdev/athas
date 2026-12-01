@@ -323,7 +323,13 @@ fn read_machine_name() -> String {
         return name;
     }
     if cfg!(not(target_family = "wasm"))
-        && let Ok(output) = std::process::Command::new("hostname").output()
+        && let Ok(output) = {
+            let mut command = std::process::Command::new("hostname");
+            // A console program: without this it flashes a console window on Windows.
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+            command.output()
+        }
         && output.status.success()
         && let Ok(name) = String::from_utf8(output.stdout)
         && !name.trim().is_empty()

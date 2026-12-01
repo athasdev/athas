@@ -354,14 +354,16 @@ pub fn linux_argument_path(distro: &str, path: &str) -> String {
    windows_path_to_wsl_path(trimmed).unwrap_or_else(|| trimmed.to_string())
 }
 
+/// Starts a console program without a console window of its own: Athas is a GUI-subsystem app on
+/// Windows, so every console child would otherwise open a visible (CMD / Windows Terminal) window.
 #[cfg(windows)]
-fn hide_console_window(command: &mut Command) {
+pub fn hide_console_window(command: &mut Command) {
    use std::os::windows::process::CommandExt;
    command.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn hide_console_window(_command: &mut Command) {
+pub fn hide_console_window(_command: &mut Command) {
 }
 
 pub fn wsl_path_to_windows_unc(distro: &str, linux_path: &str, flavor: WslUncFlavor) -> String {

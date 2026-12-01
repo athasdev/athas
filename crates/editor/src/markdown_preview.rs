@@ -813,7 +813,7 @@ impl Editor {
     /// The preview beside the text, when it is shown that way.
     pub(crate) fn render_preview_pane(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let pane = self.preview.as_ref().filter(|pane| pane.mode == PreviewMode::Split)?;
-        Some(div().flex_none().w(relative(0.5)).h_full().border_l_1().border_color(cx.theme().colors.border).child(pane.preview.clone()).into_any_element())
+        Some(div().flex_none().w(relative(0.5)).h_full().border_l_1().border_color(cx.theme().colors.divider).child(pane.preview.clone()).into_any_element())
     }
 
     /// The preview in place of the text, when the file opened as a document.

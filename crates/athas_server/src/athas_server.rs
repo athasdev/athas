@@ -18,7 +18,6 @@ mod terminals;
 
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
 };
@@ -130,7 +129,7 @@ impl Workspace {
     }
 
     pub fn info(&self) -> WorkspaceInfo {
-        let branch = Command::new("git")
+        let branch = background_command("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .current_dir(&self.root)
             .output()
@@ -214,5 +213,15 @@ fn change_batch(root: &Path, changes: Changes) -> ServerMessage {
     ServerMessage::FsChanges { changes: files, git_changed, rescan: changes.rescan }
 }
 
+
+/// `Command::new` without a console window: Athas is a GUI-subsystem app on Windows, so a console
+/// child would otherwise open a visible CMD / Windows Terminal window.
+pub(crate) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
 #[cfg(test)]
 mod tests;

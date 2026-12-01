@@ -47,11 +47,60 @@ fn split_stash_line(line: &str) -> Option<(&str, &str)> {
    rest.rsplit_once('|')
 }
 
+/// `git stash list --format=%gd|%s|%aI`, read from the `refs/stash` reflog.
+fn stashes_with_libgit2(repo: &Repository) -> Vec<GitStash> {
+   let Ok(reflog) = repo.reflog("refs/stash") else {
+      return Vec::new();
+   };
+   reflog
+      .iter()
+      .enumerate()
+      .map(|(index, entry)| {
+         let commit = repo.find_commit(entry.id_new()).ok();
+         let subject = commit
+            .as_ref()
+            .and_then(|commit| commit.summary().map(str::to_string))
+            .or_else(|| entry.message().map(str::to_string))
+            .unwrap_or_default();
+         let when = commit
+            .as_ref()
+            .map(|commit| commit.author().when())
+            .unwrap_or_else(|| entry.committer().when());
+         GitStash {
+            index,
+            message: clean_stash_subject(&subject),
+            date: iso_date(when),
+         }
+      })
+      .collect()
+}
+
+/// A git time as `%aI` prints it (strict ISO 8601 with the author's offset).
+fn iso_date(time: git2::Time) -> String {
+   let Some(utc) = chrono::DateTime::from_timestamp(time.seconds(), 0) else {
+      return String::new();
+   };
+   // git writes UTC as `Z`, other offsets as `+01:00`.
+   match chrono::FixedOffset::east_opt(time.offset_minutes() * 60) {
+      Some(offset) if time.offset_minutes() != 0 => utc
+         .with_timezone(&offset)
+         .to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+      _ => utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+   }
+}
+
 fn _git_get_stashes(repo_path: String) -> Result<Vec<GitStash>> {
    let host = RepositoryHost::detect(&repo_path);
 
    if !host.native_path().join(".git").exists() {
       bail!("Not a git repository");
+   }
+
+   // Local repositories read the stash reflog in-process (no `git` process per panel refresh).
+   if !host.uses_distro_git()
+      && let Ok(repo) = Repository::open(host.native_path())
+   {
+      return Ok(stashes_with_libgit2(&repo));
    }
 
    let output = host
@@ -313,5 +362,44 @@ mod tests {
       );
       assert_eq!(clean_stash_subject("  deadbeef  "), "deadbeef");
       assert_eq!(clean_stash_subject("cafe Short word"), "cafe Short word");
+   }
+
+   /// The libgit2 listing matches `git stash list --format=%gd|%s|%aI` exactly.
+   #[test]
+   fn libgit2_stash_list_matches_the_git_cli() {
+      let dir = tempfile::tempdir().unwrap();
+      let path = dir.path();
+      let git = |args: &[&str]| {
+         let output = std::process::Command::new("git").args(args).current_dir(path).output().unwrap();
+         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+         String::from_utf8_lossy(&output.stdout).into_owned()
+      };
+      git(&["init", "-q", "-b", "main"]);
+      git(&["config", "user.name", "Test"]);
+      git(&["config", "user.email", "test@example.com"]);
+      std::fs::write(path.join("a.txt"), "one\n").unwrap();
+      git(&["add", "."]);
+      git(&["commit", "-q", "-m", "init"]);
+      assert!(stashes_with_libgit2(&Repository::open(path).unwrap()).is_empty());
+      for (index, message) in ["first | with bar", "second"].iter().enumerate() {
+         std::fs::write(path.join("a.txt"), format!("change {index}\n")).unwrap();
+         git(&["stash", "push", "-q", "-m", message]);
+      }
+      std::fs::write(path.join("a.txt"), "wip\n").unwrap();
+      git(&["stash", "push", "-q"]);
+
+      let cli: Vec<GitStash> = git(&["stash", "list", "--format=%gd|%s|%aI"])
+         .lines()
+         .enumerate()
+         .filter_map(|(index, line)| {
+            split_stash_line(line).map(|(subject, date)| GitStash { index, message: clean_stash_subject(subject), date: date.to_string() })
+         })
+         .collect();
+      let ours = stashes_with_libgit2(&Repository::open(path).unwrap());
+      assert_eq!(cli.len(), 3);
+      assert_eq!(ours.len(), cli.len());
+      for (a, b) in ours.iter().zip(&cli) {
+         assert_eq!((a.index, &a.message, &a.date), (b.index, &b.message, &b.date));
+      }
    }
 }

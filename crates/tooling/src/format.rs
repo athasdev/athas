@@ -166,6 +166,8 @@ fn builtin_formatter_command(formatter: &str, language: &str) -> Option<(Command
     };
 
     let mut command = Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
     configure_background_command(&mut command);
     command.args(args);
     Some((command, command_name, display_name))

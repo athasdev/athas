@@ -49,7 +49,10 @@ pub fn spawn<T: Send + 'static>(
 /// Runs `docker <args>` for what the crate has no call for (inspect, `volume rm`).
 #[cfg(not(target_family = "wasm"))]
 pub async fn run_cli(program: OsString, args: Vec<String>) -> Result<String, String> {
-    let output = tokio::process::Command::new(program).args(&args).kill_on_drop(true).output();
+    let mut command = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let output = command.args(&args).kill_on_drop(true).output();
     let output = tokio::time::timeout(Duration::from_secs(60), output)
         .await
         .map_err(|_| format!("docker {} timed out", args.join(" ")))?
