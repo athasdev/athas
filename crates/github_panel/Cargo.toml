@@ -26,6 +26,8 @@ gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 theme = { path = "../theme" }
+# The diff highlighter the Source Control diff uses, so a PR's lines are coloured the same way.
+git_diff = { path = "../git_diff" }
 ui = { path = "../ui" }
 workbench_api = { path = "../workbench_api" }
 # Changed files under sticky headers, with the file navigator.

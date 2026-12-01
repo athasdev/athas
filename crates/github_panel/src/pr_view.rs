@@ -119,6 +119,11 @@ pub struct PullRequestView {
     changes: Option<Arc<Changes>>,
     changes_error: Option<SharedString>,
     loading_changes: bool,
+    /// Syntax colours per changed file, filled in the background once the diff is in, as the
+    /// Source Control diff fills its own.
+    syntax: Vec<git_diff::highlight::FileSyntax>,
+    /// Counts the colourings begun, so only the latest one's result is taken.
+    syntax_generation: usize,
     tab: Tab,
     show_all_checks: bool,
     busy: Option<&'static str>,
@@ -224,6 +229,8 @@ impl PullRequestView {
             changes,
             changes_error: None,
             loading_changes: false,
+            syntax: Vec::new(),
+            syntax_generation: 0,
             tab: match tab {
                 Some("files") => Tab::Changes,
                 Some("checks") => Tab::Checks,
@@ -250,6 +257,11 @@ impl PullRequestView {
         };
         view.load(cx);
         view.load_metadata(cx);
+        // A diff kept from the last time this pull request was open is coloured too, so it does
+        // not sit there plain until a refresh.
+        if view.changes.is_some() {
+            view.highlight(cx);
+        }
         let user = store::current_user(cx);
         cx.spawn(async move |this, cx| {
             let user = user.await;
@@ -647,12 +659,34 @@ impl PullRequestView {
                         store::put(changes_key(&this.root, this.number), changes.clone(), cx);
                         this.changes = Some(changes);
                         this.changes_error = None;
+                        this.highlight(cx);
                     }
                     Err(error) => this.changes_error = Some(error.into()),
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// Colours the changed files' lines in the background. A pull request's diff carries only
+    /// the hunks, never the whole file, so each side is highlighted from the lines it shows --
+    /// the fallback the Source Control diff takes for a file too big to read whole.
+    fn highlight(&mut self, cx: &mut Context<Self>) {
+        self.syntax_generation += 1;
+        let generation = self.syntax_generation;
+        let Some(changes) = self.changes.clone() else { return };
+        let task = cx.background_spawn(async move { changes.diffs.iter().map(file_syntax).collect::<Vec<_>>() });
+        cx.spawn(async move |this, cx| {
+            let syntax = task.await;
+            this.update(cx, |this, cx| {
+                if this.syntax_generation == generation {
+                    this.syntax = syntax;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1406,9 +1440,9 @@ impl PullRequestView {
         self.files.render_header(index, Vec::new(), open, cx)
     }
 
-    fn render_diff_row(&self, file: usize, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_diff_row(&self, file_index: usize, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let Some(file) = self.changes.as_ref().and_then(|changes| changes.diffs.get(file)) else { return div().into_any_element() };
+        let Some(file) = self.changes.as_ref().and_then(|changes| changes.diffs.get(file_index)) else { return div().into_any_element() };
         let notice = |text: &str| div().flex().items_center().justify_center().h(px(56.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(text.to_string()).into_any_element();
         if file.binary {
             return notice("Binary file not shown");
@@ -1441,8 +1475,29 @@ impl PullRequestView {
             .child(number(line.old))
             .child(number(line.new))
             .child(div().w(px(16.)).flex_none().text_color(sign_color).child(sign))
-            .child(div().pr(px(16.)).text_color(fg).child(if line.text.is_empty() { " ".to_string() } else { line.text.replace('\t', "    ") }))
+            .child(div().pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx)))
             .into_any_element()
+    }
+
+    /// A diff line's text, in its language's colours. Tabs are drawn as four spaces, so the
+    /// spans move with them.
+    fn line_text(&self, file_index: usize, line: &crate::diff::DiffLine, cx: &App) -> AnyElement {
+        if line.text.is_empty() {
+            return div().child(" ").into_any_element();
+        }
+        let old_side = line.kind == LineKind::Removed;
+        let spans = self.syntax.get(file_index).and_then(|syntax| syntax.line(old_side, if old_side { line.old } else { line.new }));
+        let Some(spans) = spans.filter(|spans| !spans.is_empty()) else {
+            return div().child(line.text.replace('\t', "    ")).into_any_element();
+        };
+        // Each tab becomes four spaces, so every byte after it shifts by three.
+        let shift = |at: usize| at + line.text[..at.min(line.text.len())].matches('\t').count() * 3;
+        let theme = cx.theme();
+        let highlights: Vec<_> = spans
+            .iter()
+            .map(|(range, kind)| (shift(range.start)..shift(range.end), gpui::HighlightStyle { color: Some(kind.color(theme)), ..Default::default() }))
+            .collect();
+        gpui::StyledText::new(line.text.replace('\t', "    ")).with_highlights(highlights).into_any_element()
     }
 
     fn render_notice(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1470,6 +1525,21 @@ impl PullRequestView {
                 })))
                 .into_any_element(),
         )
+    }
+}
+
+/// Both sides of one changed file, highlighted from the lines its hunks carry.
+fn file_syntax(file: &FileDiff) -> git_diff::highlight::FileSyntax {
+    use std::path::Path;
+    let side = |keep: fn(LineKind) -> bool, number: fn(&crate::diff::DiffLine) -> Option<u32>| -> Vec<(u32, &str)> {
+        file.lines.iter().filter(|line| keep(line.kind)).filter_map(|line| Some((number(line)?, line.text.as_str()))).collect()
+    };
+    let old = side(|kind| matches!(kind, LineKind::Context | LineKind::Removed), |line| line.old);
+    let new = side(|kind| matches!(kind, LineKind::Context | LineKind::Added), |line| line.new);
+    let old_path = file.old_path.as_deref().unwrap_or(&file.path);
+    git_diff::highlight::FileSyntax {
+        old: git_diff::highlight::highlight_lines(Path::new(old_path), &old),
+        new: git_diff::highlight::highlight_lines(Path::new(&file.path), &new),
     }
 }
 
@@ -1724,5 +1794,56 @@ impl PullRequestView {
         let details = &self.page.as_ref()?.details;
         let status = PrStatus::of_details(details);
         Some((details.author.login.clone(), status.label().to_string(), status.tone()))
+    }
+}
+
+#[cfg(test)]
+mod syntax_tests {
+    use super::file_syntax;
+    use crate::diff::{DiffLine, FileDiff, FileStatus, LineKind};
+
+    fn line(kind: LineKind, old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
+        DiffLine { kind, old, new, text: text.to_string() }
+    }
+
+    /// A pull request's diff carries only its hunks, so the sides are highlighted from those
+    /// lines alone; each side still gets its own colours, the removed one in the old file's.
+    #[test]
+    fn a_changed_rust_file_gets_its_colours_from_the_hunk_lines() {
+        let file = FileDiff {
+            path: "src/main.rs".into(),
+            old_path: None,
+            status: FileStatus::Modified,
+            binary: false,
+            lines: vec![
+                line(LineKind::Hunk, None, None, "@@ -1,3 +1,3 @@"),
+                line(LineKind::Context, Some(1), Some(1), "fn main() {"),
+                line(LineKind::Removed, Some(2), None, "    let old = 1;"),
+                line(LineKind::Added, None, Some(2), "    let fresh = 2;"),
+                line(LineKind::Context, Some(3), Some(3), "}"),
+            ],
+        };
+        let syntax = file_syntax(&file);
+        let added = syntax.line(false, Some(2)).expect("the added line is coloured");
+        let removed = syntax.line(true, Some(2)).expect("the removed line is coloured");
+        assert!(!added.is_empty() && !removed.is_empty());
+        // `let` is a keyword on both sides, at the same place.
+        assert!(added.iter().any(|(range, _)| range.clone() == (4..7)), "{added:?}");
+        assert!(removed.iter().any(|(range, _)| range.clone() == (4..7)), "{removed:?}");
+        // A line the other side never had is absent from it.
+        assert!(syntax.line(true, Some(99)).is_none());
+    }
+
+    /// A file with no language of ours (and a binary one) colours nothing rather than failing.
+    #[test]
+    fn a_file_without_a_language_is_left_plain() {
+        let file = FileDiff {
+            path: "notes.unknownext".into(),
+            old_path: None,
+            status: FileStatus::Added,
+            binary: false,
+            lines: vec![line(LineKind::Added, None, Some(1), "just words")],
+        };
+        assert!(file_syntax(&file).line(false, Some(1)).is_none());
     }
 }

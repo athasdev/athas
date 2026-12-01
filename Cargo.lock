@@ -3631,6 +3631,7 @@ dependencies = [
  "athas-github",
  "chrono",
  "git2 0.20.4",
+ "git_diff",
  "gpui-pre",
  "gpui-pre-platform",
  "image",
