@@ -56,8 +56,8 @@ use std::{
 
 use crate::gh::{Deployment, IssueListItem, PullRequest, Release, WorkflowRunListItem};
 use web_time::Instant;
-use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task, Window};
-use ui::{InputAppearance, OpenMenu, TextInput, TextInputEvent};
+use gpui::{AnyElement, AnyView, App, AppContext, Context, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task, Window};
+use ui::OpenMenu;
 
 use auth::Auth;
 use menus::MenuHost;
@@ -172,17 +172,20 @@ pub enum Section {
 impl Section {
     pub const ALL: [Section; 5] = [Section::PullRequests, Section::Issues, Section::Actions, Section::Releases, Section::Deployments];
 
-    /// Whether the section sits in the sidebar's footer, as a row that opens its command
-    /// surface, instead of folding open in the list. Releases and deployments are read rarely
-    /// enough to live there, as the Source Control sidebar's stashes do.
+    /// Whether the section sits in the sidebar's footer, as a row that opens its panel beside
+    /// the sidebar, instead of folding open in the list. What the sidebar is read for is the
+    /// work in flight -- pull requests and issues -- so the list keeps those two and everything
+    /// else is a row under them: runs, then releases and deployments, as the Source Control
+    /// sidebar's stashes are.
     pub(crate) fn in_footer(self) -> bool {
-        matches!(self, Section::Releases | Section::Deployments)
+        matches!(self, Section::Actions | Section::Releases | Section::Deployments)
     }
 
     /// The section's id in `githubSidebarSectionOrder`.
     /// The footer row that opens it, for the row to light up while its panel is open.
     pub fn row_id(self) -> &'static str {
         match self {
+            Section::Actions => "github-footer-actions",
             Section::Releases => "github-footer-releases",
             _ => "github-footer-deployments",
         }
@@ -309,7 +312,6 @@ pub struct GitHubPanel {
     pub(crate) notice: Option<Notice>,
     notice_epoch: usize,
     pub(crate) busy_runs: HashSet<i64>,
-    pub(crate) filter_input: Entity<TextInput>,
     pub(crate) open_menu: Option<OpenMenu>,
     loaded_at: Option<Instant>,
     prefetched: bool,
@@ -333,15 +335,7 @@ impl MenuHost for GitHubPanel {
 
 impl GitHubPanel {
     pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter_input = cx.new(|cx| {
-            TextInput::new(window, cx).placeholder("Filter").appearance(InputAppearance::Bare).leading_icon(ui::IconName::Search).clearable()
-        });
         let subscriptions = vec![
-            cx.subscribe(&filter_input, |_, input, event: &TextInputEvent, cx| match event {
-                TextInputEvent::Changed(_) => cx.notify(),
-                TextInputEvent::Cancelled => input.update(cx, |input, cx| input.set_text("", cx)),
-                _ => {}
-            }),
             cx.observe_global::<store::Revision>(|this, cx| {
                 this.loaded_at = None;
                 this.load_section(this.section, cx);
@@ -407,7 +401,6 @@ impl GitHubPanel {
             notice: None,
             notice_epoch: 0,
             busy_runs: HashSet::new(),
-            filter_input,
             open_menu: None,
             loaded_at: None,
             prefetched: false,
@@ -492,6 +485,7 @@ impl GitHubPanel {
         // A list nobody has asked GitHub for yet is fetched the moment it is opened.
         if let Some(section) = section {
             let empty = match section {
+                Section::Actions => self.runs.items.is_none(),
                 Section::Releases => self.releases.items.is_none(),
                 Section::Deployments => self.deployments.items.is_none(),
                 _ => false,

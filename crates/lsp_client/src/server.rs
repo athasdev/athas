@@ -114,6 +114,15 @@ impl LanguageServer {
         if root.is_dir() {
             command.current_dir(root);
         }
+        // A server talks over its stdio and has nothing to show. Without this, Windows gives a
+        // console-subsystem program (node, and so every npm-installed server) a console window of
+        // its own, one per server, and closing that window kills the server (#828).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = command.spawn().with_context(|| format!("starting {}", launch.program.display()))?;
         let stdin = child.stdin.take().context("no stdin")?;
         let stdout = child.stdout.take().context("no stdout")?;

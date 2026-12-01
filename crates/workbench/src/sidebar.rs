@@ -265,7 +265,7 @@ impl Workbench {
         // It lies inside the shell, flush with its edges, so the title row and its sidebar
         // toggle stay above it and take their own clicks (#817).
         Some(
-            div()
+            island(cx)
                 .absolute()
                 .inset_0()
                 .child(
@@ -633,7 +633,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
-            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush()), &scroll, cx.theme().colors.background).flex_1())
+            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush()), &scroll, ui::sidebar_fade_plane(cx)).flex_1())
             .child(self.render_sessions_footer(cx))
     }
 
@@ -1099,9 +1099,10 @@ impl Workbench {
             git.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
             return;
         }
-        // GitHub's two open in the secondary column as well, beside the sidebar that opened them.
+        // GitHub's three open in the secondary column as well, beside the sidebar that opened them.
         let Some((github, _)) = self.github_panel.as_ref() else { return };
         let section = match which {
+            "actions" => github_panel::Section::Actions,
             "releases" => github_panel::Section::Releases,
             "deployments" => github_panel::Section::Deployments,
             _ => return,

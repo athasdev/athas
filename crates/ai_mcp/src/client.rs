@@ -238,6 +238,14 @@ impl McpClient {
         if let Some(cwd) = cwd.filter(|cwd| cwd.is_dir()) {
             command.current_dir(cwd);
         }
+        // Talks over its stdio; on Windows a console-subsystem program (node, python) would
+        // otherwise get a console window of its own, which the user can close out from under it.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

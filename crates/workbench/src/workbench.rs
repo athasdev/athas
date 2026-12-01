@@ -2893,6 +2893,8 @@ impl Render for Workbench {
         self.publish_editor_index(window, cx);
         let theme = cx.theme().clone();
         let narrow = Self::is_narrow(window);
+        let fade_plane = if narrow && self.sidebar_overlay_open { theme.colors.surface } else { theme.colors.background };
+        ui::set_sidebar_fade_plane(cx, fade_plane);
         // A full-screen editor group takes the whole workbench, sidebars included.
         let pane_fullscreen = self
             .fullscreen_group

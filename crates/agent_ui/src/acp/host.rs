@@ -282,6 +282,14 @@ impl ClientHost for LocalHost {
         for variable in &request.env {
             command.env(&variable.name, &variable.value);
         }
+        // Its output is piped into the agent's terminal view, so Windows must not also give it a
+        // console window of its own.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

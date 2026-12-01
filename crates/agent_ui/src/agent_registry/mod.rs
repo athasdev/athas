@@ -705,6 +705,14 @@ fn with_search_path(command: &mut Command) {
     if let Ok(path) = std::env::join_paths(first.into_iter().chain(crate::acp::agents::search_path())) {
         command.env("PATH", path);
     }
+    // An install or a version probe runs for us, not for the user to watch: on Windows `npm` and
+    // `node` are console programs, and each would flash or keep a console window of its own (#828).
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
 }
 
 /// Runs an install command, failing with the end of its output when it fails.

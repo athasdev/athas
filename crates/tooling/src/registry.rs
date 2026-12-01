@@ -172,10 +172,9 @@ impl ToolRegistry {
 
         let archive_ext = if std::env::consts::OS == "windows" { "zip" } else { "tar.gz" };
 
-        format!(
-            "https://github.com/OmniSharp/omnisharp-roslyn/releases/latest/download/omnisharp-{}-{}-net6.0.{}",
-            platform, arch, archive_ext
-        )
+        // OmniSharp 2.0 dropped the runtime suffix the assets used to carry (`-net6.0`), so the
+        // old name 404s against every release from v2.0.0 on (#826).
+        format!("https://github.com/OmniSharp/omnisharp-roslyn/releases/latest/download/omnisharp-{platform}-{arch}.{archive_ext}")
     }
 
     fn terraform_ls_download_url() -> String {
@@ -363,7 +362,8 @@ mod tests {
         let url = resolved.download_url.as_ref().unwrap();
 
         assert!(url.starts_with("https://github.com/OmniSharp/omnisharp-roslyn/releases/latest/download/omnisharp-"));
-        assert!(url.contains("-net6.0."));
+        // The runtime suffix is what made this 404 (#826); the asset is named for the platform alone.
+        assert!(!url.contains("-net6.0."));
         if std::env::consts::OS == "windows" {
             assert!(url.ends_with(".zip"));
         } else {
