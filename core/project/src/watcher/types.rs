@@ -28,6 +28,10 @@ pub struct WorkspaceFileChanges {
    pub changes: Vec<WorkspaceFileChange>,
    /// Repository state (HEAD, the index, refs) changed; refresh the Git view.
    pub git_changed: bool,
+   /// The changed state files (`<repo>/.git/HEAD`, ...), so a view over several
+   /// repositories refreshes only the ones that moved. Not serialized when empty.
+   #[serde(skip_serializing_if = "Vec::is_empty")]
+   pub git_paths: Vec<String>,
    /// Events were lost or too many paths changed to list; `changes` may be incomplete and the
    /// whole root should be re-read.
    pub rescan: bool,
@@ -68,6 +72,7 @@ mod tests {
             is_dir: false,
          }],
          git_changed: true,
+         git_paths: Vec::new(),
          rescan: false,
       };
       assert_eq!(

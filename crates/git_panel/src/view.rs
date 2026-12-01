@@ -1040,10 +1040,73 @@ impl GitPanel {
     }
 }
 
+impl GitPanel {
+    /// One repository's section of a multi-repository Source Control: its branch bar and
+    /// sync button, commit box, toolbar and changes, at their natural height (the workspace
+    /// panel scrolls all sections together).
+    pub(crate) fn render_embedded_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors.clone();
+        let _ = window;
+        match &self.repo {
+            RepoState::Ready(_) if self.tree.is_some() => {
+                let identity = self.render_identity(&colors, cx).into_any_element();
+                let branch_draft = self.render_branch_draft(&colors, cx);
+                let composer = self.render_composer(&colors, cx).into_any_element();
+                let toolbar = self.render_changes_toolbar(cx).into_any_element();
+                let changes = self.render_changes(&colors, cx).into_any_element();
+                let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .pb(px(4.))
+                    .child(identity)
+                    .children(branch_draft)
+                    .child(composer)
+                    .child(toolbar)
+                    .child(div().flex().flex_col().w_full().min_w_0().overflow_x_hidden().child(changes))
+                    .children(draft.map(|draft| div().flex_none().px(px(8.)).child(draft)))
+                    .into_any_element()
+            }
+            RepoState::Missing { error } => div()
+                .px(px(12.))
+                .py(px(6.))
+                .text_size(typography::text_caption())
+                .text_color(colors.subtle_foreground)
+                .child(error.clone().unwrap_or_else(|| "Not a Git repository".into()))
+                .into_any_element(),
+            _ => div()
+                .px(px(12.))
+                .py(px(6.))
+                .text_size(typography::text_caption())
+                .text_color(colors.subtle_foreground)
+                .child("Loading Git status…")
+                .into_any_element(),
+        }
+    }
+}
+
 impl Render for GitPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
-        let body = match &self.repo {
+        // A section of the workspace's Source Control draws only its body; the workspace
+        // panel draws every repository's section when there is more than one.
+        if self.embedded {
+            let body = self.render_embedded_body(window, cx);
+            return div()
+                .id("git-panel-section")
+                .track_focus(&self.focus_handle)
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .child(body)
+                .children(self.open_menu.as_ref().map(|menu| menu.render()));
+        }
+        let body = if self.is_multi() {
+            self.render_multi(window, cx)
+        } else { match &self.repo {
             RepoState::Missing { error } => {
                 let missing = self.render_missing(error.clone(), cx);
                 div().flex().flex_col().flex_1().min_h_0().child(self.render_title_only(cx)).child(missing).into_any_element()
@@ -1085,7 +1148,7 @@ impl Render for GitPanel {
                         .child("Loading Git status…"),
                 )
                 .into_any_element(),
-        };
+        } };
         div()
             .id("git-panel")
             .track_focus(&self.focus_handle)

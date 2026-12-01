@@ -54,36 +54,41 @@ pub fn is_ignore_file(path: &Path) -> bool {
 
 /// Classifies `relative`, a path relative to the workspace root, before any ignore file is read.
 pub fn classify(relative: &Path) -> PathClass {
-   let mut components = relative
+   let components: Vec<&OsStr> = relative
       .components()
       .filter_map(|component| match component {
          Component::Normal(name) => Some(name),
          _ => None,
-      });
+      })
+      .collect();
 
-   let Some(first) = components.next() else {
+   if components.is_empty() {
       return PathClass::Dropped;
-   };
-
-   if first == ".git" {
-      let rest: PathBuf = components.collect();
-      return if is_git_state_path(&rest) {
-         PathClass::GitState
-      } else {
-         PathClass::Dropped
-      };
    }
 
-   let dropped = std::iter::once(first).chain(components).any(|name| {
-      name == ".git"
-         || name
-            .to_str()
-            .is_some_and(|name| ALWAYS_IGNORED_DIRS.contains(&name))
+   // The first `.git` on the path decides: the root repository's or a nested one's
+   // (`services/api/.git/HEAD`). Either one's state moves the Git view; other internals never do.
+   let git_dir = components.iter().position(|name| *name == ".git");
+   let before_git = &components[..git_dir.unwrap_or(components.len())];
+   let always_ignored = before_git.iter().any(|name| {
+      name
+         .to_str()
+         .is_some_and(|name| ALWAYS_IGNORED_DIRS.contains(&name))
    });
-   if dropped {
-      PathClass::Dropped
-   } else {
-      PathClass::Worktree
+   if always_ignored {
+      return PathClass::Dropped;
+   }
+
+   match git_dir {
+      Some(index) => {
+         let rest: PathBuf = components[index + 1..].iter().collect();
+         if is_git_state_path(&rest) {
+            PathClass::GitState
+         } else {
+            PathClass::Dropped
+         }
+      }
+      None => PathClass::Worktree,
    }
 }
 
@@ -112,6 +117,10 @@ pub fn is_git_state_path(inside_git_dir: &Path) -> bool {
          | "REBASE_HEAD"
          | "logs/HEAD"
    ) || name.starts_with("refs/")
+      // Submodules and linked worktrees keep their HEAD and index in the parent's
+      // `.git` (`modules/<name>/...`, `worktrees/<name>/...`).
+      || ((name.starts_with("modules/") || name.starts_with("worktrees/"))
+         && (name.ends_with("/HEAD") || name.ends_with("/index") || name.contains("/refs/")))
 }
 
 /// The `.gitignore` / `.ignore` rules of one workspace root, read lazily per directory.
@@ -119,6 +128,8 @@ pub struct IgnoreRules {
    root: PathBuf,
    per_directory: HashMap<PathBuf, Option<Arc<Gitignore>>>,
    repository: Option<Arc<(Gitignore, Gitignore)>>,
+   /// Directories (relative to the root) that hold a repository of their own.
+   nested_repositories: HashMap<PathBuf, bool>,
 }
 
 impl IgnoreRules {
@@ -127,6 +138,7 @@ impl IgnoreRules {
          root: root.into(),
          per_directory: HashMap::new(),
          repository: None,
+         nested_repositories: HashMap::new(),
       }
    }
 
@@ -134,6 +146,28 @@ impl IgnoreRules {
    pub fn invalidate(&mut self) {
       self.per_directory.clear();
       self.repository = None;
+      self.nested_repositories.clear();
+   }
+
+   /// Whether `relative_dir` is the top of a repository nested in the root's: git never
+   /// applies the enclosing repository's ignore rules inside it, so neither does the watcher.
+   /// (A parent that lists `/backend/` in its `.gitignore` must still see `backend/src/x.rs`
+   /// change when `backend` is a repository of its own.)
+   fn is_nested_repository(&mut self, relative_dir: &Path) -> bool {
+      if relative_dir.as_os_str().is_empty() {
+         return false;
+      }
+      if let Some(known) = self.nested_repositories.get(relative_dir) {
+         return *known;
+      }
+      if self.nested_repositories.len() >= MAX_CACHED_DIRS {
+         self.nested_repositories.clear();
+      }
+      let is_repository = self.root.join(relative_dir).join(".git").exists();
+      self
+         .nested_repositories
+         .insert(relative_dir.to_path_buf(), is_repository);
+      is_repository
    }
 
    /// Whether `relative` (relative to the root) is ignored, checking the ignore files of every
@@ -143,6 +177,7 @@ impl IgnoreRules {
       let absolute = self.root.join(relative);
       let mut directory = relative.parent().map(Path::to_path_buf);
 
+      let mut inside_nested_repository = false;
       while let Some(current) = directory {
          if let Some(matcher) = self.matcher_for(&current) {
             let matched = matcher.matched_path_or_any_parents(&absolute, is_dir);
@@ -153,11 +188,22 @@ impl IgnoreRules {
                return false;
             }
          }
+         if self.is_nested_repository(&current) {
+            inside_nested_repository = true;
+            break;
+         }
          directory = current.parent().map(Path::to_path_buf);
       }
 
       let repository = self.repository_matchers();
-      for matcher in [&repository.0, &repository.1] {
+      // Inside a nested repository the root's `.git/info/exclude` does not apply either; the
+      // global excludes file does.
+      let matchers: &[&Gitignore] = if inside_nested_repository {
+         &[&repository.1]
+      } else {
+         &[&repository.0, &repository.1]
+      };
+      for matcher in matchers.iter().copied() {
          let matched = matcher.matched_path_or_any_parents(&absolute, is_dir);
          if matched.is_ignore() {
             return true;
@@ -244,6 +290,11 @@ mod tests {
          ".git/refs/heads/main",
          ".git/refs/remotes/origin/main",
          ".git/MERGE_HEAD",
+         "services/api/.git/HEAD",
+         "backend/.git/index",
+         "backend/.git/refs/heads/main",
+         ".git/modules/lib/HEAD",
+         ".git/worktrees/feature/index",
       ] {
          assert_eq!(classify(Path::new(path)), PathClass::GitState, "{path}");
       }
@@ -255,7 +306,8 @@ mod tests {
          ".git/index.lock",
          ".git/refs/heads/main.lock",
          ".git/hooks/pre-commit",
-         "vendor/lib/.git/HEAD",
+         "backend/.git/objects/ab/cdef",
+         "node_modules/pkg/.git/HEAD",
          "node_modules/react/index.js",
          "web/node_modules/.bin/vite",
          "target/debug/athas",
@@ -265,6 +317,29 @@ mod tests {
       ] {
          assert_eq!(classify(Path::new(path)), PathClass::Dropped, "{path}");
       }
+   }
+
+   #[test]
+   fn a_nested_repository_is_not_ignored_by_its_parents_rules() {
+      let temp = tempfile::tempdir().unwrap();
+      let root = temp.path();
+      std::fs::create_dir_all(root.join("backend/.git")).unwrap();
+      std::fs::create_dir_all(root.join("backend/src")).unwrap();
+      std::fs::create_dir_all(root.join(".git/info")).unwrap();
+      std::fs::create_dir_all(root.join("docs")).unwrap();
+      std::fs::write(root.join(".gitignore"), "/backend/\n*.tmp\n").unwrap();
+      std::fs::write(root.join(".git/info/exclude"), "*.local\n").unwrap();
+      std::fs::write(root.join("backend/.gitignore"), "*.log\n").unwrap();
+
+      let mut rules = IgnoreRules::new(root);
+      // The parent's own files still follow the parent's rules.
+      assert!(rules.is_ignored(Path::new("docs/a.tmp"), false));
+      assert!(rules.is_ignored(Path::new("notes.local"), false));
+      // Inside the nested repository only its own rules apply.
+      assert!(!rules.is_ignored(Path::new("backend/src/main.rs"), false));
+      assert!(!rules.is_ignored(Path::new("backend/src/a.tmp"), false));
+      assert!(!rules.is_ignored(Path::new("backend/notes.local"), false));
+      assert!(rules.is_ignored(Path::new("backend/server.log"), false));
    }
 
    #[test]
