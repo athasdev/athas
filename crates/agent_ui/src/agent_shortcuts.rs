@@ -102,11 +102,13 @@ pub fn insert_into(current: &str, content: &str) -> String {
     format!("{current}{prefix}{} ", content.trim())
 }
 
-/// The workspace's uncommitted file count, read once per session view.
+/// The workspace's uncommitted file count: the git store's when one follows the repository,
+/// else read once per session view.
 #[derive(Default)]
 pub(crate) struct ShortcutState {
     changed_files: Option<usize>,
     _loading: Option<Task<()>>,
+    _repositories: Option<gpui::Subscription>,
 }
 
 fn changed_file_count(root: &Path) -> usize {
@@ -115,13 +117,20 @@ fn changed_file_count(root: &Path) -> usize {
 
 impl SessionView {
     fn load_changed_files(&mut self, cx: &mut Context<Self>) {
-        if self.shortcuts.changed_files.is_some() || self.shortcuts._loading.is_some() {
-            return;
-        }
         let Some(root) = self.info.cwd.clone() else {
             self.shortcuts.changed_files = Some(0);
             return;
         };
+        if self.shortcuts._repositories.is_none() {
+            self.shortcuts._repositories = Some(cx.observe_global::<workbench_api::Repositories>(|_, cx| cx.notify()));
+        }
+        if let Some((_, state)) = workbench_api::repository_state(cx, &root) {
+            self.shortcuts.changed_files = Some(state.changed_files);
+            return;
+        }
+        if self.shortcuts.changed_files.is_some() || self.shortcuts._loading.is_some() {
+            return;
+        }
         self.shortcuts._loading = Some(cx.spawn(async move |this, cx| {
             let count = cx.background_spawn(async move { changed_file_count(&root) }).await;
             this.update(cx, |this, cx| {

@@ -1,5 +1,7 @@
-//! One status per repository, read once and shared. The panel, the file tree's colours and the
-//! views told through `workbench_api` all show the same read instead of each polling git.
+//! One status per repository, read once and shared. The project hub keeps the project's store
+//! for as long as the project is in front; the panel, the file tree's colours, Quick Open, the
+//! project overview and the views told through `workbench_api` (editors, diffs, the agent) all
+//! show the same read instead of each reading git.
 //!
 //! A read starts when someone asks ([`GitStore::read`]: the panel, on the project watcher's
 //! changes or its fallback poll), and when files under the repository change, git's own included
@@ -105,6 +107,18 @@ impl GitStore {
         receiver
     }
 
+    /// The last status when no read is running or waiting to, else the next read's.
+    pub fn current(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<StatusResult> {
+        match &self.status {
+            Some(status) if !self.reading && self.scheduled.is_none() => {
+                let (sender, receiver) = oneshot::channel();
+                sender.send(status.clone()).ok();
+                receiver
+            }
+            _ => self.read(cx),
+        }
+    }
+
     /// Reads again once a burst of changes settles.
     pub fn schedule(&mut self, cx: &mut Context<Self>) {
         self.scheduled = Some(cx.spawn(async move |this, cx| {
@@ -145,8 +159,9 @@ impl GitStore {
         }
         if self.status.as_ref() != Some(&status) {
             let head = status.as_ref().ok().and_then(|tree| tree.head.clone());
+            let changed_files = status.as_ref().map_or(0, |tree| tree.files.iter().map(|file| &file.path).collect::<std::collections::HashSet<_>>().len());
             self.status = Some(status);
-            workbench_api::publish_repository(cx, self.repo.root().to_path_buf(), head);
+            workbench_api::publish_repository(cx, self.repo.root().to_path_buf(), head, changed_files);
             cx.emit(GitStoreEvent::Changed);
         }
         if !self.waiting.is_empty() || self.again {

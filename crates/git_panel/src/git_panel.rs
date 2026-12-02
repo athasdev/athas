@@ -2658,7 +2658,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn one_store_per_repository_reads_again_when_a_write_is_touched(cx: &mut TestAppContext) {
+    fn one_store_per_repository_reads_again_when_a_write_is_touched_and_answers_from_its_last_read(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let dir = changed_repo();
         cx.update(store::init);
@@ -2691,12 +2691,20 @@ mod tests {
         wait(cx, &|cx| paths(cx) == ["a.txt"]);
         let generation = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root.join("a.txt")).map(|(_, state)| state.generation));
         let first = generation(cx).expect("the read is published");
+        let changed_files = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root).map(|(_, state)| state.changed_files));
+        assert_eq!(changed_files(cx), Some(1));
+        let mut settled = store.update(cx, |store, cx| store.current(cx));
+        assert!(matches!(settled.try_recv(), Ok(Some(Ok(_)))), "a settled store answers with its last read");
 
         std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
         cx.update(|cx| workbench_api::touch_repository(&root.join("b.txt"), cx));
+        let mut pending = store.update(cx, |store, cx| store.current(cx));
+        assert!(matches!(pending.try_recv(), Ok(None)), "a store with a read on its way answers with that read");
         wait(cx, &|cx| paths(cx) == ["a.txt", "b.txt"]);
         assert!(generation(cx).unwrap() > first, "views hear of the new status");
         assert!(changes.get() >= 2);
+        assert!(matches!(pending.try_recv(), Ok(Some(Ok(tree))) if tree.files.len() == 2));
+        assert_eq!(changed_files(cx), Some(2));
     }
 
     #[gpui::test]

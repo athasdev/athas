@@ -439,13 +439,6 @@ enum Drag {
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
 }
 
-/// The Files tool's view of its repository's status.
-struct TreeGitStatus {
-    root: PathBuf,
-    store: Option<(Entity<git_panel::GitStore>, Subscription)>,
-    _discover: gpui::Task<()>,
-}
-
 pub struct Workbench {
     state: WorkspaceState,
     store: Option<Rc<dyn StateStore>>,
@@ -584,7 +577,6 @@ pub struct Workbench {
     onboarding_reopened: bool,
     /// The git status the Files tool colors its rows with: the project's repository's shared
     /// store, once found.
-    tree_git_status: Option<TreeGitStatus>,
     /// The services of the project in front (its file watcher), whichever tools are open.
     project_hub: Option<project_hub::ProjectHub>,
     /// The session whose sidebar row is being renamed, and its field.
@@ -837,7 +829,6 @@ impl Workbench {
             bottom_full_screen: false,
             jump_list: Default::default(),
             onboarding_reopened: false,
-            tree_git_status: None,
             project_hub: None,
             session_rename: None,
             expanded_session_lists: Default::default(),
@@ -1221,38 +1212,7 @@ impl Workbench {
         }
     }
 
-    /// Keeps the Files tool's git colors current with the project's repository's store, which the
-    /// Source Control panel shares (local projects).
-    fn sync_tree_git_status(&mut self, cx: &mut Context<Self>) {
-        let Some((tree, _)) = &self.file_tree else {
-            self.tree_git_status = None;
-            return;
-        };
-        let root = tree.read(cx).root().to_path_buf();
-        if self.tree_git_status.as_ref().is_some_and(|status| status.root == root) {
-            return;
-        }
-        if remote_projects::git_discovery(&root).is_some() {
-            self.tree_git_status = None;
-            return;
-        }
-        let discover_root = root.clone();
-        let discover = cx.spawn(async move |this, cx| {
-            let Some(repo) = cx.background_spawn(async move { git_panel::discover_repository(&discover_root) }).await else { return };
-            this.update(cx, |this, cx| {
-                let store = git_panel::GitStore::for_repository(repo, cx);
-                let subscription = cx.subscribe(&store, |this, store, _: &git_panel::GitStoreEvent, cx| this.show_tree_git_status(&store, cx));
-                this.show_tree_git_status(&store, cx);
-                if let Some(status) = &mut this.tree_git_status {
-                    status.store = Some((store, subscription));
-                }
-            })
-            .ok();
-        });
-        self.tree_git_status = Some(TreeGitStatus { root, store: None, _discover: discover });
-    }
-
-    fn show_tree_git_status(&mut self, store: &Entity<git_panel::GitStore>, cx: &mut Context<Self>) {
+    pub(crate) fn show_tree_git_status(&mut self, store: &Entity<git_panel::GitStore>, cx: &mut Context<Self>) {
         let Some((tree, _)) = &self.file_tree else { return };
         let store = store.read(cx);
         let Some(Ok(status)) = store.status() else { return };

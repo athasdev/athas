@@ -74,9 +74,12 @@ fn read_worktrees(path: PathBuf) -> Vec<DashboardWorktree> {
 
 /// The branch, its distance from upstream and the uncommitted files and lines of `path`.
 fn read_state(path: PathBuf) -> Option<ProjectState> {
-    let status = git_panel::discover_repository(&path)?.status().ok()?;
+    Some(state_of(&git_panel::discover_repository(&path)?.status().ok()?))
+}
+
+fn state_of(status: &git_panel::WorkingTree) -> ProjectState {
     let (additions, deletions) = status.stats.iter().fold((0, 0), |(additions, deletions), stat| (additions + stat.additions, deletions + stat.deletions));
-    Some(ProjectState { branch: status.branch, ahead: status.ahead, behind: status.behind, changed_files: status.files.len(), additions, deletions, issues: Vec::new() })
+    ProjectState { branch: status.branch.clone(), ahead: status.ahead, behind: status.behind, changed_files: status.files.len(), additions, deletions, issues: Vec::new() }
 }
 
 /// Sessions the project overview lists before "Show all".
@@ -328,7 +331,14 @@ impl Workbench {
     }
 
     /// The project's Git state, read again in the background once it is older than a few seconds.
+    /// The project in front reads its hub's git store, which follows every change; others are
+    /// read again after a while.
     fn project_state(&self, path: &str, cx: &mut Context<Self>) -> Option<ProjectState> {
+        if let Some(store) = self.project_hub.as_ref().filter(|hub| hub.root == std::path::Path::new(path)).and_then(|hub| hub.git_store())
+            && let Some(Ok(status)) = store.read(cx).status()
+        {
+            return Some(state_of(status));
+        }
         let (loading, state) = cx.default_global::<DashboardStates>().0.get(path).cloned().unwrap_or_default();
         if loading.is_none_or(|at| now_ms().saturating_sub(at) > STATE_TTL_MS) {
             let key = path.to_string();

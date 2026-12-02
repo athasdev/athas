@@ -81,6 +81,31 @@ impl TextDocument {
         })
     }
 
+    /// The documents under `root` with unsaved changes, by path. A document opened under another
+    /// spelling of the folder (`/tmp` and `/private/tmp`) is found too.
+    pub(crate) fn unsaved_under(root: &Path, cx: &App) -> Vec<workbench_api::UnsavedFile> {
+        let Some(documents) = cx.try_global::<Documents>() else { return Vec::new() };
+        let canonical_root = std::cell::OnceCell::new();
+        let mut files: Vec<_> = documents
+            .0
+            .iter()
+            .filter_map(|(path, document)| {
+                let document = &document.upgrade()?.read(cx).document;
+                if !document.is_dirty() {
+                    return None;
+                }
+                let relative = path.strip_prefix(root).map(Path::to_path_buf).ok().or_else(|| {
+                    let root = canonical_root.get_or_init(|| std::fs::canonicalize(root).ok()).as_ref()?;
+                    std::fs::canonicalize(path).ok()?.strip_prefix(root).ok().map(Path::to_path_buf)
+                })?;
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                Some(workbench_api::UnsavedFile { path: path.clone(), relative, text: document.buffer.text_for_disk() })
+            })
+            .collect();
+        files.sort_by(|a, b| a.relative.cmp(&b.relative));
+        files
+    }
+
     /// The oldest view still showing the document.
     pub(crate) fn first_view(&self) -> Option<Entity<crate::Editor>> {
         self.views.iter().find_map(WeakEntity::upgrade)

@@ -155,13 +155,15 @@ pub fn set_git_repository(cx: &mut App, root: Option<PathBuf>) {
 }
 
 /// A repository's status as the git panel's store last read it, for views that show the
-/// repository's files without reading git themselves (editors, diffs).
+/// repository's files without reading git themselves (editors, diffs, the agent).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepositoryState {
     /// Goes up each time the status read differs from the one before.
     pub generation: u64,
     /// The commit HEAD points at.
     pub head: Option<String>,
+    /// How many files differ from HEAD, untracked ones included.
+    pub changed_files: usize,
 }
 
 /// Every repository's state, by working-tree root. Observe it (`cx.observe_global`) to hear of
@@ -183,11 +185,12 @@ pub fn repository_state(cx: &App, path: &std::path::Path) -> Option<(PathBuf, Re
 }
 
 /// Kept by the git panel's store, once per status that differs from the last.
-pub fn publish_repository(cx: &mut App, root: PathBuf, head: Option<String>) {
+pub fn publish_repository(cx: &mut App, root: PathBuf, head: Option<String>, changed_files: usize) {
     let repositories = cx.default_global::<Repositories>();
     let state = repositories.0.entry(root).or_default();
     state.generation += 1;
     state.head = head;
+    state.changed_files = changed_files;
 }
 
 struct RepositoryTouch(std::rc::Rc<dyn Fn(&std::path::Path, &mut App)>);
@@ -230,6 +233,31 @@ pub fn save_open_file(path: &std::path::Path, cx: &mut App) {
     if let Some(save) = cx.try_global::<OpenFiles>().map(|files| files.save.clone()) {
         save(path, cx);
     }
+}
+
+/// An open file with changes not written to disk yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsavedFile {
+    /// The path the editor has it open under.
+    pub path: PathBuf,
+    /// The path from the root it was asked for, with `/` between folders.
+    pub relative: String,
+    /// The text as a save would write it.
+    pub text: String,
+}
+
+struct UnsavedFiles(std::rc::Rc<dyn Fn(&std::path::Path, &App) -> Vec<UnsavedFile>>);
+
+impl Global for UnsavedFiles {}
+
+/// Set by the editor: the open files under a folder with unsaved changes.
+pub fn set_unsaved_files(cx: &mut App, list: impl Fn(&std::path::Path, &App) -> Vec<UnsavedFile> + 'static) {
+    cx.set_global(UnsavedFiles(std::rc::Rc::new(list)));
+}
+
+/// The open files under `root` with unsaved changes, by path.
+pub fn unsaved_files(root: &std::path::Path, cx: &App) -> Vec<UnsavedFile> {
+    cx.try_global::<UnsavedFiles>().map(|files| (files.0)(root, cx)).unwrap_or_default()
 }
 
 /// A tab open in the centre, for the agent's Add context menu.

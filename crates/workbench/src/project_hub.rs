@@ -1,11 +1,12 @@
 //! The services of the project in front, kept for as long as it is in front, whichever tools are
-//! showing. For now that is its one file watcher: the Files tool, the search indexes, Source
-//! Control, the git store and the open editors all hear of changes from it.
+//! showing: its one file watcher, which the Files tool, the search indexes, Source Control, the
+//! git store and the open editors all hear of changes from, and its repository's git store,
+//! which the Files tool's colours, Quick Open and the project overview read.
 
 use std::path::PathBuf;
 
 use file_tree::{Changes, ProjectWatcher, WatcherEvent};
-use gpui::{AppContext as _, Context, Entity, Subscription};
+use gpui::{AppContext as _, Context, Entity, EntityId, Subscription, Task};
 
 use crate::{Workbench, remote_projects};
 
@@ -14,6 +15,18 @@ pub(crate) struct ProjectHub {
     pub watcher: Entity<ProjectWatcher>,
     folders: Vec<PathBuf>,
     _subscription: Subscription,
+    /// The status of the repository holding the project, shared with Source Control (local
+    /// projects).
+    git: Option<(Entity<git_panel::GitStore>, Subscription)>,
+    /// The Files tool that was last shown `git`'s status.
+    git_tree: Option<EntityId>,
+    _discover: Option<Task<()>>,
+}
+
+impl ProjectHub {
+    pub fn git_store(&self) -> Option<&Entity<git_panel::GitStore>> {
+        self.git.as_ref().map(|(store, _)| store)
+    }
 }
 
 impl Workbench {
@@ -47,13 +60,50 @@ impl Workbench {
                     }
                 }
             });
-            ProjectHub { root: root.clone(), watcher, folders: Vec::new(), _subscription: subscription }
+            let discover = local.then(|| {
+                let root = root.clone();
+                cx.spawn(async move |this, cx| {
+                    let found = root.clone();
+                    let Some(repo) = cx.background_spawn(async move { git_panel::discover_repository(&found) }).await else { return };
+                    this.update(cx, |this, cx| {
+                        let store = git_panel::GitStore::for_repository(repo, cx);
+                        let subscription = cx.subscribe(&store, |this, store, _: &git_panel::GitStoreEvent, cx| this.repository_changed(&store, cx));
+                        let Some(hub) = this.project_hub.as_mut().filter(|hub| hub.root == root) else { return };
+                        hub.git = Some((store.clone(), subscription));
+                        this.repository_changed(&store, cx);
+                    })
+                    .ok();
+                })
+            });
+            ProjectHub { root: root.clone(), watcher, folders: Vec::new(), _subscription: subscription, git: None, git_tree: None, _discover: discover }
         });
         if hub.folders != folders {
             hub.watcher.update(cx, |watcher, cx| watcher.set_extra_roots(&folders, cx));
             hub.folders = folders;
             self.sync_editor_disk_events(cx);
         }
+    }
+
+    fn repository_changed(&mut self, store: &Entity<git_panel::GitStore>, cx: &mut Context<Self>) {
+        let tree = self.file_tree.as_ref().map(|(tree, _)| tree.entity_id());
+        if let Some(hub) = &mut self.project_hub {
+            hub.git_tree = tree;
+        }
+        self.show_tree_git_status(store, cx);
+        cx.notify();
+    }
+
+    /// Shows the repository's status in a Files tool that has not been shown it yet.
+    pub(crate) fn sync_tree_git_status(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = self.file_tree.as_ref().map(|(tree, _)| tree.entity_id()) else { return };
+        let Some(hub) = &mut self.project_hub else { return };
+        if hub.git_tree == Some(tree) {
+            return;
+        }
+        let Some((store, _)) = &hub.git else { return };
+        let store = store.clone();
+        hub.git_tree = Some(tree);
+        self.show_tree_git_status(&store, cx);
     }
 
     /// Tells Source Control whether the project's watcher is up, so it stops polling while it is.

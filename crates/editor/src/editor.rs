@@ -350,6 +350,7 @@ pub fn init(cx: &mut App) {
             view.update(cx, |editor, cx| editor.save_if_dirty(cx));
         },
     );
+    workbench_api::set_unsaved_files(cx, text_document::TextDocument::unsaved_under);
 }
 
 fn bind_keys(cx: &mut App) {
