@@ -721,9 +721,33 @@ pub fn run_command(command: &mut Command) -> Result<(), String> {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let tail: Vec<&str> = stderr.lines().rev().filter(|line| !line.trim().is_empty()).take(3).collect();
-    let detail: Vec<&str> = tail.into_iter().rev().collect();
-    Err(format!("The install failed ({}): {}", output.status, detail.join(" ")))
+    Err(format!("The install failed ({}): {}", output.status, install_failure(&stderr)))
+}
+
+/// What to show of a failed install's output. npm says what went wrong on its own `npm error`
+/// lines and then dumps the Node error object; the last lines of that dump are a fragment of
+/// JavaScript ("path: 'c:' }"), which is what a reader used to be given (#850). Its own lines
+/// are taken where there are any, the last few otherwise.
+fn install_failure(stderr: &str) -> String {
+    let is_npm_error = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("npm error") || line.starts_with("npm ERR!") || line.starts_with("error:")
+    };
+    let strip = |line: &str| line.trim_start().trim_start_matches("npm error").trim_start_matches("npm ERR!").trim().to_string();
+    let lines: Vec<&str> = stderr.lines().filter(|line| !line.trim().is_empty()).collect();
+    let mut said: Vec<String> = lines
+        .iter()
+        .filter(|line| is_npm_error(line))
+        .map(|line| strip(line))
+        .filter(|line| !line.is_empty() && !line.starts_with("A complete log of this run"))
+        .collect();
+    said.dedup();
+    if said.is_empty() {
+        return lines.iter().rev().take(3).rev().map(|line| line.trim()).collect::<Vec<_>>().join(" ");
+    }
+    // The first few say what happened; the rest is where the log went and how to report it.
+    said.truncate(3);
+    said.join(" ")
 }
 
 /// The version of `package` an install left in `dir`, read from its own `package.json`.
@@ -1000,5 +1024,43 @@ mod tests {
         assert_eq!(error, "network down");
         assert!(installs.installed("test-agent").is_none());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod install_failure_tests {
+    use super::install_failure;
+
+    /// What #850 was given to go on, and what it should have been given.
+    #[test]
+    fn npms_own_words_are_shown_not_the_tail_of_its_error_dump() {
+        let stderr = "npm error code ENOENT\n\
+npm error syscall spawn c:\n\
+npm error path c:\n\
+npm error errno -4058\n\
+npm error enoent spawn c: ENOENT\n\
+npm error enoent This is related to npm not being able to find a file.\n\
+npm error A complete log of this run can be found in: C:\\Users\\x\\AppData\\Local\\npm-cache\\_logs\\x.log\n\
+{\n\
+  errno: -4058,\n\
+  code: 'ENOENT',\n\
+  syscall: 'spawn c:',\n\
+  path: 'c:'\n\
+}\n\
+nodejs v24.15.0\n";
+        let shown = install_failure(stderr);
+        assert!(shown.starts_with("code ENOENT"), "{shown}");
+        assert!(shown.contains("spawn c:"), "{shown}");
+        // Not the fragment of JavaScript the reader used to be left with.
+        assert!(!shown.contains("path: 'c:'"), "{shown}");
+        assert!(!shown.contains('}'), "{shown}");
+        assert!(!shown.contains("A complete log"), "{shown}");
+    }
+
+    /// A failure that says nothing in npm's voice still shows its last words.
+    #[test]
+    fn output_without_npms_prefix_falls_back_to_its_last_lines() {
+        assert_eq!(install_failure("bun install failed\nno such package\n"), "bun install failed no such package");
+        assert_eq!(install_failure(""), "");
     }
 }

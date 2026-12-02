@@ -3600,6 +3600,7 @@ name = "git_panel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "athas-project",
  "athas-version-control",
  "dirs 6.0.0",
  "extensions",
@@ -3610,6 +3611,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "keymap",
+ "log",
  "notifications",
  "notify",
  "palette",
@@ -3633,6 +3635,7 @@ dependencies = [
  "athas-github",
  "chrono",
  "git2 0.20.4",
+ "git_diff",
  "gpui-pre",
  "gpui-pre-platform",
  "image",

@@ -258,10 +258,14 @@ fn launcher_targets_exist(script: &str) -> bool {
 }
 
 #[cfg(not(target_family = "wasm"))]
-/// `PATH` with the places a GUI launch leaves out: Homebrew, `/usr/local`, user bins.
+/// `PATH` with the places a GUI launch leaves out: Homebrew, `/usr/local`, user bins. Those are
+/// Unix places; on Windows a rooted path with no drive is not one, so only the user's own
+/// folders are added there.
 pub fn search_path() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
-    let mut extra = vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")];
+    let mut extra: Vec<PathBuf> = Vec::new();
+    #[cfg(not(windows))]
+    extra.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
     if let Some(home) = dirs::home_dir() {
         extra.extend([".local/bin", ".bun/bin", ".npm-global/bin", ".volta/bin", ".cargo/bin"].map(|dir| home.join(dir)));
     }
@@ -273,8 +277,39 @@ pub fn search_path() -> Vec<PathBuf> {
     dirs
 }
 
+/// The endings Windows runs a program by, newest `PATHEXT` first. A bare name is tried first so
+/// an extensionless program still wins where there is one.
+#[cfg(windows)]
+fn executable_endings() -> Vec<String> {
+    let listed = std::env::var("PATHEXT").unwrap_or_default();
+    let mut endings: Vec<String> = listed.split(';').map(|ending| ending.trim().to_lowercase()).filter(|ending| ending.starts_with('.')).collect();
+    if endings.is_empty() {
+        endings = [".com", ".exe", ".bat", ".cmd"].map(str::to_string).to_vec();
+    }
+    endings
+}
+
+/// The program named `binary` in one of `dirs`.
+///
+/// On Windows a program is its name and an ending: a Node.js install has `node.exe` and
+/// `npm.cmd`, and the bare `npm` beside them is the shell script for MSYS, which Windows cannot
+/// run. Looking for the bare name alone found that script and never found `node` at all, so
+/// every machine looked like it had no Node.js (#850).
 #[cfg(not(target_family = "wasm"))]
 pub fn find_on_path(binary: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let endings = executable_endings();
+        return dirs.iter().find_map(|dir| {
+            let base = dir.join(binary);
+            // A name that already ends in one of them is taken as it is.
+            if endings.iter().any(|ending| binary.to_lowercase().ends_with(ending)) {
+                return is_executable(&base).then_some(base);
+            }
+            endings.iter().map(|ending| dir.join(format!("{binary}{ending}"))).find(|candidate| is_executable(candidate))
+        });
+    }
+    #[cfg(not(windows))]
     dirs.iter().map(|dir| dir.join(binary)).find(|candidate| is_executable(candidate))
 }
 
@@ -305,6 +340,52 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search path is for places a GUI launch misses; a rooted Unix path is not one of them
+    /// on Windows, where it would read against whichever drive happens to be current.
+    #[test]
+    fn the_search_path_only_adds_unix_places_on_unix() {
+        let dirs = search_path();
+        let unix_only = [Path::new("/opt/homebrew/bin"), Path::new("/usr/local/bin")];
+        let present = dirs.iter().any(|dir| unix_only.contains(&dir.as_path()));
+        assert_eq!(present, cfg!(not(windows)), "{dirs:?}");
+        // The machine's own PATH is kept whichever platform this is.
+        for dir in std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect::<Vec<_>>()).unwrap_or_default() {
+            assert!(dirs.contains(&dir), "{dir:?} left the search path");
+        }
+    }
+
+    /// A program is its name plus an ending on Windows, and the bare name everywhere else.
+    #[test]
+    fn a_program_is_found_by_the_name_the_platform_runs_it_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("npm");
+        std::fs::write(&bare, "#!/bin/sh\n").unwrap();
+        let dirs = vec![dir.path().to_path_buf()];
+
+        if cfg!(windows) {
+            // The MSYS shell script beside npm.cmd is not something Windows can run.
+            assert_eq!(find_on_path("npm", &dirs), None);
+            let cmd = dir.path().join("npm.cmd");
+            std::fs::write(&cmd, "@echo off\n").unwrap();
+            assert_eq!(find_on_path("npm", &dirs), Some(cmd.clone()));
+            // A name that already carries its ending is taken as it is.
+            assert_eq!(find_on_path("npm.cmd", &dirs), Some(cmd));
+            // And a Node.js install has node.exe, never a bare `node`.
+            assert_eq!(find_on_path("node", &dirs), None);
+            let exe = dir.path().join("node.exe");
+            std::fs::write(&exe, "MZ").unwrap();
+            assert_eq!(find_on_path("node", &dirs), Some(exe));
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&bare, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            assert_eq!(find_on_path("npm", &dirs), Some(bare));
+            assert_eq!(find_on_path("node", &dirs), None);
+        }
+    }
 
     #[test]
     fn claude_code_sessions_run_the_claude_acp_agent() {

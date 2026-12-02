@@ -144,6 +144,9 @@ pub fn touches_root(pending: &PendingEvents, root: &Path, canonical_root: &Path)
          .any(|path| relative_to(path, root, canonical_root).is_some())
 }
 
+/// Git state paths listed per batch; past this the Git view refreshes everything anyway.
+const MAX_GIT_PATHS: usize = 256;
+
 /// Builds the batch for one root out of a debounce window. Paths are reported under `root` as
 /// the caller spelled it, so the frontend can match them against its own paths.
 pub fn build_batch(
@@ -157,6 +160,7 @@ pub fn build_batch(
       root: root.to_string_lossy().into_owned(),
       changes: Vec::new(),
       git_changed: false,
+      git_paths: Vec::new(),
       rescan: pending.rescan || pending.overflowed,
    };
 
@@ -178,6 +182,10 @@ pub fn build_batch(
          PathClass::Dropped => continue,
          PathClass::GitState => {
             batch.git_changed = true;
+            let path = root.join(relative).to_string_lossy().into_owned();
+            if batch.git_paths.len() < MAX_GIT_PATHS && !batch.git_paths.contains(&path) {
+               batch.git_paths.push(path);
+            }
             continue;
          }
          PathClass::Worktree => {}

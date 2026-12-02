@@ -1,10 +1,11 @@
 //! One status per repository, read once and shared. The panel, the file tree's colours and the
 //! views told through `workbench_api` all show the same read instead of each polling git.
 //!
-//! A read starts when someone asks ([`GitStore::read`]), when git's own files change (a commit,
-//! a checkout, a stage from a terminal), when something in the app writes under the repository
-//! (`workbench_api::touch_repository`), and every few seconds while a window is active, for edits
-//! made outside the app. Reads never overlap: asks that come in during one share the next.
+//! A read starts when someone asks ([`GitStore::read`]: the panel, on its watcher's changes or
+//! its fallback poll), when git's own files change (a commit, a checkout, a stage from a
+//! terminal), and when something in the app writes under the repository
+//! (`workbench_api::touch_repository`). It never polls on its own, so an idle window does no git
+//! work. Reads never overlap: asks that come in during one share the next.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -13,8 +14,6 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WeakEnt
 
 use crate::repository::{GitRepository, WorkingTree};
 
-/// How often the status is read while a window is active, for changes no event reports.
-const POLL_INTERVAL: Duration = Duration::from_secs(4);
 /// How long a burst of events (a checkout touching many files) settles before one read.
 const SETTLE: Duration = Duration::from_millis(150);
 
@@ -34,7 +33,6 @@ pub struct GitStore {
     /// A read without anyone waiting, asked for while one ran.
     again: bool,
     scheduled: Option<Task<()>>,
-    _poll: Task<()>,
     #[cfg(not(target_family = "wasm"))]
     _watcher: Option<notify::RecommendedWatcher>,
 }
@@ -78,20 +76,6 @@ impl GitStore {
     }
 
     fn new(repo: Arc<dyn GitRepository>, cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL_INTERVAL).await;
-                let polled = this.update(cx, |store, cx| {
-                    let enabled = !cx.has_global::<settings::SettingsStore>() || settings::get(cx).auto_refresh_git_status;
-                    if enabled && cx.active_window().is_some() {
-                        store.start_or_queue(cx);
-                    }
-                });
-                if polled.is_err() {
-                    break;
-                }
-            }
-        });
         let mut store = Self {
             #[cfg(not(target_family = "wasm"))]
             _watcher: watch_git_dir(repo.root(), cx),
@@ -101,7 +85,6 @@ impl GitStore {
             waiting: Vec::new(),
             again: false,
             scheduled: None,
-            _poll: poll,
         };
         store.start_or_queue(cx);
         store

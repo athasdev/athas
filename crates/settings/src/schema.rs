@@ -122,6 +122,7 @@ pub static SETTING_DEFS: &[SettingDef] = &[
     SettingDef { tab: "git", section: Some("Integration"), label: "Git Integration", description: None, key: Some("coreFeatures.git"), kind: SettingKind::Toggle },
     SettingDef { tab: "git", section: Some("Integration"), label: "Auto Refresh Git Status", description: None, key: Some("autoRefreshGitStatus"), kind: SettingKind::Toggle },
     SettingDef { tab: "git", section: Some("Integration"), label: "Confirm Before Discard", description: None, key: Some("confirmBeforeDiscard"), kind: SettingKind::Toggle },
+    SettingDef { tab: "git", section: Some("Repositories"), label: "Show All Repositories", description: Some("List every Git repository inside the workspace folder (nested repositories, submodules, worktrees)"), key: Some("gitMultiRepository"), kind: SettingKind::Toggle },
     SettingDef { tab: "git", section: Some("Repository"), label: "Auto Fetch", description: Some("Minutes between background fetches, 0 turns it off"), key: Some("gitAutoFetchInterval"), kind: SettingKind::Number { min: 0.0, max: 1440.0, step: 1.0 } },
     SettingDef { tab: "git", section: Some("Repository"), label: "Pull With Rebase", description: None, key: Some("gitPullRebase"), kind: SettingKind::Toggle },
     SettingDef { tab: "git", section: Some("Repository"), label: "Sign Off Commits", description: Some("Add a Signed-off-by trailer to commit messages"), key: Some("gitSignOffCommits"), kind: SettingKind::Toggle },

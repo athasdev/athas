@@ -338,6 +338,7 @@ const MAX_REPO_SCAN_DEPTH: usize = 8;
 /// The repositories inside a workspace folder: every folder holding `.git`, breadth first, at
 /// most eight levels down and ten thousand folders in (`scanWorkspaceRepositories`).
 #[cfg(not(target_family = "wasm"))]
+#[allow(dead_code)] // superseded by multi_repo::scan
 pub fn scan_repositories(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);

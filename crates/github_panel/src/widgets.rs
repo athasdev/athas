@@ -391,6 +391,58 @@ pub fn section(title: impl Into<SharedString>, action: Option<AnyElement>, body:
         .child(div().min_w_0().text_size(typography::text_sm()).child(body))
 }
 
+/// A metadata field in a resource sidebar: Type, Milestone, Assignees, Labels.
+///
+/// All four are one control under one title. The body is pulled left by a select trigger's own
+/// inset so its text starts where the title's does, whatever the body is: a `Select` insets
+/// itself, and `field_trigger` below insets the picker rows to match. The title row holds its
+/// height whether or not it has an action, so the four bodies sit on an even rhythm.
+pub fn field(title: impl Into<SharedString>, action: Option<AnyElement>, body: impl IntoElement, colors: &ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(metrics::space::tight())
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(metrics::space::base())
+                .h(px(20.))
+                .child(div().text_size(typography::text_caption()).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(title.into()))
+                .children(action),
+        )
+        .child(div().min_w_0().ml(-ui::trigger_inset()).child(body))
+}
+
+/// A field whose value a picker edits, shaped like the ghost `Select` trigger beside it: the
+/// same height, inset, hover fill and chevron, so Assignees and Labels are the same control as
+/// Type and Milestone rather than a button and a row of chips. It grows past one row when the
+/// chips inside it wrap.
+pub fn field_trigger(id: impl Into<ElementId>, disabled: bool, colors: &ThemeColors, body: impl IntoElement) -> Stateful<Div> {
+    let hover_fg = colors.foreground;
+    let hover_bg = colors.accent;
+    div()
+        .id(id)
+        .flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(metrics::space::cozy())
+        .min_h(metrics::list_row())
+        .px(ui::trigger_inset())
+        .py(metrics::space::snug())
+        .rounded(metrics::radius_md())
+        .text_size(typography::text_sm())
+        .font_weight(typography::MEDIUM)
+        .text_color(colors.subtle_foreground)
+        .when(disabled, |this| this.opacity(0.5))
+        .when(!disabled, |this| this.hover(move |style| style.bg(hover_bg).text_color(hover_fg)))
+        .child(div().flex().flex_1().flex_wrap().min_w_0().items_center().gap(metrics::space::snug()).child(body))
+        .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(colors.subtle_foreground))
+}
+
 /// The ring on the timeline's line: an event icon or an avatar (`GitHubTimelineMarker`).
 pub fn timeline_marker(child: impl IntoElement, colors: &ThemeColors) -> Div {
     div().flex().flex_none().items_center().justify_center().size(px(24.)).rounded_full().bg(colors.background).child(child)

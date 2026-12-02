@@ -100,6 +100,13 @@ pub enum SelectEvent {
     Closed,
 }
 
+/// A trigger's inline padding. Public because a row that stands in for a select -- a sidebar
+/// field that opens a picker instead of a menu -- has to inset its text by the same amount, or
+/// the two read as two different controls stacked crookedly.
+pub fn trigger_inset() -> gpui::Pixels {
+    crate::metrics::space::comfy()
+}
+
 /// A select or combobox. Return, Space and the arrows open it from the keyboard; inside, the
 /// arrows move, Return picks, and Escape or a click outside closes it.
 pub struct Select {
@@ -499,7 +506,7 @@ impl Select {
             .when_some(bg, |this, bg| this.bg(bg))
             .when(self.variant == SelectVariant::Surface, |this| this.shadow(theme.shadows.raised.clone()))
             .when(self.icon_only, |this| this.w(px(28.)).justify_center())
-            .when(!self.icon_only, |this| this.px(px(10.)))
+            .when(!self.icon_only, |this| this.px(trigger_inset()))
             .when(full, |this| this.w_full())
             .when(self.disabled, |this| this.opacity(0.5))
             .when(!self.disabled, |this| this.hover(move |style| style.bg(hover_bg).text_color(hover_fg)))

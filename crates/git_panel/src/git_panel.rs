@@ -10,6 +10,7 @@
 mod command_surface;
 mod commit_message;
 mod model;
+mod multi_repo;
 mod repository;
 mod section_panel;
 mod store;
@@ -60,6 +61,8 @@ pub fn init(cx: &mut gpui::App) {
     keymap::register(cx, "git.refresh", Refresh);
 }
 
+/// How often the status is re-read while the window is active and the watcher could not start.
+const POLL_INTERVAL: Duration = Duration::from_secs(4);
 /// Commits the history loads at a time.
 const COMMIT_PAGE: usize = 50;
 /// How long a success notice stays.
@@ -81,6 +84,8 @@ pub(crate) struct GitSettings {
     pub compact_badges: bool,
     /// Views and repository items hidden from the sidebar (`hiddenGitSidebarItems`).
     pub hidden_items: Vec<String>,
+    /// Every repository in the workspace folder, each in its own section.
+    pub multi_repository: bool,
 }
 
 impl GitSettings {
@@ -99,6 +104,7 @@ impl GitSettings {
             last_mode: settings.git_last_panel_mode.clone(),
             compact_badges: settings.compact_git_status_badges,
             hidden_items: settings.hidden_git_sidebar_items.clone(),
+            multi_repository: settings.git_multi_repository,
         }
     }
 
@@ -139,6 +145,14 @@ enum RepoState {
     /// The folder is not inside a repository, or reading it failed.
     Missing { error: Option<SharedString> },
     Ready(Arc<dyn GitRepository>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reload {
+    /// The working tree only: what polling and the watcher's file changes read.
+    Status,
+    /// Also branches, stashes and history.
+    Full,
 }
 
 /// The lists the Source Control sidebar's footer opens in the secondary column: History, then
@@ -351,7 +365,7 @@ pub struct GitPanel {
     open_commit: Option<String>,
     open_commit_totals: Option<CommitTotals>,
     reloading: bool,
-    queued_reload: bool,
+    queued_reload: Option<Reload>,
     /// Which of the footer's lists is open in the secondary column, for its row to read as
     /// pressed. The column itself is the workbench's; this follows it.
     open_section: Option<GitSection>,
@@ -399,7 +413,27 @@ pub struct GitPanel {
     /// The panel's width at the last paint; the tabs and branch button adapt to it.
     width: std::rc::Rc<std::cell::Cell<Pixels>>,
     _subscriptions: Vec<Subscription>,
+    _poll: Option<Task<()>>,
     _auto_fetch: Option<Task<()>>,
+    /// A section of a workspace's Source Control rather than the tool itself: no header,
+    /// no polling, no repository scan; the workspace panel that owns it refreshes it.
+    embedded: bool,
+    /// The other repositories of the workspace folder, one embedded panel each.
+    children: Vec<multi_repo::RepoChild>,
+    /// The workspace's own repository section is folded.
+    self_collapsed: bool,
+    /// Sections folded by the user, by repository key; kept between runs.
+    collapsed_keys: HashSet<String>,
+    /// The workspace watcher drives refreshes, so polling stays off.
+    watching: bool,
+    #[cfg(not(target_family = "wasm"))]
+    _watcher: Option<Box<dyn std::any::Any>>,
+    _watch_task: Option<Task<()>>,
+    /// When the last full refresh (branches, stashes, worktrees, history) ran.
+    last_full_reload: Option<web_time::Instant>,
+    /// When the window last brought a refresh by coming to the front.
+    last_activation_reload: Option<web_time::Instant>,
+    multi_scroll: gpui::ScrollHandle,
 }
 
 impl EventEmitter<GitPanelEvent> for GitPanel {}
@@ -429,6 +463,15 @@ impl GitPanel {
 
     /// A panel whose repository `discover` finds, such as a remote project's.
     pub fn with_discovery(root: PathBuf, discover: Discover, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(root, discover, false, window, cx)
+    }
+
+    /// One repository's section inside the workspace's Source Control.
+    pub(crate) fn embedded(root: PathBuf, discover: Discover, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(root, discover, true, window, cx)
+    }
+
+    fn build(root: PathBuf, discover: Discover, embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let commit_input = cx.new(|cx| TextArea::new(cx).auto_size(1, 8).variant(TextAreaVariant::Ghost).placeholder("Commit message"));
         let filter_input = bare_input("Filter changes", Some(ui::IconName::Search), window, cx);
         let branch_name_input = cx.new(|cx| TextInput::new(window, cx).placeholder("feature/name"));
@@ -466,19 +509,33 @@ impl GitPanel {
                 _ => {}
             }),
             cx.subscribe(&history_filter_input, Self::on_filter_event),
-            cx.observe_global::<settings::SettingsStore>(|this, cx| this.apply_settings(cx)),
+            cx.observe_global_in::<settings::SettingsStore>(window, |this, window, cx| this.apply_settings(window, cx)),
             cx.observe_global::<workbench_api::OpenTabs>(|this, cx| this.follow_active_tab(cx)),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
-                    match this.repo {
-                        RepoState::Ready(_) if this.settings.auto_refresh => this.reload(cx),
-                        RepoState::Ready(_) => {}
-                        RepoState::Missing { .. } => this.discover(this.root.clone(), cx),
-                        RepoState::Discovering => {}
-                    }
+                // Embedded sections are refreshed by the workspace panel that owns them.
+                if window.is_window_active() && !this.embedded {
+                    this.on_window_activated(cx);
                 }
             }),
         ];
+
+        // Polling is the fallback for when the file watcher could not start; with the
+        // watcher up, changes arrive as events and an idle window does no Git work at all.
+        let poll = (!embedded).then(|| {
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(POLL_INTERVAL).await;
+                    let polled = this.update_in(cx, |this, window, cx| {
+                        if window.is_window_active() && this.settings.auto_refresh && !this.watching {
+                            this.reload_all(Reload::Status, cx);
+                        }
+                    });
+                    if polled.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
 
         let settings = GitSettings::read(cx);
         let mut panel = Self {
@@ -500,7 +557,7 @@ impl GitPanel {
             open_commit: None,
             open_commit_totals: None,
             reloading: false,
-            queued_reload: false,
+            queued_reload: None,
             open_section: None,
             filter_open: false,
             history_filter_open: false,
@@ -530,20 +587,39 @@ impl GitPanel {
             history_filter_input,
             width: Default::default(),
             _subscriptions: subscriptions,
+            _poll: poll,
             _auto_fetch: None,
+            embedded,
+            children: Vec::new(),
+            self_collapsed: false,
+            collapsed_keys: HashSet::new(),
+            watching: false,
+            #[cfg(not(target_family = "wasm"))]
+            _watcher: None,
+            _watch_task: None,
+            last_full_reload: None,
+            last_activation_reload: None,
+            multi_scroll: gpui::ScrollHandle::new(),
         };
         panel.restart_auto_fetch(cx);
-        panel.scan_repositories(root.clone(), cx);
+        if !embedded {
+            panel.restore_remembered_repositories(window, cx);
+            panel.scan_repositories(root.clone(), window, cx);
+            panel.start_watching(cx);
+        }
         panel.discover(root, cx);
         panel
     }
 
-    fn apply_settings(&mut self, cx: &mut Context<Self>) {
+    fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = GitSettings::read(cx);
         if settings == self.settings {
             return;
         }
         let old = std::mem::replace(&mut self.settings, settings);
+        if !self.embedded && old.multi_repository != self.settings.multi_repository {
+            self.scan_repositories(self.root.clone(), window, cx);
+        }
         if old.show_untracked != self.settings.show_untracked {
             self.regroup();
         }
@@ -570,7 +646,7 @@ impl GitPanel {
                     let Ok(repo) = this.update(cx, |this, _| this.repository()) else { break };
                     let Some(repo) = repo else { continue };
                     if cx.background_spawn(async move { repo.fetch(None) }).await.is_ok()
-                        && this.update(cx, |this, cx| this.reload(cx)).is_err()
+                        && this.update(cx, |this, cx| this.reload(Reload::Full, cx)).is_err()
                     {
                         break;
                     }
@@ -581,6 +657,16 @@ impl GitPanel {
 
     /// Runs a `git.*` command, once the repository is known.
     pub fn run_command(&mut self, command: GitCommand, window: &mut Window, cx: &mut Context<Self>) {
+        if command == GitCommand::Refresh && !self.children.is_empty() {
+            self.refresh(cx);
+            return;
+        }
+        if matches!(self.repo, RepoState::Missing { .. })
+            && let Some(child) = self.children.first().map(|child| child.panel.clone())
+        {
+            child.update(cx, |child, cx| child.run_command(command, window, cx));
+            return;
+        }
         if matches!(self.repo, RepoState::Discovering) || (self.tree.is_none() && matches!(self.repo, RepoState::Ready(_))) {
             self.pending.push((command, window.window_handle()));
             return;
@@ -692,7 +778,7 @@ impl GitPanel {
         self.repo = RepoState::Discovering;
         self.store = None;
         self.reloading = false;
-        self.queued_reload = false;
+        self.queued_reload = None;
         self.busy_keys.clear();
         self.settling_keys.clear();
         if path.as_os_str().is_empty() {
@@ -723,7 +809,7 @@ impl GitPanel {
                         let subscription = cx.subscribe(&store, |this, store, _: &GitStoreEvent, cx| this.store_changed(store, cx));
                         this.store = Some((store, subscription));
                         this.repo = RepoState::Ready(repo);
-                        this.reload(cx);
+                        this.reload(Reload::Full, cx);
                     }
                     None => {
                         this.repo = RepoState::Missing { error: None };
@@ -737,33 +823,44 @@ impl GitPanel {
         .detach();
     }
 
-    /// Reads the status (through the store) and the branches, stashes, history and the rest.
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// Reads the status through the repository's store, and with `Full` the branches, stashes,
+    /// history and the rest.
+    fn reload(&mut self, kind: Reload, cx: &mut Context<Self>) {
         let Some(repo) = self.repository() else { return };
         let Some(store) = self.store.as_ref().map(|(store, _)| store.clone()) else { return };
         if self.reloading {
-            self.queued_reload = true;
+            self.queued_reload = self.queued_reload.max(Some(kind));
             return;
         }
         self.reloading = true;
+        if kind == Reload::Full {
+            self.last_full_reload = Some(web_time::Instant::now());
+        }
         let settled = std::mem::take(&mut self.settling_keys);
         let generation = self.generation;
         let commit_count = self.commits.len().max(COMMIT_PAGE);
+        let started = web_time::Instant::now();
         let status = store.update(cx, |store, cx| store.read(cx));
-        let refs = cx.background_spawn(async move {
-            Refs {
-                branches: repo.branches().unwrap_or_default(),
-                stashes: repo.stashes().unwrap_or_default(),
-                commits: repo.log(0, commit_count).unwrap_or_default(),
-                worktrees: repo.worktrees().unwrap_or_default(),
-                remotes: repo.remotes().unwrap_or_default(),
-                tags: repo.tags().unwrap_or_default(),
-            }
+        let refs = (kind == Reload::Full).then(|| {
+            cx.background_spawn(async move {
+                Refs {
+                    branches: repo.branches().unwrap_or_default(),
+                    stashes: repo.stashes().unwrap_or_default(),
+                    commits: repo.log(0, commit_count).unwrap_or_default(),
+                    worktrees: repo.worktrees().unwrap_or_default(),
+                    remotes: repo.remotes().unwrap_or_default(),
+                    tags: repo.tags().unwrap_or_default(),
+                }
+            })
         });
         cx.spawn(async move |this, cx| {
             let tree = status.await.unwrap_or_else(|_| Err("The status read was dropped".into())).map_err(anyhow::Error::msg);
-            let refs = Some(refs.await).filter(|_| tree.is_ok());
+            let refs = match refs {
+                Some(task) => Some(task.await).filter(|_| tree.is_ok()),
+                None => None,
+            };
             this.update(cx, |this, cx| {
+                log::debug!("[git] {:?} reload of {} took {} ms", kind, this.root.display(), started.elapsed().as_millis());
                 if this.generation == generation {
                     for key in &settled {
                         this.busy_keys.remove(key);
@@ -776,7 +873,7 @@ impl GitPanel {
         .detach();
     }
 
-    /// A status someone else's read found (a watcher's event, a save, the poll). A reload in
+    /// A status someone else's read found (git's own files changed, a save, a hunk action). A reload in
     /// flight brings one at least as new, so it waits for that.
     fn store_changed(&mut self, store: Entity<GitStore>, cx: &mut Context<Self>) {
         if self.reloading {
@@ -785,8 +882,8 @@ impl GitPanel {
         let Some(Ok(tree)) = store.read(cx).status().cloned() else { return };
         let commit_count = self.commits.len().max(COMMIT_PAGE);
         self.apply_tree(Ok(tree), None, commit_count, cx);
-        if std::mem::take(&mut self.queued_reload) {
-            self.reload(cx);
+        if let Some(kind) = self.queued_reload.take() {
+            self.reload(kind, cx);
         }
     }
 
@@ -794,8 +891,8 @@ impl GitPanel {
         self.reloading = false;
         self.apply_tree(tree, refs, commit_count, cx);
         self.run_pending(cx);
-        if std::mem::take(&mut self.queued_reload) {
-            self.reload(cx);
+        if let Some(kind) = self.queued_reload.take() {
+            self.reload(kind, cx);
         }
     }
 
@@ -821,7 +918,7 @@ impl GitPanel {
                         self.remotes = refs.remotes;
                         self.tags = refs.tags;
                     }
-                    None if head_moved => self.queued_reload = true,
+                    None if head_moved => self.queued_reload = Some(Reload::Full),
                     None => {}
                 }
             }
@@ -872,7 +969,7 @@ impl GitPanel {
             this.update(cx, |this, cx| {
                 done(this, result, cx);
                 if reload {
-                    this.reload(cx);
+                    this.reload(Reload::Full, cx);
                 }
                 cx.notify();
             })
@@ -1385,27 +1482,36 @@ impl GitPanel {
         .detach();
     }
 
-    /// Finds the repositories in the workspace folder, and the one containing it.
-    fn scan_repositories(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+    /// Finds the repositories in the workspace folder, and the one containing it. With
+    /// Show All Repositories on, each one the scan finds gets its own section.
+    fn scan_repositories(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
         {
             if !root.is_dir() {
                 return;
             }
             let discover = self.discover.clone();
+            // How far down to look, and what never to look in: the shape of a project tree, not
+            // a thing to tune. A folder that is itself a repository is listed even when ignored.
+            let (depth, exclude, skip_ignored) = (multi_repo::SCAN_DEPTH, settings::DEFAULT_REPOSITORY_SCAN_EXCLUDE, true);
+            let exclude: Vec<String> = exclude.iter().map(|name| name.to_lowercase()).collect();
             let task = cx.background_spawn(async move {
-                let mut found = model::scan_repositories(&root);
+                let started = web_time::Instant::now();
+                let scanned = multi_repo::scan(&root, depth, &exclude, skip_ignored);
+                let mut found: Vec<PathBuf> = scanned.iter().map(|repo| repo.path.clone()).collect();
                 if let Some(containing) = discover(&root).map(|repo| repo.root().to_path_buf())
-                    && !found.contains(&containing)
+                    && !found.iter().any(|path| multi_repo::same_path(path, &containing))
                 {
                     found.insert(0, containing);
                 }
-                found
+                (found, scanned, started.elapsed())
             });
-            cx.spawn(async move |this, cx| {
-                let found = task.await;
-                this.update(cx, |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
+                let (found, scanned, elapsed) = task.await;
+                log::info!("[git] repository scan found {} repositories in {} ms", found.len(), elapsed.as_millis());
+                this.update_in(cx, |this, window, cx| {
                     this.repositories = found;
+                    this.sync_children(scanned, window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -1413,7 +1519,7 @@ impl GitPanel {
             .detach();
         }
         #[cfg(target_family = "wasm")]
-        let _ = (root, cx);
+        let _ = (root, window, cx);
     }
 
     /// The workspace's repositories, the one shown among them.
@@ -2075,8 +2181,11 @@ impl GitPanel {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.repo {
-            RepoState::Ready(_) => self.reload(cx),
+            RepoState::Ready(_) => self.reload(Reload::Full, cx),
             _ => self.discover(self.root.clone(), cx),
+        }
+        for child in &self.children {
+            child.panel.update(cx, |child, cx| child.refresh(cx));
         }
     }
 
