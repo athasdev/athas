@@ -2341,6 +2341,11 @@ impl FileTree {
 
         let mut element = div()
             .id(("file-tree-row", index))
+            .role(gpui::Role::TreeItem)
+            .aria_label(row.label.clone())
+            .aria_selected(highlighted)
+            .aria_level(row.depth + 1)
+            .when(row.is_dir, |this| this.aria_expanded(row.expanded))
             .relative()
             .flex()
             .w_full()

@@ -23,6 +23,7 @@ Usage:
   athas-cli dev windows
   athas-cli dev screenshot <out.png> [--clip <x>,<y>,<width>,<height>]
   athas-cli dev describe [--name <text>] [--role <role>]
+  athas-cli dev a11y
   athas-cli dev hover <x>,<y> | --name <name> [--role <role>]
   athas-cli dev click <x>,<y> | --name <name> [--role <role>]  [--right | --double]
   athas-cli dev scroll <x>,<y> <pixels-down>
@@ -39,6 +40,9 @@ Options:
 
 Coordinates are logical pixels from the window's top left corner. Keystrokes are written
 as in keymap.json: cmd-shift-p, escape, enter.
+
+`a11y` prints the accessibility tree the window gives a screen reader, starting it if no
+assistive technology has asked for it yet.
 
 `describe` lists the controls in the window: role, name, where its middle is (`at`), its box,
 and whether a press there would reach it. Roles: button, menu_item, tab, row, input, checkbox,
@@ -80,6 +84,7 @@ pub enum DevCommand {
     Windows,
     Screenshot { path: PathBuf, clip: Option<[f32; 4]> },
     Describe { name: Option<String>, role: Option<String> },
+    Accessibility,
     Hover { target: Target },
     Click { target: Target, button: Button, count: usize },
     Scroll { x: f32, y: f32, down: f32 },
@@ -251,6 +256,7 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Invocation, String> {
                 _ => Err("expected --name <text> and --role <role> at most".into()),
             }
         }
+        "a11y" if rest.is_empty() => send(DevCommand::Accessibility),
         "hover" => send(DevCommand::Hover { target: target(&mut rest)? }),
         "click" => {
             let button = if take_flag(&mut rest, "--right") { Button::Right } else { Button::Left };
@@ -389,6 +395,7 @@ mod tests {
         assert_eq!(sent(&["click", "--name", "Close project"]), DevCommand::Click { target: named("Close project", None), button: Button::Left, count: 1 });
         assert_eq!(sent(&["hover", "--role", "tab", "--name", "main.rs"]), DevCommand::Hover { target: named("main.rs", Some("tab")) });
         assert_eq!(sent(&["describe"]), DevCommand::Describe { name: None, role: None });
+        assert_eq!(sent(&["a11y"]), DevCommand::Accessibility);
         assert_eq!(sent(&["describe", "--role", "button", "--name", "new"]), DevCommand::Describe { name: Some("new".into()), role: Some("button".into()) });
         assert_eq!(sent(&["scroll", "300,400", "-120"]), DevCommand::Scroll { x: 300., y: 400., down: -120. });
         assert_eq!(sent(&["key", "cmd-shift-p", "escape"]), DevCommand::Key { keystrokes: vec!["cmd-shift-p".into(), "escape".into()] });

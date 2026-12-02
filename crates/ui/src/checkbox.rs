@@ -99,6 +99,9 @@ impl RenderOnce for Checkbox {
         let mark = crate::inspect::mark(crate::inspect::Role::Checkbox, || self.label.clone().unwrap_or_else(|| self.id.to_string().into()));
         div()
             .id(self.id)
+            .role(gpui::Role::CheckBox)
+            .when_some(self.label.clone(), |this, label| this.aria_label(label))
+            .aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False })
             .group(group)
             .flex()
             .flex_none()
