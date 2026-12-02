@@ -667,14 +667,7 @@ impl GitPanel {
         match command {
             GitCommand::Refresh => self.refresh(cx),
             _ if self.repository().is_none() => self.report("No repository open", Tone::Error, None, cx),
-            GitCommand::StageAll => {
-                let unresolved = self.unresolved(&self.groups.unstaged);
-                let files: Vec<ChangeFile> = self.groups.unstaged.iter().filter(|file| !unresolved.contains(file)).cloned().collect();
-                self.set_staged(files, true, cx);
-                if let Some(what) = Self::files_label(&unresolved) {
-                    self.report(format!("Left {what} unstaged: it still has conflict markers"), Tone::Warning, None, cx);
-                }
-            }
+            GitCommand::StageAll => self.stage_all_resolved(cx),
             GitCommand::UnstageAll => {
                 let files = self.groups.staged.clone();
                 self.set_staged(files, false, cx);
@@ -1067,6 +1060,81 @@ impl GitPanel {
 
     /// Stages `files`, asking first when a conflicted one still has conflict markers: staging
     /// marks its conflict resolved, markers and all (`git add` doesn't look).
+    /// Stages every unstaged change but the conflicts that still have markers.
+    fn stage_all_resolved(&mut self, cx: &mut Context<Self>) {
+        let unresolved = self.unresolved(&self.groups.unstaged);
+        let files: Vec<ChangeFile> = self.groups.unstaged.iter().filter(|file| !unresolved.contains(file)).cloned().collect();
+        self.set_staged(files, true, cx);
+        if let Some(what) = Self::files_label(&unresolved) {
+            self.report(format!("Left {what} unstaged: it still has conflict markers"), Tone::Warning, None, cx);
+        }
+    }
+
+    /// The files among `files` an editor has open with unsaved changes, as full paths: staging
+    /// or committing them would take what is on disk, not what is on screen.
+    fn unsaved_paths(&self, files: &[ChangeFile], cx: &gpui::App) -> Vec<PathBuf> {
+        let Some(root) = self.repo_root() else { return Vec::new() };
+        let mut paths: Vec<PathBuf> = files.iter().map(|file| root.join(&file.path)).filter(|path| workbench_api::has_unsaved_changes(path, cx)).collect();
+        paths.dedup();
+        paths
+    }
+
+    /// Asks whether to save `unsaved` before committing, as VS Code does: what is not saved is
+    /// not in the commit. Saving restages `restage`, the staged files among them, so the commit
+    /// takes what was saved.
+    fn ask_to_save_before_commit(&mut self, unsaved: Vec<PathBuf>, restage: Vec<String>, and_push: bool, stage_all: bool, cx: &mut Context<Self>) {
+        let message = match unsaved.as_slice() {
+            [path] => {
+                let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                format!("{name} has unsaved changes, which the commit leaves out unless it is saved.")
+            }
+            paths => format!("{} have unsaved changes, which the commit leaves out unless they are saved.", plural(paths.len(), "file")),
+        };
+        let panel = cx.entity().downgrade();
+        let keep_panel = panel.clone();
+        let dialog = ui::AlertDialog::choice(
+            "Save Before Committing?",
+            message,
+            vec![
+                ui::AlertAction::new("Commit Changes").on_click(move |_, cx| {
+                    keep_panel.update(cx, |this, cx| this.commit_saved(and_push, stage_all, Vec::new(), cx)).ok();
+                }),
+                ui::AlertAction::new("Save All & Commit").variant(ui::ButtonVariant::Accent).on_click(move |_, cx| {
+                    let restage = restage.clone();
+                    let then: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)> = std::rc::Rc::new(move |this, cx| this.commit_saved(and_push, stage_all, restage.clone(), cx));
+                    let unsaved = unsaved.clone();
+                    panel.update(cx, |this, cx| this.save_then(unsaved, then, cx)).ok();
+                }),
+            ],
+            cx,
+        );
+        cx.emit(GitPanelEvent::ShowDialog(dialog));
+    }
+
+    /// Saves `paths` in their editors, then runs `then` once every save is on disk.
+    fn save_then(&mut self, paths: Vec<PathBuf>, then: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>, cx: &mut Context<Self>) {
+        for path in &paths {
+            workbench_api::save_open_file(path, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            // Saves finish off the UI thread, and a format-on-save asks the language server
+            // first; ten seconds covers both.
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let Ok(saved) = this.update(cx, |_, cx| paths.iter().all(|path| !workbench_api::has_unsaved_changes(path, cx))) else { return };
+                if saved {
+                    this.update(cx, |this, cx| then(this, cx)).ok();
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| this.report("Could not save the files first, so nothing was done", Tone::Error, None, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Stages `files` as they are on disk, asking first when a conflicted one still has
+    /// conflict markers. Like VS Code it does not ask to save first: what is staged is what is
+    /// on disk.
     pub(crate) fn stage_checked(&mut self, files: Vec<ChangeFile>, cx: &mut Context<Self>) {
         let unresolved = self.unresolved(&files);
         let Some(what) = Self::files_label(&unresolved) else {
@@ -1190,6 +1258,24 @@ impl GitPanel {
     /// Commits the staged files, or every change when nothing is staged (`stage_all` forces that),
     /// then pushes with `and_push`.
     fn commit(&mut self, and_push: bool, stage_all: bool, cx: &mut Context<Self>) {
+        let taking: Vec<ChangeFile> = if stage_all || self.groups.staged.is_empty() {
+            self.groups.staged.iter().chain(&self.groups.unstaged).cloned().collect()
+        } else {
+            self.groups.staged.clone()
+        };
+        let unsaved = self.unsaved_paths(&taking, cx);
+        if !self.committing && !unsaved.is_empty() {
+            let root = self.repo_root().unwrap_or_default();
+            let restage: Vec<String> = self.groups.staged.iter().filter(|file| unsaved.contains(&root.join(&file.path))).map(|file| file.path.clone()).collect();
+            self.ask_to_save_before_commit(unsaved, restage, and_push, stage_all, cx);
+            return;
+        }
+        self.commit_saved(and_push, stage_all, Vec::new(), cx);
+    }
+
+    /// Commits, first staging `restage` again: staged files just saved, whose saved text the
+    /// index does not have yet.
+    fn commit_saved(&mut self, and_push: bool, stage_all: bool, restage: Vec<String>, cx: &mut Context<Self>) {
         let message = self.commit_message(cx);
         if self.committing || message.is_empty() || self.file_count() == 0 {
             return;
@@ -1203,6 +1289,9 @@ impl GitPanel {
         let show_untracked = self.settings.show_untracked;
         self.run(
             move |repo| {
+                if !restage.is_empty() {
+                    repo.set_staged(&restage, true)?;
+                }
                 // Decided from the index as it is now, not the panel's last poll: a hunk staged
                 // in the diff view a moment ago means "commit what is staged", not "everything".
                 let files = repo.status()?.files;
@@ -2676,6 +2765,69 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].0.ends_with("a.txt"));
         assert_eq!(kept[0].1, "one\ntwo\n");
+    }
+
+    #[gpui::test]
+    fn stages_what_is_on_disk_and_asks_to_save_before_committing(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        let saved = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (unsaved_flag, save_flag) = (saved.clone(), saved.clone());
+        let file = dir.path().join("a.txt");
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+            workbench_api::set_open_files(
+                cx,
+                move |path, _| path.ends_with("a.txt") && !unsaved_flag.get(),
+                move |path, _| {
+                    if path.ends_with("a.txt") {
+                        // What the editor's save writes: the text on screen.
+                        std::fs::write(path, "one\ntwo\nthree\n").unwrap();
+                        save_flag.set(true);
+                    }
+                },
+            );
+        });
+        let root = dir.path().to_path_buf();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.unstaged.len() == 1 && !panel.reloading));
+        let files = panel.read_with(cx, |panel, _| panel.groups.unstaged.clone());
+        let dialogs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = dialogs.clone();
+        let _watch = cx.update(|_, cx| {
+            cx.subscribe(&panel, move |_, event: &GitPanelEvent, _| {
+                if matches!(event, GitPanelEvent::ShowDialog(_)) {
+                    counted.set(counted.get() + 1);
+                }
+            })
+        });
+
+        panel.update(cx, |panel, cx| panel.stage_checked(files, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.staged.len() == 1 && !panel.reloading));
+        assert_eq!(dialogs.get(), 0, "staging takes what is on disk without asking, as VS Code does");
+
+        panel.update(cx, |panel, cx| {
+            panel.commit_input.update(cx, |input, cx| input.set_text("Add three", cx));
+            panel.commit(false, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(dialogs.get(), 1, "committing with unsaved changes asks first");
+
+        let then: std::rc::Rc<dyn Fn(&mut GitPanel, &mut Context<GitPanel>)> =
+            std::rc::Rc::new(move |this, cx| this.commit_saved(false, false, vec!["a.txt".into()], cx));
+        panel.update(cx, |panel, cx| panel.save_then(vec![file.clone()], then, cx));
+        let committed = || String::from_utf8(Command::new("git").args(["show", "HEAD:a.txt"]).current_dir(&root).output().unwrap().stdout).unwrap();
+        for _ in 0..300 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+            if committed().contains("three") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saved.get(), "Save All & Commit saves first");
+        assert_eq!(committed(), "one\ntwo\nthree\n", "the commit takes the saved text, restaged");
     }
 
     #[gpui::test]

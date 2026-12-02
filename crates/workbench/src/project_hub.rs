@@ -78,18 +78,22 @@ impl Workbench {
         editor.update(cx, |editor, _| editor.set_disk_events(covered));
     }
 
-    /// The open editors of the files that changed check them now. After lost events every file
-    /// in the project is checked.
+    /// The open files that changed are checked now, once each however many views show them:
+    /// the others follow the reload as an edit. After lost events every file in the project is
+    /// checked.
     fn files_changed(&mut self, changes: &Changes, cx: &mut Context<Self>) {
         let Some(hub) = &self.project_hub else { return };
         let roots: Vec<PathBuf> = std::iter::once(hub.root.clone()).chain(hub.folders.iter().cloned()).collect();
+        let mut documents = std::collections::HashSet::new();
         let editors: Vec<Entity<editor::Editor>> = self
             .centre_views
             .values()
             .filter_map(|view| view.editor.clone())
             .filter(|editor| {
-                let path = editor.read(cx).path();
-                changes.paths.iter().any(|changed| changed == path) || (changes.rescan && roots.iter().any(|root| path.starts_with(root)))
+                let editor = editor.read(cx);
+                let path = editor.path();
+                let changed = changes.paths.iter().any(|changed| changed == path) || (changes.rescan && roots.iter().any(|root| path.starts_with(root)));
+                changed && documents.insert(editor.document_id())
             })
             .collect();
         for editor in editors {

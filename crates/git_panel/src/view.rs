@@ -592,14 +592,14 @@ impl GitPanel {
                         this.confirm_discard(discardable.clone(), below(event), window, cx)
                     })
                     .into_any_element(),
-                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), true, cx))
+                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
                         .into_any_element(),
                 ]
             }
             Section::Untracked => {
                 let all = self.groups.split_unstaged().1.to_vec();
                 vec![
-                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), true, cx))
+                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
                         .into_any_element(),
                 ]
             }

@@ -85,7 +85,7 @@ impl Workbench {
             return;
         }
         // A copy that just loaded from disk takes the open one's unsaved edits, never the reverse.
-        if !saved && !source.read(cx).has_edits()
+        if !saved && !source.read(cx).has_edits(cx)
             && let Some(edited) = copies.iter().find(|copy| copy.read(cx).is_dirty())
         {
             let text = edited.read(cx).text();

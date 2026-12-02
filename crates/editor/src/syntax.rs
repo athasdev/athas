@@ -610,6 +610,22 @@ pub struct SyntaxState {
     injections: std::sync::Mutex<Option<Arc<Injections>>>,
 }
 
+/// A view's copy of the shared document's tree. Trees and the injection cache are
+/// reference-counted, so the copy is cheap.
+impl Clone for SyntaxState {
+    fn clone(&self) -> Self {
+        Self {
+            language: self.language.clone(),
+            tree: self.tree.clone(),
+            generation: self.generation,
+            pending_edits: self.pending_edits.clone(),
+            parsing: self.parsing,
+            #[cfg(not(target_family = "wasm"))]
+            injections: std::sync::Mutex::new(self.injections.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()),
+        }
+    }
+}
+
 impl SyntaxState {
     pub fn new(language: Arc<LanguageConfig>) -> Self {
         Self {

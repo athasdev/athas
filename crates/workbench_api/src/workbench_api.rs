@@ -207,6 +207,31 @@ pub fn touch_repository(path: &std::path::Path, cx: &mut App) {
     }
 }
 
+struct OpenFiles {
+    unsaved: std::rc::Rc<dyn Fn(&std::path::Path, &App) -> bool>,
+    save: std::rc::Rc<dyn Fn(&std::path::Path, &mut App)>,
+}
+
+impl Global for OpenFiles {}
+
+/// Set by the editor: whether an open file has unsaved changes, and how to save it.
+pub fn set_open_files(cx: &mut App, unsaved: impl Fn(&std::path::Path, &App) -> bool + 'static, save: impl Fn(&std::path::Path, &mut App) + 'static) {
+    cx.set_global(OpenFiles { unsaved: std::rc::Rc::new(unsaved), save: std::rc::Rc::new(save) });
+}
+
+/// Whether `path` is open in an editor with changes not written to disk yet.
+pub fn has_unsaved_changes(path: &std::path::Path, cx: &App) -> bool {
+    cx.try_global::<OpenFiles>().is_some_and(|files| (files.unsaved)(path, cx))
+}
+
+/// Saves `path` if an editor has it open with unsaved changes. The save finishes later: poll
+/// [`has_unsaved_changes`] to know when.
+pub fn save_open_file(path: &std::path::Path, cx: &mut App) {
+    if let Some(save) = cx.try_global::<OpenFiles>().map(|files| files.save.clone()) {
+        save(path, cx);
+    }
+}
+
 /// A tab open in the centre, for the agent's Add context menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenTab {
