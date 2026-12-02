@@ -977,6 +977,10 @@ impl Render for TextInput {
         let mark = crate::inspect::mark(crate::inspect::Role::Input, || self.placeholder.clone());
         div()
             .id("text-input")
+            .role(gpui::Role::TextInput)
+            .when(!self.placeholder.is_empty(), |this| this.aria_placeholder(self.placeholder.clone()))
+            // A masked field keeps its text from a screen reader as it does from the screen.
+            .when(!self.masked, |this| this.aria_value(self.content.clone()))
             .flex()
             .items_center()
             .gap(px(6.))

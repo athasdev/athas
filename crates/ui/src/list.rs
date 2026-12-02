@@ -227,6 +227,10 @@ impl RenderOnce for SidebarListItem {
 
         div()
             .id(self.id)
+            .role(gpui::Role::ListItem)
+            .aria_label(self.label.clone())
+            .when_some(self.description.clone(), |this, description| this.aria_description(description))
+            .aria_selected(self.active)
             .group(group.clone())
             .flex()
             .w_full()
@@ -524,6 +528,9 @@ impl RenderOnce for FolderRow {
         let folder = if self.expanded { IconName::FolderOpen } else { IconName::Folder };
         let mark = crate::inspect::mark(crate::inspect::Role::Row, || self.label.clone());
         fold_row(self.id, self.expanded, cx)
+            .role(gpui::Role::Button)
+            .aria_label(self.label.clone())
+            .aria_expanded(self.expanded)
             .child(Icon::new(folder).size(IconSize::XSmall).color(subtle))
             .child(div().min_w_0().truncate().text_size(typography::text_sm()).text_color(muted).child(self.label))
             .children(self.count.map(|count| div().flex_none().text_size(typography::text_caption()).text_color(subtle).child(count.to_string())))

@@ -39,6 +39,8 @@ impl RenderOnce for Switch {
         let mark = crate::inspect::mark(crate::inspect::Role::Switch, || self.id.to_string().into());
         div()
             .id(self.id)
+            .role(gpui::Role::Switch)
+            .aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False })
             .flex()
             .flex_none()
             .items_center()
