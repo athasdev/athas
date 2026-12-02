@@ -1,6 +1,6 @@
 use crate::git::{GitCommit, IntoStringError, RepositoryHost};
 use anyhow::{Context, Result};
-use git2::{Commit, ErrorCode, Repository, Sort};
+use git2::{Commit, ErrorCode, Repository, RepositoryState, Sort};
 
 pub fn git_commit(repo_path: String, message: String, sign_off: bool) -> Result<(), String> {
    _git_commit(repo_path, message, sign_off).into_string_error()
@@ -21,7 +21,17 @@ fn _git_commit(repo_path: String, message: String, sign_off: bool) -> Result<()>
       return Ok(());
    }
 
-   let repo = Repository::open(&repo_path).context("Failed to open repository")?;
+   let mut repo = Repository::open(&repo_path).context("Failed to open repository")?;
+   let merging = repo.state() == RepositoryState::Merge;
+   let mut merge_heads = Vec::new();
+   if merging {
+      repo
+         .mergehead_foreach(|oid| {
+            merge_heads.push(*oid);
+            true
+         })
+         .context("Failed to read MERGE_HEAD")?;
+   }
    let mut index = repo.index().context("Failed to get index")?;
 
    let tree_id = index.write_tree().context("Failed to write tree")?;
@@ -43,11 +53,25 @@ fn _git_commit(repo_path: String, message: String, sign_off: bool) -> Result<()>
       Err(error) if error.code() == ErrorCode::UnbornBranch => None,
       Err(error) => return Err(error).context("Failed to get HEAD"),
    };
-   let parents: Vec<&Commit> = parent_commit.iter().collect();
+   let merge_commits = merge_heads
+      .iter()
+      .map(|oid| repo.find_commit(*oid))
+      .collect::<Result<Vec<_>, _>>()
+      .context("Failed to find the merged commit")?;
+   let parents: Vec<&Commit> = parent_commit.iter().chain(&merge_commits).collect();
 
    repo
       .commit(Some("HEAD"), &sig, &sig, &message, &tree, &parents)
       .context("Failed to create commit")?;
+
+   // Only a merge: `cleanup_state` also deletes an in-progress rebase's folders.
+   if merging {
+      repo
+         .cleanup_state()
+         .context("Failed to finish the merge")?;
+      // git 2.42+ also leaves AUTO_MERGE, which libgit2 does not know to remove.
+      let _ = std::fs::remove_file(repo.path().join("AUTO_MERGE"));
+   }
 
    Ok(())
 }

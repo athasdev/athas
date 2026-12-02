@@ -473,6 +473,7 @@ fn load_quick_open_git(repo: &std::sync::Arc<dyn git_panel::GitRepository>) -> O
                     git_panel::FileStatus::Deleted => "D",
                     git_panel::FileStatus::Untracked => "U",
                     git_panel::FileStatus::Renamed => "R",
+                    git_panel::FileStatus::Conflicted => "!",
                 },
                 path: file.path,
                 staged: file.staged,

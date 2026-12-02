@@ -125,6 +125,9 @@ struct FindBar {
 
 pub struct DiffView {
     root: PathBuf,
+    /// The repository's status as last seen (`workbench_api::Repositories`): a new one means
+    /// the files changed under the diff.
+    repository_generation: Option<u64>,
     target: DiffTarget,
     focus_handle: FocusHandle,
     state: State,
@@ -196,9 +199,18 @@ impl DiffView {
                     this.load(cx);
                 }
             }));
+            subscriptions.push(cx.observe_global::<workbench_api::Repositories>(|this, cx| {
+                let generation = workbench_api::repository_state(cx, &this.root).map(|(_, state)| state.generation);
+                if generation != this.repository_generation {
+                    this.repository_generation = generation;
+                    this.load(cx);
+                }
+            }));
         }
+        let repository_generation = workbench_api::repository_state(cx, &root).map(|(_, state)| state.generation);
         let mut view = Self {
             root,
+            repository_generation,
             target,
             focus_handle: cx.focus_handle(),
             state: State::Loading,
@@ -674,6 +686,7 @@ impl DiffView {
                     this.error = Some(format!("{error:#}").into());
                 }
                 this.load(cx);
+                workbench_api::touch_repository(&this.root, cx);
             })
             .ok();
         })

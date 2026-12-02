@@ -154,6 +154,59 @@ pub fn set_git_repository(cx: &mut App, root: Option<PathBuf>) {
     }
 }
 
+/// A repository's status as the git panel's store last read it, for views that show the
+/// repository's files without reading git themselves (editors, diffs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepositoryState {
+    /// Goes up each time the status read differs from the one before.
+    pub generation: u64,
+    /// The commit HEAD points at.
+    pub head: Option<String>,
+}
+
+/// Every repository's state, by working-tree root. Observe it (`cx.observe_global`) to hear of
+/// changes; [`repository_state`] says which repository a path belongs to.
+#[derive(Default)]
+pub struct Repositories(std::collections::HashMap<PathBuf, RepositoryState>);
+
+impl Global for Repositories {}
+
+/// The repository holding `path` (the deepest root above it) and its last state.
+pub fn repository_state(cx: &App, path: &std::path::Path) -> Option<(PathBuf, RepositoryState)> {
+    let repositories = cx.try_global::<Repositories>()?;
+    repositories
+        .0
+        .iter()
+        .filter(|(root, _)| path.starts_with(root))
+        .max_by_key(|(root, _)| root.components().count())
+        .map(|(root, state)| (root.clone(), state.clone()))
+}
+
+/// Kept by the git panel's store, once per status that differs from the last.
+pub fn publish_repository(cx: &mut App, root: PathBuf, head: Option<String>) {
+    let repositories = cx.default_global::<Repositories>();
+    let state = repositories.0.entry(root).or_default();
+    state.generation += 1;
+    state.head = head;
+}
+
+struct RepositoryTouch(std::rc::Rc<dyn Fn(&std::path::Path, &mut App)>);
+
+impl Global for RepositoryTouch {}
+
+/// Set by the git panel: how [`touch_repository`] reaches the stores.
+pub fn on_repository_touched(cx: &mut App, hook: impl Fn(&std::path::Path, &mut App) + 'static) {
+    cx.set_global(RepositoryTouch(std::rc::Rc::new(hook)));
+}
+
+/// Something under `path` was written (a save, a restored hunk, a watcher's batch): the
+/// repository holding it, or any repository inside it, reads its status again shortly.
+pub fn touch_repository(path: &std::path::Path, cx: &mut App) {
+    if let Some(hook) = cx.try_global::<RepositoryTouch>().map(|touch| touch.0.clone()) {
+        hook(path, cx);
+    }
+}
+
 /// A tab open in the centre, for the agent's Add context menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenTab {

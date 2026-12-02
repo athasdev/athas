@@ -311,6 +311,7 @@ pub fn init(cx: &mut App) {
     file_tree::on_watched_changes(cx, |root, changes, cx| {
         palette::index_files_changed(root, &changes.paths, changes.rescan, cx);
         search_panel::index_files_changed(root, &changes.paths, changes.rescan, cx);
+        workbench_api::touch_repository(root, cx);
     });
     cx.on_action(|_: &Quit, cx| cx.quit());
     menus::init(cx);
@@ -435,6 +436,13 @@ enum Drag {
     Inbox { start_x: Pixels, start_width: f32 },
     BottomPane { start_y: Pixels, start_height: f32 },
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
+}
+
+/// The Files tool's view of its repository's status.
+struct TreeGitStatus {
+    root: PathBuf,
+    store: Option<(Entity<git_panel::GitStore>, Subscription)>,
+    _discover: gpui::Task<()>,
 }
 
 pub struct Workbench {
@@ -573,8 +581,9 @@ pub struct Workbench {
     jump_list: navigation::JumpList,
     /// Help > Onboarding asked for the welcome over the centre, tabs or not.
     onboarding_reopened: bool,
-    /// Reads the git status the Files tool colors its rows with.
-    tree_git_status: Option<(PathBuf, gpui::Task<()>)>,
+    /// The git status the Files tool colors its rows with: the project's repository's shared
+    /// store, once found.
+    tree_git_status: Option<TreeGitStatus>,
     /// The session whose sidebar row is being renamed, and its field.
     pub(crate) session_rename: Option<(SessionId, Entity<ui::TextInput>, Subscription, std::time::Instant)>,
     /// How many rows a project's session list shows past its first few, by project id (absent:
@@ -1148,7 +1157,7 @@ impl Workbench {
                 Some(discover) => GitPanel::with_discovery(git_root, discover, window, cx),
                 None => GitPanel::new(git_root, window, cx),
             });
-            let subscription = cx.subscribe(&git, |this, _, event: &GitPanelEvent, cx| match event {
+            let subscription = cx.subscribe_in(&git, window, |this, _, event: &GitPanelEvent, window, cx| match event {
                 GitPanelEvent::OpenFile(path) => {
                     let path = path.to_string_lossy().into_owned();
                     this.update_state(cx, |state| state.open_file(&path));
@@ -1158,6 +1167,7 @@ impl Workbench {
                     this.secondary = section.map(crate::secondary::Secondary::Git);
                     cx.notify();
                 }
+                GitPanelEvent::ShowDialog(dialog) => this.open_modal(dialog.clone(), window, cx),
             });
             // The selected repository, for views that follow it (`context-references.ts`).
             let observer = cx.observe(&git, |_, git, cx| {
@@ -1201,58 +1211,58 @@ impl Workbench {
         }
     }
 
-    /// Keeps the Files tool's git colors current: the status of the project's repository, read
-    /// every few seconds off the UI thread while the tree is open (local projects).
+    /// Keeps the Files tool's git colors current with the project's repository's store, which the
+    /// Source Control panel shares (local projects).
     fn sync_tree_git_status(&mut self, cx: &mut Context<Self>) {
         let Some((tree, _)) = &self.file_tree else {
             self.tree_git_status = None;
             return;
         };
         let root = tree.read(cx).root().to_path_buf();
-        if self.tree_git_status.as_ref().is_some_and(|(polled, _)| *polled == root) {
+        if self.tree_git_status.as_ref().is_some_and(|status| status.root == root) {
             return;
         }
         if remote_projects::git_discovery(&root).is_some() {
             self.tree_git_status = None;
             return;
         }
-        let tree = tree.downgrade();
-        let polled = root.clone();
-        let task = cx.spawn(async move |_, cx| {
-            loop {
-                let Ok(wanted) = tree.read_with(cx, |tree, _| tree.wants_git_status()) else { break };
-                if wanted {
-                    let root = root.clone();
-                    let status = cx
-                        .background_spawn(async move {
-                            let repo = git_panel::discover_repository(&root)?;
-                            let status = repo.status().ok()?;
-                            let files = status
-                                .files
-                                .into_iter()
-                                .map(|file| file_tree::GitFileStatus {
-                                    path: file.path,
-                                    kind: match file.status {
-                                        git_panel::FileStatus::Modified => file_tree::GitStatusKind::Modified,
-                                        git_panel::FileStatus::Added => file_tree::GitStatusKind::Added,
-                                        git_panel::FileStatus::Deleted => file_tree::GitStatusKind::Deleted,
-                                        git_panel::FileStatus::Renamed => file_tree::GitStatusKind::Renamed,
-                                        git_panel::FileStatus::Untracked => file_tree::GitStatusKind::Untracked,
-                                    },
-                                    staged: file.staged,
-                                })
-                                .collect();
-                            Some((repo.root().to_path_buf(), files))
-                        })
-                        .await;
-                    if tree.update(cx, |tree, cx| tree.set_git_status(status, cx)).is_err() {
-                        break;
-                    }
+        let discover_root = root.clone();
+        let discover = cx.spawn(async move |this, cx| {
+            let Some(repo) = cx.background_spawn(async move { git_panel::discover_repository(&discover_root) }).await else { return };
+            this.update(cx, |this, cx| {
+                let store = git_panel::GitStore::for_repository(repo, cx);
+                let subscription = cx.subscribe(&store, |this, store, _: &git_panel::GitStoreEvent, cx| this.show_tree_git_status(&store, cx));
+                this.show_tree_git_status(&store, cx);
+                if let Some(status) = &mut this.tree_git_status {
+                    status.store = Some((store, subscription));
                 }
-                cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
-            }
+            })
+            .ok();
         });
-        self.tree_git_status = Some((polled, task));
+        self.tree_git_status = Some(TreeGitStatus { root, store: None, _discover: discover });
+    }
+
+    fn show_tree_git_status(&mut self, store: &Entity<git_panel::GitStore>, cx: &mut Context<Self>) {
+        let Some((tree, _)) = &self.file_tree else { return };
+        let store = store.read(cx);
+        let Some(Ok(status)) = store.status() else { return };
+        let files = status
+            .files
+            .iter()
+            .map(|file| file_tree::GitFileStatus {
+                path: file.path.clone(),
+                kind: match file.status {
+                    git_panel::FileStatus::Modified | git_panel::FileStatus::Conflicted => file_tree::GitStatusKind::Modified,
+                    git_panel::FileStatus::Added => file_tree::GitStatusKind::Added,
+                    git_panel::FileStatus::Deleted => file_tree::GitStatusKind::Deleted,
+                    git_panel::FileStatus::Renamed => file_tree::GitStatusKind::Renamed,
+                    git_panel::FileStatus::Untracked => file_tree::GitStatusKind::Untracked,
+                },
+                staged: file.staged,
+            })
+            .collect();
+        let repo_root = store.repository().root().to_path_buf();
+        tree.update(cx, |tree, cx| tree.set_git_status(Some((repo_root, files)), cx));
     }
 
     fn ensure_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalPanel> {

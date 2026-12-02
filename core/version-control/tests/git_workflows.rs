@@ -10,7 +10,8 @@ use athas_version_control::{
    git_create_branch, git_create_stash, git_create_tag, git_delete_branch, git_delete_tag,
    git_discard_all_changes, git_discard_file_changes, git_get_stashes, git_get_tags,
    git_get_worktrees, git_init, git_log, git_pop_stash, git_remove_worktree, git_reset,
-   git_reset_all, git_stage_hunk, git_status, git_unstage_hunk, is_image_file,
+   git_reset_all, git_stage_hunk, git_status, git_status_diff_stats, git_unstage_hunk,
+   is_image_file,
 };
 use git2::{Repository, Signature, Time};
 use std::{fs, path::Path};
@@ -125,6 +126,113 @@ impl TestRepo {
 
 fn entry(path: &str, status: FileStatus, staged: bool) -> (String, FileStatus, bool) {
    (path.to_string(), status, staged)
+}
+
+#[test]
+fn status_lists_the_files_inside_untracked_folders() {
+   let repo = TestRepo::with_commit(&[("packages/core/index.ts", "core\n")]);
+   repo.write("packages/vscode/package.json", "{}\n");
+   repo.write("packages/vscode/src/extension.ts", "x\n");
+   repo.write("scratch/notes/today.md", "todo\n");
+
+   assert_eq!(
+      repo.status(),
+      vec![
+         entry("packages/vscode/package.json", FileStatus::Untracked, false),
+         entry("packages/vscode/src/extension.ts", FileStatus::Untracked, false),
+         entry("scratch/notes/today.md", FileStatus::Untracked, false),
+      ]
+   );
+}
+
+#[test]
+fn a_renamed_file_is_listed_and_counted_under_its_new_name() {
+   let repo = TestRepo::with_commit(&[("old.txt", "one\ntwo\nthree\nfour\n")]);
+   fs::rename(repo.root().join("old.txt"), repo.root().join("new.txt")).unwrap();
+   let mut index = repo.repo.index().unwrap();
+   index.remove_path(Path::new("old.txt")).unwrap();
+   index.add_path(Path::new("new.txt")).unwrap();
+   index.write().unwrap();
+   repo.write("new.txt", "one\ntwo\nthree\nfour\nfive\n");
+
+   assert_eq!(
+      repo.status(),
+      vec![
+         entry("new.txt", FileStatus::Modified, false),
+         entry("new.txt", FileStatus::Renamed, true),
+      ]
+   );
+   let stats: Vec<_> = git_status_diff_stats(repo.path.clone())
+      .unwrap()
+      .into_iter()
+      .map(|stat| (stat.file_path, stat.staged, stat.additions, stat.deletions))
+      .collect();
+   assert_eq!(stats, vec![("new.txt".to_string(), false, 1, 0)]);
+}
+
+#[test]
+fn committing_a_resolved_merge_makes_a_merge_commit() {
+   let repo = TestRepo::with_commit(&[("config.ts", "base\n")]);
+   let base = repo.repo.head().unwrap().peel_to_commit().unwrap();
+   let mut tree = repo.repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
+   tree
+      .insert("config.ts", repo.repo.blob(b"theirs\n").unwrap(), 0o100644)
+      .unwrap();
+   let tree = repo.repo.find_tree(tree.write().unwrap()).unwrap();
+   let signature = Signature::new("Test User", "test@example.com", &Time::new(1_700_000_100, 0)).unwrap();
+   let feature = repo
+      .repo
+      .commit(Some("refs/heads/feature"), &signature, &signature, "theirs", &tree, &[&base])
+      .unwrap();
+   repo.write("config.ts", "ours\n");
+   repo.commit_all("ours", 1_700_000_200);
+   let annotated = repo.repo.find_annotated_commit(feature).unwrap();
+   repo.repo.merge(&[&annotated], None, None).unwrap();
+   assert_eq!(repo.status(), vec![entry("config.ts", FileStatus::Conflicted, false)]);
+   assert!(git_commit(repo.path.clone(), "Merge feature".into(), false).is_err());
+
+   repo.write("config.ts", "resolved\n");
+   git_add(repo.path.clone(), "config.ts".into()).unwrap();
+   git_commit(repo.path.clone(), "Merge feature".into(), false).unwrap();
+
+   let head = repo.repo.head().unwrap().peel_to_commit().unwrap();
+   assert_eq!(head.parent_ids().collect::<Vec<_>>()[1], feature);
+   assert_eq!(head.parent_count(), 2);
+   assert_eq!(repo.repo.state(), git2::RepositoryState::Clean);
+   assert!(repo.status().is_empty());
+}
+
+#[test]
+fn status_lists_conflicted_files() {
+   let repo = TestRepo::with_commit(&[("config.ts", "base\n"), ("other.ts", "x\n")]);
+   repo.write("config.ts", "<<<<<<< ours\n=======\n>>>>>>> theirs\n");
+   let mut index = repo.repo.index().unwrap();
+   index.remove_path(Path::new("config.ts")).unwrap();
+   for (stage, text) in [(1u16, "base\n"), (2, "ours\n"), (3, "theirs\n")] {
+      let time = git2::IndexTime::new(0, 0);
+      index
+         .add(&git2::IndexEntry {
+            ctime: time,
+            mtime: time,
+            dev: 0,
+            ino: 0,
+            mode: 0o100644,
+            uid: 0,
+            gid: 0,
+            file_size: text.len() as u32,
+            id: repo.repo.blob(text.as_bytes()).unwrap(),
+            flags: (stage << 12) | "config.ts".len() as u16,
+            flags_extended: 0,
+            path: b"config.ts".to_vec(),
+         })
+         .unwrap();
+   }
+   index.write().unwrap();
+
+   assert_eq!(
+      repo.status(),
+      vec![entry("config.ts", FileStatus::Conflicted, false)]
+   );
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod agent;
 mod buffer;
 mod code_lens;
 mod commands;
+mod conflicts;
 mod completion;
 mod context_menu;
 mod display_map;
@@ -529,6 +530,9 @@ pub struct Editor {
     /// The last copy, so pasting it again restores whole lines and one piece per caret.
     clipboard: Option<ClipboardText>,
     disk_modified: Option<SystemTime>,
+    /// The file's repository as last seen (`workbench_api::Repositories`).
+    repository_seen: Option<workbench_api::RepositoryState>,
+    disk_check: Option<Task<()>>,
     changed_on_disk: bool,
     saving: bool,
     notice: Option<String>,
@@ -552,6 +556,7 @@ pub struct Editor {
     pub(crate) agent: agent::AgentState,
     pub(crate) ghost: inline_completion::GhostState,
     pub(crate) code_lens: code_lens::CodeLensState,
+    pub(crate) conflicts: conflicts::ConflictState,
     pub(crate) semantic: semantic::SemanticState,
     pub(crate) peek: Option<peek::PeekState>,
     peek_task: Option<Task<()>>,
@@ -609,6 +614,7 @@ impl Editor {
             }),
             cx.observe(&breakpoints, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_global::<workbench_api::Repositories>(|editor, cx| editor.repository_changed(cx)),
             cx.on_blur(&focus_handle, window, |editor, _, cx| {
                 editor.focused = false;
                 editor.ghost_blurred();
@@ -654,6 +660,8 @@ impl Editor {
             go_to_line: None,
             clipboard: None,
             disk_modified: None,
+            repository_seen: None,
+            disk_check: None,
             changed_on_disk: false,
             saving: false,
             notice: None,
@@ -675,6 +683,7 @@ impl Editor {
             agent: Default::default(),
             ghost: Default::default(),
             code_lens: Default::default(),
+            conflicts: Default::default(),
             semantic: Default::default(),
             peek: None,
             peek_task: None,
@@ -978,6 +987,7 @@ impl Editor {
                 self.refresh_git(cx);
                 self.refresh_agent_hunks(cx);
                 self.refresh_script_cells();
+                self.refresh_conflicts();
                 if let Some(line) = demo_line() {
                     self.go_to_line(line, None, cx);
                 }
@@ -1031,54 +1041,36 @@ impl Editor {
         }));
     }
 
-    /// Polls the file's modification time; reloads when it changed and the buffer is clean.
     /// Polls the file's modification time and reloads a clean buffer when it changed on disk.
-    /// The path and file system are read on every tick, so a Save As watches the new file; a
-    /// poll or load that a save or a rename overtook is dropped.
+    /// The path and file system are read on every tick, so a Save As watches the new file.
     fn watch_disk(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(DISK_POLL_INTERVAL).await;
-                let Ok((fs, path, seen)) = this.update(cx, |editor, _| (editor.fs.clone(), editor.path.clone(), editor.disk_modified)) else { break };
-                let check_fs = fs.clone();
-                let check_path = path.clone();
-                let modified = cx.background_spawn(async move { check_fs.modified(&check_path) }).await;
-                let reload = this.update(cx, |editor, _| {
-                    // A save (or Save As) since the poll began: its own write is not a change.
-                    if editor.path != path || editor.disk_modified != seen {
-                        return false;
-                    }
-                    if editor.status != Status::Ready || editor.saving || modified.is_none() || modified == editor.disk_modified {
-                        return false;
-                    }
-                    !(editor.last_dirty && editor.changed_on_disk)
-                });
-                match reload {
-                    Ok(true) => {
-                        let load_fs = fs.clone();
-                        let load_path = path.clone();
-                        let loaded = cx.background_spawn(async move { load_fs.load(&load_path) }).await;
-                        let updated = this.update(cx, |editor, cx| {
-                            if editor.path != path || editor.disk_modified != seen || editor.saving {
-                                return;
-                            }
-                            // Decided now, not before the load: keys typed while it ran make the
-                            // buffer dirty, and those must not be replaced.
-                            if !editor.last_dirty {
-                                editor.reload_from(loaded, cx);
-                            } else {
-                                editor.disk_changed_under_edits(loaded, cx);
-                            }
-                        });
-                        if updated.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(_) => break,
+                if !check_disk(&this, cx).await {
+                    break;
                 }
             }
         })
+    }
+
+
+    /// The repository's store read a new status: a hunk restored or a checkout may have rewritten
+    /// the file, so it is checked now rather than at the next poll, and a moved HEAD gives the
+    /// gutter a new base.
+    fn repository_changed(&mut self, cx: &mut Context<Self>) {
+        let Some((_, state)) = workbench_api::repository_state(cx, &self.path) else { return };
+        if self.repository_seen.as_ref() == Some(&state) {
+            return;
+        }
+        let head_moved = self.repository_seen.as_ref().is_some_and(|seen| seen.head != state.head);
+        self.repository_seen = Some(state);
+        if head_moved {
+            self.refresh_git(cx);
+        }
+        self.disk_check = Some(cx.spawn(async move |this, cx| {
+            check_disk(&this, cx).await;
+        }));
     }
 
     /// Replaces the whole text as one undoable edit and leaves the buffer unsaved (search's
@@ -1177,6 +1169,7 @@ impl Editor {
         self.shift_breakpoints(&line_shifts(&changes), cx);
         self.lsp_buffer_changed(&changes, cx);
         self.refresh_script_cells();
+        self.refresh_conflicts();
         self.schedule_auto_save(cx);
     }
 
@@ -1604,6 +1597,7 @@ impl Editor {
                         editor.document.mark_saved_as(rope);
                         editor.lsp_saved();
                         editor.refresh_git(cx);
+                        workbench_api::touch_repository(&editor.path, cx);
                         if manual {
                             editor.lint_saved(cx);
                         }
@@ -1673,6 +1667,7 @@ impl Editor {
                         }
                         editor.attach_lsp(cx);
                         editor.refresh_git(cx);
+                        workbench_api::touch_repository(&editor.path, cx);
                         let dirty = editor.document.is_dirty();
                         editor.last_dirty = dirty;
                         cx.emit(EditorEvent::PathChanged { old, new: path.clone() });
@@ -2293,6 +2288,47 @@ impl Render for Editor {
             .children(blame_card)
             .children(self.context_menu.as_ref().map(|menu| menu.render()))
             .into_any_element()
+    }
+}
+
+/// Reads the file's modification time and reloads a clean buffer when it changed on disk, or
+/// marks a dirty one; `false` once the editor is gone. A check or load that a save or a rename
+/// overtook is dropped.
+async fn check_disk(this: &gpui::WeakEntity<Editor>, cx: &mut gpui::AsyncApp) -> bool {
+    let Ok((fs, path, seen)) = this.update(cx, |editor, _| (editor.fs.clone(), editor.path.clone(), editor.disk_modified)) else { return false };
+    let check_fs = fs.clone();
+    let check_path = path.clone();
+    let modified = cx.background_spawn(async move { check_fs.modified(&check_path) }).await;
+    let reload = this.update(cx, |editor, _| {
+        // A save (or Save As) since the check began: its own write is not a change.
+        if editor.path != path || editor.disk_modified != seen {
+            return false;
+        }
+        if editor.status != Status::Ready || editor.saving || modified.is_none() || modified == editor.disk_modified {
+            return false;
+        }
+        !(editor.last_dirty && editor.changed_on_disk)
+    });
+    match reload {
+        Ok(true) => {
+            let load_path = path.clone();
+            let loaded = cx.background_spawn(async move { fs.load(&load_path) }).await;
+            this.update(cx, |editor, cx| {
+                if editor.path != path || editor.disk_modified != seen || editor.saving {
+                    return;
+                }
+                // Decided now, not before the load: keys typed while it ran make the buffer
+                // dirty, and those must not be replaced.
+                if !editor.last_dirty {
+                    editor.reload_from(loaded, cx);
+                } else {
+                    editor.disk_changed_under_edits(loaded, cx);
+                }
+            })
+            .is_ok()
+        }
+        Ok(false) => true,
+        Err(_) => false,
     }
 }
 
