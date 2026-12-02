@@ -36,6 +36,7 @@ impl RenderOnce for Switch {
         let theme = cx.theme();
         let colors = &theme.colors;
         let checked = self.checked;
+        let mark = crate::inspect::mark(crate::inspect::Role::Switch, || self.id.to_string().into());
         div()
             .id(self.id)
             .flex()
@@ -60,5 +61,6 @@ impl RenderOnce for Switch {
             .when_some(self.on_change.filter(|_| !self.disabled), |this, handler| {
                 this.on_click(move |_, window, cx| handler(!checked, window, cx))
             })
+            .children(mark)
     }
 }

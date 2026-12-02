@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{CliRequest, transport};
+use crate::{CliRequest, dev::DevCommand, transport};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -23,6 +23,9 @@ pub enum Message {
     Open { requests: Vec<CliRequest> },
     /// Asks whether the app is still there.
     Ping,
+    /// Drives a development build (`athas-cli dev`). `window` is an id from `dev windows`; the
+    /// window in front without one.
+    Dev { window: Option<u64>, command: DevCommand },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,6 +33,8 @@ pub enum Message {
 pub enum Reply {
     Ok,
     Error { message: String },
+    /// What a `Message::Dev` reported.
+    Dev { data: serde_json::Value },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,6 +130,23 @@ mod tests {
         assert_eq!(send(&path, &Message::Open { requests: requests.clone() }).unwrap(), Reply::Ok);
         server.join().unwrap();
         assert_eq!(received.try_iter().collect::<Vec<_>>(), vec![Message::Open { requests }]);
+    }
+
+    #[test]
+    fn a_dev_command_gets_its_report_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, listener) = listen(&dir);
+        let server = thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            serve(&mut stream, |message| match message {
+                Message::Dev { window: Some(3), command: DevCommand::Hover { target: crate::dev::Target::At { x, y } } } => Reply::Dev { data: serde_json::json!({ "x": x, "y": y }) },
+                other => Reply::Error { message: format!("unexpected {other:?}") },
+            })
+            .unwrap();
+        });
+        let reply = send(&path, &Message::Dev { window: Some(3), command: DevCommand::Hover { target: crate::dev::Target::At { x: 4., y: 8.5 } } }).unwrap();
+        server.join().unwrap();
+        assert_eq!(reply, Reply::Dev { data: serde_json::json!({ "x": 4.0, "y": 8.5 }) });
     }
 
     #[test]

@@ -26,12 +26,42 @@ fn main() -> ExitCode {
             println!("athas {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        // Debug builds only: a shipped `athas dev` opens the folder `dev`.
+        #[cfg(debug_assertions)]
+        Some("dev") => return dev(&args[1..]),
         _ => {}
     }
     match run(&args) {
         Ok(code) => code,
         Err(message) => {
             eprintln!("athas: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn dev(args: &[String]) -> ExitCode {
+    if matches!(args.first().map(String::as_str), None | Some("help" | "-h" | "--help")) {
+        print!("{}", cli::dev::DEV_HELP_TEXT);
+        return ExitCode::SUCCESS;
+    }
+    let outcome = std::env::current_dir()
+        .map_err(|error| format!("could not read the working directory: {error}"))
+        .and_then(|cwd| cli::dev::parse(args, &cwd))
+        .and_then(|invocation| {
+            let socket = transport::socket_path().ok_or("could not find the Athas data folder")?;
+            cli::dev::execute(&socket, invocation)
+        });
+    match outcome {
+        Ok(results) => {
+            for result in results {
+                println!("{}", serde_json::to_string_pretty(&result).unwrap_or_default());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("athas dev: {message}");
             ExitCode::FAILURE
         }
     }
@@ -75,7 +105,7 @@ fn open(socket: &Path, requests: Vec<CliRequest>) -> Result<(), String> {
         }
     };
     match reply {
-        Reply::Ok => Ok(()),
+        Reply::Ok | Reply::Dev { .. } => Ok(()),
         Reply::Error { message } => Err(message),
     }
 }

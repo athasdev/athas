@@ -175,6 +175,7 @@ impl SidebarListItem {
 
 impl RenderOnce for SidebarListItem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mark = crate::inspect::mark(crate::inspect::Role::Row, || self.label.clone());
         let theme = cx.theme();
         let colors = &theme.colors;
         let clipped = self.clipped.clone().or_else(|| self.text_tooltip.is_some().then(Rc::default));
@@ -341,6 +342,7 @@ impl RenderOnce for SidebarListItem {
             .when_some(self.on_secondary, |this, handler| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| handler(event, window, cx))
             })
+            .children(mark)
     }
 }
 
@@ -520,11 +522,13 @@ impl RenderOnce for FolderRow {
         let colors = &cx.theme().colors;
         let (subtle, muted) = (colors.subtle_foreground, colors.muted_foreground);
         let folder = if self.expanded { IconName::FolderOpen } else { IconName::Folder };
+        let mark = crate::inspect::mark(crate::inspect::Role::Row, || self.label.clone());
         fold_row(self.id, self.expanded, cx)
             .child(Icon::new(folder).size(IconSize::XSmall).color(subtle))
             .child(div().min_w_0().truncate().text_size(typography::text_sm()).text_color(muted).child(self.label))
             .children(self.count.map(|count| div().flex_none().text_size(typography::text_caption()).text_color(subtle).child(count.to_string())))
             .when_some(self.on_toggle, |this, handler| this.on_click(move |event, window, cx| handler(event, window, cx)))
+            .children(mark)
     }
 }
 

@@ -8,6 +8,10 @@ publish.workspace = true
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
+[features]
+# `cargo build -p athas --features dev-bridge`: a development build `athas-cli dev …` can drive.
+dev-bridge = ["platform/dev-bridge", "gpui_platform/test-support"]
+
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
