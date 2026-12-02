@@ -424,11 +424,8 @@ pub struct GitPanel {
     self_collapsed: bool,
     /// Sections folded by the user, by repository key; kept between runs.
     collapsed_keys: HashSet<String>,
-    /// The workspace watcher drives refreshes, so polling stays off.
+    /// The project's file watcher drives refreshes (`set_watched`), so polling stays off.
     watching: bool,
-    #[cfg(not(target_family = "wasm"))]
-    _watcher: Option<Box<dyn std::any::Any>>,
-    _watch_task: Option<Task<()>>,
     /// When the last full refresh (branches, stashes, worktrees, history) ran.
     last_full_reload: Option<web_time::Instant>,
     /// When the window last brought a refresh by coming to the front.
@@ -594,9 +591,6 @@ impl GitPanel {
             self_collapsed: false,
             collapsed_keys: HashSet::new(),
             watching: false,
-            #[cfg(not(target_family = "wasm"))]
-            _watcher: None,
-            _watch_task: None,
             last_full_reload: None,
             last_activation_reload: None,
             multi_scroll: gpui::ScrollHandle::new(),
@@ -605,7 +599,6 @@ impl GitPanel {
         if !embedded {
             panel.restore_remembered_repositories(window, cx);
             panel.scan_repositories(root.clone(), window, cx);
-            panel.start_watching(cx);
         }
         panel.discover(root, cx);
         panel
@@ -2618,31 +2611,24 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_store_hears_git_commands_run_outside_the_app(cx: &mut TestAppContext) {
+    fn a_watched_git_change_reloads_the_panel(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let dir = changed_repo();
-        let repo = repository::discover(dir.path()).unwrap();
-        let store = cx.update(|cx| GitStore::for_repository(repo, cx));
-        let staged = |cx: &mut TestAppContext| {
-            store.read_with(cx, |store, _| match store.status() {
-                Some(Ok(tree)) => Some(tree.files.iter().any(|file| file.staged)),
-                _ => None,
-            })
-        };
-        let wait = |cx: &mut TestAppContext, want: bool| {
-            for _ in 0..300 {
-                cx.executor().advance_clock(Duration::from_millis(200));
-                cx.run_until_parked();
-                if staged(cx) == Some(want) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            panic!("timed out waiting for staged == {want}");
-        };
-        wait(cx, false);
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        // As the project watcher reports them: under the folder's real path (macOS's /var is
+        // /private/var).
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.unstaged.len() == 1 && !panel.reloading));
+        panel.update(cx, |panel, _| panel.set_watched(true));
+
         git(dir.path(), &["add", "a.txt"]);
-        wait(cx, true);
+        let index = root.join(".git/index");
+        panel.update(cx, |panel, cx| panel.watched_changes(&[], &[index.clone()], true, false, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.staged.len() == 1 && !panel.reloading));
     }
 
     #[gpui::test]

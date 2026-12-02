@@ -240,6 +240,8 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_millis(1000);
 const DETECT_SAMPLE: usize = 64 * 1024;
 const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const DISK_POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How often a file the project's watcher reports on is still checked, in case an event is lost.
+const WATCHED_DISK_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The path a file's language is picked by: untitled documents are markdown.
 fn language_path(path: &Path) -> PathBuf {
@@ -533,6 +535,9 @@ pub struct Editor {
     /// The file's repository as last seen (`workbench_api::Repositories`).
     repository_seen: Option<workbench_api::RepositoryState>,
     disk_check: Option<Task<()>>,
+    /// The project's watcher reports changes to this file ([`Editor::disk_changed`]), so polling
+    /// slows to a safety net.
+    disk_events: bool,
     changed_on_disk: bool,
     saving: bool,
     notice: Option<String>,
@@ -662,6 +667,7 @@ impl Editor {
             disk_modified: None,
             repository_seen: None,
             disk_check: None,
+            disk_events: false,
             changed_on_disk: false,
             saving: false,
             notice: None,
@@ -1046,7 +1052,8 @@ impl Editor {
     fn watch_disk(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(DISK_POLL_INTERVAL).await;
+                let Ok(interval) = this.update(cx, |editor, _| if editor.disk_events { WATCHED_DISK_POLL_INTERVAL } else { DISK_POLL_INTERVAL }) else { break };
+                cx.background_executor().timer(interval).await;
                 if !check_disk(&this, cx).await {
                     break;
                 }
@@ -1068,6 +1075,17 @@ impl Editor {
         if head_moved {
             self.refresh_git(cx);
         }
+        self.disk_changed(cx);
+    }
+
+    /// Whether the project's watcher reports changes to this file, which then come through
+    /// [`Editor::disk_changed`] and let the poll slow down.
+    pub fn set_disk_events(&mut self, on: bool) {
+        self.disk_events = on;
+    }
+
+    /// The project's watcher saw this file change: checked now rather than at the next poll.
+    pub fn disk_changed(&mut self, cx: &mut Context<Self>) {
         self.disk_check = Some(cx.spawn(async move |this, cx| {
             check_disk(&this, cx).await;
         }));
@@ -1658,6 +1676,8 @@ impl Editor {
                 match result {
                     Ok(modified) => {
                         let old = std::mem::replace(&mut editor.path, path.clone());
+                        // Whether a watcher covers the new path is the workbench's to say again.
+                        editor.disk_events = false;
                         editor.disk_modified = modified;
                         editor.document.mark_saved_as(rope);
                         let language = syntax::language_for_path(&path);

@@ -1,11 +1,11 @@
 //! One status per repository, read once and shared. The panel, the file tree's colours and the
 //! views told through `workbench_api` all show the same read instead of each polling git.
 //!
-//! A read starts when someone asks ([`GitStore::read`]: the panel, on its watcher's changes or
-//! its fallback poll), when git's own files change (a commit, a checkout, a stage from a
-//! terminal), and when something in the app writes under the repository
-//! (`workbench_api::touch_repository`). It never polls on its own, so an idle window does no git
-//! work. Reads never overlap: asks that come in during one share the next.
+//! A read starts when someone asks ([`GitStore::read`]: the panel, on the project watcher's
+//! changes or its fallback poll), and when files under the repository change, git's own included
+//! (`workbench_api::touch_repository`, from the project watcher, a save, a hunk action). It
+//! watches and polls nothing itself, so an idle window does no git work. Reads never overlap:
+//! asks that come in during one share the next.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -33,8 +33,6 @@ pub struct GitStore {
     /// A read without anyone waiting, asked for while one ran.
     again: bool,
     scheduled: Option<Task<()>>,
-    #[cfg(not(target_family = "wasm"))]
-    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl EventEmitter<GitStoreEvent> for GitStore {}
@@ -77,8 +75,6 @@ impl GitStore {
 
     fn new(repo: Arc<dyn GitRepository>, cx: &mut Context<Self>) -> Self {
         let mut store = Self {
-            #[cfg(not(target_family = "wasm"))]
-            _watcher: watch_git_dir(repo.root(), cx),
             repo,
             status: None,
             reading: false,
@@ -157,39 +153,4 @@ impl GitStore {
             self.start(cx);
         }
     }
-}
-
-/// Watches the files git itself writes when the repository changes: HEAD, the index, refs and a
-/// merge's state. Not the working tree: the file tree's watcher, saves and the poll cover that.
-#[cfg(not(target_family = "wasm"))]
-fn watch_git_dir(root: &std::path::Path, cx: &mut Context<GitStore>) -> Option<notify::RecommendedWatcher> {
-    use futures::StreamExt as _;
-    use notify::{RecursiveMode, Watcher as _};
-
-    let git_dir = git2::Repository::open(root).ok()?.path().to_path_buf();
-    let (sender, mut receiver) = futures::channel::mpsc::unbounded::<()>();
-    let watched = git_dir.clone();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let Ok(event) = event else { return };
-        let relevant = event.paths.iter().any(|path| {
-            let Ok(relative) = path.strip_prefix(&watched) else { return false };
-            let name = relative.to_string_lossy();
-            !name.ends_with(".lock") && (relative.starts_with("refs") || matches!(name.as_ref(), "HEAD" | "index" | "packed-refs" | "MERGE_HEAD" | "ORIG_HEAD"))
-        });
-        if relevant {
-            sender.unbounded_send(()).ok();
-        }
-    })
-    .ok()?;
-    watcher.watch(&git_dir, RecursiveMode::NonRecursive).ok()?;
-    watcher.watch(&git_dir.join("refs"), RecursiveMode::Recursive).ok();
-    cx.spawn(async move |this, cx| {
-        while receiver.next().await.is_some() {
-            if this.update(cx, |store, cx| store.schedule(cx)).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
-    Some(watcher)
 }

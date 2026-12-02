@@ -3600,7 +3600,6 @@ name = "git_panel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "athas-version-control",
  "dirs 6.0.0",
  "extensions",
@@ -3613,7 +3612,6 @@ dependencies = [
  "keymap",
  "log",
  "notifications",
- "notify",
  "palette",
  "paths",
  "serde",

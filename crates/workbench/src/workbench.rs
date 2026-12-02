@@ -8,6 +8,7 @@ pub(crate) mod secondary;
 pub mod agent_usage;
 mod centre;
 mod centre_views;
+mod project_hub;
 mod claude_ide_hooks;
 #[cfg(not(target_family = "wasm"))]
 mod collaboration_hooks;
@@ -584,6 +585,8 @@ pub struct Workbench {
     /// The git status the Files tool colors its rows with: the project's repository's shared
     /// store, once found.
     tree_git_status: Option<TreeGitStatus>,
+    /// The services of the project in front (its file watcher), whichever tools are open.
+    project_hub: Option<project_hub::ProjectHub>,
     /// The session whose sidebar row is being renamed, and its field.
     pub(crate) session_rename: Option<(SessionId, Entity<ui::TextInput>, Subscription, std::time::Instant)>,
     /// How many rows a project's session list shows past its first few, by project id (absent:
@@ -835,6 +838,7 @@ impl Workbench {
             jump_list: Default::default(),
             onboarding_reopened: false,
             tree_git_status: None,
+            project_hub: None,
             session_rename: None,
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
@@ -1019,15 +1023,20 @@ impl Workbench {
     fn sync_tool_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.state.active_project().map(|project| PathBuf::from(&project.path));
         let view = self.state.layout.sidebar_view;
+        self.sync_project_hub(cx);
 
         let stale_tree = self.file_tree.as_ref().is_some_and(|(tree, _)| Some(tree.read(cx).root()) != root.as_deref());
         if stale_tree || root.is_none() {
             self.file_tree = None;
         }
-        if self.file_tree.is_none() && view == SidebarView::Files && let Some(root) = root.clone() {
+        if self.file_tree.is_none()
+            && view == SidebarView::Files
+            && let Some(root) = root.clone()
+            && let Some(watcher) = self.project_hub.as_ref().map(|hub| hub.watcher.clone())
+        {
             let tree = cx.new(|cx| match remote_projects::file_tree_fs(&root) {
-                Some(fs) => FileTree::with_fs(root, fs, cx),
-                None => FileTree::new(root, window, cx),
+                Some(fs) => FileTree::with_fs(root, fs, &watcher, cx),
+                None => FileTree::new(root, &watcher, window, cx),
             });
             let subscription = cx.subscribe_in(&tree, window, |this, _, event: &FileTreeEvent, window, cx| match event {
                 FileTreeEvent::OpenFiles(paths) => {
@@ -1175,6 +1184,7 @@ impl Workbench {
                 workbench_api::set_git_repository(cx, root);
             });
             self.git_panel = Some((git, [subscription, observer]));
+            self.sync_git_panel_watch(cx);
         }
 
         // Each project keeps its own terminals: the ones of the project that left wait for it.

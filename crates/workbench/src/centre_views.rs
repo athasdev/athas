@@ -575,6 +575,7 @@ impl Workbench {
                         editor
                     });
                     extensions_ui::prompt_install_for_path(&saved_path, cx);
+                    self.set_editor_disk_events(&editor, cx);
                     let lsp_subscription = cx.subscribe_in(&editor, window, |this, _, event: &editor::LspEvent, window, cx| match event {
                         editor::LspEvent::OpenLocation { path, line, column } => {
                             this.open_file_at(path.clone(), Some(*line as u32), Some(*column as u32), cx)
