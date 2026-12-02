@@ -31,6 +31,7 @@ pub fn provider_settings(settings: &settings::Settings) -> ProviderSettings {
         custom_base_url: settings.ai_custombase_url.clone(),
         custom_model_id: settings.ai_custom_model_id.clone(),
         ollama_base_url: settings.ollama_base_url.clone(),
+        litellm_base_url: settings.litellm_base_url.clone(),
     }
 }
 

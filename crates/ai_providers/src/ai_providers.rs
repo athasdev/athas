@@ -1,6 +1,7 @@
 //! Model providers for Athas's built-in agent and inline completion: Anthropic's Messages API and
 //! OpenAI-compatible chat completions (OpenAI, OpenRouter, Ollama, Mistral, xAI, DeepSeek, Qwen,
-//! Gemini's OpenAI endpoint, Vercel's gateway, a custom endpoint and Athas's hosted models),
+//! Gemini's OpenAI endpoint, Vercel's gateway, a LiteLLM proxy, a custom endpoint and Athas's hosted
+//! models),
 //! streamed, with tool calls, keys from the OS keychain, and the agent loop that drives them.
 //!
 //! Ported from Athas's `features/ai/services/providers`, `features/ai/intelligence` and
@@ -17,6 +18,7 @@ pub mod external;
 pub mod gate;
 pub mod http;
 pub mod inline_edit;
+pub mod litellm;
 pub mod local;
 pub mod message;
 pub mod openai;
@@ -29,7 +31,7 @@ pub use agent::{AgentConfig, AgentEvent, AgentHost, RequestLimits, StepLimits, f
 pub use cancel::CancelToken;
 pub use catalog::{Model, PROVIDERS, Provider, WireFormat};
 pub use completion::{CompletionError, CompletionRequest, ContextSnippet, InlineCompletionProvider, NearbyDiagnostic};
-pub use connection::{ConnectError, Connection, EventStream, ProviderSettings, OllamaToolSupport, RemoteModel, chat_models, discover_ollama_models};
+pub use connection::{ConnectError, Connection, EventStream, ModelMeta, ProviderSettings, OllamaToolSupport, RemoteModel, chat_models, discover_ollama_models};
 pub use gate::{ConnectionGate, GateTask, check_connection, check_task_connection, connection_gate, set_connection_gate};
 pub use external::{ExternalProvider, ExternalProviders, external_providers, set_external_providers};
 pub use inline_edit::{InlineEditRequest, InlineEditor, TextFeature};
