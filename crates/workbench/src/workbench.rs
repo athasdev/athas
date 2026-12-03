@@ -2724,6 +2724,16 @@ impl Workbench {
                     .into(),
             );
         }
+        let id = id.clone();
+        entries.push(
+            MenuItem::new("Close project")
+                .icon(ui::IconName::X)
+                .on_select(move |window, cx| {
+                    let id = id.clone();
+                    weak.update(cx, |this, cx| this.close_tabs_guarded(move |state| state.close_project(&id), window, cx)).ok();
+                })
+                .into(),
+        );
         entries
     }
 
