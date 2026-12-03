@@ -10,3 +10,6 @@ path = "src/workbench_api.rs"
 
 [dependencies]
 gpui.workspace = true
+
+[lints]
+workspace = true

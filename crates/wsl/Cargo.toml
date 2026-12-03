@@ -11,8 +11,11 @@ path = "src/wsl.rs"
 [dependencies]
 anyhow.workspace = true
 gpui.workspace = true
-file_tree = { path = "../file_tree" }
+file_tree.workspace = true
 # The remote backends' shapes: `FileAccess`, `Contents` and `RemoteGit` over a `GitRunner`.
-remote = { path = "../remote" }
+remote.workspace = true
 # Athas's WSL crate (no Tauri dependency): distributions, path translation, file commands.
-athas_wsl = { package = "athas-wsl", path = "../../core/wsl" }
+wsl_core.workspace = true
+
+[lints]
+workspace = true

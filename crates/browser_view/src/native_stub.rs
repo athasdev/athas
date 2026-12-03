@@ -59,6 +59,6 @@ impl NativeWebView {
     }
 }
 
-pub fn capabilities() -> athas_browser::BrowserCapabilities {
-    athas_browser::BrowserCapabilities { holes: false, snapshots: false }
+pub fn capabilities() -> browser::BrowserCapabilities {
+    browser::BrowserCapabilities { holes: false, snapshots: false }
 }

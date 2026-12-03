@@ -1,4 +1,4 @@
-//! The web's `athas_docker`: the crate's types, compiled from its sources with both serde
+//! The web's `docker`: the crate's types, compiled from its sources with both serde
 //! directions (`build.rs`), and its calls asked of the workspace server (`relay`).
 
 use std::ffi::OsString;

@@ -154,7 +154,7 @@ mod tests {
     fn every_resolved_address_is_one_a_tab_may_load() {
         for input in ["localhost:5173", "athas.dev", "react hooks", ":3000", "about:blank", "javascript:alert(1)"] {
             let url = resolve(input).unwrap();
-            assert!(athas_browser::parse_browser_url(&url).is_ok(), "{input} -> {url}");
+            assert!(browser::parse_browser_url(&url).is_ok(), "{input} -> {url}");
         }
     }
 }

@@ -18,45 +18,46 @@ name = "github_snapshot"
 required-features = ["snapshot"]
 
 [dependencies]
-log = "0.4"
-paths = { path = "../paths" }
+log.workspace = true
+paths.workspace = true
 # The account menu's linked GitHub account (`registerGitHubLinkedAccount`).
-account = { path = "../account" }
+account.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-theme = { path = "../theme" }
+theme.workspace = true
 # The diff highlighter the Source Control diff uses, so a PR's lines are coloured the same way.
-git_diff = { path = "../git_diff" }
-ui = { path = "../ui" }
-workbench_api = { path = "../workbench_api" }
+git_diff.workspace = true
+ui.workspace = true
+workbench_api.workspace = true
 # Changed files under sticky headers, with the file navigator.
-multibuffer = { path = "../multibuffer" }
-settings = { path = "../settings" }
-keymap = { path = "../keymap" }
+multibuffer.workspace = true
+settings.workspace = true
+keymap.workspace = true
 # Quick open's GitHub section rows.
-palette = { path = "../palette" }
-notifications = { path = "../notifications" }
+palette.workspace = true
+notifications.workspace = true
 # The GitHub calls the web build relays to the workspace server.
-web_protocol = { path = "../web_protocol" }
+web_protocol.workspace = true
 serde.workspace = true
-web-time = "1"
+web-time.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-markdown = { path = "../markdown" }
+markdown.workspace = true
+# The GitHub models; on the desktop the `native` feature below adds the REST client.
+github.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-secure_storage = { path = "../secure_storage" }
-# The old app's GitHub REST client and token sources (no Tauri dependency).
-athas-github = { path = "../../core/github" }
+secure_storage.workspace = true
+# The REST client and token sources; the web build takes only the models (see [dependencies]).
+github = { workspace = true, features = ["native"] }
 # The same libgit2 build the other tools use; reads the project's remotes and branch.
-git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
-
-# The web build compiles the client's types (`models.rs`) from its sources, derives and all.
-[target.'cfg(target_family = "wasm")'.dependencies]
-specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
+git2.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 # The headless snapshot example (`cargo run -p github_panel --example github_snapshot`).
 gpui_platform = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

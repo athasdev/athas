@@ -15,11 +15,14 @@ serde_json.workspace = true
 # the desktop app. Only the types and the Connect framing build for wasm.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The same rustls-only reqwest build telemetry and the GitHub client use.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots"] }
+reqwest = { workspace = true, features = ["blocking", "json"] }
 base64 = "0.22"
 # The key the provider is reached with lives in the OS keychain, not in settings.
-secure_storage = { path = "../secure_storage" }
-paths = { path = "../paths" }
+secure_storage.workspace = true
+paths.workspace = true
 
 [dev-dependencies]
-telemetry = { path = "../telemetry", features = ["test-support"] }
+telemetry = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

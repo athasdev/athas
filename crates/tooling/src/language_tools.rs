@@ -174,7 +174,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(ToolInstaller::bin_file_name(name));
         #[cfg(unix)]
-        athas_test_support::write_executable(&path, "#!/bin/sh\n");
+        test_support::write_executable(&path, "#!/bin/sh\n");
         #[cfg(not(unix))]
         fs::write(&path, "#!/bin/sh\n").unwrap();
         path

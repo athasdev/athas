@@ -216,11 +216,11 @@ mod memory {
 
 /// Hands the watcher's batches to the panel's task.
 #[cfg(not(target_family = "wasm"))]
-struct Sink(futures::channel::mpsc::UnboundedSender<athas_project::WorkspaceFileChanges>);
+struct Sink(futures::channel::mpsc::UnboundedSender<project::WorkspaceFileChanges>);
 
 #[cfg(not(target_family = "wasm"))]
-impl athas_project::WorkspaceChangeSink for Sink {
-    fn deliver(&self, changes: &athas_project::WorkspaceFileChanges, _: &[athas_project::Subscriber]) {
+impl project::WorkspaceChangeSink for Sink {
+    fn deliver(&self, changes: &project::WorkspaceFileChanges, _: &[project::Subscriber]) {
         self.0.unbounded_send(changes.clone()).ok();
     }
 }
@@ -340,8 +340,8 @@ impl GitPanel {
             }
             let (sender, mut receiver) = futures::channel::mpsc::unbounded();
             let setup = cx.background_spawn(async move {
-                let watcher = athas_project::FileWatcher::new(std::sync::Arc::new(Sink(sender)));
-                match watcher.watch_root(&root, athas_project::Subscriber::Window("git-panel".into())) {
+                let watcher = project::FileWatcher::new(std::sync::Arc::new(Sink(sender)));
+                match watcher.watch_root(&root, project::Subscriber::Window("git-panel".into())) {
                     Ok(()) => Some(watcher),
                     Err(error) => {
                         log::warn!("[git] could not watch {}: {error}; falling back to polling", root.display());
@@ -382,7 +382,7 @@ impl GitPanel {
     /// Refreshes the sections a watcher batch touches: the working tree of the repository
     /// holding each changed file, everything of a repository whose `.git` state moved.
     #[cfg(not(target_family = "wasm"))]
-    fn apply_watched(&mut self, batch: &athas_project::WorkspaceFileChanges, cx: &mut Context<Self>) {
+    fn apply_watched(&mut self, batch: &project::WorkspaceFileChanges, cx: &mut Context<Self>) {
         if !self.settings.auto_refresh {
             return;
         }

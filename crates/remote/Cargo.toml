@@ -15,32 +15,35 @@ git_panel = ["dep:git_panel"]
 terminal_view = ["dep:terminal_view"]
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-file_tree = { path = "../file_tree" }
-editor = { path = "../editor", optional = true }
-git_panel = { path = "../git_panel", optional = true }
-terminal_view = { path = "../terminal_view", optional = true }
+theme.workspace = true
+ui.workspace = true
+file_tree.workspace = true
+editor = { workspace = true, optional = true }
+git_panel = { workspace = true, optional = true }
+terminal_view = { workspace = true, optional = true }
 # Athas's project crate: the locked, atomic text mutation the trust store is written with.
-athas_project = { package = "athas-project", path = "../../core/project" }
+project.workspace = true
 # libssh2 has no pure-Rust crypto backend: on macOS and Linux it links OpenSSL's libcrypto, so
 # OpenSSL is vendored for portable builds, as Athas's `crates/remote` does.
 ssh2 = { version = "0.9", features = ["vendored-openssl"] }
-secure_storage = { path = "../secure_storage" }
+secure_storage.workspace = true
 # Saved machines are an environment a session can run its commands in (`src/sandbox.rs`).
-sandbox = { path = "../sandbox" }
+sandbox.workspace = true
 base64 = "0.22"
-sha2 = "0.10"
+sha2.workspace = true
 dirs = "6"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 # `examples/remote_snapshot.rs` renders the views into PNGs without a window.
 gpui_platform = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-tempfile = "3"
+image = { workspace = true, features = ["png"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

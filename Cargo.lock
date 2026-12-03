@@ -205,8 +205,6 @@ dependencies = [
  "ai_providers",
  "ai_tools",
  "anyhow",
- "athas-project",
- "athas-runtime",
  "base64 0.22.1",
  "block2 0.6.2",
  "bzip2",
@@ -231,7 +229,9 @@ dependencies = [
  "onboarding",
  "palette",
  "paths",
+ "project",
  "pulldown-cmark",
+ "runtime",
  "sandbox",
  "serde",
  "serde_json",
@@ -682,153 +682,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "athas-browser"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "specta",
- "url",
-]
-
-[[package]]
-name = "athas-claude-ide"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dirs 5.0.1",
- "futures-util",
- "getrandom 0.2.17",
- "log",
- "serde",
- "serde_json",
- "specta",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "athas-docker"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "specta",
- "tar",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "athas-exec-path"
-version = "0.1.0"
-dependencies = [
- "libc",
- "tempfile",
- "which 7.0.3",
-]
-
-[[package]]
-name = "athas-fff-search"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "fff-search",
- "ignore",
- "serde",
- "specta",
-]
-
-[[package]]
-name = "athas-github"
-version = "0.1.0"
-dependencies = [
- "athas-exec-path",
- "git2 0.20.4",
- "log",
- "reqwest",
- "serde",
- "serde_json",
- "specta",
-]
-
-[[package]]
-name = "athas-project"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "dunce",
- "ignore",
- "log",
- "notify",
- "roxmltree 0.20.0",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "specta",
- "tempfile",
- "url",
- "walkdir",
-]
-
-[[package]]
-name = "athas-runtime"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "log",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "specta",
- "tar",
- "tempfile",
- "tokio",
- "which 7.0.3",
- "zip",
-]
-
-[[package]]
-name = "athas-test-support"
-version = "0.1.0"
-
-[[package]]
-name = "athas-version-control"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "athas-wsl",
- "base64 0.21.7",
- "chrono",
- "git2 0.20.4",
- "log",
- "serde",
- "specta",
- "tempfile",
-]
-
-[[package]]
-name = "athas-wsl"
-version = "0.1.0"
-dependencies = [
- "athas-project",
- "serde",
- "specta",
-]
-
-[[package]]
 name = "athas_server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-github",
  "docker_view",
  "file_tree",
  "git2 0.20.4",
+ "github",
  "github_panel",
  "httparse",
  "ignore",
@@ -878,7 +739,6 @@ dependencies = [
  "account",
  "agent_ui",
  "anyhow",
- "athas-github",
  "athas_server",
  "browser_view",
  "collaboration",
@@ -890,6 +750,7 @@ dependencies = [
  "futures",
  "git_diff",
  "git_panel",
+ "github",
  "github_panel",
  "gpui-pre",
  "gpui-pre-platform",
@@ -1276,6 +1137,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "url",
+]
+
+[[package]]
 name = "browser_view"
 version = "0.1.0"
 dependencies = [
@@ -1283,9 +1155,9 @@ dependencies = [
  "aes 0.8.4",
  "aes-gcm",
  "anyhow",
- "athas-browser",
  "base64 0.22.1",
  "block2 0.6.2",
+ "browser",
  "cbc",
  "dirs 6.0.0",
  "editor",
@@ -1641,13 +1513,18 @@ name = "claude_ide"
 version = "0.1.0"
 dependencies = [
  "agent_ui",
- "athas-claude-ide",
+ "async-trait",
+ "dirs 5.0.1",
  "futures",
  "futures-util",
+ "getrandom 0.2.17",
  "gpui-pre",
+ "log",
  "lsp_client",
+ "serde",
  "serde_json",
  "settings",
+ "specta",
  "tempfile",
  "theme",
  "tokio",
@@ -2496,10 +2373,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "docker"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "specta",
+ "tar",
+ "tempfile",
+ "test_support",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "docker_view"
 version = "0.1.0"
 dependencies = [
- "athas-docker",
+ "docker",
  "extensions",
  "futures",
  "gpui-pre",
@@ -2617,7 +2508,6 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "base64 0.22.1",
  "dap",
  "extensions",
@@ -2628,6 +2518,7 @@ dependencies = [
  "lsp_client",
  "markdown",
  "notifications",
+ "project",
  "regex",
  "reqwest",
  "ropey",
@@ -3069,11 +2960,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "file_search"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fff-search",
+ "ignore",
+ "serde",
+ "specta",
+ "tempfile",
+]
+
+[[package]]
 name = "file_tree"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "extensions",
  "futures",
  "gpui-pre",
@@ -3081,6 +2983,7 @@ dependencies = [
  "notifications",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "project",
  "raw-window-handle",
  "settings",
  "tempfile",
@@ -3579,7 +3482,6 @@ name = "git_diff"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-version-control",
  "editor",
  "git2 0.20.4",
  "gpui-pre",
@@ -3591,6 +3493,7 @@ dependencies = [
  "tempfile",
  "theme",
  "ui",
+ "version_control",
  "web-time",
  "workbench_api",
 ]
@@ -3600,8 +3503,6 @@ name = "git_panel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
- "athas-version-control",
  "dirs 6.0.0",
  "extensions",
  "futures",
@@ -3615,14 +3516,30 @@ dependencies = [
  "notifications",
  "palette",
  "paths",
+ "project",
  "serde",
  "serde_json",
  "settings",
  "tempfile",
  "theme",
  "ui",
+ "version_control",
  "web-time",
  "workbench_api",
+]
+
+[[package]]
+name = "github"
+version = "0.1.0"
+dependencies = [
+ "exec_path",
+ "git2 0.20.4",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
 ]
 
 [[package]]
@@ -3631,10 +3548,10 @@ version = "0.1.0"
 dependencies = [
  "account",
  "anyhow",
- "athas-github",
  "chrono",
  "git2 0.20.4",
  "git_diff",
+ "github",
  "gpui-pre",
  "gpui-pre-platform",
  "image",
@@ -3649,7 +3566,6 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
- "specta",
  "theme",
  "ui",
  "web-time",
@@ -5530,13 +5446,13 @@ name = "local_history"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "chrono",
  "dirs 6.0.0",
  "gpui-pre",
  "notifications",
  "palette",
  "paths",
+ "project",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5610,13 +5526,13 @@ name = "lsp_client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "futures",
  "gpui-pre",
  "lsp-types",
  "parking_lot",
  "paths",
  "percent-encoding",
+ "project",
  "ropey",
  "serde",
  "serde_json",
@@ -6797,9 +6713,9 @@ name = "palette"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-fff-search",
  "dirs 6.0.0",
  "extensions",
+ "file_search",
  "gpui-pre",
  "keymap",
  "log",
@@ -7539,6 +7455,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "dunce",
+ "ignore",
+ "log",
+ "notify",
+ "roxmltree 0.20.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "tempfile",
+ "url",
+ "walkdir",
+]
+
+[[package]]
 name = "proptest"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8033,7 +7970,6 @@ name = "remote"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-project",
  "base64 0.22.1",
  "dirs 6.0.0",
  "editor",
@@ -8043,6 +7979,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "paths",
+ "project",
  "sandbox",
  "secure_storage",
  "serde",
@@ -8223,6 +8160,25 @@ dependencies = [
  "theme",
  "ui",
  "workspace",
+]
+
+[[package]]
+name = "runtime"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "tar",
+ "tempfile",
+ "test_support",
+ "tokio",
+ "which 7.0.3",
+ "zip",
 ]
 
 [[package]]
@@ -8494,11 +8450,11 @@ name = "search_panel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-fff-search",
- "athas-project",
  "editor",
+ "file_search",
  "gpui-pre",
  "multibuffer",
+ "project",
  "regex",
  "settings",
  "tempfile",
@@ -8800,14 +8756,13 @@ dependencies = [
  "account",
  "agent_ui",
  "anyhow",
- "athas-github",
- "athas-project",
  "block2 0.6.2",
  "cli",
  "collaboration",
  "dirs 6.0.0",
  "extensions",
  "file_tree",
+ "github",
  "github_panel",
  "gpui-pre",
  "keymap",
@@ -8816,6 +8771,7 @@ dependencies = [
  "objc2 0.6.5",
  "palette",
  "paths",
+ "project",
  "remote",
  "serde",
  "serde_json",
@@ -9510,7 +9466,6 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
- "athas-wsl",
  "dirs 6.0.0",
  "futures",
  "gpui-pre",
@@ -9527,7 +9482,12 @@ dependencies = [
  "ui",
  "web-time",
  "workbench_api",
+ "wsl_core",
 ]
+
+[[package]]
+name = "test_support"
+version = "0.1.0"
 
 [[package]]
 name = "theme"
@@ -9885,8 +9845,6 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 name = "tooling"
 version = "0.1.0"
 dependencies = [
- "athas-runtime",
- "athas-test-support",
  "dirs 6.0.0",
  "flate2",
  "futures-util",
@@ -9894,10 +9852,12 @@ dependencies = [
  "paths",
  "regex",
  "reqwest",
+ "runtime",
  "serde",
  "serde_json",
  "tar",
  "tempfile",
+ "test_support",
  "tokio",
  "url",
  "walkdir",
@@ -10561,6 +10521,21 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "version_control"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.21.7",
+ "chrono",
+ "git2 0.20.4",
+ "log",
+ "serde",
+ "specta",
+ "tempfile",
+ "wsl_core",
+]
 
 [[package]]
 name = "viewer"
@@ -11862,7 +11837,6 @@ dependencies = [
  "agent_ui",
  "ai_providers",
  "anyhow",
- "athas-version-control",
  "browser_view",
  "claude_ide",
  "collaboration",
@@ -11897,6 +11871,7 @@ dependencies = [
  "terminal_view",
  "theme",
  "ui",
+ "version_control",
  "viewer",
  "web-time",
  "workbench_api",
@@ -11977,10 +11952,19 @@ name = "wsl"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "athas-wsl",
  "file_tree",
  "gpui-pre",
  "remote",
+ "wsl_core",
+]
+
+[[package]]
+name = "wsl_core"
+version = "0.1.0"
+dependencies = [
+ "project",
+ "serde",
+ "specta",
 ]
 
 [[package]]

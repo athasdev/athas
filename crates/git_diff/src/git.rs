@@ -26,7 +26,7 @@ const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// `path` (relative to the root) as it was at `commit`, as text (`git_file_at_commit`).
 #[cfg(not(target_family = "wasm"))]
 pub fn file_at_commit(root: &Path, commit: &str, path: &str) -> Result<String> {
-    athas_version_control::git_file_at_commit(root.to_string_lossy().into_owned(), commit.to_string(), path.to_string()).map_err(|error| anyhow!(error))
+    version_control::git_file_at_commit(root.to_string_lossy().into_owned(), commit.to_string(), path.to_string()).map_err(|error| anyhow!(error))
 }
 
 #[cfg(not(target_family = "wasm"))]

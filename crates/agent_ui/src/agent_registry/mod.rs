@@ -1,7 +1,7 @@
 //! ACP agents the user can install: the agents Athas's extension catalog contributes, merged with
 //! the public ACP Registry (https://agentclientprotocol.com/registry), installed into
 //! `<data dir>/dev.athas.gpui/agents/` with the Node.js package manager the user already has (npm
-//! or bun); when neither is there, Athas's managed Node.js (`athas-runtime`, downloaded into
+//! or bun); when neither is there, Athas's managed Node.js (`runtime`, downloaded into
 //! `<data dir>/runtimes` as the language tools' is) installs and runs npm agents.
 //!
 //! Each install is `agents/<id>/` (the package, and `install.json` with what was installed) and a
@@ -681,7 +681,7 @@ impl Tools {
 #[cfg(not(target_family = "wasm"))]
 fn managed_node() -> Result<(Manager, PathBuf), String> {
     let root = tooling::default_data_dir().ok_or_else(|| "There is no data folder for the Node.js runtime".to_string())?.join("runtimes");
-    let node = futures::executor::block_on(tooling::spawn(async move { athas_runtime::NodeRuntime::get_or_install_with_npm(Some(&root)).await.map_err(|error| format!("Could not set up Node.js: {error}")) }))?;
+    let node = futures::executor::block_on(tooling::spawn(async move { runtime::NodeRuntime::get_or_install_with_npm(Some(&root)).await.map_err(|error| format!("Could not set up Node.js: {error}")) }))?;
     let script = node.npm_cli_path().ok_or_else(|| "The Node.js runtime is missing npm".to_string())?;
     let program = node.binary_path().clone();
     Ok((Manager { kind: ManagerKind::Npm, program: program.clone(), script: Some(script) }, program))

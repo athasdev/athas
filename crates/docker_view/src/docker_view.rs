@@ -5,7 +5,7 @@
 //! Shells, debug commands and dev containers run in the workbench's terminal: the view emits
 //! [`DockerViewEvent::RunInTerminal`]; env files open with [`DockerViewEvent::OpenFile`].
 //!
-//! Every Docker call goes through the old app's `athas-docker` crate (the `docker` CLI driven
+//! Every Docker call goes through the old app's `docker` crate (the `docker` CLI driven
 //! with tokio) on a small tokio runtime of its own ([`runtime`]); results come back with
 //! `this.update`. The inventory is polled every few seconds while the view is on screen and the
 //! window is active, and reloaded after every action.
@@ -19,7 +19,7 @@
 
 #[cfg(target_family = "wasm")]
 #[path = "remote.rs"]
-mod athas_docker;
+mod docker;
 mod files;
 mod model;
 mod palette_page;
@@ -36,7 +36,7 @@ use std::{
     time::Duration,
 };
 
-use athas_docker::{
+use docker::{
     Docker, DockerBuildImageRequest, DockerBuildPreset, DockerComposePreset, DockerComposeProject, DockerContainer,
     DockerImage, DockerInventory, DockerNetwork, DockerProjectConfig, DockerRegistryLoginRequest, DockerRegistrySearchResult,
     DockerRunImageRequest, DockerRunPreset, DockerVolume,
@@ -462,7 +462,7 @@ impl DockerView {
                 (Ok(_), Some(cwd)) => Some(docker.compose_project(Some(cwd)).await),
                 _ => None,
             };
-            let project = cwd.map(|cwd| athas_docker::project_config(Some(cwd)));
+            let project = cwd.map(|cwd| docker::project_config(Some(cwd)));
             Ok((inventory, compose, project))
         });
         cx.spawn(async move |this, cx| {
@@ -1072,7 +1072,7 @@ impl DockerView {
                 let workdir = optional(2);
                 self.update_project("Saved the debug preset", cx, move |config| {
                     config.debug_presets.retain(|preset| preset.name != name);
-                    config.debug_presets.push(athas_docker::DockerDebugPreset { name, command, workdir, target: "container".into(), source: Some("project".into()) });
+                    config.debug_presets.push(docker::DockerDebugPreset { name, command, workdir, target: "container".into(), source: Some("project".into()) });
                 });
             }
             FormKind::EnvFile => {

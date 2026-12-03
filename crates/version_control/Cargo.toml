@@ -1,0 +1,23 @@
+[package]
+name = "version_control"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/version_control.rs"
+
+[dependencies]
+anyhow.workspace = true
+wsl_core.workspace = true
+base64 = "0.21"
+chrono = { version = "0.4.41", features = ["serde"] }
+git2 = { workspace = true }
+log.workspace = true
+serde.workspace = true
+specta = { workspace = true, features = ["derive", "serde_json"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

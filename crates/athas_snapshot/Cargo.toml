@@ -9,27 +9,30 @@ publish.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-workspace = { path = "../workspace" }
-workbench = { path = "../workbench" }
-lsp_client = { path = "../lsp_client" }
-agent_ui = { path = "../agent_ui" }
-image = { version = "0.25", default-features = false, features = ["png"] }
-settings = { path = "../settings" }
-keymap = { path = "../keymap" }
-run_actions = { path = "../run_actions" }
-settings_ui = { path = "../settings_ui" }
+theme.workspace = true
+ui.workspace = true
+workspace.workspace = true
+workbench.workspace = true
+lsp_client.workspace = true
+agent_ui.workspace = true
+image = { workspace = true, features = ["png"] }
+settings.workspace = true
+keymap.workspace = true
+run_actions.workspace = true
+settings_ui.workspace = true
 serde_json.workspace = true
-notifications = { path = "../notifications" }
-extensions = { path = "../extensions" }
-extensions_ui = { path = "../extensions_ui" }
-editor = { path = "../editor" }
-browser_view = { path = "../browser_view" }
+notifications.workspace = true
+extensions.workspace = true
+extensions_ui.workspace = true
+editor.workspace = true
+browser_view.workspace = true
 # Recorded GitHub pages for the `detached-pr` scene.
-github_panel = { path = "../github_panel", features = ["snapshot"] }
+github_panel = { workspace = true, features = ["snapshot"] }
 # The command palette's Docker page (`docker-palette`).
-docker_view = { path = "../docker_view" }
+docker_view.workspace = true
 # Stand-in machines for the sidebar's Devices section (`ATHAS_SNAPSHOT_DEVICES`).
-collaboration = { path = "../collaboration" }
+collaboration.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[lints]
+workspace = true

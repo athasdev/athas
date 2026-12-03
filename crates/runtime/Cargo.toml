@@ -1,0 +1,30 @@
+[package]
+name = "runtime"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/runtime.rs"
+
+[dependencies]
+flate2.workspace = true
+log.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+specta = { workspace = true, features = ["derive", "serde_json"] }
+tar.workspace = true
+tempfile.workspace = true
+tokio = { version = "1.0", features = ["io-util", "process", "rt", "time"] }
+which.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+test_support.workspace = true
+tokio = { version = "1.0", features = ["io-util", "macros", "process", "rt", "time"] }
+
+[lints]
+workspace = true

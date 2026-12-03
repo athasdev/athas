@@ -1,4 +1,4 @@
-//! The web build's copies of the `athas-github` types that live beside its HTTP code (releases,
+//! The web build's copies of the `github` types that live beside its HTTP code (releases,
 //! deployments and the token's source), so they cannot be compiled from the crate's sources the
 //! way `models.rs` is. Field for field the same, so the server's answers read back unchanged.
 
@@ -130,17 +130,17 @@ mod tests {
     fn copies_read_what_the_crate_sends() {
         let user = json!({ "login": "octo", "avatar_url": null });
         let asset = json!({ "id": 3, "name": "a.zip", "label": null, "size": 10, "download_count": 2, "browser_download_url": "u", "content_type": "application/zip", "state": "uploaded", "digest": null });
-        same::<athas_github::Release, super::Release>(json!({
+        same::<github::Release, super::Release>(json!({
             "id": 1, "tag_name": "v1", "target_commitish": "main", "name": "One", "body": "b", "draft": false, "prerelease": true,
             "html_url": "h", "created_at": "c", "published_at": null, "author": user, "assets": [asset], "zipball_url": null, "tarball_url": null, "discussion_url": null,
         }));
         let status = json!({ "id": 5, "state": "success", "description": null, "environment": "prod", "environment_url": null, "log_url": null, "created_at": "c", "creator": user });
-        same::<athas_github::Deployment, super::Deployment>(json!({
+        same::<github::Deployment, super::Deployment>(json!({
             "id": 2, "sha": "abc", "ref": "main", "task": "deploy", "environment": "prod", "description": null, "created_at": "c", "updated_at": "u",
             "creator": null, "statuses": [status],
         }));
-        same::<athas_github::ReleaseInput, super::ReleaseInput>(json!({ "tag_name": "v1", "target_commitish": "main", "name": "n", "body": "b", "prerelease": false }));
-        assert_eq!(serde_json::to_value(athas_github::GitHubTokenSource::GhCli).unwrap(), serde_json::to_value(super::GitHubTokenSource::GhCli).unwrap());
-        assert_eq!(serde_json::to_value(athas_github::GitHubTokenSource::PersonalAccessToken).unwrap(), json!("personalAccessToken"));
+        same::<github::ReleaseInput, super::ReleaseInput>(json!({ "tag_name": "v1", "target_commitish": "main", "name": "n", "body": "b", "prerelease": false }));
+        assert_eq!(serde_json::to_value(github::GitHubTokenSource::GhCli).unwrap(), serde_json::to_value(super::GitHubTokenSource::GhCli).unwrap());
+        assert_eq!(serde_json::to_value(github::GitHubTokenSource::PersonalAccessToken).unwrap(), json!("personalAccessToken"));
     }
 }

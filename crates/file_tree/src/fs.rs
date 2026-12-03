@@ -94,7 +94,7 @@ pub fn local() -> Arc<dyn Fs> {
 mod native {
     use super::*;
     use anyhow::{Context as _, anyhow, bail};
-    use athas_project::{
+    use project::{
         FileWatcher, Subscriber, WorkspaceChangeSink, WorkspaceFileChanges, local_fs,
     };
     use std::fs;

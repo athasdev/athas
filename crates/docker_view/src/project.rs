@@ -2,8 +2,8 @@
 //! saved in `.athas/docker.json` and the launch configs found in the workspace.
 
 #[cfg(target_family = "wasm")]
-use crate::athas_docker;
-use athas_docker::{DockerComposePreset, DockerDebugPreset, DockerDevContainer, DockerEnvFile, DockerProjectConfig};
+use crate::docker;
+use docker::{DockerComposePreset, DockerDebugPreset, DockerDevContainer, DockerEnvFile, DockerProjectConfig};
 use ui::scale::px;
 use gpui::{AnyElement, ClickEvent, Context, IntoElement, Pixels, Point, Window, div, prelude::*,};
 use theme::ThemeColors;
@@ -100,7 +100,7 @@ impl DockerView {
         let done = done.to_string();
         let task = runtime::spawn(async move {
             change(&mut config);
-            athas_docker::save_project_config(workspace, config)
+            docker::save_project_config(workspace, config)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -127,7 +127,7 @@ impl DockerView {
 
     fn reload_project(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
         let workspace = self.workspace();
-        let task = runtime::spawn(async move { Ok(athas_docker::project_config(workspace)) });
+        let task = runtime::spawn(async move { Ok(docker::project_config(workspace)) });
         cx.spawn(async move |this, cx| {
             let Ok(project) = task.await else { return };
             this.update(cx, |this, cx| {
@@ -142,7 +142,7 @@ impl DockerView {
 
     pub(crate) fn open_env_file_by_path(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace() else { return };
-        let task = runtime::spawn(async move { athas_docker::open_env_file(workspace, path) });
+        let task = runtime::spawn(async move { docker::open_env_file(workspace, path) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
@@ -160,7 +160,7 @@ impl DockerView {
     fn delete_env_file(&mut self, env_file: DockerEnvFile, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace() else { return };
         let done = format!("Deleted {}", env_file.relative_path);
-        let task = runtime::spawn(async move { athas_docker::delete_env_file(workspace, env_file.path).map(|_| String::new()) });
+        let task = runtime::spawn(async move { docker::delete_env_file(workspace, env_file.path).map(|_| String::new()) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -521,12 +521,12 @@ impl DockerView {
 
 #[cfg(test)]
 mod tests {
-    use athas_docker::{DockerBuildPreset, DockerRunPreset};
+    use docker::{DockerBuildPreset, DockerRunPreset};
 
     use super::*;
 
     fn empty() -> DockerProjectConfig {
-        athas_docker::project_config(None).unwrap()
+        docker::project_config(None).unwrap()
     }
 
     #[test]
@@ -552,20 +552,20 @@ mod tests {
         std::fs::write(dir.join(".env"), "A=1\nB=2\n").unwrap();
         std::fs::write(dir.join(".devcontainer/devcontainer.json"), r#"{ "name": "App", "image": "node:20" }"#).unwrap();
         let workspace = dir.to_string_lossy().into_owned();
-        let mut config = athas_docker::project_config(Some(workspace.clone())).unwrap();
+        let mut config = docker::project_config(Some(workspace.clone())).unwrap();
         assert_eq!(config.env_files.len(), 1);
         assert_eq!(config.env_files[0].variable_count, 2);
         assert_eq!(config.dev_containers.len(), 1);
         assert_eq!(config.dev_containers[0].name, "App");
         let debug = DockerDebugPreset { name: "server".into(), command: "node --inspect".into(), workdir: None, target: "container".into(), source: Some("project".into()) };
         config.debug_presets.push(debug);
-        let saved = athas_docker::save_project_config(workspace.clone(), config).unwrap();
+        let saved = docker::save_project_config(workspace.clone(), config).unwrap();
         assert_eq!(saved.debug_presets.len(), 1);
         assert!(dir.join(".athas/docker.json").is_file());
-        let opened = athas_docker::open_env_file(workspace.clone(), ".env.local".into()).unwrap();
+        let opened = docker::open_env_file(workspace.clone(), ".env.local".into()).unwrap();
         assert!(opened.file.path.ends_with(".env.local"));
-        athas_docker::delete_env_file(workspace.clone(), opened.file.path).unwrap();
-        assert!(athas_docker::open_env_file(workspace, "notes.txt".into()).is_err());
+        docker::delete_env_file(workspace.clone(), opened.file.path).unwrap();
+        assert!(docker::open_env_file(workspace, "notes.txt".into()).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 }

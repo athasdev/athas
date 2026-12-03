@@ -8,7 +8,7 @@ use std::{path::Path, sync::Arc};
 
 use anyhow::{Result, anyhow};
 #[cfg(not(target_family = "wasm"))]
-use athas_version_control as vc;
+use version_control as vc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileStatus {

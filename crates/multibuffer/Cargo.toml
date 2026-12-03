@@ -10,10 +10,13 @@ path = "src/multibuffer.rs"
 
 [dependencies]
 gpui.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
+theme.workspace = true
+ui.workspace = true
 # File icons from the icon theme in use.
-extensions = { path = "../extensions" }
+extensions.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

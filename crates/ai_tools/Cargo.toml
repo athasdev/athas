@@ -11,11 +11,14 @@ path = "src/ai_tools.rs"
 [dependencies]
 serde.workspace = true
 globset = "0.4"
-ignore = "0.4"
-regex = "1"
+ignore.workspace = true
+regex.workspace = true
 # Writes land through a temporary file in the same folder, renamed over the target.
-tempfile = "3"
+tempfile.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -9,9 +9,12 @@ publish.workspace = true
 path = "src/secure_storage.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 serde_json.workspace = true
 dirs = "6"
-log = "0.4"
-tempfile = "3"
+log.workspace = true
+tempfile.workspace = true
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[lints]
+workspace = true

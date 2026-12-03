@@ -1,0 +1,30 @@
+[package]
+name = "github"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/github.rs"
+
+[features]
+default = ["native"]
+# The REST client, the git remotes and the `gh` CLI. Without it the crate is only the models,
+# which the web build (github_panel on wasm) reads the server's answers with.
+native = ["dep:exec_path", "dep:git2", "dep:log", "dep:reqwest"]
+
+[dependencies]
+exec_path = { workspace = true, optional = true }
+git2 = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
+reqwest = { workspace = true, features = ["blocking", "json"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+specta = { workspace = true, features = ["derive", "serde_json"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

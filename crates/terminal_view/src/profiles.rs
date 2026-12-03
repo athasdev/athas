@@ -81,7 +81,7 @@ pub fn available_shells() -> Vec<Shell> {
     #[cfg(not(target_family = "wasm"))]
     if cfg!(windows)
         && let Some(wsl) = shells.iter().find(|shell| shell.id == "wsl").map(|shell| shell.executable.clone())
-        && let Ok(distributions) = athas_wsl::list_distributions()
+        && let Ok(distributions) = wsl_core::list_distributions()
     {
         shells.extend(distribution_shells(&wsl, distributions.into_iter().map(|distribution| distribution.name)));
     }
@@ -92,7 +92,7 @@ pub fn available_shells() -> Vec<Shell> {
 #[cfg(not(target_family = "wasm"))]
 fn distribution_shells(wsl_executable: &str, distributions: impl Iterator<Item = String>) -> Vec<Shell> {
     distributions
-        .map(|name| Shell { id: athas_wsl::wsl_shell_id(&name), name: format!("WSL: {name}"), executable: wsl_executable.to_string() })
+        .map(|name| Shell { id: wsl_core::wsl_shell_id(&name), name: format!("WSL: {name}"), executable: wsl_executable.to_string() })
         .collect()
 }
 
@@ -100,7 +100,7 @@ fn distribution_shells(wsl_executable: &str, distributions: impl Iterator<Item =
 /// program named `wsl.exe`.
 #[cfg(not(target_family = "wasm"))]
 fn is_wsl_shell(shell_id: Option<&str>, program: Option<&str>) -> bool {
-    shell_id.is_some_and(|id| id.eq_ignore_ascii_case("wsl") || athas_wsl::parse_wsl_shell_id(id).is_some())
+    shell_id.is_some_and(|id| id.eq_ignore_ascii_case("wsl") || wsl_core::parse_wsl_shell_id(id).is_some())
         || program.and_then(|program| program.rsplit(['/', '\\']).next()).is_some_and(|name| name.eq_ignore_ascii_case("wsl.exe"))
 }
 
@@ -109,16 +109,16 @@ fn is_wsl_shell(shell_id: Option<&str>, program: Option<&str>) -> bool {
 /// reached through `/mnt/<drive>`.
 #[cfg(not(target_family = "wasm"))]
 fn wsl_startup_args(shell_id: Option<&str>, working_directory: Option<&Path>) -> Vec<String> {
-    let mut distribution = shell_id.and_then(athas_wsl::parse_wsl_shell_id).map(str::to_string);
+    let mut distribution = shell_id.and_then(wsl_core::parse_wsl_shell_id).map(str::to_string);
     let mut linux_directory = None;
     if let Some(directory) = working_directory.and_then(Path::to_str) {
-        if athas_wsl::is_wsl_path(directory) {
-            if let Ok(parsed) = athas_wsl::parse_wsl_uri(directory) {
+        if wsl_core::is_wsl_path(directory) {
+            if let Ok(parsed) = wsl_core::parse_wsl_uri(directory) {
                 distribution = Some(parsed.distro);
                 linux_directory = Some(parsed.linux_path);
             }
         } else {
-            linux_directory = athas_wsl::windows_path_to_wsl_path(directory);
+            linux_directory = wsl_core::windows_path_to_wsl_path(directory);
         }
     }
     let mut args = Vec::new();

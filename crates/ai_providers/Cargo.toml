@@ -13,13 +13,16 @@ path = "src/ai_providers.rs"
 test-support = []
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-futures = "0.3"
+futures.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The same build the GitHub crate already pulls in: rustls only, blocking reads on a thread of
 # our own, so no async runtime has to run beside GPUI's executors.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-secure_storage = { path = "../secure_storage" }
+reqwest = { workspace = true, features = ["blocking", "json"] }
+secure_storage.workspace = true
+
+[lints]
+workspace = true

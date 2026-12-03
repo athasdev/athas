@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn athas_records_are_told_apart_from_dependencies() {
         assert!(is_athas_record("editor::lsp", Some("crates/editor/src/lsp.rs")));
-        assert!(is_athas_record("athas_project::watcher", Some("/Users/x/athas/crates/project/src/watcher/mod.rs")));
+        assert!(is_athas_record("project::watcher", Some("/Users/x/athas/crates/project/src/watcher/mod.rs")));
         assert!(!is_athas_record("wgpu_core", Some("/Users/x/.cargo/registry/src/wgpu-core/src/lib.rs")));
         assert!(!is_athas_record("notify", None));
 

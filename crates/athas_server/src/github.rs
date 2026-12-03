@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use athas_github as gh;
+use ::github as gh;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use web_protocol::{

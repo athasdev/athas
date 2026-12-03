@@ -3,15 +3,11 @@
 Athas is a native Rust app built on GPUI (desktop + wasm). Work happens on the `gpui` branch;
 `main` still holds the old React/TypeScript/Tauri app, kept for reference.
 
-- `crates/`: the app.
-- `core/`: the original Athas Rust crates, a workspace of its own. Its members -- git, project,
-  github, docker, wsl, browser, claude-ide, runtime, ... -- are the ones the app still uses by
-  path; edit them here like any other code.
-- `core/`'s excluded directories (`ai`, `lsp`, `terminal`, `remote`, `extensions`, `tooling`,
-  `debugger`) are the Tauri-era originals the GPUI app has replaced, kept as the port's
-  reference. Nothing builds them: they are out of the workspace so their `tauri -> gtk -> glib`
-  tree stays out of `core/Cargo.lock`, where it drew a security alert for a dependency the app
-  never ships. Read them; do not add a dependency on one.
+- `crates/`: the app, every crate of it, in one workspace with one `Cargo.lock`.
+- Every crate is declared once in the root `[workspace.dependencies]`, and so is any outside
+  dependency more than one crate uses; crates take them with `<name>.workspace = true` (adding
+  features locally), so every crate builds the same version. (A few, such as `tokio`, `dirs` and
+  `base64`, are still per crate: the crates ask for different majors or default features.)
 - `extensions/official/`: the extension manifests (read by `crates/extensions`,
   `crates/lsp_client` and `crates/agent_ui`, and by tests).
 
@@ -25,7 +21,7 @@ test findings (`REMAINING.md`, `BUGS.md`, `BUGHUNT.md`), the task log (`WORKLOG.
 ## Iteration loop (the user tests the running app)
 
 **The app restarts itself.** `.notes/scripts/watch.sh` runs `cargo watch`: it kills the running
-app, rebuilds and relaunches on every change under `crates/`, `core/` or `extensions/`. Check it
+app, rebuilds and relaunches on every change under `crates/` or `extensions/`. Check it
 is up at the start of a session (`pgrep -f cargo-watch`); if it is not, start it and leave it
 running for the rest of the session:
 

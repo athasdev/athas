@@ -1,7 +1,7 @@
 //! Builds the process for an extension-declared formatter or linter, substituting the editor's
 //! file and workspace variables.
 
-use athas_runtime::process::configure_background_command;
+use ::runtime::process::configure_background_command;
 use std::{collections::HashMap, path::Path, process::Command};
 
 pub fn build_extension_command(

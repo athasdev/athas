@@ -10,5 +10,8 @@ path = "src/util.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-regex = "1"
+regex.workspace = true
 unicode-normalization = "0.1"
+
+[lints]
+workspace = true

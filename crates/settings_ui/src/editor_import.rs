@@ -81,7 +81,7 @@ fn scan(cx: &App) -> Vec<Source> {
     let lookup = theme_lookup(cx);
     let current = settings::saved(cx).clone();
     let ids = command_ids();
-    let projects = athas_project::ide_recents::importable_ide_projects();
+    let projects = project::ide_recents::importable_ide_projects();
     Editor::ALL
         .iter()
         .map(|&editor| {

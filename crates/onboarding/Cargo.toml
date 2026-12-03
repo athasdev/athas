@@ -9,24 +9,27 @@ publish.workspace = true
 path = "src/onboarding.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-settings = { path = "../settings" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-keymap = { path = "../keymap" }
+settings.workspace = true
+theme.workspace = true
+ui.workspace = true
+keymap.workspace = true
 # The telemetry docs link.
-account = { path = "../account" }
+account.workspace = true
 serde.workspace = true
-regex = "1"
-pulldown-cmark = { version = "0.13", default-features = false }
+regex.workspace = true
+pulldown-cmark.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-cli = { path = "../cli" }
+cli.workspace = true
 dirs = "6"
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+ureq = { workspace = true, features = ["rustls"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

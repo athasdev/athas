@@ -9,27 +9,30 @@ publish.workspace = true
 path = "src/terminal_view.rs"
 
 [dependencies]
-paths = { path = "../paths" }
-web-time = "1"
+paths.workspace = true
+web-time.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-settings = { path = "../settings" }
-keymap = { path = "../keymap" }
-notifications = { path = "../notifications" }
-workbench_api = { path = "../workbench_api" }
+theme.workspace = true
+ui.workspace = true
+settings.workspace = true
+keymap.workspace = true
+notifications.workspace = true
+workbench_api.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 alacritty_terminal = "0.25"
-futures = "0.3"
+futures.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
 # Athas's WSL crate: the installed distributions, offered as `WSL: <name>` shells on Windows.
-athas_wsl = { package = "athas-wsl", path = "../../core/wsl" }
-libc = "0.2"
-portable-pty = "0.9"
+wsl_core.workspace = true
+libc.workspace = true
+portable-pty.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use athas_claude_ide::{BridgeEvent, ToolAnswer};
+use crate::ide::{BridgeEvent, ToolAnswer};
 use futures::StreamExt as _;
 use futures_util::SinkExt as _;
 use serde_json::{Value, json};
@@ -80,7 +80,7 @@ impl ToolEnv for FakeEditor {
 async fn connect(port: u16, token: &str) -> WebSocketStream<TcpStream> {
     let mut request = format!("ws://127.0.0.1:{port}").into_client_request().unwrap();
     request.headers_mut().insert(SEC_WEBSOCKET_PROTOCOL, "mcp".parse().unwrap());
-    request.headers_mut().insert(athas_claude_ide::auth::AUTH_HEADER, token.parse().unwrap());
+    request.headers_mut().insert(crate::ide::auth::AUTH_HEADER, token.parse().unwrap());
     let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     client_async(request, stream).await.unwrap().0
 }
@@ -134,11 +134,11 @@ fn claude_code_calls_the_editor_tools_over_the_socket() {
         })
     };
 
-    server.update_selection(Some(athas_claude_ide::EditorSelection {
+    server.update_selection(Some(crate::ide::EditorSelection {
         file_path: "/work/src/main.rs".into(),
         text: "let x".into(),
-        start: athas_claude_ide::SelectionPosition { line: 1, character: 4 },
-        end: athas_claude_ide::SelectionPosition { line: 1, character: 9 },
+        start: crate::ide::SelectionPosition { line: 1, character: 4 },
+        end: crate::ide::SelectionPosition { line: 1, character: 9 },
     }));
 
     let port = server.port();

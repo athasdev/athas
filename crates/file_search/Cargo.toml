@@ -1,0 +1,22 @@
+[package]
+name = "file_search"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/file_search.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+fff-search = "0.10"
+ignore.workspace = true
+specta = { workspace = true, features = ["derive", "serde_json"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

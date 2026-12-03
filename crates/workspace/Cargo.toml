@@ -9,15 +9,18 @@ publish.workspace = true
 path = "src/workspace.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-web-time = "1"
-url = "2"
+web-time.workspace = true
+url.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

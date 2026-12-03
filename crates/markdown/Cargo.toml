@@ -10,6 +10,9 @@ path = "src/markdown.rs"
 
 [dependencies]
 gpui.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-pulldown-cmark = { version = "0.13", default-features = false }
+theme.workspace = true
+ui.workspace = true
+pulldown-cmark.workspace = true
+
+[lints]
+workspace = true
