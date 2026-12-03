@@ -96,8 +96,12 @@ impl RenderOnce for Checkbox {
             .bg(if checked { colors.primary } else { colors.surface })
             .when(!self.disabled, |this| this.group_hover(group.clone(), move |style| style.border_color(hover_border)))
             .when(checked, |this| this.child(Icon::new(IconName::Check).size(IconSize::Custom(check)).color(colors.primary_foreground)));
+        let mark = crate::inspect::mark(crate::inspect::Role::Checkbox, || self.label.clone().unwrap_or_else(|| self.id.to_string().into()));
         div()
             .id(self.id)
+            .role(gpui::Role::CheckBox)
+            .when_some(self.label.clone(), |this, label| this.aria_label(label))
+            .aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False })
             .group(group)
             .flex()
             .flex_none()
@@ -115,5 +119,6 @@ impl RenderOnce for Checkbox {
             .when_some(self.on_change.filter(|_| !self.disabled), |this, handler| {
                 this.on_click(move |_, window, cx| handler(!checked, window, cx))
             })
+            .children(mark)
     }
 }

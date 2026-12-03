@@ -2341,6 +2341,11 @@ impl FileTree {
 
         let mut element = div()
             .id(("file-tree-row", index))
+            .role(gpui::Role::TreeItem)
+            .aria_label(row.label.clone())
+            .aria_selected(highlighted)
+            .aria_level(row.depth + 1)
+            .when(row.is_dir, |this| this.aria_expanded(row.expanded))
             .relative()
             .flex()
             .w_full()
@@ -2363,7 +2368,8 @@ impl FileTree {
                 }
             })
             .child(content)
-            .children(guides.into_iter().flatten());
+            .children(guides.into_iter().flatten())
+            .children(ui::inspect::mark(ui::inspect::Role::Row, || row.label.clone().into()));
         if editing.is_none() && !row.draft {
             let clicked = row.clone();
             let hovered = row.clone();

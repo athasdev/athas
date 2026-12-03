@@ -324,6 +324,10 @@ const BUTTON_GROUP: &str = "ui-button";
 
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // An icon button is known by its tooltip. One with neither has no name to give a screen
+        // reader; the dev bridge lists it by its id.
+        let name = self.label.clone().filter(|label| !label.is_empty()).or_else(|| self.tooltip.clone());
+        let mark = crate::inspect::mark(crate::inspect::Role::Button, || name.clone().unwrap_or_else(|| self.id.to_string().into()));
         let colors = &cx.theme().colors;
         let muted = colors.muted_foreground;
         let shadows = &cx.theme().shadows;
@@ -417,6 +421,8 @@ impl RenderOnce for Button {
 
         let mut button = div()
             .id(self.id.clone())
+            .role(gpui::Role::Button)
+            .when_some(name, |this, name| this.aria_label(name))
             .group(BUTTON_GROUP)
             .flex()
             .when(!self.shrink, |this| this.flex_none())
@@ -485,6 +491,6 @@ impl RenderOnce for Button {
             button = button.relative().anchored_tooltip(move || Tooltip::new(tooltip.clone()).shortcut(shortcut.clone()).side(side));
         }
 
-        button
+        button.children(mark)
     }
 }

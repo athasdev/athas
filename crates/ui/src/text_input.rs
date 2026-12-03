@@ -960,8 +960,13 @@ impl Render for TextInput {
         // The ring leaves with the window's focus, as a page's focus ring does in a background window.
         let focused = self.focus_handle.is_focused(window) && window.is_window_active();
         let field = self.appearance == InputAppearance::Field;
+        let mark = crate::inspect::mark(crate::inspect::Role::Input, || self.placeholder.clone());
         div()
             .id("text-input")
+            .role(gpui::Role::TextInput)
+            .when(!self.placeholder.is_empty(), |this| this.aria_placeholder(self.placeholder.clone()))
+            // A masked field keeps its text from a screen reader as it does from the screen.
+            .when(!self.masked, |this| this.aria_value(self.content.clone()))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1057,6 +1062,7 @@ impl Render for TextInput {
                         })),
                 )
             })
+            .children(mark)
     }
 }
 
