@@ -960,6 +960,7 @@ impl Render for TextInput {
         // The ring leaves with the window's focus, as a page's focus ring does in a background window.
         let focused = self.focus_handle.is_focused(window) && window.is_window_active();
         let field = self.appearance == InputAppearance::Field;
+        let mark = crate::inspect::mark(crate::inspect::Role::Input, || self.placeholder.clone());
         div()
             .id("text-input")
             .flex()
@@ -1057,6 +1058,7 @@ impl Render for TextInput {
                         })),
                 )
             })
+            .children(mark)
     }
 }
 

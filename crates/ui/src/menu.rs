@@ -858,6 +858,7 @@ impl Render for Menu {
                                 .with_priority(MENU_PRIORITY + 1),
                             )
                         }))
+                        .children(crate::inspect::mark(crate::inspect::Role::MenuItem, || item.label.clone()))
                         .into_any_element()
                 }
             })

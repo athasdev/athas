@@ -2363,7 +2363,8 @@ impl FileTree {
                 }
             })
             .child(content)
-            .children(guides.into_iter().flatten());
+            .children(guides.into_iter().flatten())
+            .children(ui::inspect::mark(ui::inspect::Role::Row, || row.label.clone().into()));
         if editing.is_none() && !row.draft {
             let clicked = row.clone();
             let hovered = row.clone();
