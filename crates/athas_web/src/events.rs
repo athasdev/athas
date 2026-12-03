@@ -80,11 +80,16 @@ impl Events {
 
     pub fn handle(&self, message: ServerMessage) {
         match message {
-            ServerMessage::FsChanges { changes, rescan, .. } => {
-                if changes.is_empty() && !rescan {
+            ServerMessage::FsChanges { changes, git_changed, rescan } => {
+                if changes.is_empty() && !rescan && !git_changed {
                     return;
                 }
-                let changes = Changes { paths: changes.into_iter().map(|change| crate::absolute(&self.root, &change.path)).collect(), rescan };
+                let changes = Changes {
+                    paths: changes.into_iter().map(|change| crate::absolute(&self.root, &change.path)).collect(),
+                    rescan,
+                    git_changed,
+                    git_paths: Vec::new(),
+                };
                 // Watchers may watch again from their callbacks.
                 let watchers: Vec<Arc<Watcher>> = lock(&self.watchers).iter().map(|(_, watcher)| watcher.clone()).collect();
                 for watcher in watchers {

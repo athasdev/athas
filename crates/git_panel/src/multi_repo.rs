@@ -214,17 +214,6 @@ mod memory {
     }
 }
 
-/// Hands the watcher's batches to the panel's task.
-#[cfg(not(target_family = "wasm"))]
-struct Sink(futures::channel::mpsc::UnboundedSender<athas_project::WorkspaceFileChanges>);
-
-#[cfg(not(target_family = "wasm"))]
-impl athas_project::WorkspaceChangeSink for Sink {
-    fn deliver(&self, changes: &athas_project::WorkspaceFileChanges, _: &[athas_project::Subscriber]) {
-        self.0.unbounded_send(changes.clone()).ok();
-    }
-}
-
 impl GitPanel {
     /// Whether the panel shows several repositories, each in its own section.
     pub(crate) fn is_multi(&self) -> bool {
@@ -329,64 +318,20 @@ impl GitPanel {
         }
     }
 
-    /// Watches the workspace folder; its batches refresh the sections whose files changed.
-    pub(crate) fn start_watching(&mut self, cx: &mut Context<Self>) {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            use futures::StreamExt as _;
-            let root = self.root.clone();
-            if !root.is_dir() {
-                return;
-            }
-            let (sender, mut receiver) = futures::channel::mpsc::unbounded();
-            let setup = cx.background_spawn(async move {
-                let watcher = athas_project::FileWatcher::new(std::sync::Arc::new(Sink(sender)));
-                match watcher.watch_root(&root, athas_project::Subscriber::Window("git-panel".into())) {
-                    Ok(()) => Some(watcher),
-                    Err(error) => {
-                        log::warn!("[git] could not watch {}: {error}; falling back to polling", root.display());
-                        None
-                    }
-                }
-            });
-            self._watch_task = Some(cx.spawn(async move |this, cx| {
-                let watcher = setup.await;
-                let started = watcher.is_some();
-                if this
-                    .update(cx, |this, _| {
-                        this.watching = started;
-                        this._watcher = watcher.map(|watcher| Box::new(watcher) as Box<dyn std::any::Any>);
-                    })
-                    .is_err()
-                    || !started
-                {
-                    return;
-                }
-                while let Some(mut batch) = receiver.next().await {
-                    while let Ok(more) = receiver.try_recv() {
-                        batch.rescan |= more.rescan;
-                        batch.git_changed |= more.git_changed;
-                        batch.changes.extend(more.changes);
-                        batch.git_paths.extend(more.git_paths);
-                    }
-                    if this.update(cx, |this, cx| this.apply_watched(&batch, cx)).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
-        #[cfg(target_family = "wasm")]
-        let _ = cx;
+    /// Whether the project's file watcher is up. Its batches come through
+    /// [`GitPanel::watched_changes`], and the panel stops polling while it is.
+    pub fn set_watched(&mut self, watched: bool) {
+        self.watching = watched;
     }
 
-    /// Refreshes the sections a watcher batch touches: the working tree of the repository
-    /// holding each changed file, everything of a repository whose `.git` state moved.
-    #[cfg(not(target_family = "wasm"))]
-    fn apply_watched(&mut self, batch: &athas_project::WorkspaceFileChanges, cx: &mut Context<Self>) {
+    /// A batch from the project's file watcher (the workbench passes it on). Refreshes the
+    /// sections it touches: the working tree of the repository holding each changed file,
+    /// everything of a repository whose `.git` state moved.
+    pub fn watched_changes(&mut self, paths: &[std::path::PathBuf], git_paths: &[std::path::PathBuf], git_changed: bool, rescan: bool, cx: &mut Context<Self>) {
         if !self.settings.auto_refresh {
             return;
         }
-        if batch.rescan {
+        if rescan {
             self.reload_all(Reload::Status, cx);
             return;
         }
@@ -404,24 +349,25 @@ impl GitPanel {
         let mut status: Vec<Option<usize>> = Vec::new();
         let mut full: Vec<Option<usize>> = Vec::new();
         let mut everything = false;
-        for path in &batch.git_paths {
+        for path in git_paths {
+            let path = path.to_string_lossy();
             let normalized = path.replace('\\', "/");
             if normalized.contains("/.git/modules/") || normalized.contains("/.git/worktrees/") {
                 // A submodule's or linked worktree's state lives in its parent's `.git`.
                 everything = true;
                 continue;
             }
-            if let Some(target) = owner(path)
+            if let Some(target) = owner(&path)
                 && !full.contains(&target)
             {
                 full.push(target);
             }
         }
-        if batch.git_changed && batch.git_paths.is_empty() {
+        if git_changed && git_paths.is_empty() {
             everything = true;
         }
-        for change in &batch.changes {
-            if let Some(target) = owner(&change.path)
+        for path in paths {
+            if let Some(target) = owner(&path.to_string_lossy())
                 && !status.contains(&target)
                 && !full.contains(&target)
             {
@@ -430,8 +376,8 @@ impl GitPanel {
         }
         log::debug!(
             "[git] watcher batch: {} changes, {} git paths -> full {:?}, status {:?}, everything {everything}",
-            batch.changes.len(),
-            batch.git_paths.len(),
+            paths.len(),
+            git_paths.len(),
             full,
             status
         );

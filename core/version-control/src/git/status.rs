@@ -25,7 +25,7 @@ fn _git_status(repo_path: String) -> Result<GitStatus> {
    let mut status_opts = git2::StatusOptions::new();
    status_opts
       .include_untracked(true)
-      .recurse_untracked_dirs(false)
+      .recurse_untracked_dirs(true)
       .include_ignored(false)
       .include_unmodified(false)
       .renames_head_to_index(true)
@@ -44,6 +44,25 @@ fn _git_status(repo_path: String) -> Result<GitStatus> {
       }
 
       let path = entry.path().context("Invalid path")?.to_string();
+
+      if status_flags.contains(git2::Status::CONFLICTED) {
+         files.push(GitFile {
+            path,
+            status: FileStatus::Conflicted,
+            staged: false,
+         });
+         continue;
+      }
+
+      // `StatusEntry::path` is the old name of a rename; each side lists the file by its new one.
+      let staged_path = entry
+         .head_to_index()
+         .and_then(|delta| delta_new_path(&delta))
+         .unwrap_or_else(|| path.clone());
+      let unstaged_path = entry
+         .index_to_workdir()
+         .and_then(|delta| delta_new_path(&delta))
+         .unwrap_or(path);
 
       let has_staged = status_flags.intersects(
          git2::Status::INDEX_NEW
@@ -73,7 +92,7 @@ fn _git_status(repo_path: String) -> Result<GitStatus> {
          };
 
          files.push(GitFile {
-            path: path.clone(),
+            path: staged_path,
             status,
             staged: true,
          });
@@ -93,7 +112,7 @@ fn _git_status(repo_path: String) -> Result<GitStatus> {
          };
 
          files.push(GitFile {
-            path,
+            path: unstaged_path,
             status,
             staged: false,
          });
@@ -106,6 +125,14 @@ fn _git_status(repo_path: String) -> Result<GitStatus> {
       behind,
       files,
    })
+}
+
+fn delta_new_path(delta: &git2::DiffDelta<'_>) -> Option<String> {
+   delta
+      .new_file()
+      .path()
+      .or_else(|| delta.old_file().path())
+      .map(|path| path.to_string_lossy().into_owned())
 }
 
 fn current_branch_name(repo: &Repository) -> String {
@@ -151,7 +178,7 @@ fn git_status_with_cli(host: &RepositoryHost) -> Result<GitStatus> {
          "--porcelain=v2",
          "--branch",
          "-z",
-         "--untracked-files=normal",
+         "--untracked-files=all",
       ])
       .run("status")?;
 
@@ -200,7 +227,7 @@ pub(crate) fn parse_porcelain_status(stdout: &[u8]) -> Result<GitStatus> {
          if let Some(path) = entry.splitn(10, ' ').nth(9) {
             status.files.push(GitFile {
                path: path.to_string(),
-               status: FileStatus::Modified,
+               status: FileStatus::Conflicted,
                staged: false,
             });
          }
@@ -429,7 +456,7 @@ mod tests {
             ("added.rs".to_string(), FileStatus::Added, true),
             ("deleted.rs".to_string(), FileStatus::Deleted, false),
             ("new name.rs".to_string(), FileStatus::Renamed, true),
-            ("conflict.rs".to_string(), FileStatus::Modified, false),
+            ("conflict.rs".to_string(), FileStatus::Conflicted, false),
             ("untracked dir/".to_string(), FileStatus::Untracked, false),
          ]
       );
@@ -511,5 +538,6 @@ mod tests {
       assert_eq!(status.files.len(), 1);
       assert!(status.files[0].staged);
       assert!(matches!(status.files[0].status, FileStatus::Renamed));
+      assert_eq!(status.files[0].path, "after.txt");
    }
 }

@@ -55,7 +55,7 @@ pub fn change_files(entries: &[StatusEntry], stats: &[DiffStat]) -> Vec<ChangeFi
 }
 
 /// The two lists Athas keeps: what the next commit takes, and everything else. Each is in path
-/// order, and `unstaged` holds its tracked changes before its untracked files.
+/// order, and `unstaged` holds its conflicts, then its tracked changes, then its untracked files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Groups {
     pub staged: Vec<ChangeFile>,
@@ -63,16 +63,27 @@ pub struct Groups {
 }
 
 impl Groups {
-    /// `unstaged` as the panel shows it: the changes to tracked files, then the untracked files.
+    pub fn conflicts(&self) -> &[ChangeFile] {
+        &self.unstaged[..self.unstaged.partition_point(|file| file.status == FileStatus::Conflicted)]
+    }
+
+    /// The rest of `unstaged` as the panel shows it: the changes to tracked files, then the
+    /// untracked files.
     pub fn split_unstaged(&self) -> (&[ChangeFile], &[ChangeFile]) {
-        self.unstaged.split_at(self.unstaged.partition_point(|file| file.status != FileStatus::Untracked))
+        let rest = &self.unstaged[self.conflicts().len()..];
+        rest.split_at(rest.partition_point(|file| file.status != FileStatus::Untracked))
     }
 }
 
 pub fn group(files: Vec<ChangeFile>) -> Groups {
     let (mut staged, mut unstaged): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| file.staged);
     staged.sort_by(|a, b| a.path.cmp(&b.path));
-    unstaged.sort_by(|a, b| (a.status == FileStatus::Untracked, &a.path).cmp(&(b.status == FileStatus::Untracked, &b.path)));
+    let rank = |file: &ChangeFile| match file.status {
+        FileStatus::Conflicted => 0,
+        FileStatus::Untracked => 2,
+        _ => 1,
+    };
+    unstaged.sort_by(|a, b| (rank(a), &a.path).cmp(&(rank(b), &b.path)));
     Groups { staged, unstaged }
 }
 
@@ -136,7 +147,15 @@ pub fn status_letter(status: FileStatus) -> (&'static str, &'static str) {
         FileStatus::Deleted => ("D", "Deleted"),
         FileStatus::Untracked => ("U", "Untracked"),
         FileStatus::Renamed => ("R", "Renamed"),
+        FileStatus::Conflicted => ("!", "Conflicted"),
     }
+}
+
+/// Whether a file's text still has a merge conflict's `<<<<<<<`, `=======` or `>>>>>>>` line:
+/// staging it then would mark the conflict resolved with the markers in it.
+pub fn has_conflict_markers(text: &str) -> bool {
+    let labelled = |line: &str, marker: &str| line.strip_prefix(marker).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+    text.lines().map(|line| line.trim_end_matches('\r')).any(|line| labelled(line, "<<<<<<<") || line == "=======" || labelled(line, ">>>>>>>"))
 }
 
 /// Discard turns a file back into its committed version, so untracked files have nothing to go
@@ -401,6 +420,7 @@ mod tests {
         assert_eq!(status_letter(FileStatus::Deleted).0, "D");
         assert_eq!(status_letter(FileStatus::Untracked), ("U", "Untracked"));
         assert_eq!(status_letter(FileStatus::Renamed).0, "R");
+        assert_eq!(status_letter(FileStatus::Conflicted), ("!", "Conflicted"));
     }
 
     #[test]
@@ -431,6 +451,31 @@ mod tests {
         assert_eq!((groups.staged[0].additions, groups.staged[0].deletions), (3, 1));
         assert_eq!(groups.unstaged[0].additions, 0, "stats belong to one side only");
         assert_eq!(groups.staged[1].dir, "b");
+    }
+
+    #[test]
+    fn conflicts_come_before_the_other_unstaged_changes() {
+        let groups = group(change_files(
+            &[
+                entry("a.rs", FileStatus::Modified, false),
+                entry("new.txt", FileStatus::Untracked, false),
+                entry("z.rs", FileStatus::Conflicted, false),
+                entry("b.rs", FileStatus::Conflicted, false),
+            ],
+            &[],
+        ));
+        let paths = |files: &[ChangeFile]| files.iter().map(|file| file.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(groups.conflicts()), ["b.rs", "z.rs"]);
+        let (changed, untracked) = groups.split_unstaged();
+        assert_eq!(paths(changed), ["a.rs"]);
+        assert_eq!(paths(untracked), ["new.txt"]);
+    }
+
+    #[test]
+    fn finds_leftover_conflict_markers() {
+        assert!(has_conflict_markers("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> feature\n"));
+        assert!(has_conflict_markers("a\r\n=======\r\n"));
+        assert!(!has_conflict_markers("Title\n========\n<<<<<<<<< x\n// <<<<<<< not at the start\n"));
     }
 
     #[test]

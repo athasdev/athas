@@ -129,8 +129,8 @@ impl Fs for RemoteFs {
         let root = root.to_path_buf();
         let guard = self.events.watch(Box::new(move |changes: Changes| {
             let paths: Vec<PathBuf> = changes.paths.into_iter().filter(|path| path.starts_with(&root)).collect();
-            if !paths.is_empty() || changes.rescan {
-                on_change(Changes { paths, rescan: changes.rescan });
+            if !paths.is_empty() || changes.rescan || changes.git_changed {
+                on_change(Changes { paths, ..changes });
             }
         }));
         Ok(Box::new(guard))

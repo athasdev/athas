@@ -8,6 +8,8 @@ mod agent;
 mod buffer;
 mod code_lens;
 mod commands;
+mod conflicts;
+mod text_document;
 mod completion;
 mod context_menu;
 mod display_map;
@@ -47,7 +49,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use ui::scale::px;
@@ -239,6 +241,8 @@ const AUTO_SAVE_DELAY: Duration = Duration::from_millis(1000);
 const DETECT_SAMPLE: usize = 64 * 1024;
 const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const DISK_POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How often a file the project's watcher reports on is still checked, in case an event is lost.
+const WATCHED_DISK_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The path a file's language is picked by: untitled documents are markdown.
 fn language_path(path: &Path) -> PathBuf {
@@ -338,6 +342,15 @@ fn demo_breakpoints(path: &Path, cx: &mut App) {
 pub fn init(cx: &mut App) {
     ui::bind_keys_once(cx, "editor", bind_keys);
     commands::register(cx);
+    workbench_api::set_open_files(
+        cx,
+        |path, cx| text_document::TextDocument::find_file(path, cx).is_some_and(|document| document.read(cx).document.is_dirty()),
+        |path, cx| {
+            let Some(view) = text_document::TextDocument::find_file(path, cx).and_then(|document| document.read(cx).first_view()) else { return };
+            view.update(cx, |editor, cx| editor.save_if_dirty(cx));
+        },
+    );
+    workbench_api::set_unsaved_files(cx, text_document::TextDocument::unsaved_under);
 }
 
 fn bind_keys(cx: &mut App) {
@@ -500,7 +513,10 @@ pub struct Editor {
     focus_handle: FocusHandle,
     fs: Arc<dyn FileBackend>,
     status: Status,
-    pub(crate) document: Document,
+    /// The file's text, undo history and syntax tree, which edits go through.
+    pub(crate) text_document: Entity<text_document::TextDocument>,
+    /// This view's copy of the text and its own selections, for reading.
+    pub(crate) document: text_document::DocView,
     /// How far the text is scrolled, right and down.
     pub(crate) scroll: gpui::Point<Pixels>,
     pub(crate) wrap_index: Option<Arc<WrapIndex>>,
@@ -528,9 +544,12 @@ pub struct Editor {
     go_to_line: Option<(Entity<TextInput>, Subscription)>,
     /// The last copy, so pasting it again restores whole lines and one piece per caret.
     clipboard: Option<ClipboardText>,
-    disk_modified: Option<SystemTime>,
-    changed_on_disk: bool,
-    saving: bool,
+    /// The file's repository as last seen (`workbench_api::Repositories`).
+    repository_seen: Option<workbench_api::RepositoryState>,
+    disk_check: Option<Task<()>>,
+    /// The project's watcher reports changes to this file ([`Editor::disk_changed`]), so polling
+    /// slows to a safety net.
+    disk_events: bool,
     notice: Option<String>,
     last_dirty: bool,
     pub(crate) caches: element::Caches,
@@ -552,6 +571,7 @@ pub struct Editor {
     pub(crate) agent: agent::AgentState,
     pub(crate) ghost: inline_completion::GhostState,
     pub(crate) code_lens: code_lens::CodeLensState,
+    pub(crate) conflicts: conflicts::ConflictState,
     pub(crate) semantic: semantic::SemanticState,
     pub(crate) peek: Option<peek::PeekState>,
     peek_task: Option<Task<()>>,
@@ -601,7 +621,7 @@ impl Editor {
             demo_breakpoints(&path, cx);
         }
         let breakpoints = dap::BreakpointStore::global(cx);
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.on_focus(&focus_handle, window, |editor, _, cx| {
                 editor.focused = true;
                 editor.pause_blink(cx);
@@ -609,6 +629,7 @@ impl Editor {
             }),
             cx.observe(&breakpoints, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_global::<workbench_api::Repositories>(|editor, cx| editor.repository_changed(cx)),
             cx.on_blur(&focus_handle, window, |editor, _, cx| {
                 editor.focused = false;
                 editor.ghost_blurred();
@@ -629,13 +650,25 @@ impl Editor {
                 }
             }),
         ];
-        let language = syntax::language_for_path(&language_path(&path));
+        // A file already open in another view shares that view's document.
+        let text_document = text_document::TextDocument::find(&path, cx).unwrap_or_else(|| {
+            let language = syntax::language_for_path(&language_path(&path));
+            let created = cx.new(|_| text_document::TextDocument::new(Document::new("", language)));
+            text_document::TextDocument::register(path.clone(), None, &created, cx);
+            created
+        });
+        let document = text_document::DocView::of(&text_document.read(cx).document);
+        let view = cx.weak_entity();
+        text_document.update(cx, |text, _| text.add_view(view));
+        subscriptions.push(cx.subscribe(&text_document, |editor, _, event: &text_document::DocumentEvent, cx| editor.document_event(event, cx)));
+        subscriptions.push(cx.observe(&text_document, |editor, _, cx| editor.document_changed(cx)));
         let mut editor = Self {
             path,
             focus_handle,
             fs,
             status: Status::Loading,
-            document: Document::new("", language),
+            text_document,
+            document,
             scroll: point(px(0.), px(0.)),
             wrap_index: None,
             wrap_override: None,
@@ -653,9 +686,9 @@ impl Editor {
             find_open: false,
             go_to_line: None,
             clipboard: None,
-            disk_modified: None,
-            changed_on_disk: false,
-            saving: false,
+            repository_seen: None,
+            disk_check: None,
+            disk_events: false,
             notice: None,
             last_dirty: false,
             caches: element::Caches::default(),
@@ -675,6 +708,7 @@ impl Editor {
             agent: Default::default(),
             ghost: Default::default(),
             code_lens: Default::default(),
+            conflicts: Default::default(),
             semantic: Default::default(),
             peek: None,
             peek_task: None,
@@ -687,7 +721,11 @@ impl Editor {
             _subscriptions: subscriptions,
         };
         editor.apply_settings(cx);
-        editor.load(cx);
+        if editor.text_document.read(cx).loaded {
+            editor.became_ready(cx);
+        } else {
+            editor.load(cx);
+        }
         editor._tasks.push(editor.watch_disk(cx));
         editor
     }
@@ -710,8 +748,8 @@ impl Editor {
     }
 
     /// Whether this editor holds edits of its own: unsaved, or any undo step.
-    pub fn has_edits(&self) -> bool {
-        self.last_dirty || self.document.history.can_undo()
+    pub fn has_edits(&self, cx: &App) -> bool {
+        self.last_dirty || self.text_document.read(cx).document.history.can_undo()
     }
 
     /// Takes the text of another view of this file (the same file open in a second split group),
@@ -723,11 +761,14 @@ impl Editor {
         }
         let changed = self.document.buffer.text() != text;
         if changed {
-            self.document.replace_all(text);
+            self.edit_document(cx, |document| document.replace_all(text));
         }
         if saved && self.document.buffer.text() == text {
-            self.document.mark_saved();
-            self.changed_on_disk = false;
+            self.edit_document(cx, |document| document.mark_saved());
+            self.text_document.update(cx, |text, cx| {
+                text.changed_on_disk = false;
+                cx.notify();
+            });
         }
         if changed {
             self.buffer_changed(cx);
@@ -882,9 +923,15 @@ impl Editor {
     }
 
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let (tab_size, auto_close) = {
+            let settings = settings::get(cx);
+            ((settings.tab_size as usize).clamp(1, 16), settings.editor_auto_close_brackets)
+        };
+        self.edit_document(cx, |document| {
+            document.tab_size = tab_size;
+            document.auto_close = auto_close;
+        });
         let settings = settings::get(cx);
-        self.document.tab_size = (settings.tab_size as usize).clamp(1, 16);
-        self.document.auto_close = settings.editor_auto_close_brackets;
         let vim = settings.vim_mode || demo("vim");
         let large_file_limit = large_file_limit(settings.large_file_threshold_mb);
         let auto_save = settings.auto_save;
@@ -922,7 +969,7 @@ impl Editor {
         let sample = buffer.slice(0..buffer.clip(DETECT_SAMPLE));
         let language = syntax::resolve_language(&language_path(&self.path), &sample, settings.auto_detect_language, &settings.default_language);
         if language.name != self.document.syntax.language.name {
-            self.document.syntax = syntax::SyntaxState::new(language);
+            self.edit_document(cx, |document| document.syntax = syntax::SyntaxState::new(language));
             self.schedule_parse(cx);
         }
     }
@@ -962,28 +1009,26 @@ impl Editor {
     fn finish_load(&mut self, loaded: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
         match loaded {
             Ok(Loaded::Text { text, modified }) => {
-                let settings = settings::get(cx);
-                let sample = &text[..text.floor_char_boundary(DETECT_SAMPLE)];
-                let language = syntax::resolve_language(&language_path(&self.path), sample, settings.auto_detect_language, &settings.default_language);
-                let mut document = Document::new(&text, language);
-                document.buffer.follow_version(self.document.buffer.version());
-                document.tab_size = self.document.tab_size;
-                document.auto_close = self.document.auto_close;
-                document.read_only = self.fs.read_only();
-                self.document = document;
-                self.disk_modified = modified;
-                self.status = Status::Ready;
-                self.schedule_parse(cx);
-                self.attach_lsp(cx);
-                self.refresh_git(cx);
-                self.refresh_agent_hunks(cx);
-                self.refresh_script_cells();
-                if let Some(line) = demo_line() {
-                    self.go_to_line(line, None, cx);
+                if self.text_document.read(cx).loaded {
+                    // Another view of the file finished reading it first.
+                    let entity = self.text_document.clone();
+                    self.document = text_document::DocView::of(&entity.read(cx).document);
+                } else {
+                    let settings = settings::get(cx);
+                    let sample = &text[..text.floor_char_boundary(DETECT_SAMPLE)];
+                    let language = syntax::resolve_language(&language_path(&self.path), sample, settings.auto_detect_language, &settings.default_language);
+                    let mut document = Document::new(&text, language);
+                    document.buffer.follow_version(self.document.buffer.version());
+                    document.tab_size = self.document.tab_size;
+                    document.auto_close = self.document.auto_close;
+                    document.read_only = self.fs.read_only();
+                    self.replace_document(document, cx);
+                    self.text_document.update(cx, |text, _| {
+                        text.disk_modified = modified;
+                        text.loaded = true;
+                    });
                 }
-                if self.is_markdown() && settings::get(cx).markdown_preview {
-                    self.open_preview_pane(crate::markdown_preview::PreviewMode::Full, cx);
-                }
+                self.became_ready(cx);
             }
             Ok(Loaded::Binary) => self.status = Status::Binary,
             Ok(Loaded::TooLarge(size)) => self.status = Status::TooLarge(size),
@@ -992,38 +1037,58 @@ impl Editor {
         cx.notify();
     }
 
+    /// The document's text is in: the view starts showing and serving it.
+    fn became_ready(&mut self, cx: &mut Context<Self>) {
+        self.status = Status::Ready;
+        self.schedule_parse(cx);
+        self.attach_lsp(cx);
+        self.refresh_git(cx);
+        self.refresh_agent_hunks(cx);
+        self.refresh_script_cells();
+        self.refresh_conflicts();
+        if let Some(line) = demo_line() {
+            self.go_to_line(line, None, cx);
+        }
+        if self.is_markdown() && settings::get(cx).markdown_preview {
+            self.open_preview_pane(crate::markdown_preview::PreviewMode::Full, cx);
+        }
+        cx.notify();
+    }
+
     /// Parses the buffer: at once for small files, in the background for large ones.
     fn schedule_parse(&mut self, cx: &mut Context<Self>) {
         let Some(language) = self.document.syntax.language.ts_language() else { return };
         if self.is_large_file() {
-            self.document.syntax.tree = None;
+            self.edit_document(cx, |document| document.syntax.tree = None);
             return;
         }
-        let syntax = &mut self.document.syntax;
-        if self.document.buffer.len() <= SYNC_PARSE_LIMIT && syntax.tree.is_some() && !syntax.parsing {
-            syntax.reparse_now(self.document.buffer.rope());
-            return;
-        }
-        if syntax.parsing {
-            return;
-        }
-        syntax.parsing = true;
-        syntax.pending_edits.clear();
-        let rope = self.document.buffer.rope().clone();
-        let old = syntax.tree.clone();
+        let started = self.edit_document(cx, |document| {
+            let (syntax, buffer) = (&mut document.syntax, &document.buffer);
+            if buffer.len() <= SYNC_PARSE_LIMIT && syntax.tree.is_some() && !syntax.parsing {
+                syntax.reparse_now(buffer.rope());
+                return None;
+            }
+            if syntax.parsing {
+                return None;
+            }
+            syntax.parsing = true;
+            syntax.pending_edits.clear();
+            Some((buffer.rope().clone(), syntax.tree.clone()))
+        });
+        let Some((rope, old)) = started else { return };
         self.parse_task = Some(cx.spawn(async move |this, cx| {
             let tree = cx.background_spawn(async move { syntax::parse(&language, &rope, old.as_ref()) }).await;
             this.update(cx, |editor, cx| {
                 match tree {
                     Some(tree) => {
-                        if editor.document.syntax.install(tree) {
+                        if editor.edit_document(cx, |document| document.syntax.install(tree)) {
                             editor.schedule_parse(cx);
                         }
                         if demo("fold") && editor.folds.generation == 0 {
                             editor.demo_folds(cx);
                         }
                     }
-                    None => editor.document.syntax.parsing = false,
+                    None => editor.edit_document(cx, |document| document.syntax.parsing = false),
                 }
                 cx.notify();
             })
@@ -1031,72 +1096,82 @@ impl Editor {
         }));
     }
 
-    /// Polls the file's modification time; reloads when it changed and the buffer is clean.
     /// Polls the file's modification time and reloads a clean buffer when it changed on disk.
-    /// The path and file system are read on every tick, so a Save As watches the new file; a
-    /// poll or load that a save or a rename overtook is dropped.
+    /// The path and file system are read on every tick, so a Save As watches the new file.
     fn watch_disk(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(DISK_POLL_INTERVAL).await;
-                let Ok((fs, path, seen)) = this.update(cx, |editor, _| (editor.fs.clone(), editor.path.clone(), editor.disk_modified)) else { break };
-                let check_fs = fs.clone();
-                let check_path = path.clone();
-                let modified = cx.background_spawn(async move { check_fs.modified(&check_path) }).await;
-                let reload = this.update(cx, |editor, _| {
-                    // A save (or Save As) since the poll began: its own write is not a change.
-                    if editor.path != path || editor.disk_modified != seen {
-                        return false;
-                    }
-                    if editor.status != Status::Ready || editor.saving || modified.is_none() || modified == editor.disk_modified {
-                        return false;
-                    }
-                    !(editor.last_dirty && editor.changed_on_disk)
-                });
-                match reload {
-                    Ok(true) => {
-                        let load_fs = fs.clone();
-                        let load_path = path.clone();
-                        let loaded = cx.background_spawn(async move { load_fs.load(&load_path) }).await;
-                        let updated = this.update(cx, |editor, cx| {
-                            if editor.path != path || editor.disk_modified != seen || editor.saving {
-                                return;
-                            }
-                            // Decided now, not before the load: keys typed while it ran make the
-                            // buffer dirty, and those must not be replaced.
-                            if !editor.last_dirty {
-                                editor.reload_from(loaded, cx);
-                            } else {
-                                editor.disk_changed_under_edits(loaded, cx);
-                            }
-                        });
-                        if updated.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(_) => break,
+                let Ok((interval, checks)) = this.update(cx, |editor, cx| {
+                    let interval = if editor.disk_events { WATCHED_DISK_POLL_INTERVAL } else { DISK_POLL_INTERVAL };
+                    (interval, editor.checks_disk(cx))
+                }) else {
+                    break;
+                };
+                cx.background_executor().timer(interval).await;
+                if checks && !check_disk(&this, cx).await {
+                    break;
                 }
             }
         })
     }
 
+    /// Whether the project's watcher reports changes to this file, which then come through
+    /// [`Editor::disk_changed`] and let the poll slow down.
+    pub fn set_disk_events(&mut self, on: bool) {
+        self.disk_events = on;
+    }
+
+    /// The project's watcher saw this file change: checked now rather than at the next poll.
+    pub fn disk_changed(&mut self, cx: &mut Context<Self>) {
+        self.disk_check = Some(cx.spawn(async move |this, cx| {
+            check_disk(&this, cx).await;
+        }));
+    }
+
+    /// The repository's store read a new status: a hunk restored or a checkout may have rewritten
+    /// the file, so it is checked now rather than at the next poll, and a moved HEAD gives the
+    /// gutter a new base.
+    fn repository_changed(&mut self, cx: &mut Context<Self>) {
+        let Some((_, state)) = workbench_api::repository_state(cx, &self.path) else { return };
+        if self.repository_seen.as_ref() == Some(&state) {
+            return;
+        }
+        let head_moved = self.repository_seen.as_ref().is_some_and(|seen| seen.head != state.head);
+        self.repository_seen = Some(state);
+        if head_moved {
+            self.refresh_git(cx);
+        }
+        if self.checks_disk(cx) {
+            self.disk_changed(cx);
+        }
+    }
+
+    /// Whether this view checks the file on disk for every view of it.
+    fn checks_disk(&self, cx: &Context<Self>) -> bool {
+        self.text_document.read(cx).checks_disk(cx.entity_id())
+    }
+
     /// Replaces the whole text as one undoable edit and leaves the buffer unsaved (search's
     /// replace in an open file).
     pub fn replace_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.document.replace_all(text);
+        self.edit_document(cx, |document| document.replace_all(text));
         self.buffer_changed(cx);
         cx.notify();
     }
 
     fn reload_from(&mut self, loaded: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
         if let Ok(Loaded::Text { text, modified }) = loaded {
-            self.document.replace_all(&text);
-            self.document.buffer.adopt_line_ending(&text);
-            self.document.mark_saved();
-            self.document.note_disk_text(&text);
-            self.disk_modified = modified;
-            self.changed_on_disk = false;
+            self.edit_document(cx, |document| {
+                document.replace_all(&text);
+                document.buffer.adopt_line_ending(&text);
+                document.mark_saved();
+                document.note_disk_text(&text);
+            });
+            self.text_document.update(cx, |text, _| text.disk_modified = modified);
+            self.text_document.update(cx, |text, cx| {
+                text.changed_on_disk = false;
+                cx.notify();
+            });
             self.buffer_changed(cx);
             self.refresh_agent_hunks(cx);
             cx.notify();
@@ -1109,14 +1184,22 @@ impl Editor {
     fn disk_changed_under_edits(&mut self, loaded: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
         let Ok(Loaded::Text { text, modified }) = loaded else { return };
         if text == self.document.buffer.text_for_disk() {
-            self.disk_modified = modified;
-            self.changed_on_disk = false;
-            self.document.mark_saved();
-            self.document.note_disk_text(&text);
+            self.text_document.update(cx, |text, _| text.disk_modified = modified);
+            self.text_document.update(cx, |text, cx| {
+                text.changed_on_disk = false;
+                cx.notify();
+            });
+            self.edit_document(cx, |document| {
+                document.mark_saved();
+                document.note_disk_text(&text);
+            });
             self.last_dirty = false;
             cx.emit(EditorEvent::DirtyChanged(false));
-        } else if !self.changed_on_disk {
-            self.changed_on_disk = true;
+        } else if !self.text_document.read(cx).changed_on_disk {
+            self.text_document.update(cx, |text, cx| {
+                text.changed_on_disk = true;
+                cx.notify();
+            });
         }
         cx.notify();
     }
@@ -1144,7 +1227,7 @@ impl Editor {
         let version = self.document.buffer.version();
         let head = self.document.newest_selection().head;
         let len = self.document.buffer.len();
-        change(&mut self.document);
+        self.edit_document(cx, change);
         let edited = self.document.buffer.version() != version;
         if edited {
             self.buffer_changed(cx);
@@ -1155,6 +1238,66 @@ impl Editor {
         self.occurrences_armed = true;
         self.pause_blink(cx);
         cx.notify();
+    }
+
+    /// Runs `change` on the file's document with this view's selections and mirrors the result
+    /// into the view. The bare form of [`Editor::update_document`], without its follow-up.
+    pub(crate) fn edit_document<R>(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Document) -> R) -> R {
+        let entity = self.text_document.clone();
+        let view = &mut self.document;
+        entity.update(cx, |text, cx| {
+            let result = view.edit(&mut text.document, change);
+            cx.notify();
+            result
+        })
+    }
+
+    /// The document changed (any view's edit, a save, a parse): this view shows it.
+    fn document_changed(&mut self, cx: &mut Context<Self>) {
+        let entity = self.text_document.clone();
+        self.document.mirror(&entity.read(cx).document);
+        let dirty = self.document.is_dirty();
+        if dirty != self.last_dirty {
+            self.last_dirty = dirty;
+            cx.emit(EditorEvent::DirtyChanged(dirty));
+        }
+        cx.notify();
+    }
+
+    /// Another view edited the text: this one keeps its carets, folds and markers on the same
+    /// text. The document-wide work (the language server, the parse, auto-save) was the editing
+    /// view's.
+    fn document_event(&mut self, event: &text_document::DocumentEvent, cx: &mut Context<Self>) {
+        let text_document::DocumentEvent::Edited { origin, changes } = event;
+        if *origin == cx.entity_id() || self.status != Status::Ready {
+            return;
+        }
+        let entity = self.text_document.clone();
+        self.document.follow(&entity.read(cx).document, changes);
+        if self.find_open {
+            self.refresh_find(cx);
+        }
+        self.folds_edited(changes);
+        self.peek_edited(changes);
+        self.git_edited(changes, cx);
+        self.lsp_view_edited(changes, cx);
+        self.refresh_script_cells();
+        self.refresh_conflicts();
+        cx.notify();
+    }
+
+    /// The document behind this view, which every view of the file shares.
+    pub fn document_id(&self) -> gpui::EntityId {
+        self.text_document.entity_id()
+    }
+
+    /// Puts a freshly loaded document in place of the old one, its selections included.
+    fn replace_document(&mut self, document: Document, cx: &mut Context<Self>) {
+        self.document = text_document::DocView::of(&document);
+        self.text_document.update(cx, |text, _| {
+            text.document = document;
+            text.lsp = None;
+        });
     }
 
     /// After the text changed: dirty state, syntax, find matches, and everything kept by line
@@ -1170,13 +1313,18 @@ impl Editor {
         if self.find_open {
             self.refresh_find(cx);
         }
-        let changes = self.document.buffer.take_changes();
+        let changes = self.edit_document(cx, |document| document.buffer.take_changes());
+        if !changes.is_empty() {
+            let edited = text_document::DocumentEvent::Edited { origin: cx.entity_id(), changes: changes.clone().into() };
+            self.text_document.update(cx, |_, cx| cx.emit(edited));
+        }
         self.folds_edited(&changes);
         self.peek_edited(&changes);
         self.git_edited(&changes, cx);
         self.shift_breakpoints(&line_shifts(&changes), cx);
         self.lsp_buffer_changed(&changes, cx);
         self.refresh_script_cells();
+        self.refresh_conflicts();
         self.schedule_auto_save(cx);
     }
 
@@ -1553,7 +1701,7 @@ impl Editor {
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        if self.status != Status::Ready || self.saving {
+        if self.status != Status::Ready || self.text_document.read(cx).saving {
             return;
         }
         if self.is_untitled() {
@@ -1573,7 +1721,7 @@ impl Editor {
     /// Writes the buffer. A save the user asked for (not an auto save) applies the save settings
     /// first and lints after (`lintOnSave`).
     fn write(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if self.status != Status::Ready || self.saving {
+        if self.status != Status::Ready || self.text_document.read(cx).saving {
             return;
         }
         self.auto_save_task = None;
@@ -1581,7 +1729,7 @@ impl Editor {
         let (trim, final_newline) = (settings.trim_trailing_whitespace_on_save, settings.insert_final_newline_on_save);
         if manual && (trim || final_newline) {
             let version = self.document.buffer.version();
-            self.document.prepare_for_save(trim, final_newline);
+            self.edit_document(cx, |document| document.prepare_for_save(trim, final_newline));
             if self.document.buffer.version() != version {
                 self.buffer_changed(cx);
             }
@@ -1591,19 +1739,23 @@ impl Editor {
         let rope = self.document.buffer.rope().clone();
         let fs = self.fs.clone();
         let path = self.path.clone();
-        self.saving = true;
+        self.text_document.update(cx, |text, _| text.saving = true);
         let task = cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { fs.save_checked(&path, &text, &expected) }).await;
             this.update(cx, |editor, cx| {
-                editor.saving = false;
+                editor.text_document.update(cx, |text, _| text.saving = false);
                 match result {
                     Ok(modified) => {
-                        editor.disk_modified = modified;
-                        editor.changed_on_disk = false;
+                        editor.text_document.update(cx, |text, _| text.disk_modified = modified);
+                        editor.text_document.update(cx, |text, cx| {
+                            text.changed_on_disk = false;
+                            cx.notify();
+                        });
                         editor.notice = None;
-                        editor.document.mark_saved_as(rope);
+                        editor.edit_document(cx, |document| document.mark_saved_as(rope));
                         editor.lsp_saved();
                         editor.refresh_git(cx);
+                        workbench_api::touch_repository(&editor.path, cx);
                         if manual {
                             editor.lint_saved(cx);
                         }
@@ -1630,7 +1782,7 @@ impl Editor {
 
     fn save_as(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
         let untitled = self.is_untitled();
-        if self.status != Status::Ready || self.saving || !(self.fs.is_local() || untitled) {
+        if self.status != Status::Ready || self.text_document.read(cx).saving || !(self.fs.is_local() || untitled) {
             return;
         }
         let directory = if untitled {
@@ -1655,24 +1807,29 @@ impl Editor {
             self.fs = fs::local();
         }
         let fs = self.fs.clone();
-        self.saving = true;
+        self.text_document.update(cx, |text, _| text.saving = true);
         let target = path.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { fs.save(&target, &text) }).await;
             this.update(cx, |editor, cx| {
-                editor.saving = false;
+                editor.text_document.update(cx, |text, _| text.saving = false);
                 match result {
                     Ok(modified) => {
                         let old = std::mem::replace(&mut editor.path, path.clone());
-                        editor.disk_modified = modified;
-                        editor.document.mark_saved_as(rope);
+                        let document = editor.text_document.clone();
+                        text_document::TextDocument::register(path.clone(), Some(&old), &document, cx);
+                        // Whether a watcher covers the new path is the workbench's to say again.
+                        editor.disk_events = false;
+                        editor.text_document.update(cx, |text, _| text.disk_modified = modified);
+                        editor.edit_document(cx, |document| document.mark_saved_as(rope));
                         let language = syntax::language_for_path(&path);
                         if language.name != editor.document.syntax.language.name {
-                            editor.document.syntax = syntax::SyntaxState::new(language);
+                            editor.edit_document(cx, |document| document.syntax = syntax::SyntaxState::new(language));
                             editor.schedule_parse(cx);
                         }
                         editor.attach_lsp(cx);
                         editor.refresh_git(cx);
+                        workbench_api::touch_repository(&editor.path, cx);
                         let dirty = editor.document.is_dirty();
                         editor.last_dirty = dirty;
                         cx.emit(EditorEvent::PathChanged { old, new: path.clone() });
@@ -1983,7 +2140,7 @@ impl Editor {
 
     fn render_notice(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let colors = &cx.theme().colors;
-        let message = if self.changed_on_disk {
+        let message = if self.text_document.read(cx).changed_on_disk {
             "This file changed on disk. Your unsaved edits are kept.".to_string()
         } else {
             self.notice.clone()?
@@ -2007,7 +2164,7 @@ impl Editor {
                 .text_size(typography::text_sm())
                 .text_color(colors.foreground)
                 .child(div().flex_1().truncate().child(message))
-                .when(self.changed_on_disk, |this| {
+                .when(self.text_document.read(cx).changed_on_disk, |this| {
                     this.child(Button::new("editor-reload", "Reload").size(ButtonSize::XSmall).on_click({
                         let entity = entity.clone();
                         move |_, _, cx| entity.update(cx, |editor, cx| editor.reload(cx))
@@ -2021,7 +2178,10 @@ impl Editor {
                 )
                 .child(Button::icon("editor-dismiss", IconName::X).size(ButtonSize::XSmall).on_click(move |_, _, cx| {
                     entity.update(cx, |editor, cx| {
-                        editor.changed_on_disk = false;
+                        editor.text_document.update(cx, |text, cx| {
+                            text.changed_on_disk = false;
+                            cx.notify();
+                        });
                         editor.notice = None;
                         cx.notify();
                     })
@@ -2293,6 +2453,49 @@ impl Render for Editor {
             .children(blame_card)
             .children(self.context_menu.as_ref().map(|menu| menu.render()))
             .into_any_element()
+    }
+}
+
+/// Reads the file's modification time and reloads a clean buffer when it changed on disk, or
+/// marks a dirty one; `false` once the editor is gone. A check or load that a save or a rename
+/// overtook is dropped.
+async fn check_disk(this: &gpui::WeakEntity<Editor>, cx: &mut gpui::AsyncApp) -> bool {
+    let Ok((fs, path, seen)) = this.update(cx, |editor, cx| (editor.fs.clone(), editor.path.clone(), editor.text_document.read(cx).disk_modified)) else { return false };
+    let check_fs = fs.clone();
+    let check_path = path.clone();
+    let modified = cx.background_spawn(async move { check_fs.modified(&check_path) }).await;
+    let reload = this.update(cx, |editor, cx| {
+        let text = editor.text_document.read(cx);
+        // A save (or Save As) since the check began: its own write is not a change.
+        if editor.path != path || text.disk_modified != seen {
+            return false;
+        }
+        if editor.status != Status::Ready || text.saving || modified.is_none() || modified == text.disk_modified {
+            return false;
+        }
+        !(editor.last_dirty && text.changed_on_disk)
+    });
+    match reload {
+        Ok(true) => {
+            let load_path = path.clone();
+            let loaded = cx.background_spawn(async move { fs.load(&load_path) }).await;
+            this.update(cx, |editor, cx| {
+                let text = editor.text_document.read(cx);
+                if editor.path != path || text.disk_modified != seen || text.saving {
+                    return;
+                }
+                // Decided now, not before the load: keys typed while it ran make the buffer
+                // dirty, and those must not be replaced.
+                if !editor.last_dirty {
+                    editor.reload_from(loaded, cx);
+                } else {
+                    editor.disk_changed_under_edits(loaded, cx);
+                }
+            })
+            .is_ok()
+        }
+        Ok(false) => true,
+        Err(_) => false,
     }
 }
 

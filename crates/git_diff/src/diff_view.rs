@@ -125,6 +125,9 @@ struct FindBar {
 
 pub struct DiffView {
     root: PathBuf,
+    /// The repository's status as last seen (`workbench_api::Repositories`): a new one means
+    /// the files changed under the diff.
+    repository_generation: Option<u64>,
     target: DiffTarget,
     focus_handle: FocusHandle,
     state: State,
@@ -140,6 +143,10 @@ pub struct DiffView {
     file_ranges: Vec<Range<usize>>,
     /// For a whole working tree diff, whether each file is its staged side.
     sides: Vec<bool>,
+    /// The open files with unsaved changes the last load showed in place of the disk.
+    unsaved: Vec<workbench_api::UnsavedFile>,
+    /// Reads again once typing in an open file pauses.
+    unsaved_check: Option<gpui::Task<()>>,
     show_whitespace: bool,
     /// How far the lines' text is moved left under their line numbers. Lines do not wrap, so
     /// this is the only way to the end of one wider than the view.
@@ -169,6 +176,22 @@ pub struct DiffView {
 
 impl EventEmitter<()> for DiffView {}
 
+/// Whether `target` shows the working tree, which an open file's unsaved text stands in for.
+fn shows_working_side(target: &DiffTarget) -> bool {
+    matches!(target, DiffTarget::Working { .. } | DiffTarget::WorkingTree { .. })
+}
+
+/// The files `target` shows, with each file's side for a whole working tree diff, open files
+/// showing their unsaved text.
+fn load_with_unsaved(root: &std::path::Path, target: &DiffTarget, unsaved: &[workbench_api::UnsavedFile]) -> anyhow::Result<(Vec<bool>, Vec<FileDiff>)> {
+    let (mut sides, mut files) = match target {
+        DiffTarget::WorkingTree { scope } => git::load_working_tree(root, *scope)?.into_iter().unzip(),
+        target => (Vec::new(), git::load(root, target)?),
+    };
+    git::overlay_unsaved(root, target, &mut files, &mut sides, unsaved)?;
+    Ok((sides, files))
+}
+
 impl Focusable for DiffView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -196,9 +219,21 @@ impl DiffView {
                     this.load(cx);
                 }
             }));
+            subscriptions.push(cx.observe_global::<workbench_api::Repositories>(|this, cx| {
+                let generation = workbench_api::repository_state(cx, &this.root).map(|(_, state)| state.generation);
+                if generation != this.repository_generation {
+                    this.repository_generation = generation;
+                    this.load(cx);
+                }
+            }));
         }
+        if shows_working_side(&target) {
+            subscriptions.push(cx.observe_global::<workbench_api::BufferEdits>(|this, cx| this.follow_unsaved(cx)));
+        }
+        let repository_generation = workbench_api::repository_state(cx, &root).map(|(_, state)| state.generation);
         let mut view = Self {
             root,
+            repository_generation,
             target,
             focus_handle: cx.focus_handle(),
             state: State::Loading,
@@ -211,6 +246,8 @@ impl DiffView {
             multibuffer: Multibuffer::new("git-diff", true, |this: &mut Self| &mut this.multibuffer, window, cx),
             file_ranges: Vec::new(),
             sides: Vec::new(),
+            unsaved: Vec::new(),
+            unsaved_check: None,
             show_whitespace: false,
             scroll_x: px(0.),
             max_scroll_x: px(0.),
@@ -282,17 +319,32 @@ impl DiffView {
         }
     }
 
+    /// The open files with unsaved changes the working side shows instead of the disk.
+    fn unsaved_files(&self, cx: &App) -> Vec<workbench_api::UnsavedFile> {
+        if shows_working_side(&self.target) { workbench_api::unsaved_files(&self.root, cx) } else { Vec::new() }
+    }
+
+    /// Reads the diff again when an open file's unsaved text changed, once typing pauses.
+    fn follow_unsaved(&mut self, cx: &mut Context<Self>) {
+        self.unsaved_check = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            this.update(cx, |this, cx| {
+                if this.unsaved_files(cx) != this.unsaved {
+                    this.load(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Reads the diff again, keeping folds and the scroll position.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
         let (root, target) = (self.root.clone(), self.target.clone());
-        let task = cx.background_spawn(async move {
-            match target {
-                DiffTarget::WorkingTree { scope } => git::load_working_tree(&root, scope).map(|files| files.into_iter().unzip()),
-                target => git::load(&root, &target).map(|files| (Vec::new(), files)),
-            }
-        });
+        self.unsaved = self.unsaved_files(cx);
+        let unsaved = self.unsaved.clone();
+        let task = cx.background_spawn(async move { load_with_unsaved(&root, &target, &unsaved) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -631,24 +683,40 @@ impl DiffView {
     fn run_hunk_action(&mut self, file: usize, hunk: usize, action: HunkAction, cx: &mut Context<Self>) {
         let Some(diff) = self.files.get(file).cloned() else { return };
         let Some(hunk) = diff.hunks().get(hunk).cloned() else { return };
-        let target = self.target.clone();
-        self.run(
-            move |root| {
-                // The diff on screen may be older than the file (edited and saved since, staged
-                // in the panel): a hunk that is no longer in the current diff would put stale
-                // lines into the index or the file.
-                let current = match target {
-                    DiffTarget::WorkingTree { scope } => git::load_working_tree(&root, scope)?.into_iter().map(|(_, file)| file).collect::<Vec<_>>(),
-                    target => git::load(&root, &target)?,
-                };
-                let still_there = current.iter().any(|file| file.path == diff.path && file.hunks().contains(&hunk));
-                if !still_there {
-                    anyhow::bail!("The file changed since this diff was shown. It was read again; try once more.");
+        let unsaved = self.unsaved_files(cx).into_iter().find(|file| file.relative == diff.path);
+        match (action, unsaved) {
+            (HunkAction::Discard, Some(file)) => self.discard_unsaved(file, hunk, cx),
+            (HunkAction::Stage, Some(file)) => self.run(move |root| git::apply_hunk(&root, &diff, &hunk, action, Some(&file.text)), cx),
+            _ => self.run(move |root| git::apply_hunk(&root, &diff, &hunk, action, None), cx),
+        }
+    }
+
+    /// Discards a hunk of a file with unsaved changes in its editor, as an edit that can be undone
+    /// there; the file on disk is left alone.
+    fn discard_unsaved(&mut self, file: workbench_api::UnsavedFile, hunk: model::Hunk, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let (root, relative, text) = (self.root.clone(), file.relative.clone(), file.text.clone());
+        let task = cx.background_spawn(async move { git::revert_unsaved_hunk(&root, &relative, &text, &hunk) });
+        cx.spawn(async move |this, cx| {
+            let reverted = task.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                let unchanged = this.unsaved_files(cx).contains(&file);
+                match reverted {
+                    Ok(text) if unchanged && workbench_api::write_buffer_text(&file.path, &text, cx) => {}
+                    Ok(_) => this.error = Some("The file changed since this diff was shown. It was read again; try once more.".into()),
+                    Err(error) => this.error = Some(format!("{error:#}").into()),
                 }
-                git::apply_hunk(&root, &diff, &hunk, action)
-            },
-            cx,
-        );
+                this.load(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_file_staged(&mut self, file: usize, staged: bool, cx: &mut Context<Self>) {
@@ -674,6 +742,7 @@ impl DiffView {
                     this.error = Some(format!("{error:#}").into());
                 }
                 this.load(cx);
+                workbench_api::touch_repository(&this.root, cx);
             })
             .ok();
         })
@@ -681,6 +750,11 @@ impl DiffView {
     }
 
     fn confirm_discard(&mut self, file: usize, hunk: usize, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        // In an editor with unsaved changes the discard is an edit that can be undone there.
+        if self.files.get(file).is_some_and(|diff| self.unsaved_files(cx).iter().any(|unsaved| unsaved.relative == diff.path)) {
+            self.run_hunk_action(file, hunk, HunkAction::Discard, cx);
+            return;
+        }
         let this = cx.entity().downgrade();
         let entries = vec![
             MenuEntry::Label("Discard this hunk? This can't be undone.".into()),
@@ -1825,6 +1899,61 @@ mod tests {
             view.load(cx);
         });
         assert!(settle(cx, &coloured), "the colours arrive although a reload began meanwhile");
+    }
+
+    #[gpui::test]
+    fn shows_and_discards_into_the_unsaved_text_of_an_open_file(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        git(dir.path(), &["config", "user.name", "Test"]);
+        git(dir.path(), &["config", "user.email", "test@example.com"]);
+        git(dir.path(), &["config", "commit.gpgsign", "false"]);
+        let saved = "one\ntwo\nthree\n";
+        std::fs::write(dir.path().join("a.txt"), saved).unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "Start"]);
+        let editor = Rc::new(std::cell::RefCell::new("one\n2\nthree\n".to_string()));
+        let path = dir.path().join("a.txt");
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+            let (listed, written, open) = (editor.clone(), editor.clone(), path.clone());
+            workbench_api::set_unsaved_files(cx, move |_, _| {
+                let text = listed.borrow().clone();
+                (text != saved).then(|| workbench_api::UnsavedFile { path: open.clone(), relative: "a.txt".into(), text }).into_iter().collect()
+            });
+            workbench_api::set_buffer_text_writer(cx, move |path, text, cx| {
+                *written.borrow_mut() = text.to_string();
+                workbench_api::BufferEdits::changed(path, cx);
+                true
+            });
+        });
+        let root = dir.path().to_path_buf();
+        let (view, cx) = cx.add_window_view(|window, cx| DiffView::new(root, DiffTarget::Working { path: "a.txt".into() }, window, cx));
+        let settle = |cx: &mut gpui::VisualTestContext, done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            for _ in 0..300 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(250));
+                cx.run_until_parked();
+                if done(cx) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        let counts = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.files.iter().map(|file| (file.additions, file.deletions)).collect::<Vec<_>>());
+        assert!(settle(cx, &|cx| counts(cx) == [(1, 1)]), "the typed line shows though the disk has none: {:?}", counts(cx));
+
+        *editor.borrow_mut() = "one\n2\nthree\nfour\n".into();
+        cx.update(|_, cx| workbench_api::BufferEdits::changed(&path, cx));
+        assert!(settle(cx, &|cx| counts(cx) == [(2, 1)]), "typing more reads the diff again: {:?}", counts(cx));
+
+        view.update(cx, |view, cx| view.run_hunk_action(0, 0, HunkAction::Discard, cx));
+        assert!(settle(cx, &|cx| counts(cx).is_empty()), "discarding puts the editor back: {:?}", counts(cx));
+        assert_eq!(*editor.borrow(), saved);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved, "the disk is left alone");
+        assert!(view.read_with(cx, |view, _| view.error.is_none()));
     }
 
     #[test]

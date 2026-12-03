@@ -81,7 +81,7 @@ impl Editor {
             self.document.set_cursor(offset);
             self.drag = Some(Drag::Char);
         }
-        self.document.history.break_group();
+        self.edit_document(cx, |document| document.history.break_group());
         self.pause_blink(cx);
         cx.notify();
     }

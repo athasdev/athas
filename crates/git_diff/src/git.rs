@@ -13,10 +13,10 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 #[cfg(not(target_family = "wasm"))]
-use git2::{ApplyLocation, Delta, Diff, DiffFindOptions, DiffOptions, Oid, Patch, Repository, Tree};
+use git2::{Delta, Diff, DiffFindOptions, DiffOptions, Oid, Patch, Repository, Tree};
 
 use crate::{
-    model::{DiffLine, FileContent, FileDiff, FileStatus, Hunk, ImageSide, LineKind, MAX_LINES, hunk_patch},
+    model::{DiffLine, FileContent, FileDiff, FileStatus, Hunk, ImageSide, LineKind, MAX_LINES},
     target::{DiffTarget, Scope},
 };
 
@@ -230,6 +230,176 @@ pub fn load_working_tree(root: &Path, scope: Scope) -> Result<Vec<(bool, FileDif
     }
     out.sort_by(|a, b| a.1.path.cmp(&b.1.path).then(b.0.cmp(&a.0)));
     Ok(out)
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// Shows the editor's text in place of the file on disk on the unstaged side, as VS Code's diff
+/// does: each file in `unsaved` is diffed from the index against its unsaved text, and an
+/// untracked one, in a one-file diff, as added. Conflicted files, symbolic links and submodules
+/// keep their disk side. `sides` is empty for a one-file diff.
+pub fn overlay_unsaved(root: &Path, target: &DiffTarget, files: &mut Vec<FileDiff>, sides: &mut Vec<bool>, unsaved: &[workbench_api::UnsavedFile]) -> Result<()> {
+    let only = match target {
+        DiffTarget::Working { path } => Some(path.as_str()),
+        DiffTarget::WorkingTree { scope } if scope.includes(false) => None,
+        _ => return Ok(()),
+    };
+    let unsaved: Vec<_> = unsaved.iter().filter(|file| only.is_none_or(|only| only == file.relative) && !is_image(&file.relative)).collect();
+    if unsaved.is_empty() {
+        return Ok(());
+    }
+    let repo = open(root)?;
+    for file in unsaved {
+        let path = file.relative.as_str();
+        let untracked_file = || only.is_some() && !std::fs::symlink_metadata(root.join(path)).is_ok_and(|metadata| metadata.file_type().is_symlink());
+        let (old, status) = match index_file(&repo, path) {
+            Ok(Some((old, _))) => (old, FileStatus::Modified),
+            Ok(None) if untracked_file() => (Vec::new(), FileStatus::Added),
+            _ => continue,
+        };
+        let new = document_bytes(&old, &file.text);
+        let mut diff = diff_buffers(path, old, new)?;
+        diff.status = status;
+        if !matches!(diff.content, FileContent::Text { .. }) || (status == FileStatus::Added && diff.hunks().is_empty()) {
+            continue;
+        }
+        let unstaged = |index: usize| !sides.get(index).copied().unwrap_or(false);
+        let shown = (0..files.len()).find(|&index| files[index].path == path && unstaged(index));
+        match (shown, diff.hunks().is_empty()) {
+            (Some(index), true) => {
+                files.remove(index);
+                if !sides.is_empty() {
+                    sides.remove(index);
+                }
+            }
+            (Some(index), false) => files[index] = diff,
+            (None, true) => {}
+            (None, false) if sides.is_empty() => files.push(diff),
+            (None, false) => {
+                let at = files.iter().zip(sides.iter()).position(|(file, staged)| (file.path.as_str(), !staged) > (path, true)).unwrap_or(files.len());
+                files.insert(at, diff);
+                sides.insert(at, false);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// The document's text as git compares it with the index. With `core.autocrlf` the index holds LF
+/// lines while the file has CRLF; git's diff converts them, so the document's are converted too.
+fn document_bytes(index: &[u8], text: &str) -> Vec<u8> {
+    if text.contains("\r\n") && !index.windows(2).any(|pair| pair == b"\r\n") {
+        text.replace("\r\n", "\n").into_bytes()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// The index's text of `path` and its mode, or `None` when the file is untracked. A conflict, a
+/// symbolic link or a submodule has no text to change by hunks.
+fn index_file(repo: &Repository, path: &str) -> Result<Option<(Vec<u8>, u32)>> {
+    let index = repo.index()?;
+    let Some(entry) = index.get_path(Path::new(path), 0) else {
+        if index.conflict_get(Path::new(path)).is_ok() {
+            bail!("{path} has a merge conflict; resolve it first");
+        }
+        return Ok(None);
+    };
+    if entry.mode & 0o170000 != 0o100000 {
+        bail!("{path} is a symbolic link or a submodule; stage it as a whole file instead");
+    }
+    Ok(Some((repo.find_blob(entry.id)?.content().to_vec(), entry.mode)))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn head_file(repo: &Repository, path: &str) -> Result<Vec<u8>> {
+    let tree = head_tree(repo).ok_or_else(|| anyhow!("The repository has no commit yet"))?;
+    let entry = tree.get_path(Path::new(path))?;
+    Ok(repo.find_blob(entry.id())?.content().to_vec())
+}
+
+/// The mode a file new to the index gets: executable when it is on disk.
+#[cfg(not(target_family = "wasm"))]
+fn disk_mode(path: &Path) -> u32 {
+    #[cfg(unix)]
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(not(unix))]
+    let executable = {
+        let _ = path;
+        false
+    };
+    if executable { 0o100755 } else { 0o100644 }
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// Writes `text` as the index's version of `path`. Through git rather than libgit2, so the
+/// path's clean filters (autocrlf, eol, LFS) apply as they do to `git add`.
+fn write_index(root: &Path, path: &str, text: &[u8], mode: u32) -> Result<()> {
+    let host = athas_version_control::RepositoryHost::detect(&root.to_string_lossy());
+    let output = host.git().args(["hash-object", "-w", "--stdin", "--path", path]).stdin(text.to_vec()).run("hash-object")?;
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    host.git().args(["update-index", "--add", "--cacheinfo", &format!("{mode:o},{id},{path}")]).run("update-index")?;
+    Ok(())
+}
+
+fn utf8(bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| anyhow!("This file is not UTF-8 text; stage or discard it as a whole file instead."))
+}
+
+const STALE: &str = "The file changed since this diff was shown. It was read again; try once more.";
+
+#[cfg(not(target_family = "wasm"))]
+/// The unsaved `text` of `path` with `hunk` (of its diff against the index) put back as the index
+/// has it. Discarding a hunk of a file with unsaved changes edits the editor, not the disk.
+pub fn revert_unsaved_hunk(root: &Path, path: &str, text: &str, hunk: &Hunk) -> Result<String> {
+    if let Some(reason) = hunk.unpatchable() {
+        bail!("{reason}");
+    }
+    let repo = open(root)?;
+    let (old, _) = index_file(&repo, path)?.ok_or_else(|| anyhow!("{path} is not in the index"))?;
+    let new = utf8(document_bytes(&old, text))?;
+    revert_hunk(&utf8(old)?, &new, hunk).ok_or_else(|| anyhow!(STALE))
+}
+
+/// Where `hunk` (of the diff from `old` to `new`) sits in each text, as lines with their breaks.
+struct HunkSides<'a> {
+    old: Vec<&'a str>,
+    old_range: std::ops::Range<usize>,
+    new: Vec<&'a str>,
+    new_range: std::ops::Range<usize>,
+}
+
+/// `None` when either text no longer holds the hunk's lines where it says.
+fn hunk_sides<'a>(old: &'a str, new: &'a str, hunk: &Hunk) -> Option<HunkSides<'a>> {
+    let old: Vec<&str> = old.split_inclusive('\n').collect();
+    let new: Vec<&str> = new.split_inclusive('\n').collect();
+    // A side with no lines in the hunk names the line it comes after.
+    let range = |start: u32, count: u32| {
+        let from = if count == 0 { start as usize } else { (start as usize).checked_sub(1)? };
+        Some(from..from + count as usize)
+    };
+    let (old_range, new_range) = (range(hunk.old_start, hunk.old_lines)?, range(hunk.new_start, hunk.new_lines)?);
+    let holds = |lines: &[&str], range: &std::ops::Range<usize>, kind: LineKind| {
+        let expected = hunk.lines.iter().filter(|line| line.kind == LineKind::Context || line.kind == kind).map(|line| line.text.as_str());
+        lines.get(range.clone()).is_some_and(|lines| lines.iter().map(|line| line.strip_suffix('\n').unwrap_or(line)).eq(expected))
+    };
+    (holds(&old, &old_range, LineKind::Removed) && holds(&new, &new_range, LineKind::Added)).then_some(HunkSides { old, old_range, new, new_range })
+}
+
+/// `new` with `hunk` put back as `old` has it.
+fn revert_hunk(old: &str, new: &str, hunk: &Hunk) -> Option<String> {
+    let sides = hunk_sides(old, new, hunk)?;
+    Some(sides.new[..sides.new_range.start].iter().chain(&sides.old[sides.old_range]).chain(&sides.new[sides.new_range.end..]).copied().collect())
+}
+
+/// `old` with `hunk` taken as `new` has it.
+fn take_hunk(old: &str, new: &str, hunk: &Hunk) -> Option<String> {
+    let sides = hunk_sides(old, new, hunk)?;
+    Some(sides.old[..sides.old_range.start].iter().chain(&sides.new[sides.new_range]).chain(&sides.old[sides.old_range.end..]).copied().collect())
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -463,26 +633,49 @@ pub fn allows(target: &DiffTarget, file: &FileDiff, action: HunkAction) -> bool 
 }
 
 #[cfg(not(target_family = "wasm"))]
-/// Applies `action` to one hunk of `file`. A file added or deleted as a whole has a single hunk,
-/// so it is staged, unstaged or restored as a whole.
-pub fn apply_hunk(root: &Path, file: &FileDiff, hunk: &Hunk, action: HunkAction) -> Result<()> {
+/// Applies `action` to one hunk of `file`. The new text of the index or the file is worked out
+/// whole and written, as VS Code, Zed and IntelliJ do, instead of applying a patch; the hunk is
+/// checked against both texts, so a diff older than the files is refused rather than misapplied.
+/// `working` is the open editor's unsaved text of the file, which Stage takes in place of the
+/// disk. A deleted or renamed file, or one added on the staged side, is acted on as a whole.
+pub fn apply_hunk(root: &Path, file: &FileDiff, hunk: &Hunk, action: HunkAction, working: Option<&str>) -> Result<()> {
     let repo = open(root)?;
     let path = file.path.as_str();
-    if file.status != FileStatus::Modified {
+    let by_hunk = file.status == FileStatus::Modified || (file.status == FileStatus::Added && action == HunkAction::Stage);
+    if !by_hunk {
         return apply_whole_file(&repo, file, action);
     }
-    let (reverse, location) = match action {
-        HunkAction::Stage => (false, ApplyLocation::Index),
-        HunkAction::Unstage => (true, ApplyLocation::Index),
-        HunkAction::Discard => (true, ApplyLocation::WorkDir),
-    };
     if let Some(reason) = hunk.unpatchable() {
         bail!("{reason}");
     }
-    let patch = hunk_patch(path, hunk, reverse);
-    let diff = Diff::from_buffer(patch.as_bytes()).context("reading the hunk patch")?;
-    repo.apply(&diff, location, None)
-        .map_err(|error| anyhow!("Failed to {} hunk: {}", action.label(), error.message()))
+    let file_path = root.join(path);
+    match action {
+        HunkAction::Stage => {
+            let (old, mode) = index_file(&repo, path)?.unwrap_or_else(|| (Vec::new(), disk_mode(&file_path)));
+            let new = match working {
+                Some(text) => text.to_string(),
+                None => utf8(std::fs::read(&file_path)?)?,
+            };
+            let new = utf8(document_bytes(&old, &new))?;
+            let staged = take_hunk(&utf8(old)?, &new, hunk).ok_or_else(|| anyhow!(STALE))?;
+            write_index(root, path, staged.as_bytes(), mode)
+        }
+        HunkAction::Unstage => {
+            let (index, mode) = index_file(&repo, path)?.ok_or_else(|| anyhow!("{path} is not in the index"))?;
+            let unstaged = revert_hunk(&utf8(head_file(&repo, path)?)?, &utf8(index)?, hunk).ok_or_else(|| anyhow!(STALE))?;
+            write_index(root, path, unstaged.as_bytes(), mode)
+        }
+        HunkAction::Discard => {
+            let (index, _) = index_file(&repo, path)?.ok_or_else(|| anyhow!("{path} is not in the index"))?;
+            let disk = utf8(std::fs::read(&file_path)?)?;
+            let clean = utf8(document_bytes(&index, &disk))?;
+            let mut restored = revert_hunk(&utf8(index)?, &clean, hunk).ok_or_else(|| anyhow!(STALE))?;
+            if clean.len() != disk.len() {
+                restored = restored.replace('\n', "\r\n");
+            }
+            std::fs::write(&file_path, restored).with_context(|| format!("writing {path}"))
+        }
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -706,7 +899,7 @@ mod web {
             .collect())
     }
 
-    pub fn apply_hunk(root: &Path, file: &FileDiff, hunk: &Hunk, action: HunkAction) -> Result<()> {
+    pub fn apply_hunk(root: &Path, file: &FileDiff, hunk: &Hunk, action: HunkAction, _working: Option<&str>) -> Result<()> {
         repository(root)?.apply_hunk(file, hunk, action)
     }
 
@@ -723,6 +916,14 @@ mod web {
     }
 
     pub fn load_working_tree(_: &Path, _: Scope) -> Result<Vec<(bool, FileDiff)>> {
+        bail!("Not available on the web")
+    }
+
+    pub fn overlay_unsaved(_: &Path, _: &DiffTarget, _: &mut Vec<FileDiff>, _: &mut Vec<bool>, _: &[workbench_api::UnsavedFile]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn revert_unsaved_hunk(_: &Path, _: &str, _: &str, _: &Hunk) -> Result<String> {
         bail!("Not available on the web")
     }
 
@@ -856,7 +1057,7 @@ pub(crate) mod tests {
         let staged = |dir: &tempfile::TempDir| load(dir.path(), &DiffTarget::Staged { path: "a.txt".into() }).unwrap();
 
         let file = working(&dir);
-        apply_hunk(dir.path(), &file, &file.hunks()[1], HunkAction::Stage).unwrap();
+        apply_hunk(dir.path(), &file, &file.hunks()[1], HunkAction::Stage, None).unwrap();
         assert!(index_text(&repo, "a.txt").contains("line 25\nextra\n"));
         assert!(index_text(&repo, "a.txt").contains("line 2\n"), "the first hunk stays unstaged");
         let file = working(&dir);
@@ -864,12 +1065,12 @@ pub(crate) mod tests {
         assert_eq!(staged(&dir)[0].hunks().len(), 1);
 
         let staged_file = staged(&dir).remove(0);
-        apply_hunk(dir.path(), &staged_file, &staged_file.hunks()[0], HunkAction::Unstage).unwrap();
+        apply_hunk(dir.path(), &staged_file, &staged_file.hunks()[0], HunkAction::Unstage, None).unwrap();
         assert!(staged(&dir).is_empty());
         assert_eq!(working(&dir).hunks().len(), 2);
 
         let file = working(&dir);
-        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard).unwrap();
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard, None).unwrap();
         let text = read(&dir, "a.txt");
         assert!(text.contains("line 2\n") && !text.contains("line two"), "first hunk thrown away");
         assert!(text.contains("extra\n"), "second hunk kept");
@@ -884,10 +1085,10 @@ pub(crate) mod tests {
         let file = load(dir.path(), &DiffTarget::Working { path: "new.txt".into() }).unwrap().remove(0);
         assert_eq!((file.status, file.additions), (FileStatus::Added, 2));
         assert!(!allows(&DiffTarget::Working { path: "new.txt".into() }, &file, HunkAction::Discard));
-        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage).unwrap();
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).unwrap();
         assert_eq!(index_text(&repo, "new.txt"), "one\ntwo\n");
         let staged = load(dir.path(), &DiffTarget::Staged { path: "new.txt".into() }).unwrap().remove(0);
-        apply_hunk(dir.path(), &staged, &staged.hunks()[0], HunkAction::Unstage).unwrap();
+        apply_hunk(dir.path(), &staged, &staged.hunks()[0], HunkAction::Unstage, None).unwrap();
         let mut index = repo.index().unwrap();
         index.read(true).unwrap();
         assert!(index.get_path(Path::new("new.txt"), 0).is_none());
@@ -895,7 +1096,7 @@ pub(crate) mod tests {
         fs::remove_file(dir.path().join("keep.txt")).unwrap();
         let file = load(dir.path(), &DiffTarget::Working { path: "keep.txt".into() }).unwrap().remove(0);
         assert_eq!(file.status, FileStatus::Deleted);
-        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard).unwrap();
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard, None).unwrap();
         assert_eq!(read(&dir, "keep.txt"), "keep\n");
     }
 
@@ -907,7 +1108,7 @@ pub(crate) mod tests {
         fs::write(dir.path().join("a.txt"), "one\ntwo\nthree").unwrap();
         let file = load(dir.path(), &DiffTarget::Working { path: "a.txt".into() }).unwrap().remove(0);
         assert!(file.hunks()[0].lines.iter().any(|line| line.kind == LineKind::NoNewline));
-        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage).unwrap();
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).unwrap();
         assert_eq!(index_text(&repo, "a.txt"), "one\ntwo\nthree");
         let file = load(dir.path(), &DiffTarget::Working { path: "a.txt".into() }).unwrap();
         assert!(file.is_empty());
@@ -966,6 +1167,147 @@ pub(crate) mod tests {
         assert_eq!(sides(Scope::Staged), [(true, "b.txt".to_string())]);
         assert_eq!(sides(Scope::Unstaged), [(false, "a.txt".to_string()), (false, "b.txt".to_string())]);
         assert_eq!(load(dir.path(), &DiffTarget::WorkingTree { scope: Scope::All }).unwrap().len(), 3);
+    }
+
+    fn unsaved(dir: &tempfile::TempDir, relative: &str, text: &str) -> workbench_api::UnsavedFile {
+        workbench_api::UnsavedFile { path: dir.path().join(relative), relative: relative.into(), text: text.into() }
+    }
+
+    #[test]
+    fn unsaved_text_stands_in_for_the_working_file() {
+        let (dir, repo) = scratch();
+        fs::write(dir.path().join("a.txt"), numbered(1..=30)).unwrap();
+        fs::write(dir.path().join("b.txt"), "b\n").unwrap();
+        commit_all(&repo, "First");
+        let staged = numbered(1..=30).replace("line 25\n", "line 25\nextra\n");
+        fs::write(dir.path().join("a.txt"), &staged).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+        fs::write(dir.path().join("a.txt"), staged.replace("line 2\n", "line two\n")).unwrap();
+        fs::write(dir.path().join("untracked.txt"), "untracked\n").unwrap();
+        let typed = vec![unsaved(&dir, "a.txt", &staged), unsaved(&dir, "b.txt", "b\ntyped\n"), unsaved(&dir, "untracked.txt", "typed\n")];
+        let target = DiffTarget::WorkingTree { scope: Scope::All };
+        let (mut sides, mut files): (Vec<_>, Vec<_>) = load_working_tree(dir.path(), Scope::All).unwrap().into_iter().unzip();
+        overlay_unsaved(dir.path(), &target, &mut files, &mut sides, &typed).unwrap();
+        let shown: Vec<_> = files.iter().zip(&sides).map(|(file, staged)| (file.path.as_str(), *staged, file.additions)).collect();
+        assert_eq!(shown, [("a.txt", true, 1), ("b.txt", false, 1)], "a.txt typed back to the index has no unstaged side; b.txt shows typing the disk lacks");
+
+        let target = DiffTarget::Working { path: "untracked.txt".into() };
+        let mut files = load(dir.path(), &target).unwrap();
+        overlay_unsaved(dir.path(), &target, &mut files, &mut Vec::new(), &typed).unwrap();
+        assert_eq!((files[0].status, files[0].hunks()[0].lines[0].text.as_str()), (FileStatus::Added, "typed"), "an untracked file shows its typed text");
+
+        let target = DiffTarget::Working { path: "b.txt".into() };
+        let mut files = load(dir.path(), &target).unwrap();
+        overlay_unsaved(dir.path(), &target, &mut files, &mut Vec::new(), &typed).unwrap();
+        let file = files.remove(0);
+        assert!(apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).is_err(), "the disk lacks the hunk's lines");
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, Some("b\ntyped\n")).unwrap();
+        assert_eq!(index_text(&repo, "b.txt"), "b\ntyped\n", "staging a hunk stages the typed line");
+        assert_eq!(read(&dir, "b.txt"), "b\n", "the disk waits for the save");
+    }
+
+    fn index_mode(repo: &Repository, path: &str) -> u32 {
+        let mut index = repo.index().unwrap();
+        index.read(true).unwrap();
+        index.get_path(Path::new(path), 0).unwrap().mode
+    }
+
+    #[test]
+    fn stages_an_untracked_file_as_typed_and_keeps_modes() {
+        let (dir, repo) = scratch();
+        fs::write(dir.path().join("keep.txt"), "keep\n").unwrap();
+        commit_all(&repo, "First");
+        let script = dir.path().join("run.sh");
+        fs::write(&script, "echo on disk\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let target = DiffTarget::Working { path: "run.sh".into() };
+        let mut files = load(dir.path(), &target).unwrap();
+        let typed = "echo typed\necho more\n";
+        overlay_unsaved(dir.path(), &target, &mut files, &mut Vec::new(), &[unsaved(&dir, "run.sh", typed)]).unwrap();
+        let file = files.remove(0);
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, Some(typed)).unwrap();
+        assert_eq!(index_text(&repo, "run.sh"), typed);
+        #[cfg(unix)]
+        assert_eq!(index_mode(&repo, "run.sh"), 0o100755, "a new file takes its executable bit from the disk");
+
+        fs::write(&script, typed).unwrap();
+        commit_all(&repo, "Second");
+        fs::write(&script, "echo typed\necho changed\n").unwrap();
+        let file = load(dir.path(), &target).unwrap().remove(0);
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).unwrap();
+        #[cfg(unix)]
+        assert_eq!(index_mode(&repo, "run.sh"), 0o100755, "a staged hunk keeps the index's mode");
+        let staged = load(dir.path(), &DiffTarget::Staged { path: "run.sh".into() }).unwrap().remove(0);
+        apply_hunk(dir.path(), &staged, &staged.hunks()[0], HunkAction::Unstage, None).unwrap();
+        assert_eq!(index_text(&repo, "run.sh"), "echo typed\necho more\n");
+    }
+
+    #[test]
+    fn refuses_a_hunk_the_files_no_longer_hold() {
+        let (dir, repo) = two_hunks();
+        let file = load(dir.path(), &DiffTarget::Working { path: "a.txt".into() }).unwrap().remove(0);
+        fs::write(dir.path().join("a.txt"), numbered(1..=30).replace("line 2\n", "line 2 again\n")).unwrap();
+        let error = apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).unwrap_err();
+        assert!(error.to_string().contains("changed since"), "{error}");
+        assert!(apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard, None).is_err());
+        assert_eq!(index_text(&repo, "a.txt"), numbered(1..=30));
+        assert_eq!(read(&dir, "a.txt"), numbered(1..=30).replace("line 2\n", "line 2 again\n"));
+    }
+
+    #[test]
+    fn discarding_keeps_the_files_crlf_lines_under_autocrlf() {
+        let (dir, repo) = scratch();
+        repo.config().unwrap().set_bool("core.autocrlf", true).unwrap();
+        fs::write(dir.path().join("a.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+        commit_all(&repo, "First");
+        assert_eq!(index_text(&repo, "a.txt"), "one\ntwo\nthree\n");
+        fs::write(dir.path().join("a.txt"), "one\r\n2\r\nthree\r\n").unwrap();
+        let file = load(dir.path(), &DiffTarget::Working { path: "a.txt".into() }).unwrap().remove(0);
+        assert_eq!((file.additions, file.deletions), (1, 1));
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Stage, None).unwrap();
+        assert_eq!(index_text(&repo, "a.txt"), "one\n2\nthree\n", "git's clean filter turns CRLF into LF");
+        let staged = load(dir.path(), &DiffTarget::Staged { path: "a.txt".into() }).unwrap().remove(0);
+        apply_hunk(dir.path(), &staged, &staged.hunks()[0], HunkAction::Unstage, None).unwrap();
+        let file = load(dir.path(), &DiffTarget::Working { path: "a.txt".into() }).unwrap().remove(0);
+        apply_hunk(dir.path(), &file, &file.hunks()[0], HunkAction::Discard, None).unwrap();
+        assert_eq!(read(&dir, "a.txt"), "one\r\ntwo\r\nthree\r\n");
+    }
+
+    #[test]
+    fn discarding_an_unsaved_hunk_edits_the_text() {
+        let (dir, _repo) = two_hunks();
+        let text = numbered(1..=30).replace("line 2\n", "line two\n").replace("line 25\n", "line 25\nextra\nmore\n");
+        let target = DiffTarget::Working { path: "a.txt".into() };
+        let mut files = Vec::new();
+        overlay_unsaved(dir.path(), &target, &mut files, &mut Vec::new(), &[unsaved(&dir, "a.txt", &text)]).unwrap();
+        let hunks = files[0].hunks();
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(revert_unsaved_hunk(dir.path(), "a.txt", &text, &hunks[1]).unwrap(), text.replace("extra\nmore\n", ""));
+        assert_eq!(
+            revert_unsaved_hunk(dir.path(), "a.txt", &text, &hunks[0]).unwrap(),
+            text.replace("line two\n", "line 2\n"),
+        );
+        assert!(revert_unsaved_hunk(dir.path(), "a.txt", &text.replace("line two", "line 2!"), &hunks[0]).is_err(), "typing since the diff was read");
+        assert_eq!(read(&dir, "a.txt"), numbered(1..=30).replace("line 2\n", "line two\n").replace("line 25\n", "line 25\nextra\n"));
+    }
+
+    #[test]
+    fn reverts_hunks_at_the_ends_and_the_missing_final_newline() {
+        let hunk_of = |old: &str, new: &str| {
+            let diff = diff_buffers("a.txt", old.as_bytes().to_vec(), new.as_bytes().to_vec()).unwrap();
+            diff.hunks().to_vec()
+        };
+        for (old, new) in [("a\nb\n", "x\na\nb\n"), ("a\nb\n", "a\nb\nc\n"), ("a\nb", "a\nb\n"), ("a\nb\n", "a\n"), ("a\n", ""), ("", "a\n"), ("a\r\nb\r\n", "a\r\nc\r\n")] {
+            let hunks = hunk_of(old, new);
+            assert_eq!(hunks.len(), 1, "{old:?} to {new:?}");
+            assert_eq!(revert_hunk(old, new, &hunks[0]).as_deref(), Some(old), "{old:?} to {new:?}");
+        }
     }
 
     #[test]

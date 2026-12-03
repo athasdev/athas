@@ -22,6 +22,7 @@ pub enum FileStatus {
     Deleted,
     Renamed,
     Untracked,
+    Conflicted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -360,10 +361,10 @@ pub fn parse_status(output: &str) -> WorkingTree {
                     _ => continue,
                 }
             }
-            // XY sub m1 m2 m3 mW h1 h2 h3 path: a conflict, shown as an unstaged change.
+            // XY sub m1 m2 m3 mW h1 h2 h3 path: a conflict, listed with the unstaged changes.
             "u" => match fields.splitn(10, ' ').collect::<Vec<_>>()[..] {
                 [_, _, _, _, _, _, _, _, _, path] => {
-                    tree.files.push(StatusEntry { path: path.to_string(), status: FileStatus::Modified, staged: false });
+                    tree.files.push(StatusEntry { path: path.to_string(), status: FileStatus::Conflicted, staged: false });
                     continue;
                 }
                 _ => continue,
@@ -477,7 +478,7 @@ mod tests {
                 entry("added.rs", FileStatus::Added, true),
                 entry("gone.rs", FileStatus::Deleted, false),
                 entry("new name.rs", FileStatus::Renamed, true),
-                entry("conflict.rs", FileStatus::Modified, false),
+                entry("conflict.rs", FileStatus::Conflicted, false),
                 entry("notes.txt", FileStatus::Untracked, false),
             ]
         );

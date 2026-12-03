@@ -25,6 +25,11 @@ pub struct Changes {
     pub paths: Vec<PathBuf>,
     /// Events were lost: re-read everything that is loaded.
     pub rescan: bool,
+    /// Git's own state moved (HEAD, the index, refs) in the watched folder's repository or a
+    /// nested one.
+    pub git_changed: bool,
+    /// The `.git` files that moved, when known, so a view can refresh only that repository.
+    pub git_paths: Vec<PathBuf>,
 }
 
 pub type ChangeCallback = Box<dyn Fn(Changes) + Send + Sync>;
@@ -108,6 +113,8 @@ mod native {
             (self.0)(Changes {
                 paths: changes.changes.iter().map(|change| PathBuf::from(&change.path)).collect(),
                 rescan: changes.rescan,
+                git_changed: changes.git_changed,
+                git_paths: changes.git_paths.iter().map(PathBuf::from).collect(),
             });
         }
     }

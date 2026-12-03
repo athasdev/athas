@@ -97,6 +97,36 @@ impl Document {
 
     /// Notes `text` as what the disk holds, after it was read; only kept when the saved text
     /// with the file's line ending would differ from it.
+    /// Takes the text side of `source` (buffer, tree, saved state, indentation) and keeps this
+    /// document's selections: how a view mirrors the shared document after an edit.
+    pub(crate) fn mirror_text(&mut self, source: &Document) {
+        self.buffer = source.buffer.clone();
+        self.syntax = source.syntax.clone();
+        self.saved = source.saved.clone();
+        self.disk_text = source.disk_text.clone();
+        self.tab_size = source.tab_size;
+        self.hard_tabs = source.hard_tabs;
+        self.auto_close = source.auto_close;
+        self.read_only = source.read_only;
+    }
+
+    /// Exchanges the selections and what goes with them, so an edit on the shared document runs
+    /// with a view's carets.
+    pub(crate) fn swap_selections(&mut self, other: &mut Document) {
+        std::mem::swap(&mut self.selections, &mut other.selections);
+        std::mem::swap(&mut self.next_selection_id, &mut other.next_selection_id);
+        std::mem::swap(&mut self.select_next_whole_word, &mut other.select_next_whole_word);
+    }
+
+    /// The text side and the selections without the undo history: a view's mirror.
+    pub(crate) fn view_copy(&self) -> Document {
+        let mut copy = Document::new("", self.syntax.language.clone());
+        copy.mirror_text(self);
+        copy.selections = self.selections.clone();
+        copy.next_selection_id = self.next_selection_id;
+        copy
+    }
+
     pub fn note_disk_text(&mut self, text: &str) {
         // The buffer holds `text` with `\r\n` as `\n`; the rebuild turns every `\n` into the
         // file's ending. It gives `text` back unless the file mixes the two.

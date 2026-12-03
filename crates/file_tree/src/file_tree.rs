@@ -10,9 +10,9 @@ mod model;
 #[cfg(target_os = "macos")]
 mod system;
 mod undo;
+mod watcher;
 
 use std::{
-    any::Any,
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
@@ -21,11 +21,10 @@ use std::{
 };
 
 use anyhow::Context as _;
-use futures::StreamExt as _;
 use ui::scale::px;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollStrategy, SharedString,
-    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, actions, div, img, point, prelude::*, svg,
+    Subscription, Task, UniformListScrollHandle, Window, actions, div, img, point, prelude::*, svg,
     uniform_list,
 };
 use theme::ActiveTheme;
@@ -36,6 +35,7 @@ use ui::{
 use web_time::Instant;
 
 pub use fs::{Changes, DirEntry, Fs, local as local_fs};
+pub use watcher::{ProjectWatcher, WatcherEvent};
 pub use git_status::{GitFileStatus, GitStatusKind};
 use git_status::GitStatusLookup;
 use gitignore::{GITIGNORE, GitignoreRules};
@@ -114,9 +114,9 @@ type TreeAction = Box<dyn Fn(&mut FileTree, &mut Window, &mut Context<FileTree>)
 /// A preferences menu item's effect on the settings.
 type SettingChange = fn(&mut FileTreeSettings);
 
-/// Told of every batch a tree's watcher reports, with the tree's root: the search indexes take
-/// their updates from it rather than watching the same files again (`file_events.rs`).
-struct ChangeHook(std::rc::Rc<dyn Fn(&Path, &Changes, &mut App)>);
+/// Told of every batch a project's watcher reports, with the project's root: the search indexes
+/// take their updates from it rather than watching the same files again (`file_events.rs`).
+pub(crate) struct ChangeHook(pub(crate) std::rc::Rc<dyn Fn(&Path, &Changes, &mut App)>);
 
 impl gpui::Global for ChangeHook {}
 
@@ -516,47 +516,10 @@ pub struct FileTree {
     type_to_find: (String, Option<Instant>),
     focus_handle: FocusHandle,
     scroll_handle: UniformListScrollHandle,
-    _watcher: Option<Box<dyn Any + Send>>,
-    /// Watchers of folders added to the workspace, sending into the root watcher's channel.
-    extra_watchers: HashMap<PathBuf, Box<dyn Any + Send>>,
-    /// Setting a watch up is the one blocking call the tree makes; these hold those tasks.
-    _watch_setup: Vec<Task<()>>,
-    watch_sender: futures::channel::mpsc::UnboundedSender<Changes>,
-    _watch_task: Option<Task<()>>,
+    /// The project's watcher, which the workbench keeps and also hands the folders added to the
+    /// workspace.
+    _watcher: Subscription,
     _settings_subscription: Option<Subscription>,
-}
-
-/// Registers a watch of `root` off the main thread and keeps its guard once it is up. `extra` is
-/// the key of a folder added to the workspace; `None` is the tree's own root.
-///
-/// `Fs::watch` blocks: on Linux it walks the tree to register a watch per directory, and over a
-/// mounted remote filesystem that walk is network-bound. Called on the main thread it froze the
-/// whole window (#805).
-fn watch_in_background(
-    fs: Arc<dyn Fs>,
-    root: PathBuf,
-    sender: futures::channel::mpsc::UnboundedSender<Changes>,
-    extra: Option<PathBuf>,
-    cx: &mut Context<FileTree>,
-) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        let watcher = cx
-            .background_spawn(async move {
-                fs.watch(&root, Box::new(move |changes| {
-                    sender.unbounded_send(changes).ok();
-                }))
-                .ok()
-            })
-            .await;
-        let Some(watcher) = watcher else { return };
-        this.update(cx, |this, _| match extra {
-            Some(key) => {
-                this.extra_watchers.insert(key, watcher);
-            }
-            None => this._watcher = Some(watcher),
-        })
-        .ok();
-    })
 }
 
 impl EventEmitter<FileTreeEvent> for FileTree {}
@@ -568,34 +531,17 @@ impl Focusable for FileTree {
 }
 
 impl FileTree {
-    pub fn new(root: PathBuf, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_fs(root, fs::local(), cx)
+    /// A tree over the files on this machine, told of changes by the project's `watcher`.
+    pub fn new(root: PathBuf, watcher: &Entity<ProjectWatcher>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_fs(root, fs::local(), watcher, cx)
     }
 
     /// A tree over another backend, such as a remote project's.
-    pub fn with_fs(root: PathBuf, fs: Arc<dyn Fs>, cx: &mut Context<Self>) -> Self {
+    pub fn with_fs(root: PathBuf, fs: Arc<dyn Fs>, watcher: &Entity<ProjectWatcher>, cx: &mut Context<Self>) -> Self {
         init(cx);
-        let (sender, mut receiver) = futures::channel::mpsc::unbounded::<Changes>();
-        let watch_sender = sender.clone();
-        // Not here: on Linux a watch is one registration per directory, so setting one up reads
-        // the whole tree. Over a mounted remote filesystem that read can take minutes, and this
-        // runs while the sidebar builds the tree -- the window froze with it (#805).
-        let watch_setup = watch_in_background(fs.clone(), root.clone(), sender, None, cx);
-        let watch_task = cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            while let Some(mut changes) = receiver.next().await {
-                while let Ok(more) = receiver.try_recv() {
-                    changes.rescan |= more.rescan;
-                    changes.paths.extend(more.paths);
-                }
-                let updated = this.update(cx, |this, cx| {
-                    if let Some(hook) = cx.try_global::<ChangeHook>().map(|hook| hook.0.clone()) {
-                        hook(&this.root, &changes, cx);
-                    }
-                    this.apply_changes(changes, cx)
-                });
-                if updated.is_err() {
-                    break;
-                }
+        let watching = cx.subscribe(watcher, |this, _, event: &WatcherEvent, cx| {
+            if let WatcherEvent::Changed(changes) = event {
+                this.apply_changes(changes.clone(), cx);
             }
         });
 
@@ -641,11 +587,7 @@ impl FileTree {
             type_to_find: (String::new(), None),
             focus_handle: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
-            _watcher: None,
-            extra_watchers: HashMap::new(),
-            _watch_setup: vec![watch_setup],
-            watch_sender,
-            _watch_task: Some(watch_task),
+            _watcher: watching,
             _settings_subscription: settings_subscription,
         };
         tree.load_dirs(vec![tree.root.clone()], cx);
@@ -656,7 +598,8 @@ impl FileTree {
         &self.root
     }
 
-    /// Lists the folders added to the workspace after the project's own, watching each.
+    /// Lists the folders added to the workspace after the project's own (the project's watcher
+    /// watches them).
     pub fn set_extra_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.model.extra_roots() == roots.as_slice() {
             return;
@@ -665,7 +608,6 @@ impl FileTree {
             if !roots.contains(&old) {
                 self.model.remove_root(&old);
                 self.gitignore.forget(&old);
-                self.extra_watchers.remove(&old);
             }
         }
         let mut added = Vec::new();
@@ -674,8 +616,6 @@ impl FileTree {
                 continue;
             }
             self.model.add_root(root.clone());
-            let sender = self.watch_sender.clone();
-            self._watch_setup.push(watch_in_background(self.fs.clone(), root.clone(), sender, Some(root.clone()), cx));
             added.push(root);
         }
         self.load_dirs(added, cx);

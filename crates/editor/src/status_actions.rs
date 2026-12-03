@@ -259,7 +259,7 @@ impl Editor {
         if language.name == self.document.syntax.language.name {
             return;
         }
-        self.document.syntax = syntax::SyntaxState::new(language);
+        self.edit_document(cx, |document| document.syntax = syntax::SyntaxState::new(language));
         self.schedule_parse(cx);
         cx.notify();
     }
