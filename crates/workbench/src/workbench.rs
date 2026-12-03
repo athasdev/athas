@@ -2264,12 +2264,18 @@ impl Workbench {
         self.open_modal(picker, window, cx);
     }
 
+    /// The folders whose diagnostics this window shows: every window's servers publish into one
+    /// store. A remote project has no local folders, so it keeps the whole store.
+    pub(crate) fn diagnostics_roots(&self) -> Vec<PathBuf> {
+        self.state.active_project().filter(|project| !project.is_remote()).map(|project| project.roots().into_iter().map(PathBuf::from).collect()).unwrap_or_default()
+    }
+
     pub(crate) fn ensure_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<diagnostics_panel::DiagnosticsPanel>> {
-        let root = self.state.active_project().map(|project| PathBuf::from(&project.path));
+        let roots = self.diagnostics_roots();
         let active_file = self.active_editor().map(|editor| editor.read(cx).path().to_path_buf());
         if let Some((view, _)) = &self.diagnostics {
             view.update(cx, |view, cx| {
-                view.set_project_root(root, cx);
+                view.set_project_roots(roots, cx);
                 if active_file.is_some() {
                     view.set_active_file(active_file, cx);
                 }
@@ -2277,7 +2283,7 @@ impl Workbench {
             return Some(view.clone());
         }
         let view = cx.new(|cx| {
-            let mut view = diagnostics_panel::DiagnosticsPanel::new(root, window, cx);
+            let mut view = diagnostics_panel::DiagnosticsPanel::new(roots, window, cx);
             view.set_active_file(active_file, cx);
             view
         });

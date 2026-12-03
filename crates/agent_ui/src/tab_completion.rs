@@ -210,7 +210,7 @@ pub fn complete(request: CompletionRequest, cx: &mut App) -> Option<Task<Option<
     let mut request = request;
     request.recent_edits = crate::completion_context::take_recent_edits(cx, &request.file_path, &request.before_cursor, &request.after_cursor);
     let line = request.before_cursor.matches('\n').count() as u32 + 1;
-    request.diagnostics = crate::completion_context::nearby_diagnostics(&crate::context_refs::current_problems(cx), std::path::Path::new(&request.file_path), line);
+    request.diagnostics = crate::completion_context::nearby_diagnostics(&crate::context_refs::current_problems(&[], cx), std::path::Path::new(&request.file_path), line);
     let open_files: Vec<std::path::PathBuf> = workbench_api::open_tabs(cx).into_iter().filter_map(|tab| tab.path).collect();
     // The project holding the file, whose AI ignore files and credential rules decide whether
     // its text may go to the model (`loadAgentContextPolicy`).

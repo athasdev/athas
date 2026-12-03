@@ -457,11 +457,11 @@ pub fn format_problems_within(problems: &[Problem], root: Option<&Path>, policy:
     format_problems(&allowed, root)
 }
 
-/// The problems the language servers report now.
-pub fn current_problems(cx: &gpui::App) -> Vec<Problem> {
+/// The problems the language servers report now in `roots` (every file for no roots).
+pub fn current_problems(roots: &[PathBuf], cx: &gpui::App) -> Vec<Problem> {
     let Some(store) = cx.try_global::<lsp_client::DiagnosticsStore>() else { return Vec::new() };
     store
-        .files()
+        .files_within(roots)
         .flat_map(|(path, diagnostics)| {
             diagnostics
                 .into_iter()
