@@ -112,7 +112,7 @@ mod host {
         sync::{Mutex, MutexGuard, RwLock},
     };
 
-    use athas_docker::Docker;
+    use docker::Docker;
     use futures::channel::mpsc::{TryRecvError, UnboundedReceiver};
     use serde::{Serialize, de::DeserializeOwned};
     use serde_json::Value;
@@ -200,10 +200,10 @@ mod host {
                     wait(async move { docker.compose_action(workspace_path, files, service, action, env_files).await })
                 }
                 OpenDevContainer { workspace_path, config_path } => wait(async move { docker.open_dev_container(workspace_path, config_path).await }),
-                ProjectConfig { workspace_path } => json(athas_docker::project_config(workspace_path)?),
-                SaveProjectConfig { workspace_path, config } => json(athas_docker::save_project_config(workspace_path, read(config)?)?),
-                OpenEnvFile { workspace_path, path } => json(athas_docker::open_env_file(workspace_path, path)?),
-                DeleteEnvFile { workspace_path, path } => json(athas_docker::delete_env_file(workspace_path, path)?),
+                ProjectConfig { workspace_path } => json(docker::project_config(workspace_path)?),
+                SaveProjectConfig { workspace_path, config } => json(docker::save_project_config(workspace_path, read(config)?)?),
+                OpenEnvFile { workspace_path, path } => json(docker::open_env_file(workspace_path, path)?),
+                DeleteEnvFile { workspace_path, path } => json(docker::delete_env_file(workspace_path, path)?),
                 Cli { args } => {
                     let program = self.program();
                     wait(async move { runtime::run_cli(program, args).await })

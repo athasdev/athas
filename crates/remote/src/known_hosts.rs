@@ -243,7 +243,7 @@ fn trust_key(
     known.add(&entry_name(host, port), key, "Athas", kind)?;
     let entry = known.iter()?.into_iter().next().ok_or_else(|| anyhow!("Could not encode SSH host key."))?;
     let line = known.write_string(&entry, KnownHostFileKind::OpenSSH)?;
-    athas_project::file_mutations::mutate_text(&target, Some(4 * 1024 * 1024), |current| {
+    project::file_mutations::mutate_text(&target, Some(4 * 1024 * 1024), |current| {
         check_key(session, &paths, host, port, key).map_err(|error| error.to_string())?;
         let mut next = current.unwrap_or_default().to_string();
         if !next.is_empty() && !next.ends_with('\n') {

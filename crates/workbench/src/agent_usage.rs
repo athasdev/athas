@@ -2,7 +2,7 @@
 //!
 //! Two accounts can answer. The Athas account reports its included credit with the plan, so it
 //! costs nothing to read. GitHub answers for Copilot from `/copilot_internal/user` — see
-//! `core/github/src/copilot.rs` for why that endpoint and not a documented one — which is a
+//! `crates/github/src/copilot.rs` for why that endpoint and not a documented one — which is a
 //! request, so it is fetched in the background and cached.
 //!
 //! Claude Code and the other agents Athas launches over ACP publish no quota at all: the protocol

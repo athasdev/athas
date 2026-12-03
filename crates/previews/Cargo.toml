@@ -13,12 +13,15 @@ gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-account = { path = "../account" }
-notifications = { path = "../notifications" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
+account.workspace = true
+notifications.workspace = true
+theme.workspace = true
+ui.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-url = "2"
-tungstenite = { version = "0.27", features = ["rustls-tls-native-roots"] }
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-futures = "0.3"
+url.workspace = true
+tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+ureq = { workspace = true, features = ["rustls"] }
+futures.workspace = true
+
+[lints]
+workspace = true

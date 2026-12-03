@@ -3,7 +3,7 @@
 //! Ported from Athas's `features/browser/components/browser-page.tsx` and the page side of
 //! `browser-tab-manager.ts`.
 
-use athas_browser::BrowserEvent;
+use browser::BrowserEvent;
 use futures::{StreamExt, channel::mpsc};
 use ui::scale::px;
 use gpui::{

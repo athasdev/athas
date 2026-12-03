@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use athas_claude_ide::{BridgeEvent, EditorSelection, FrontendBridge, IdeServer, IdeServerConfig, SelectionPosition, ToolAnswer, default_lock_dir};
+use crate::ide::{BridgeEvent, EditorSelection, FrontendBridge, IdeServer, IdeServerConfig, SelectionPosition, ToolAnswer, default_lock_dir};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, AsyncApp, Global, Task};
 

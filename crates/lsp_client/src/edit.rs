@@ -96,8 +96,8 @@ pub fn apply_on_disk(operation: &FileOperation) -> Result<()> {
             // a file changed in between is refused; a symlink, BOM and permissions survive.
             #[cfg(not(target_family = "wasm"))]
             {
-                let expected = athas_project::local_fs::ExpectedFileDigest::of(&text);
-                athas_project::local_fs::write_text_checked(path, Some(expected), edited).map_err(|error| anyhow::anyhow!("writing {}: {error}", path.display()))
+                let expected = project::local_fs::ExpectedFileDigest::of(&text);
+                project::local_fs::write_text_checked(path, Some(expected), edited).map_err(|error| anyhow::anyhow!("writing {}: {error}", path.display()))
             }
             #[cfg(target_family = "wasm")]
             std::fs::write(path, edited).with_context(|| format!("writing {}", path.display()))

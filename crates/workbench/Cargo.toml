@@ -12,58 +12,61 @@ path = "src/workbench.rs"
 gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-web-time = "1"
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-workspace = { path = "../workspace" }
-file_tree = { path = "../file_tree" }
-git_panel = { path = "../git_panel" }
-terminal_view = { path = "../terminal_view" }
-palette = { path = "../palette" }
-settings = { path = "../settings" }
-settings_ui = { path = "../settings_ui" }
-keymap = { path = "../keymap" }
-editor = { path = "../editor" }
-viewer = { path = "../viewer" }
-agent_ui = { path = "../agent_ui" }
+web-time.workspace = true
+theme.workspace = true
+ui.workspace = true
+workspace.workspace = true
+file_tree.workspace = true
+git_panel.workspace = true
+terminal_view.workspace = true
+palette.workspace = true
+settings.workspace = true
+settings_ui.workspace = true
+keymap.workspace = true
+editor.workspace = true
+viewer.workspace = true
+agent_ui.workspace = true
 # The model the Git panel asks for commit messages.
-ai_providers = { path = "../ai_providers" }
-claude_ide = { path = "../claude_ide" }
-search_panel = { path = "../search_panel" }
-notifications = { path = "../notifications" }
-run_actions = { path = "../run_actions" }
-onboarding = { path = "../onboarding" }
-local_history = { path = "../local_history" }
-workbench_api = { path = "../workbench_api" }
-extensions = { path = "../extensions" }
-extensions_ui = { path = "../extensions_ui" }
-debugger_ui = { path = "../debugger_ui" }
-dap = { path = "../dap" }
-lsp_client = { path = "../lsp_client" }
-diagnostics_panel = { path = "../diagnostics_panel" }
-outline_panel = { path = "../outline_panel" }
-account = { path = "../account" }
-collaboration = { path = "../collaboration" }
-git_diff = { path = "../git_diff" }
+ai_providers.workspace = true
+claude_ide.workspace = true
+search_panel.workspace = true
+notifications.workspace = true
+run_actions.workspace = true
+onboarding.workspace = true
+local_history.workspace = true
+workbench_api.workspace = true
+extensions.workspace = true
+extensions_ui.workspace = true
+debugger_ui.workspace = true
+dap.workspace = true
+lsp_client.workspace = true
+diagnostics_panel.workspace = true
+outline_panel.workspace = true
+account.workspace = true
+collaboration.workspace = true
+git_diff.workspace = true
 # On the web its calls go to the workspace server (`athas_web` installs the relay).
-github_panel = { path = "../github_panel" }
+github_panel.workspace = true
 # Native pages on the desktop, frames over the canvas on the web.
-browser_view = { path = "../browser_view" }
+browser_view.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Views over local services.
-docker_view = { path = "../docker_view" }
-remote = { path = "../remote", features = ["editor", "git_panel", "terminal_view"] }
-wsl = { path = "../wsl" }
-previews = { path = "../previews" }
+docker_view.workspace = true
+remote = { workspace = true, features = ["editor", "git_panel", "terminal_view"] }
+wsl.workspace = true
+previews.workspace = true
 dirs = "6"
 # New Project clones with the same git command the old app ran.
-athas_version_control = { package = "athas-version-control", path = "../../core/version-control" }
+version_control.workspace = true
 
 # On the web the Docker view runs on the workspace server (`relay`).
 [target.'cfg(target_family = "wasm")'.dependencies]
-docker_view = { path = "../docker_view" }
+docker_view.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 //! Replacing matches in files on disk: one match at the line and column the search reported, or
-//! every match in a set of files. Local files go through `athas_project`'s checked writer.
+//! every match in a set of files. Local files go through `project`'s checked writer.
 
 use std::{
     fs,
@@ -133,7 +133,7 @@ pub fn replace_in_file(
     write_text(path, &replaced, &content)
 }
 
-/// Writes the replaced text: on this machine through `athas_project`'s checked writer, so a file
+/// Writes the replaced text: on this machine through `project`'s checked writer, so a file
 /// changed since it was read is refused and a symlink, BOM and permissions survive
 /// (`writeText(path, content, source.content)`); through the root's shell on another.
 fn write_text(path: &Path, text: &str, expected: &str) -> Result<()> {
@@ -144,8 +144,8 @@ fn write_text(path: &Path, text: &str, expected: &str) -> Result<()> {
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        let digest = athas_project::local_fs::ExpectedFileDigest::of(expected);
-        athas_project::local_fs::write_text_checked(path, Some(digest), text.to_string()).map_err(|error| anyhow::anyhow!("writing {}: {error}", path.display()))
+        let digest = project::local_fs::ExpectedFileDigest::of(expected);
+        project::local_fs::write_text_checked(path, Some(digest), text.to_string()).map_err(|error| anyhow::anyhow!("writing {}: {error}", path.display()))
     }
     #[cfg(target_family = "wasm")]
     {

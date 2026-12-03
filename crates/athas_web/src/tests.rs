@@ -449,8 +449,8 @@ fn github_views_relay_through_the_server() {
                 "closingIssuesReferences": [{"number": 3, "url": "u"}] });
             match call {
                 GitHubCall::Auth => Ok(serde_json::to_value(AuthState::Authenticated { source: "ghCli".into() }).unwrap()),
-                GitHubCall::ListPrs { .. } => Ok(serde_json::to_value(serde_json::from_value::<Vec<athas_github::PullRequest>>(Value::Array(vec![pr])).unwrap()).unwrap()),
-                GitHubCall::PrDetails { .. } => Ok(serde_json::to_value(serde_json::from_value::<athas_github::PullRequestDetails>(pr).unwrap()).unwrap()),
+                GitHubCall::ListPrs { .. } => Ok(serde_json::to_value(serde_json::from_value::<Vec<::github::PullRequest>>(Value::Array(vec![pr])).unwrap()).unwrap()),
+                GitHubCall::PrDetails { .. } => Ok(serde_json::to_value(serde_json::from_value::<::github::PullRequestDetails>(pr).unwrap()).unwrap()),
                 GitHubCall::ListReleases { page, .. } => Ok(serde_json::json!([{ "id": page, "tag_name": "v1", "target_commitish": "main", "name": null, "body": null, "draft": false, "prerelease": false,
                     "html_url": "h", "created_at": "c", "published_at": null, "author": null, "assets": [], "zipball_url": null, "tarball_url": null, "discussion_url": null }])),
                 GitHubCall::RerunWorkflowRun { .. } => Ok(Value::Null),

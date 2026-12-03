@@ -2,8 +2,8 @@
 //! folders opened in place, and files or folders copied to and from the host.
 
 #[cfg(target_family = "wasm")]
-use crate::athas_docker;
-use athas_docker::DockerContainerFileEntry;
+use crate::docker;
+use docker::DockerContainerFileEntry;
 use ui::scale::px;
 use gpui::{AnyElement, ClickEvent, Context, ElementId, IntoElement, SharedString, Window, div, prelude::*,};
 use theme::ThemeColors;

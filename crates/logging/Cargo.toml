@@ -9,13 +9,16 @@ publish.workspace = true
 path = "src/logging.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "6"
-log = { version = "0.4", features = ["std"] }
+log = { workspace = true, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

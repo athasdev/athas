@@ -15,37 +15,37 @@ crate-type = ["cdylib", "rlib"]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-web_protocol = { path = "../web_protocol" }
-file_tree = { path = "../file_tree" }
-editor = { path = "../editor" }
-git_panel = { path = "../git_panel" }
-git_diff = { path = "../git_diff" }
-search_panel = { path = "../search_panel" }
-terminal_view = { path = "../terminal_view" }
-lsp_client = { path = "../lsp_client" }
-agent_ui = { path = "../agent_ui" }
-github_panel = { path = "../github_panel" }
-docker_view = { path = "../docker_view" }
-workbench_api = { path = "../workbench_api" }
-futures = "0.3"
+web_protocol.workspace = true
+file_tree.workspace = true
+editor.workspace = true
+git_panel.workspace = true
+git_diff.workspace = true
+search_panel.workspace = true
+terminal_view.workspace = true
+lsp_client.workspace = true
+agent_ui.workspace = true
+github_panel.workspace = true
+docker_view.workspace = true
+workbench_api.workspace = true
+futures.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
-account = { path = "../account" }
-collaboration = { path = "../collaboration" }
-extensions = { path = "../extensions" }
-extensions_ui = { path = "../extensions_ui" }
-notifications = { path = "../notifications" }
-settings = { path = "../settings" }
-settings_ui = { path = "../settings_ui" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-workbench = { path = "../workbench" }
-workspace = { path = "../workspace" }
-browser_view = { path = "../browser_view" }
-wasm-bindgen = "0.2"
-js-sys = "0.3"
+account.workspace = true
+collaboration.workspace = true
+extensions.workspace = true
+extensions_ui.workspace = true
+notifications.workspace = true
+settings.workspace = true
+settings_ui.workspace = true
+theme.workspace = true
+ui.workspace = true
+workbench.workspace = true
+workspace.workspace = true
+browser_view.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
 web-sys = { version = "0.3", features = [
     "BinaryType",
     "Blob",
@@ -69,6 +69,9 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [dev-dependencies]
-athas_server = { path = "../athas_server" }
-athas-github = { path = "../../core/github" }
-tempfile = "3"
+athas_server.workspace = true
+github = { workspace = true, features = ["native"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

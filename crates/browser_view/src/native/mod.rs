@@ -11,7 +11,7 @@ mod windows;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use athas_browser::{
+use browser::{
     BridgeMessage, BrowserEvent, NavigationDecision, app_origins, bridge_script, clip_holes, decide_navigation, parse_browser_url,
     resolve_profile, sanitize_favicon_url,
 };
@@ -85,7 +85,7 @@ fn app_data_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| dir.join(paths::APP_ID))
 }
 
-fn browser_profile() -> Result<athas_browser::BrowserProfile, String> {
+fn browser_profile() -> Result<browser::BrowserProfile, String> {
     app_data_dir()
         .ok_or_else(|| "Failed to resolve app data folder".to_string())
         .and_then(|dir| resolve_profile(&dir, DEFAULT_PROFILE).map_err(|error| format!("Failed to prepare browser profile: {error}")))
@@ -251,7 +251,7 @@ impl NativeWebView {
                 use wry::WebViewBuilderExtDarwin;
                 builder
                     .with_data_store_identifier(profile.data_store_identifier)
-                    .with_user_agent(athas_browser::safari_user_agent(macos::major_version()))
+                    .with_user_agent(browser::safari_user_agent(macos::major_version()))
             };
 
             builder.build_as_child(window).map_err(|error| format!("Failed to create browser tab: {error}"))
@@ -399,6 +399,6 @@ impl NativeWebView {
 }
 
 /// How this platform lets workbench UI show over pages.
-pub fn capabilities() -> athas_browser::BrowserCapabilities {
-    athas_browser::BrowserCapabilities::current()
+pub fn capabilities() -> browser::BrowserCapabilities {
+    browser::BrowserCapabilities::current()
 }

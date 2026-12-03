@@ -9,15 +9,18 @@ publish.workspace = true
 path = "src/keymap.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-settings = { path = "../settings" }
+settings.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

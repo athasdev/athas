@@ -1,4 +1,4 @@
-//! The hosted browser an agent can drive (`athas_browser`): each call starts a fresh browser on
+//! The hosted browser an agent can drive (`browser`): each call starts a fresh browser on
 //! Athas's service, performs up to eight actions, and returns an accessibility snapshot.
 //!
 //! Ported from Athas's `features/browser-use` and the tool definition in
@@ -10,7 +10,7 @@ use gpui::{App, AppContext as _, Global, Task};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub const TOOL_NAME: &str = "athas_browser";
+pub const TOOL_NAME: &str = "browser";
 
 /// A browser run takes up to about a minute on the server; the default request timeout would
 /// cut it off.

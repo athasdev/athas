@@ -2,7 +2,7 @@
 //!
 //! Ported from Athas's `browser-tab.store.ts` and the event handling of `browser-tab-manager.ts`.
 
-use athas_browser::BrowserEvent;
+use browser::BrowserEvent;
 
 use crate::address::{browser_tab_name, is_blank_page};
 

@@ -15,23 +15,26 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
-web_protocol = { path = "../web_protocol" }
+web_protocol.workspace = true
 # The workbench's own file system: the same reads, moves and watcher the desktop tree uses.
-file_tree = { path = "../file_tree" }
+file_tree.workspace = true
 # The PTY the desktop terminal runs its shells on.
-portable-pty = "0.9"
-tungstenite = "0.27"
+portable-pty.workspace = true
+tungstenite.workspace = true
 httparse = "1"
-ignore = "0.4"
-regex = "1"
+ignore.workspace = true
+regex.workspace = true
 serde.workspace = true
 # `github.*` calls GitHub with the old app's client; git2 reads the repository's remotes.
-athas-github = { path = "../../core/github" }
-git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+github = { workspace = true, features = ["native"] }
+git2.workspace = true
 # `docker.*` runs the desktop view's own engine.
-docker_view = { path = "../docker_view" }
+docker_view.workspace = true
 # The AI draft prompt's status and diff summaries.
-github_panel = { path = "../github_panel" }
+github_panel.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -12,23 +12,26 @@ winres = "0.1"
 gpui.workspace = true
 gpui_platform.workspace = true
 anyhow.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-workspace = { path = "../workspace" }
-workbench = { path = "../workbench" }
-palette = { path = "../palette" }
-terminal_view = { path = "../terminal_view" }
-agent_ui = { path = "../agent_ui" }
-settings = { path = "../settings" }
-settings_ui = { path = "../settings_ui" }
-extensions = { path = "../extensions" }
-extensions_ui = { path = "../extensions_ui" }
-account = { path = "../account" }
-telemetry = { path = "../telemetry" }
-collaboration = { path = "../collaboration" }
-platform = { path = "../platform" }
-logging = { path = "../logging" }
-exec_path = { path = "../exec_path" }
+theme.workspace = true
+ui.workspace = true
+workspace.workspace = true
+workbench.workspace = true
+palette.workspace = true
+terminal_view.workspace = true
+agent_ui.workspace = true
+settings.workspace = true
+settings_ui.workspace = true
+extensions.workspace = true
+extensions_ui.workspace = true
+account.workspace = true
+telemetry.workspace = true
+collaboration.workspace = true
+platform.workspace = true
+logging.workspace = true
+exec_path.workspace = true
 http_client.workspace = true
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-futures = "0.3"
+ureq = { workspace = true, features = ["rustls"] }
+futures.workspace = true
+
+[lints]
+workspace = true

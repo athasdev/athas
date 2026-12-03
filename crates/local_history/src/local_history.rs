@@ -160,8 +160,8 @@ impl LocalHistory {
         // file must still hold what was just kept, and a symlink, BOM and permissions survive.
         #[cfg(not(target_family = "wasm"))]
         if let (Some(Ok(disk)), Ok(text)) = (disk.map(String::from_utf8), String::from_utf8(content.clone())) {
-            let expected = athas_project::local_fs::ExpectedFileDigest::of(&disk);
-            return athas_project::local_fs::write_text_checked(file, Some(expected), text).map_err(|error| anyhow::anyhow!(error));
+            let expected = project::local_fs::ExpectedFileDigest::of(&disk);
+            return project::local_fs::write_text_checked(file, Some(expected), text).map_err(|error| anyhow::anyhow!(error));
         }
         let temporary = file.with_extension("athas-restore.tmp");
         fs::write(&temporary, content)?;

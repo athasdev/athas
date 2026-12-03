@@ -116,7 +116,7 @@ mod process {
 
     fn script(dir: &Path, body: &str) -> Command {
         let path = dir.join("linter");
-        athas_test_support::write_script(&path, body);
+        test_support::write_script(&path, body);
         Command::new(path)
     }
 

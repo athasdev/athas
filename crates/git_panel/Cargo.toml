@@ -9,40 +9,43 @@ publish.workspace = true
 path = "src/git_panel.rs"
 
 [dependencies]
-web-time = "1"
+web-time.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-extensions = { path = "../extensions" }
-settings = { path = "../settings" }
-notifications = { path = "../notifications" }
-keymap = { path = "../keymap" }
-workbench_api = { path = "../workbench_api" }
+theme.workspace = true
+ui.workspace = true
+extensions.workspace = true
+settings.workspace = true
+notifications.workspace = true
+keymap.workspace = true
+workbench_api.workspace = true
 # The Command surface the sidebar's footer lists open in (`GitCommandSurface`).
-palette = { path = "../palette" }
+palette.workspace = true
 # Diff, commit and blame tabs the panel opens, and their ids.
-git_diff = { path = "../git_diff" }
+git_diff.workspace = true
 # Which sections are open, kept between runs (`athas:git-stream-sections`).
-paths = { path = "../paths" }
+paths.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-log = "0.4"
+log.workspace = true
 # The workspace watcher's batches reach the panel over a channel.
-futures = "0.3"
+futures.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
 # The old app's git2-based backend (no Tauri dependency).
-athas-version-control = { path = "../../core/version-control" }
+version_control.workspace = true
 # The same libgit2 build the crate uses; read HEAD cheaply while polling.
-git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+git2.workspace = true
 # The workspace file watcher (one ReadDirectoryChangesW stream on Windows), so Source
 # Control refreshes on changes instead of polling.
-athas_project = { package = "athas-project", path = "../../core/project" }
+project.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

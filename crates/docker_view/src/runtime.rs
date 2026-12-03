@@ -10,7 +10,7 @@ use std::{
 use std::{ffi::OsString, future::Future};
 
 #[cfg(not(target_family = "wasm"))]
-use athas_docker::{Docker, DockerLogEvent, DockerLogExitEvent, DockerLogSink, DockerLogStreams};
+use docker::{Docker, DockerLogEvent, DockerLogExitEvent, DockerLogSink, DockerLogStreams};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 #[cfg(target_family = "wasm")]

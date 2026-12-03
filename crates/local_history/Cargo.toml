@@ -9,23 +9,26 @@ publish.workspace = true
 path = "src/local_history.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
-palette = { path = "../palette" }
-notifications = { path = "../notifications" }
-util = { path = "../util" }
+sha2.workspace = true
+palette.workspace = true
+notifications.workspace = true
+util.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-ui = { path = "../ui" }
-theme = { path = "../theme" }
-workspace = { path = "../workspace" }
+ui.workspace = true
+theme.workspace = true
+workspace.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
-athas_project = { package = "athas-project", path = "../../core/project" }
+project.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

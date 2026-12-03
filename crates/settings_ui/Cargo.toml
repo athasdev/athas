@@ -9,47 +9,50 @@ publish.workspace = true
 path = "src/settings_ui.rs"
 
 [dependencies]
-paths = { path = "../paths" }
-web-time = "1"
+paths.workspace = true
+web-time.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-settings = { path = "../settings" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-keymap = { path = "../keymap" }
-notifications = { path = "../notifications" }
-account = { path = "../account" }
-collaboration = { path = "../collaboration" }
-agent_ui = { path = "../agent_ui" }
-workbench_api = { path = "../workbench_api" }
-palette = { path = "../palette" }
-extensions = { path = "../extensions" }
-terminal_view = { path = "../terminal_view" }
-telemetry = { path = "../telemetry" }
-cli = { path = "../cli" }
-serde = { workspace = true }
-workspace = { path = "../workspace" }
-uuid = { version = "1", features = ["v4"] }
+settings.workspace = true
+theme.workspace = true
+ui.workspace = true
+keymap.workspace = true
+notifications.workspace = true
+account.workspace = true
+collaboration.workspace = true
+agent_ui.workspace = true
+workbench_api.workspace = true
+palette.workspace = true
+extensions.workspace = true
+terminal_view.workspace = true
+telemetry.workspace = true
+cli.workspace = true
+serde.workspace = true
+workspace.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 # On the web, GitHub Account shows the workspace server's credential through its relay.
-github_panel = { path = "../github_panel" }
+github_panel.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-athas-github = { path = "../../core/github" }
+github = { workspace = true, features = ["native"] }
 # Athas's project crate reads the recent projects other editors keep.
-athas_project = { package = "athas-project", path = "../../core/project" }
-logging = { path = "../logging" }
-remote = { path = "../remote" }
-wsl = { path = "../wsl" }
-file_tree = { path = "../file_tree" }
+project.workspace = true
+logging.workspace = true
+remote.workspace = true
+wsl.workspace = true
+file_tree.workspace = true
 dirs = "6"
 
 # Agent Notifications asks macOS for permission when switched on.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-block2 = "0.6"
+objc2.workspace = true
+block2.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

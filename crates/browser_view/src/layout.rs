@@ -4,7 +4,7 @@
 //! Ported from Athas's `features/browser/utils/browser-occlusion.ts` and the layout pass of
 //! `browser-tab-manager.ts`.
 
-pub use athas_browser::{BrowserCapabilities, PageRect as Rect};
+pub use browser::{BrowserCapabilities, PageRect as Rect};
 
 /// The most holes a page takes; beyond it the page gets one hole around all of them.
 const MAX_HOLES: usize = 24;
@@ -62,14 +62,14 @@ pub fn local_holes(geometry: Rect, overlays: &[Rect]) -> Vec<Rect> {
 
 /// Whether the holes leave nothing of a page of this size to show.
 pub fn is_covered(width: f64, height: f64, holes: &[Rect]) -> bool {
-    !holes.is_empty() && athas_browser::visible_parts(width, height, holes).is_empty()
+    !holes.is_empty() && browser::visible_parts(width, height, holes).is_empty()
 }
 
 /// A point of the window over a part of the page workbench UI leaves uncovered, where a click into
 /// the page landed as far as the workbench can tell. `None` when the holes cover the whole page.
 pub fn uncovered_point(geometry: Rect, holes: &[Rect]) -> Option<(f64, f64)> {
-    let holes = athas_browser::clip_holes(geometry.width, geometry.height, holes);
-    let part = athas_browser::visible_parts(geometry.width, geometry.height, &holes).into_iter().next()?;
+    let holes = browser::clip_holes(geometry.width, geometry.height, holes);
+    let part = browser::visible_parts(geometry.width, geometry.height, &holes).into_iter().next()?;
     Some((geometry.x + part.x + part.width / 2.0, geometry.y + part.y + part.height / 2.0))
 }
 
@@ -183,7 +183,7 @@ mod tests {
         let menu = Rect::new(300.0, 0.0, 100.0, 120.0);
         let (x, y) = uncovered_point(geometry, &[menu]).expect("the page shows around the menu");
         assert!(x >= geometry.x && x <= geometry.x + geometry.width && y >= geometry.y && y <= geometry.y + geometry.height);
-        assert!(!athas_browser::is_in_hole(&[menu], x - geometry.x, y - geometry.y));
+        assert!(!browser::is_in_hole(&[menu], x - geometry.x, y - geometry.y));
         assert_eq!(uncovered_point(geometry, &[]), Some((300.0, 200.0)));
         assert_eq!(uncovered_point(geometry, &[Rect::new(-10.0, -10.0, 500.0, 500.0)]), None);
     }

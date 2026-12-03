@@ -1,0 +1,12 @@
+[package]
+name = "test_support"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/test_support.rs"
+
+[lints]
+workspace = true

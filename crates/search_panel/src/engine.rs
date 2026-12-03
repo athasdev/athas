@@ -1,4 +1,4 @@
-//! Content search over the project index (`athas-fff-search`), read one page at a time so the
+//! Content search over the project index (`file_search`), read one page at a time so the
 //! view can show results while the rest of the project is still being searched.
 
 use std::{path::PathBuf, sync::Arc};
@@ -12,12 +12,12 @@ use crate::query::{GrepPattern, PathFilter};
 
 #[cfg(not(target_family = "wasm"))]
 use {
-    athas_fff_search::{FffGrepOptions, GrepMode},
+    file_search::{FffGrepOptions, GrepMode},
     std::time::{Duration, Instant},
 };
 
 #[cfg(not(target_family = "wasm"))]
-pub use athas_fff_search::FffSearch as Index;
+pub use file_search::FffSearch as Index;
 
 /// The web build has no project index; searches report that instead.
 #[cfg(target_family = "wasm")]
@@ -63,12 +63,12 @@ pub fn index_files_changed(root: &std::path::Path, paths: &[PathBuf], rescan: bo
         cx.background_spawn(async move {
             let inside_git = |path: &PathBuf| path.components().any(|part| part.as_os_str() == ".git");
             let git_changed = paths.iter().any(inside_git);
-            let changes: Vec<athas_fff_search::FffFsChange> = paths
+            let changes: Vec<file_search::FffFsChange> = paths
                 .iter()
                 .filter(|path| !inside_git(path))
                 .map(|path| {
                     let metadata = std::fs::symlink_metadata(path).ok();
-                    athas_fff_search::FffFsChange { path: path.clone(), removed: metadata.is_none(), is_dir: metadata.is_some_and(|metadata| metadata.is_dir()) }
+                    file_search::FffFsChange { path: path.clone(), removed: metadata.is_none(), is_dir: metadata.is_some_and(|metadata| metadata.is_dir()) }
                 })
                 .collect();
             index.apply_changes(&root, &changes, rescan, git_changed).ok();

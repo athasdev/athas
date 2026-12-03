@@ -9,8 +9,8 @@ use gpui::{
     ScrollEvent, SharedString, StyledText, Window, div, point, prelude::*, relative, uniform_list,
 };
 #[cfg(target_family = "wasm")]
-use crate::athas_docker;
-use athas_docker::DockerNetwork;
+use crate::docker;
+use docker::DockerNetwork;
 use theme::{ActiveTheme, ThemeColors};
 use ui::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, PaneTitle, Scrollbar, WithScrollbar, metrics, pane_actions,
@@ -850,7 +850,7 @@ impl DockerView {
             .into_any_element()
     }
 
-    fn service_menu(&self, service: &athas_docker::DockerComposeService, cx: &Context<Self>) -> Vec<ui::MenuEntry> {
+    fn service_menu(&self, service: &docker::DockerComposeService, cx: &Context<Self>) -> Vec<ui::MenuEntry> {
         let name = service.name.clone();
         let action = |label: &str, icon: IconName, action: &'static str| -> ui::MenuEntry {
             let name = name.clone();

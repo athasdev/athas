@@ -3,8 +3,8 @@
 //! selection, opens files, reads diagnostics, and proposes edits as diffs to accept or reject here.
 //! Runs while the "Claude Code Editor Integration" setting is on.
 //!
-//! The server, auth and MCP protocol are the old app's `crates/claude-ide`; this crate is its
-//! frontend, ported from `integrations/claude-code/services/claude-ide-*.ts` and
+//! The server, auth and MCP protocol are [`ide`] (the old app's `crates/claude-ide`); the rest is
+//! its frontend, ported from `integrations/claude-code/services/claude-ide-*.ts` and
 //! `src-tauri/src/claude_ide.rs`.
 //!
 //! # Integrating (crates/workbench)
@@ -15,6 +15,8 @@
 //! - Terminals: add [`terminal_env`] to a new shell's environment so `claude` finds Athas.
 
 mod diff_view;
+#[cfg(not(target_family = "wasm"))]
+pub mod ide;
 #[cfg(not(target_family = "wasm"))]
 mod service;
 pub mod tools;

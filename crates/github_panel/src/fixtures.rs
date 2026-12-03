@@ -1,4 +1,4 @@
-//! The views' logic against JSON shaped like `athas-github`'s models, as recorded from the API.
+//! The views' logic against JSON shaped like `github`'s models, as recorded from the API.
 
 use crate::gh::{IssueListItem, PullRequest, PullRequestComment, PullRequestDetails, WorkflowRunJob, WorkflowRunListItem};
 use serde_json::json;

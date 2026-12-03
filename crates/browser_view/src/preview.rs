@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use athas_browser::BrowserEvent;
+use browser::BrowserEvent;
 use futures::{StreamExt, channel::mpsc};
 use ui::scale::px;
 use gpui::{

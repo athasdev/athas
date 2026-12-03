@@ -11,27 +11,30 @@ path = "src/git_diff.rs"
 [dependencies]
 gpui.workspace = true
 anyhow.workspace = true
-web-time = "1"
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-settings = { path = "../settings" }
-workbench_api = { path = "../workbench_api" }
+web-time.workspace = true
+theme.workspace = true
+ui.workspace = true
+settings.workspace = true
+workbench_api.workspace = true
 # The shared many-files shell: sticky file headers and the file navigator.
-multibuffer = { path = "../multibuffer" }
+multibuffer.workspace = true
 # Files at a commit open read-only in the editor.
-editor = { path = "../editor" }
-regex = "1"
+editor.workspace = true
+regex.workspace = true
 # The image crate GPUI decodes with; reads the sizes an image diff shows.
-image = { version = "0.25", default-features = false }
+image.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The same libgit2 build the Source Control tool uses.
-git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+git2.workspace = true
 # `git_file_at_commit`, as the old app reads a file at a commit.
-athas_version_control = { package = "athas-version-control", path = "../../core/version-control" }
+version_control.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

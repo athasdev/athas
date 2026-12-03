@@ -9,37 +9,40 @@ publish.workspace = true
 path = "src/collaboration.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-keymap = { path = "../keymap" }
-notifications = { path = "../notifications" }
-settings = { path = "../settings" }
-log = "0.4"
-account = { path = "../account" }
+theme.workspace = true
+ui.workspace = true
+keymap.workspace = true
+notifications.workspace = true
+settings.workspace = true
+log.workspace = true
+account.workspace = true
 # The persisted session transcript a share is made from.
-agent_ui = { path = "../agent_ui" }
-regex = "1"
-uuid = { version = "1", features = ["v4"] }
+agent_ui.workspace = true
+regex.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 dirs = "6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-futures = "0.3"
-url = "2"
+futures.workspace = true
+url.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Realtime rooms are WebSockets; the account service serves them over TLS.
-tungstenite = { version = "0.27", features = ["rustls-tls-native-roots"] }
+tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 # The document update stream (server-sent events), with the GitHub client's rustls-only build.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots"] }
+reqwest = { workspace = true, features = ["blocking"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
-telemetry = { path = "../telemetry", features = ["test-support"] }
+telemetry = { workspace = true, features = ["test-support"] }
 # `examples/account_snapshot.rs` renders the views into PNGs without a window.
 gpui_platform = { workspace = true, features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

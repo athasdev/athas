@@ -11,20 +11,23 @@ path = "src/search_panel.rs"
 [dependencies]
 gpui.workspace = true
 anyhow.workspace = true
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-settings = { path = "../settings" }
+theme.workspace = true
+ui.workspace = true
+settings.workspace = true
 # Results as excerpts under sticky file headers, with the file navigator.
-multibuffer = { path = "../multibuffer" }
+multibuffer.workspace = true
 # Syntax colours in excerpts.
-editor = { path = "../editor" }
+editor.workspace = true
 # Replacing in files an editor has open edits the editor, not the disk.
-workbench_api = { path = "../workbench_api" }
-regex = "1"
+workbench_api.workspace = true
+regex.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-athas-fff-search = { path = "../../core/fff-search" }
-athas_project = { package = "athas-project", path = "../../core/project" }
+file_search.workspace = true
+project.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

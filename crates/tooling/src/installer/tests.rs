@@ -318,7 +318,7 @@ fn npm_install_uses_explicit_runtime_and_exposes_it_to_package_scripts() {
     let node = bin.join("node");
     let npm_cli = root.path().join("npm-cli.js");
     fs::write(&npm_cli, "").unwrap();
-    athas_test_support::write_executable(
+    test_support::write_executable(
         &node,
         r#"#!/bin/sh
 [ "$1" = "--from-package-script" ] && exit 0

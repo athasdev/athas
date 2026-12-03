@@ -5,7 +5,7 @@ use crate::{
     extension_command::build_extension_command,
     process_io::{ProcessError, run_process},
 };
-use athas_runtime::process::configure_background_command;
+use ::runtime::process::configure_background_command;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

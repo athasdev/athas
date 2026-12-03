@@ -27,7 +27,7 @@ pub const INSTALL_HINT: &str = "npm install -g @openai/codex";
 pub const OPEN_PULL_REQUEST_TOOL: &str = "athas_open_pull_request";
 pub const OPEN_ISSUE_TOOL: &str = "athas_open_issue";
 pub const SET_CHAT_TITLE_TOOL: &str = "athas_set_chat_title";
-pub const BROWSER_TOOL: &str = "athas_browser";
+pub const BROWSER_TOOL: &str = "browser";
 
 /// The bridge's extension method listing Codex's own skills (`skills/list`).
 pub const SKILLS_METHOD: &str = "_athas/codex_skills";

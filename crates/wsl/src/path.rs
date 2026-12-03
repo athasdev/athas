@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-pub use athas_wsl::WslPath;
-use athas_wsl::{WslUncFlavor, build_wsl_uri, parse_windows_unc_path, wsl_path_to_windows_unc};
+pub use wsl_core::WslPath;
+use wsl_core::{WslUncFlavor, build_wsl_uri, parse_windows_unc_path, wsl_path_to_windows_unc};
 
 pub fn is_wsl(path: &str) -> bool {
     path.starts_with("wsl:")
@@ -21,7 +21,7 @@ pub fn parse(value: &str) -> Option<WslPath> {
         if distro.is_empty() {
             return None;
         }
-        return Some(WslPath { distro: distro.to_string(), linux_path: athas_wsl::normalize_linux_path(linux) });
+        return Some(WslPath { distro: distro.to_string(), linux_path: wsl_core::normalize_linux_path(linux) });
     }
     parse_windows_unc_path(value).map(|(path, _)| path)
 }
@@ -35,14 +35,14 @@ pub fn format(path: &WslPath) -> String {
 }
 
 pub fn join(path: &WslPath, name: &str) -> String {
-    build_wsl_uri(&path.distro, &athas_wsl::join_linux_path(&path.linux_path, name))
+    build_wsl_uri(&path.distro, &wsl_core::join_linux_path(&path.linux_path, name))
 }
 
 /// `wsl://Ubuntu/home/me` → `\\wsl.localhost\Ubuntu\home\me` (or `\\wsl$\…` where only that
 /// share exists).
 pub fn linux_to_unc(path: &str) -> Option<String> {
     let path = parse(path)?;
-    Some(wsl_path_to_windows_unc(&path.distro, &path.linux_path, athas_wsl::resolve_unc_flavor(&path.distro)))
+    Some(wsl_path_to_windows_unc(&path.distro, &path.linux_path, wsl_core::resolve_unc_flavor(&path.distro)))
 }
 
 /// The legacy share spelling, for older Windows 10 releases.
@@ -53,7 +53,7 @@ pub fn linux_to_legacy_unc(path: &str) -> Option<String> {
 
 /// `\\wsl$\Ubuntu\home\me` → `wsl://Ubuntu/home/me`; `None` for any other path.
 pub fn unc_to_wsl(path: &str) -> Option<String> {
-    athas_wsl::windows_unc_to_wsl_uri(path)
+    wsl_core::windows_unc_to_wsl_uri(path)
 }
 
 /// How a title shows it: `Ubuntu:/home/me`.
@@ -107,6 +107,6 @@ mod tests {
         assert_eq!(join(&root, "home"), "wsl://Ubuntu/home");
         assert_eq!(join(&parse("wsl://Ubuntu/home").unwrap(), "me/"), "wsl://Ubuntu/home/me");
         assert_eq!(display("wsl://Ubuntu/home/me").as_deref(), Some("Ubuntu:/home/me"));
-        assert_eq!(athas_wsl::windows_path_to_wsl_path(r"C:\Users\me").as_deref(), Some("/mnt/c/Users/me"));
+        assert_eq!(wsl_core::windows_path_to_wsl_path(r"C:\Users\me").as_deref(), Some("/mnt/c/Users/me"));
     }
 }

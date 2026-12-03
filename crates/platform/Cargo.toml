@@ -9,44 +9,47 @@ publish.workspace = true
 path = "src/platform.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-futures = "0.3"
+futures.workspace = true
 semver = "1"
-url = "2"
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-cli = { path = "../cli" }
-keymap = { path = "../keymap" }
-logging = { path = "../logging" }
-notifications = { path = "../notifications" }
-settings = { path = "../settings" }
-telemetry = { path = "../telemetry" }
-workbench = { path = "../workbench" }
+url.workspace = true
+ureq = { workspace = true, features = ["rustls"] }
+cli.workspace = true
+keymap.workspace = true
+logging.workspace = true
+notifications.workspace = true
+settings.workspace = true
+telemetry.workspace = true
+workbench.workspace = true
 # `athas://mcp/install` links open the MCP server editor.
-agent_ui = { path = "../agent_ui" }
-workbench_api = { path = "../workbench_api" }
-workspace = { path = "../workspace" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-onboarding = { path = "../onboarding" }
+agent_ui.workspace = true
+workbench_api.workspace = true
+workspace.workspace = true
+theme.workspace = true
+ui.workspace = true
+onboarding.workspace = true
 base64 = "0.22"
 minisign-verify = "0.2"
-tar = "0.4"
-flate2 = "1"
+tar.workspace = true
+flate2.workspace = true
 # The first run after the Tauri app updated into this one (`tauri_import`).
 dirs = "6"
-log = "0.4"
-rusqlite = { version = "0.29", features = ["bundled"] }
-secure_storage = { path = "../secure_storage" }
+log.workspace = true
+rusqlite.workspace = true
+secure_storage.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-raw-window-handle = "0.6"
+objc2.workspace = true
+raw-window-handle.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile = "3"
+tempfile.workspace = true
 ring = "0.17"
+
+[lints]
+workspace = true
