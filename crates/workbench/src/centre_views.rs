@@ -821,16 +821,6 @@ impl Workbench {
                     CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: Some(subscription), editor: None, session: None }
                 }
                 #[cfg(not(target_family = "wasm"))]
-                kind if kind == collaboration::DEVICES_KIND => {
-                    let view = cx.new(collaboration::DevicesView::new);
-                    let subscription = cx.subscribe(&view, |this, _, event: &collaboration::DevicesEvent, cx| match event {
-                        collaboration::DevicesEvent::OpenSession { share_id, title } => {
-                            this.update_state(cx, |state| state.open_resource(collaboration::DEVICE_SESSION_KIND, share_id, title))
-                        }
-                    });
-                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: Some(subscription), editor: None, session: None }
-                }
-                #[cfg(not(target_family = "wasm"))]
                 kind if kind == collaboration::DEVICE_SESSION_KIND => {
                     let (share_id, title) = (id.clone(), match item {
                         TabItem::Resource { title, .. } => title.clone(),

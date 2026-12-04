@@ -1,5 +1,5 @@
-//! Your other machines, in the centre: the sessions this account syncs from each of them, and
-//! one of those sessions opened for driving.
+//! A session this account syncs from one of your other machines, opened in the centre for
+//! driving. The sidebar's Devices section and its panel list the sessions and open them here.
 //!
 //! The conversation comes from the session's cloud snapshot (REST, refreshed on a timer); the
 //! prompt goes the other way over the snapshot's realtime room, which the machine running the
@@ -12,14 +12,13 @@ use account::widgets;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString, Styled,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString, Styled,
     Subscription, Task, Window, div, prelude::*,
 };
 use theme::ActiveTheme;
 use ui::scale::px;
 use ui::{
-    Button, ButtonSize, ButtonVariant, EmptyState, IconName, PaneTitle, SidebarListItem, TextInput, TextInputEvent, WithScrollbar, pane_actions,
-    pane_header, typography,
+    Button, ButtonSize, ButtonVariant, IconName, PaneTitle, TextInput, TextInputEvent, WithScrollbar, pane_actions, pane_header, typography,
 };
 
 use crate::{
@@ -30,187 +29,13 @@ use crate::{
     sharing::{self, SharedItem, SharedSnapshot},
 };
 
-/// How often the list of devices and the open conversation are read again.
-const LIST_REFRESH: Duration = Duration::from_secs(10);
+/// How often the open conversation is read again.
 const SESSION_REFRESH: Duration = Duration::from_secs(5);
 /// After a prompt the host needs a moment to take it and sync the answer back.
 const AFTER_PROMPT: Duration = Duration::from_millis(1200);
 
-/// The centre view kind of the devices list, and of one session on another device.
-pub const DEVICES_KIND: &str = "devices";
+/// The centre view kind of one session running on another device.
 pub const DEVICE_SESSION_KIND: &str = "device-session";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DevicesEvent {
-    /// Open a session that runs on another device, in its own tab.
-    OpenSession { share_id: String, title: String },
-}
-
-/// `1764201600000` as "4 minutes ago".
-fn relative_ms(timestamp: i64) -> String {
-    if timestamp <= 0 {
-        return String::new();
-    }
-    chrono::DateTime::from_timestamp_millis(timestamp).map(|time| widgets::relative_time(Some(&time.to_rfc3339()))).unwrap_or_default()
-}
-
-pub struct DevicesView {
-    items: Vec<SharedItem>,
-    sessions_enabled: bool,
-    error: Option<String>,
-    loaded: bool,
-    focus_handle: FocusHandle,
-    _poll: Task<()>,
-}
-
-impl EventEmitter<DevicesEvent> for DevicesView {}
-
-impl Focusable for DevicesView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl DevicesView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(LIST_REFRESH).await;
-                if this.update(cx, |this, cx| this.load(cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut view = Self { items: Vec::new(), sessions_enabled: false, error: None, loaded: false, focus_handle: cx.focus_handle(), _poll: poll };
-        view.load(cx);
-        view
-    }
-
-    fn load(&mut self, cx: &mut Context<Self>) {
-        call(cx, sharing::fetch_options, |this, result, cx| {
-            this.loaded = true;
-            match result {
-                Ok(options) => {
-                    this.items = options.items;
-                    this.sessions_enabled = options.sessions_enabled;
-                    this.error = None;
-                }
-                Err(error) => this.error = Some(error.to_string()),
-            }
-            cx.notify();
-        });
-    }
-
-    fn render_device(&self, index: usize, device: &crate::device_list::Device, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let (label, here, sessions) = (device.name.as_str(), device.here, device.sessions.as_slice());
-        let rows: Vec<AnyElement> = sessions
-            .iter()
-            .enumerate()
-            .map(|(row, item)| {
-                let (share_id, title) = (item.share_id.clone(), item.title.clone());
-                SidebarListItem::new(("device-session", index * 1000 + row), item.title.clone())
-                    .in_content()
-                    .leading(ui::Icon::new(IconName::Terminal).size(ui::IconSize::Small))
-                    .description(relative_ms(item.updated_at))
-                    // A session already running here opens from its own tab, not from this list.
-                    .when(!here, |row| {
-                        row.on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(DevicesEvent::OpenSession { share_id: share_id.clone(), title: title.clone() })
-                        }))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .pb(px(4.))
-                    .text_size(typography::text_sm())
-                    .font_weight(typography::MEDIUM)
-                    .text_color(colors.muted_foreground)
-                    .child(ui::Icon::new(device.platform.icon()).size(ui::IconSize::Small))
-                    .child(SharedString::from(label.to_string()))
-                    .child(div().text_color(colors.subtle_foreground).child(sessions.len().to_string()))
-                    .child(div().flex_1())
-                    .when(here, |this| this.child(div().text_color(colors.subtle_foreground).child("This device"))),
-            )
-            .children(rows)
-            .into_any_element()
-    }
-}
-
-impl Render for DevicesView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        let devices = crate::device_list::group(&self.items, &sharing::device_id(), &sharing::device_name());
-        let elsewhere = devices.iter().filter(|device| !device.here).count();
-        let sections: Vec<AnyElement> = devices.iter().enumerate().map(|(index, device)| self.render_device(index, device, cx)).collect();
-
-        let body: AnyElement = if !self.loaded {
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_size(typography::text_sm())
-                .text_color(colors.subtle_foreground)
-                .child("Looking for your devices…")
-                .into_any_element()
-        } else if !self.sessions_enabled {
-            EmptyState::new("Session sync is off")
-                .icon(IconName::CloudSlash)
-                .message("Turn on session sync in Settings → Account to reach the sessions on your other machines.")
-                .into_any_element()
-        } else if elsewhere == 0 {
-            EmptyState::new("No other devices yet")
-                .icon(IconName::Laptop)
-                .message("Sign in to Athas on another machine with session sync on, and its sessions show up here.")
-                .into_any_element()
-        } else {
-            div()
-                .id("devices-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(px(12.))
-                .py(px(10.))
-                .gap(px(14.))
-                .children(self.error.clone().map(|error| widgets::error_text(error, cx)))
-                .children(sections)
-                .scrollbar(window, cx)
-                .into_any_element()
-        };
-
-        div()
-            .id("devices-view")
-            .track_focus(&self.focus_handle)
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h_0()
-            .font_family(typography::ui_font())
-            .child(
-                pane_header(cx)
-                    .child(PaneTitle::new("Devices").icon(IconName::Laptop).detail(format!("{elsewhere} other")))
-                    .child(pane_actions().child(
-                        Button::icon("devices-refresh", IconName::ArrowClockwise).size(ButtonSize::Small).tooltip("Refresh").on_click(cx.listener(
-                            |this, _, _, cx| this.load(cx),
-                        )),
-                    )),
-            )
-            .child(body)
-    }
-}
 
 /// A prompt sent from here, and how long the conversation was when it went: the host redacts
 /// local paths on the way out, so a prompt is not always found again word for word.
