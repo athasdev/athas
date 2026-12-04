@@ -2478,6 +2478,10 @@ impl Workbench {
             match event {
                 account::AccountMenuEvent::OpenSettings(page) => this.open_settings_page(*page, window, cx),
                 account::AccountMenuEvent::OpenTeam => this.update_state(cx, |state| state.open_resource("team", "", "Team")),
+                account::AccountMenuEvent::SendFeedback => {
+                    let dialog = cx.new(|cx| account::FeedbackDialog::new(env!("CARGO_PKG_VERSION"), window, cx));
+                    this.open_modal(dialog, window, cx);
+                }
             }
             cx.notify();
         });
