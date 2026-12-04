@@ -153,6 +153,7 @@ pub struct AiSettingsView {
     custom_url: Entity<TextInput>,
     custom_model: Entity<TextInput>,
     ollama_url: Entity<TextInput>,
+    litellm_url: Entity<TextInput>,
     ollama: OllamaModels,
     /// The models each provider's `/models` lists, fetched when its model picker first shows.
     remote_models: HashMap<String, OllamaModels>,
@@ -222,7 +223,7 @@ fn model_icons(provider: &str) -> Box<dyn Fn(&str) -> IconName> {
 fn keyed_providers() -> impl Iterator<Item = &'static catalog::Provider> {
     catalog::PROVIDERS
         .iter()
-        .filter(|provider| provider.requires_api_key || provider.id == catalog::CUSTOM)
+        .filter(|provider| provider.requires_api_key || matches!(provider.id, catalog::CUSTOM | catalog::LITELLM))
         .chain(ai_providers::external_providers().into_iter().filter(|provider| provider.requires_api_key))
 }
 
@@ -302,6 +303,7 @@ impl AiSettingsView {
         let custom_url = input("https://host/v1", &current.ai_custombase_url, window, cx);
         let custom_model = input("Model id", &current.ai_custom_model_id, window, cx);
         let ollama_url = input("http://localhost:11434", &current.ollama_base_url, window, cx);
+        let litellm_url = input(catalog::DEFAULT_LITELLM_BASE_URL, &current.litellm_base_url, window, cx);
         let rules = cx.new(Composer::new);
         rules.update(cx, |rules, cx| {
             rules.set_placeholder("Instructions for Athas Agent in every project… (Shift-Enter for a new line)", cx);
@@ -346,6 +348,16 @@ impl AiSettingsView {
                     }
                 }
             }),
+            cx.subscribe(&litellm_url, |this, input, event: &TextInputEvent, cx| {
+                if matches!(event, TextInputEvent::Confirmed | TextInputEvent::Blurred) {
+                    let value = input.read(cx).text().trim().to_string();
+                    let changed = settings(cx).litellm_base_url != value;
+                    update_settings(cx, |settings| settings.litellm_base_url = value);
+                    if changed || matches!(event, TextInputEvent::Confirmed) {
+                        this.retry_models(catalog::LITELLM, cx);
+                    }
+                }
+            }),
             cx.subscribe(&rules, |this, _, event: &ComposerEvent, cx| match event {
                 ComposerEvent::Submit | ComposerEvent::SubmitNow => this.save_rules(cx),
                 ComposerEvent::Changed => {
@@ -373,6 +385,7 @@ impl AiSettingsView {
             custom_url,
             custom_model,
             ollama_url,
+            litellm_url,
             ollama: OllamaModels::Idle,
             remote_models: HashMap::new(),
             fetch_remote: false,
@@ -471,11 +484,14 @@ impl AiSettingsView {
         // Every key is checked before it is kept (`saveApiKey` → `validateApiKey`); an Ollama key
         // against Ollama Cloud.
         let ollama_base = settings(cx).ollama_base_url;
+        let litellm_base = settings(cx).litellm_base_url;
         cx.spawn(async move |this, cx| {
             let valid = if ai_providers::external::external_provider(provider).is_some() {
                 ai_providers::external::validate_api_key(provider, &key).await != Some(false)
             } else if provider == catalog::OLLAMA {
                 ai_providers::connection::validate_ollama_key(&ollama_base, &key).await
+            } else if provider == catalog::LITELLM {
+                ai_providers::litellm::validate_key(&litellm_base, &key).await.unwrap_or(false)
             } else if let Some(entry) = catalog::provider(provider).filter(|entry| !entry.url.is_empty()) {
                 crate::provider_key_dialog::validate_key(entry, &key).await.unwrap_or(false)
             } else {
@@ -561,6 +577,10 @@ impl AiSettingsView {
         if !self.fetch_remote || self.remote_models.contains_key(provider) || matches!(provider, catalog::OLLAMA | catalog::CUSTOM) || catalog::provider(provider).is_none() {
             return;
         }
+        if provider == catalog::LITELLM {
+            self.discover_litellm(cx);
+            return;
+        }
         let mut provider_settings = crate::builtin::provider_settings(&settings(cx));
         provider_settings.provider_id = provider.to_string();
         let store = self.secrets.clone();
@@ -582,6 +602,30 @@ impl AiSettingsView {
             .ok();
         })
         .detach();
+    }
+
+    /// Asks the LiteLLM proxy which chat models it serves (`/model/info`), with the saved key.
+    fn discover_litellm(&mut self, cx: &mut Context<Self>) {
+        let base = settings(cx).litellm_base_url;
+        let store = self.secrets.clone();
+        self.remote_models.insert(catalog::LITELLM.to_string(), OllamaModels::Loading);
+        cx.spawn(async move |this, cx| {
+            let key = cx
+                .background_spawn(async move { catalog::provider(catalog::LITELLM).and_then(|provider| secrets::api_key(store.as_ref(), provider)) })
+                .await;
+            let result = ai_providers::litellm::discover_models(&base, key.as_deref()).await;
+            let shown = catalog::normalize_litellm_base_url(&base);
+            this.update(cx, |this, cx| {
+                this.remote_models.insert(catalog::LITELLM.to_string(), match result {
+                    Ok(models) => OllamaModels::Loaded(ai_providers::litellm::remote_models(&models)),
+                    Err(error) => OllamaModels::Failed(format!("The LiteLLM proxy is not answering at {shown}: {}", error.message)),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Asks the Ollama server which models it has pulled.
@@ -975,6 +1019,11 @@ impl AiSettingsView {
             rows.push(row("Server address", Some("Any OpenAI-compatible server".into()), div().w(px(280.)).child(self.custom_url.clone()), false, cx));
             rows.push(row("Model", None, div().w(px(280.)).child(self.custom_model.clone()), false, cx));
         } else {
+            if current.ai_provider_id == catalog::LITELLM {
+                let shown = catalog::normalize_litellm_base_url(&current.litellm_base_url);
+                let hint: SharedString = if ai_providers::local::is_local_endpoint_url(&shown) { "Your LiteLLM proxy; its models come from /model/info".into() } else { "Runs outside your local network".into() };
+                rows.push(row("Server address", Some(hint), div().w(px(280.)).child(self.litellm_url.clone()), false, cx));
+            }
             self.fetch_models(&current.ai_provider_id.clone(), cx);
             let models = self.models_for(&current.ai_provider_id, cx);
             let label = models.iter().find(|(id, _)| *id == current.ai_model_id).map_or_else(

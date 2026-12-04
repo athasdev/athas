@@ -3,8 +3,8 @@
 //! Ported from Athas's `features/ai/types/providers.types.ts` and
 //! `services/providers/ai-provider-registry.ts`. Every provider speaks one of two wire formats:
 //! Anthropic's Messages API, or OpenAI's chat completions (which covers OpenAI, OpenRouter, xAI,
-//! Mistral, DeepSeek, Qwen, Gemini's OpenAI endpoint, Vercel's gateway, Ollama, a custom endpoint
-//! and Athas's own hosted models).
+//! Mistral, DeepSeek, Qwen, Gemini's OpenAI endpoint, Vercel's gateway, Ollama, a LiteLLM proxy, a
+//! custom endpoint and Athas's own hosted models).
 
 /// The site Athas's account and hosted models live on; `ATHAS_API_BASE` points elsewhere.
 pub const DEFAULT_API_BASE: &str = "https://athas.dev";
@@ -61,6 +61,7 @@ impl Provider {
 pub const ATHAS: &str = "athas";
 pub const CUSTOM: &str = "custom";
 pub const OLLAMA: &str = "ollama";
+pub const LITELLM: &str = "litellm";
 
 const fn model(id: &'static str, name: &'static str, context_window: u64, max_output_tokens: u64) -> Model {
     Model { id, name, context_window, max_output_tokens, supports_images: true }
@@ -225,6 +226,18 @@ pub const PROVIDERS: &[Provider] = &[
         models: &[],
     },
     Provider {
+        id: LITELLM,
+        name: "LiteLLM",
+        format: WireFormat::OpenAi,
+        // The proxy's address comes from the `litellmBaseUrl` setting; its models from `/model/info`.
+        url: "",
+        // A proxy without a master key takes requests without one.
+        requires_api_key: false,
+        key_env: &["LITELLM_API_KEY"],
+        key_url: None,
+        models: &[],
+    },
+    Provider {
         id: CUSTOM,
         name: "Custom",
         format: WireFormat::OpenAi,
@@ -244,17 +257,28 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
 /// A bare host such as `192.168.1.20:8080` gets `http://`; anything but http(s), or an address
 /// with a query or fragment, falls back to the default (`normalizeOllamaBaseUrl`).
 pub fn normalize_ollama_base_url(value: &str) -> String {
-    const DEFAULT: &str = "http://localhost:11434";
+    normalize_base_url(value, "http://localhost:11434")
+}
+
+/// The LiteLLM proxy's address from the `litellmBaseUrl` setting, normalized like Ollama's.
+pub fn normalize_litellm_base_url(value: &str) -> String {
+    normalize_base_url(value, DEFAULT_LITELLM_BASE_URL)
+}
+
+/// Where a LiteLLM proxy listens by default.
+pub const DEFAULT_LITELLM_BASE_URL: &str = "http://localhost:4000";
+
+fn normalize_base_url(value: &str, default: &str) -> String {
     let trimmed = value.trim().trim_end_matches('/');
     let trimmed = trimmed.strip_suffix("/v1").unwrap_or(trimmed);
     if trimmed.is_empty() || trimmed.contains(['?', '#']) {
-        return DEFAULT.to_string();
+        return default.to_string();
     }
     match trimmed.split_once("://") {
         Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") => {
-            if rest.is_empty() { DEFAULT.to_string() } else { trimmed.to_string() }
+            if rest.is_empty() { default.to_string() } else { trimmed.to_string() }
         }
-        Some(_) => DEFAULT.to_string(),
+        Some(_) => default.to_string(),
         None => format!("http://{trimmed}"),
     }
 }
@@ -287,6 +311,9 @@ mod tests {
         assert_eq!(normalize_ollama_base_url(" "), "http://localhost:11434");
         assert_eq!(normalize_ollama_base_url("192.168.1.20:8080/"), "http://192.168.1.20:8080");
         assert_eq!(normalize_ollama_base_url("ftp://box"), "http://localhost:11434");
+        assert_eq!(normalize_litellm_base_url("https://proxy.corp/v1/"), "https://proxy.corp");
+        assert_eq!(normalize_litellm_base_url(""), "http://localhost:4000");
+        assert_eq!(normalize_litellm_base_url("10.0.0.5:4000"), "http://10.0.0.5:4000");
         assert_eq!(chat_completions_url("https://llm.local/v1/"), "https://llm.local/v1/chat/completions");
         assert_eq!(chat_completions_url("https://llm.local/v1/chat/completions"), "https://llm.local/v1/chat/completions");
     }
