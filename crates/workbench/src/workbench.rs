@@ -2646,15 +2646,6 @@ impl Workbench {
                     }
                 })
                 .into(),
-            MenuItem::new("New chat")
-                .icon(ui::IconName::ChatBubbleText)
-                .on_select({
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        weak.update(cx, |this, cx| this.start_session(None, cx)).ok();
-                    }
-                })
-                .into(),
         ];
         if let Some(project) = project.filter(|project| !project.is_remote()) {
             let path = project.path.clone();

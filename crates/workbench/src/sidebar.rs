@@ -614,12 +614,6 @@ impl Workbench {
                                 }
                             })
                             .into(),
-                        ui::MenuItem::new("New chat")
-                            .icon(IconName::ChatBubbleText)
-                            .on_select(move |_, cx| {
-                                weak.update(cx, |this, cx| this.start_session(None, cx)).ok();
-                            })
-                            .into(),
                         ui::MenuEntry::Separator,
                     ];
                     entries.extend(this.add_project_entries(cx));
