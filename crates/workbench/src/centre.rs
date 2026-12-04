@@ -107,7 +107,7 @@ use crate::{Drag, NewSession, OpenProject, QuickOpen, Workbench};
 impl Workbench {
     /// The centre: the tabs of the session or project in front, and the bottom pane below them.
     pub(crate) fn render_centre(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bottom = self.state.layout.bottom_pane_visible && !self.centre_maximized;
+        let bottom = (self.state.layout.bottom_pane_visible && !self.centre_maximized) || self.bottom_motion.visible();
         let bottom_full_screen = self.bottom_full_screen && self.state.layout.bottom_pane_visible;
         div()
             .flex()
@@ -1111,7 +1111,10 @@ impl Workbench {
 
     /// The terminal and output panel under the centre.
     fn render_bottom_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // As the sidebar does: the pane keeps its height and the frame around it shrinks, so the
+        // terminal inside is not relaid out line by line as the pane opens.
         let height = px(self.state.layout.bottom_pane_height);
+        let shown = height * self.bottom_motion.value();
         let takes_tabs = self.state.layout.bottom_tab != workspace::BottomTab::Buffers;
         let drop_ring = cx.theme().colors.primary;
         let resizing = matches!(self.drag, Some(Drag::BottomPane { .. }));
@@ -1121,7 +1124,8 @@ impl Workbench {
             .flex()
             .flex_col()
             .flex_none()
-            .h(height)
+            .h(shown)
+            .overflow_hidden()
             // Inside the shell the bottom pane has no edge of its own; a hairline marks where the
             // centre ends, as the sidebar's divider does.
             .child(crate::resize_edge(

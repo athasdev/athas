@@ -460,6 +460,10 @@ pub struct Workbench {
     /// Where the floating title controls end, so a header under them makes room.
     title_leading_end: Rc<Cell<Pixels>>,
     centre_maximized: bool,
+    /// The sidebar's and the bottom pane's openness while they slide, 0 shut to 1 open. Toggling
+    /// one flips the layout flag; these carry the pane there over a few frames.
+    sidebar_motion: ui::Transition,
+    bottom_motion: ui::Transition,
     /// Switch between the light and dark theme with the system.
     pub follow_system_appearance: bool,
     file_tree: Option<(Entity<FileTree>, Subscription)>,
@@ -757,6 +761,7 @@ impl Workbench {
         #[cfg(not(target_family = "wasm"))]
         collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
+        let (sidebar_visible, bottom_visible) = (state.layout.sidebar_visible, state.layout.bottom_pane_visible);
         let mut this = Self {
             state,
             store,
@@ -770,6 +775,8 @@ impl Workbench {
             dashboard_all_sessions: false,
             title_leading_end: Rc::new(Cell::new(px(0.))),
             centre_maximized: false,
+            sidebar_motion: ui::Transition::new(sidebar_visible),
+            bottom_motion: ui::Transition::new(bottom_visible),
             follow_system_appearance: true,
             file_tree: None,
             settings_panel: None,
@@ -2905,7 +2912,12 @@ impl Render for Workbench {
         let pane_fullscreen = self
             .fullscreen_group
             .is_some_and(|group| self.state.centre_panes().is_some_and(|panes| panes.group(group).is_some()));
-        let sidebar_column = self.state.layout.sidebar_visible && !narrow && !pane_fullscreen;
+        // The sidebar and the bottom pane slide; both are still drawn on the way out, so the
+        // frame they are leaving counts them in the layout until they have gone.
+        let sidebar_open = self.state.layout.sidebar_visible && !narrow && !pane_fullscreen;
+        self.sidebar_motion.frame(sidebar_open, window);
+        self.bottom_motion.frame(self.state.layout.bottom_pane_visible && !self.centre_maximized, window);
+        let sidebar_column = sidebar_open || self.sidebar_motion.visible();
         let window_tabs = self.window_tabs(window, cx);
         // With window tabs, the traffic lights sit in the tab row above the workbench.
         self.centre_traffic_lights(window);

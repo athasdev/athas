@@ -43,6 +43,7 @@ pub mod text_area;
 pub mod text_input;
 pub mod text_selection;
 mod tooltip;
+mod transition;
 pub mod typography;
 
 pub use assets::{Assets, load_fonts};
@@ -88,6 +89,7 @@ pub use tab::Tab;
 pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaVariant};
 pub use text_input::{InputAppearance, TextInput, TextInputEvent};
 pub use text_selection::{EditMenu, Granularity, UnitDrag};
+pub use transition::{PANE_MOTION, Transition};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipAnchor, TooltipExt, TooltipSide, tooltip_origin};
 
 /// Binds the keys the shared controls use.

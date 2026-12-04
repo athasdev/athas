@@ -193,7 +193,10 @@ const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_milli
 impl Workbench {
     /// The sidebar as a column beside the centre, with its resize edge.
     pub(crate) fn render_sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Opening and closing slides the column out from under the centre: the pane keeps its
+        // full width throughout and the column clips it, so nothing inside reflows as it moves.
         let width = px(self.state.layout.sidebar_width);
+        let shown = width * self.sidebar_motion.value();
         let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
         let hairline = cx.theme().colors.divider;
@@ -202,11 +205,11 @@ impl Workbench {
             .flex()
             .flex_none()
             .h_full()
-            .w(width)
+            .w(shown)
             .overflow_hidden()
             .rounded_b(metrics::island_radius())
             .flex_row()
-            .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_sidebar(false, window, cx)))
+            .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
             // Inside the shell the sidebar and the centre share a surface; a hairline divides
             // them, and both sit flush against it.
             .child(crate::resize_edge(
