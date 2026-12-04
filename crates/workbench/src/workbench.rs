@@ -130,8 +130,6 @@ actions!(
         SendFeedback,
         ToggleAccountMenu,
         ShowSkills,
-        ShowCloudAgents,
-        NewCloudSession,
         Quit,
         ShowProjectPicker,
         NewProject,
@@ -238,8 +236,6 @@ const COMMANDS: fn(&mut App) = |cx| {
     keymap::register(cx, "help.reportBug", ReportBug);
     keymap::register(cx, "ai.reviewPendingAgentChanges", agent_ui::review::ReviewAgentChanges);
     keymap::register(cx, "ai.openSkills", ShowSkills);
-    keymap::register(cx, "ai.openCloudAgents", NewCloudSession);
-    keymap::register(cx, "ai.openContinuousAgents", ShowCloudAgents);
     keymap::register(cx, "editor.inlineEdit", editor::InlineEdit);
 };
 
@@ -556,8 +552,6 @@ pub struct Workbench {
     /// pane, or the command a new one runs.
     pending_terminals: HashMap<String, centre_views::PendingTerminal>,
     next_terminal_tab: u64,
-    /// The project folders continuous agents were last told are open.
-    continuous_projects: Vec<PathBuf>,
     /// A close or quit waiting on answers about agents and unsaved files.
     close_guard: close_guard::CloseGuard,
     /// Tabs (or a project) waiting to close until their unsaved files are answered for.
@@ -750,11 +744,7 @@ impl Workbench {
         })
         .detach();
         apply_ui_settings(cx);
-        let continuous = agent_ui::cloud::ContinuousAgents::global(cx);
-        cx.subscribe_in(&continuous, window, |this, _, event: &agent_ui::cloud::ContinuousEvent, window, cx| this.launch_continuous(event, window, cx))
-            .detach();
         Self::watch_closed_pull_requests(cx);
-        agent_ui::cloud::sidebar::watch(cx);
         #[cfg(not(target_family = "wasm"))]
         collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
@@ -820,7 +810,6 @@ impl Workbench {
             pending_history_agent: None,
             pending_terminals: HashMap::new(),
             next_terminal_tab: 0,
-            continuous_projects: Vec::new(),
             close_guard: Default::default(),
             pending_tab_close: None,
             folder_picker_requested: false,
@@ -848,10 +837,12 @@ impl Workbench {
             // (a tab closes, a panel goes away), take it back right here.
             _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)),
         };
-        // Settings had a tab of its own for a while, and a saved workspace may still hold one.
-        // It has no view any more, so drop it rather than leave a tab that draws nothing.
+        // Settings had a tab of its own for a while, and cloud agents a screen; a saved workspace
+        // may still hold either. Neither has a view any more, so drop the tab rather than leave
+        // one that draws nothing.
         this.state.close_resource("settings", "settings");
-        this.sync_continuous_projects(cx);
+        this.state.close_resource_kind("cloud-runs");
+        this.state.close_resource_kind("cloud-run");
         this.publish_projects(cx);
         this.observe_ui_extensions(window, cx);
         this
@@ -914,22 +905,8 @@ impl Workbench {
             open.iter().any(|(group, open)| open == tab && dirty.contains(&centre_views::view_key(*group, tab)))
         });
         self.save_soon(cx);
-        self.sync_continuous_projects(cx);
         self.publish_projects(cx);
         cx.notify();
-    }
-
-    /// Continuous agents run only in open local projects.
-    fn sync_continuous_projects(&mut self, cx: &mut Context<Self>) {
-        if cfg!(target_family = "wasm") {
-            return;
-        }
-        let projects: Vec<PathBuf> = self.state.projects.iter().filter(|project| !project.is_remote()).map(|project| PathBuf::from(&project.path)).collect();
-        if projects == self.continuous_projects {
-            return;
-        }
-        self.continuous_projects = projects.clone();
-        agent_ui::cloud::ContinuousAgents::global(cx).update(cx, |agents, cx| agents.set_open_projects(projects, cx));
     }
 
     /// The editor of the file tab in front.
@@ -2557,7 +2534,6 @@ impl Workbench {
             };
             entries.push(MenuEntry::Separator);
             entries.push(tool("Skills", ui::IconName::BookOpen, agent_ui::skills::RESOURCE_KIND, "Skills"));
-            entries.push(tool("Cloud agents", ui::IconName::Cloud, agent_ui::cloud::RUNS_KIND, "Cloud Agents"));
             entries.push(tool("History", ui::IconName::History, "history", "History"));
         }
         entries
@@ -2942,16 +2918,11 @@ impl Render for Workbench {
                 let root = this.active_root();
                 this.update_state(cx, |state| state.open_resource(agent_ui::skills::RESOURCE_KIND, &root, "Skills"))
             }))
-            .on_action(cx.listener(|this, _: &ShowCloudAgents, _, cx| {
-                let root = this.active_root();
-                this.update_state(cx, |state| state.open_resource(agent_ui::cloud::RUNS_KIND, &root, "Cloud Agents"))
-            }))
             .on_action(cx.listener(Self::review_agent_changes))
             .on_action(cx.listener(|this, _: &agent_ui::review::KeepAllAgentChanges, _, cx| this.resolve_all_agent_changes(true, cx)))
             .on_action(cx.listener(|this, _: &agent_ui::review::RejectAllAgentChanges, _, cx| this.resolve_all_agent_changes(false, cx)))
             .on_action(cx.listener(|this, _: &agent_ui::review::KeepAgentHunk, _, cx| this.resolve_agent_hunk(true, cx)))
             .on_action(cx.listener(|this, _: &agent_ui::review::RejectAgentHunk, _, cx| this.resolve_agent_hunk(false, cx)))
-            .on_action(cx.listener(|this, _: &NewCloudSession, window, cx| this.start_cloud_session(window, cx)))
             .on_action(cx.listener(|this, _: &NewAthasAgentSession, _, cx| {
                 let project = this.state.active_project.clone();
                 this.centre_maximized = false;

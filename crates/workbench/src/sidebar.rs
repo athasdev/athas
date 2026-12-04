@@ -6,9 +6,12 @@ use gpui::{
 };
 use theme::ActiveTheme;
 use ui::{
-    Button, ButtonSize, EmptyState, Icon, IconName, IconSize, MenuEntry, MenuItem, SectionLabel,
-    SidebarListItem, island, metrics,
+    Button, ButtonSize, EmptyState, Icon, IconName, IconSize, MenuEntry, MenuItem, SidebarListItem,
+    island, metrics,
 };
+// Only the Devices section is left with a label of its own, and the web has no machines to list.
+#[cfg(not(target_family = "wasm"))]
+use ui::SectionLabel;
 use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_time};
 
 use crate::{Drag, Workbench};
@@ -18,8 +21,6 @@ pub(crate) struct SessionRowContext {
     colors: theme::ThemeColors,
     /// Sessions showing in a window of their own: their rows cannot open a menu.
     detached: std::collections::HashSet<String>,
-    /// Sessions whose work runs in the cloud: their rows carry the cloud mark.
-    cloud: std::collections::HashSet<String>,
     /// The moment the list was drawn, for "3m" and the like.
     now: u64,
 }
@@ -440,7 +441,6 @@ impl Workbench {
         let row = |session: &Session, this: &Self, cx: &mut Context<Self>| {
             this.render_session_row(session, focused_session.as_ref() == Some(&session.id), emphasized, &rows, cx)
         };
-        let mut cloud = self.cloud_sidebar_groups(cx);
 
         // The header is a line of its own, not a label stuck to the first row: the list starts a
         // gap below it, the same gap the footer keeps at the bottom.
@@ -571,22 +571,7 @@ impl Workbench {
                 );
             }
         }
-        if let Some(project) = &project {
-            let project_runs = cloud.runs_by_project.remove(&project.id.0).unwrap_or_default();
-            list = list.children(project_runs.iter().map(|run| self.render_cloud_run_row(run, now, cx)));
-        }
         content = content.child(section.child(list));
-
-        if !cloud.other_runs.is_empty() {
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(SectionLabel::new("Cloud"))
-                    .child(div().flex().flex_col().gap(px(1.)).children(cloud.other_runs.iter().map(|run| self.render_cloud_run_row(run, now, cx)))),
-            );
-        }
 
         #[cfg(not(target_family = "wasm"))]
         if let Some(devices) = self.render_devices_section(cx) {
@@ -1115,20 +1100,11 @@ impl Workbench {
     }
 
 
-    /// What every session row needs to know, read once for the whole list: the theme, the sessions
-    /// in a window of their own and the ones running in the cloud. Asking per row walked the open
-    /// windows and formatted a tab key for each of two hundred rows, on every frame.
+    /// What every session row needs to know, read once for the whole list: the theme and the
+    /// sessions in a window of their own. Asking per row walked the open windows and formatted a
+    /// tab key for each of two hundred rows, on every frame.
     pub(crate) fn session_row_context(&self, now: u64, cx: &mut Context<Self>) -> SessionRowContext {
-        let cloud = self
-            .centre_views
-            .iter()
-            .filter_map(|(key, view)| {
-                let session = view.session.as_ref()?;
-                let id = key.strip_prefix("session:")?;
-                session.read(cx).cloud_environment().is_some().then(|| id.to_string())
-            })
-            .collect();
-        SessionRowContext { colors: cx.theme().colors.clone(), detached: crate::detached::detached_sessions(cx), cloud, now }
+        SessionRowContext { colors: cx.theme().colors.clone(), detached: crate::detached::detached_sessions(cx), now }
     }
 
     /// A sidebar session row; `emphasized` while the sidebar has focus.
@@ -1162,7 +1138,6 @@ impl Workbench {
             SessionStatus::Failed => status_icon(IconName::Xcircle, colors.destructive),
         };
         let detached = rows.detached.contains(&session.id.0);
-        let cloud = rows.cloud.contains(&session.id.0);
         if let Some((_, input, _, _)) = self.session_rename.as_ref().filter(|(id, ..)| renamable && *id == session.id) {
             return div()
                 .flex()
@@ -1183,14 +1158,13 @@ impl Workbench {
         let more_id = session.id.clone();
         let more_key = format!("session-more:{}", session.id.0);
         let more_open = self.menu_is_open(&more_key);
-        // Unread, cloud, pinned and how long ago, in the caption colour (`tabular-nums`).
+        // Unread, pinned and how long ago, in the caption colour (`tabular-nums`).
         let trailing = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .text_size(ui::typography::text_caption())
             .text_color(colors.subtle_foreground)
-            .when(cloud, |this| this.child(Icon::new(IconName::Cloud).size(IconSize::XSmall).color(colors.subtle_foreground)))
             .when(session.pinned, |this| {
                 this.child(Icon::new(IconName::Pin).size(IconSize::XSmall).color(colors.subtle_foreground))
             })
@@ -1236,26 +1210,6 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// Cloud runs with no session here yet (`use-cloud-sidebar-entries.ts`).
-    pub(crate) fn cloud_sidebar_groups(&self, cx: &mut Context<Self>) -> agent_ui::cloud::sidebar::CloudSidebarGroups {
-        use agent_ui::cloud::sidebar;
-        if sidebar::runs(cx).is_empty() {
-            return Default::default();
-        }
-        let ids: Vec<String> = self.state.sessions.iter().map(|session| session.id.0.clone()).collect();
-        let mut adopted = sidebar::followed_by_sessions(ids.iter().map(String::as_str), cx);
-        for view in self.centre_views.values().filter_map(|view| view.session.as_ref()) {
-            if let Some(cloud) = view.read(cx).cloud_environment() {
-                adopted.extend(cloud.runs.iter().filter_map(|run| run.run_id.clone()));
-            }
-        }
-        let projects: Vec<(String, Option<String>)> =
-            self.state.projects.iter().map(|project| (project.id.0.clone(), sidebar::project_repo(std::path::Path::new(&project.path), cx))).collect();
-        let runs = sidebar::runs(cx).to_vec();
-        sidebar::group_cloud_sidebar_entries(&runs, &adopted, &projects, now_ms())
-    }
-
-    /// A cloud run with no session here yet; opening it makes it one (`cloud-run-sidebar-row.tsx`).
     /// A conversation an agent keeps for the project outside Athas; opening it imports it as a
     /// session the agent replays.
     pub(crate) fn render_outside_session_row(&self, session: &agent_ui::outside_sessions::OutsideSession, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1277,56 +1231,6 @@ impl Workbench {
                         .into(),
                 ];
                 this.show_menu("outside-session-context", entries, event.position, Anchor::TopLeft, window, cx);
-            }))
-            .into_any_element()
-    }
-
-    pub(crate) fn render_cloud_run_row(&self, run: &agent_ui::cloud::CloudRun, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let colors = cx.theme().colors.clone();
-        let agent = agent_ui::cloud::session::session_agent(&run.agent);
-        let trailing = if run.status.is_active() {
-            div().child(Icon::new(IconName::CircleDotted).size(IconSize::XSmall).color(colors.primary))
-        } else {
-            let icon = match run.status {
-                agent_ui::cloud::RunStatus::Succeeded if run.pr_url.is_some() => IconName::GitPullRequest,
-                agent_ui::cloud::RunStatus::Failed => IconName::Xcircle,
-                _ => IconName::Cloud,
-            };
-            let created = Some(agent_ui::cloud::sidebar::created_ms(run)).filter(|ms| *ms > 0).map(|ms| relative_time(ms, now));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_color(colors.subtle_foreground)
-                .child(Icon::new(icon).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .children(created)
-        };
-        let title = if run.title.is_empty() { run.repo.clone() } else { run.title.clone() };
-        let open = run.clone();
-        let menu_run = run.clone();
-        SidebarListItem::new(gpui::ElementId::Name(format!("cloud-run-{}", run.id).into()), title)
-            .leading(Icon::new(agent_ui::model_vendor::provider_icon(agent)).size(IconSize::XSmall).color(colors.subtle_foreground))
-            .description(run.repo.clone())
-            .trailing(trailing)
-            .on_click(move |_, _, cx| agent_ui::cloud::session::open_run_as_session(open.clone(), cx))
-            .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let run = menu_run.clone();
-                let mut entries: Vec<ui::MenuEntry> = vec![{
-                    let run = run.clone();
-                    ui::MenuItem::new("Open").icon(IconName::ChatBubbleText).on_select(move |_, cx| agent_ui::cloud::session::open_run_as_session(run.clone(), cx)).into()
-                }];
-                if let Some(url) = run.pr_url.clone() {
-                    entries.push(ui::MenuItem::new("Open Pull Request").icon(IconName::GitPullRequest).external().on_select(move |_, cx| cx.open_url(&url)).into());
-                }
-                let repo = run.repo.clone();
-                entries.push(
-                    ui::MenuItem::new("Copy Repository Name")
-                        .icon(IconName::Copy)
-                        .on_select(move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(repo.clone())))
-                        .into(),
-                );
-                this.show_menu("cloud-run-context", entries, event.position, Anchor::TopLeft, window, cx);
             }))
             .into_any_element()
     }

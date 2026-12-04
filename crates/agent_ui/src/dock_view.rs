@@ -17,7 +17,6 @@ use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, typography
 
 use crate::{
     SessionView, builtin,
-    cloud::{CloudRun, api::RunStatus, environment},
     context_budget::estimate_tokens,
     summary::{self, SessionSummary},
     thread::{Entry, PlanStatus, ToolContent, ToolStatus},
@@ -130,26 +129,6 @@ impl SessionView {
     }
 }
 
-/// What the boxes of a cloud session show (`cloud-session-boxes.tsx`): its repository and
-/// branch, and the run it sent last.
-#[derive(Clone, PartialEq)]
-struct CloudState {
-    repo: Option<String>,
-    branch: Option<String>,
-    run: Option<CloudRun>,
-}
-
-impl CloudState {
-    fn of(session: &SessionView) -> Option<Self> {
-        let cloud = session.transcript.cloud.as_ref()?;
-        Some(Self { repo: cloud.repo.clone(), branch: cloud.branch.clone(), run: session.last_cloud_run.clone() })
-    }
-
-    fn working(&self) -> bool {
-        self.run.as_ref().is_some_and(|run| matches!(run.status, RunStatus::Queued | RunStatus::Running))
-    }
-}
-
 /// The Context box's reading: tokens in the window, its size, and what fills it.
 #[derive(Clone, Debug, PartialEq)]
 struct ContextState {
@@ -234,7 +213,6 @@ pub struct SessionDockView {
     sandbox_work: Option<gpui::SharedString>,
     #[cfg(not(target_family = "wasm"))]
     sandbox_error: Option<gpui::SharedString>,
-    cloud: Option<CloudState>,
     context: Option<ContextState>,
     skipped_mcp: Vec<String>,
     pull_request: Option<crate::pull_request::BranchPullRequest>,
@@ -259,7 +237,6 @@ impl SessionDockView {
             sandbox_work: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_error: None,
-            cloud: None,
             context: None,
             skipped_mcp: Vec::new(),
             pull_request: None,
@@ -273,7 +250,6 @@ impl SessionDockView {
     /// Takes what the boxes show from the session; whether anything changed.
     fn read_session(&mut self, session: &SessionView, _cx: &App) -> bool {
         let summary = session.summary();
-        let cloud = CloudState::of(session);
         let context = ContextState::of(session, &summary);
         let pull_request = session.pull_request().cloned();
         #[cfg(not(target_family = "wasm"))]
@@ -296,7 +272,6 @@ impl SessionDockView {
         #[cfg(target_family = "wasm")]
         let sandbox_changed = false;
         let changed = summary != self.summary
-            || cloud != self.cloud
             || context != self.context
             || session.skipped_mcp != self.skipped_mcp
             || pull_request != self.pull_request
@@ -311,7 +286,6 @@ impl SessionDockView {
                 self.sandbox_error = sandbox_error;
             }
             self.summary = summary;
-            self.cloud = cloud;
             self.context = context;
             self.skipped_mcp = session.skipped_mcp.clone();
             self.pull_request = pull_request;
@@ -534,10 +508,7 @@ fn row_parts(leading: Option<AnyElement>, label: impl Into<SharedString>, detail
         .children(trailing.map(|trailing| div().flex().flex_none().items_center().child(trailing)))
 }
 
-fn note(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    div().text_size(typography::text_sm()).text_color(cx.theme().colors.subtle_foreground).child(text.into()).into_any_element()
-}
-
+/// A thin bar of coloured segments over the track; `fractions` add up to at most 1.
 fn reading(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div().text_size(typography::text_caption()).text_color(cx.theme().colors.subtle_foreground).child(text.into()).into_any_element()
 }
@@ -553,7 +524,6 @@ fn diff_stats(additions: usize, deletions: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A thin bar of coloured segments over the track; `fractions` add up to at most 1.
 fn segmented_bar(segments: &[(f32, Hsla)], cx: &App) -> AnyElement {
     div()
         .flex()
@@ -589,16 +559,7 @@ impl Render for SessionDockView {
         let mut boxes = Vec::new();
 
         let mut environment: Vec<AnyElement> = Vec::new();
-        let cloud = self.cloud.clone();
-        if let Some(cloud) = &cloud {
-            let billing = if cloud.run.as_ref().and_then(|run| run.billing.as_deref()) == Some("own-key") { "Your API key" } else { "Athas credit" };
-            environment.push(row(Some(IconName::Cloud), "Cloud sandbox", Some(billing.into()), None, cx).into_any_element());
-            environment.push(row(Some(IconName::Github), cloud.repo.clone().unwrap_or_else(|| "No repository".into()), None, None, cx).into_any_element());
-            environment.push(row(Some(IconName::GitBranch), cloud.branch.clone().unwrap_or_else(|| "Default branch".into()), None, None, cx).into_any_element());
-            if let Some(branch) = cloud.run.as_ref().map(|run| run.branch.clone()).filter(|branch| !branch.is_empty()) {
-                environment.push(row(Some(IconName::GitBranch), branch, Some("Pushes to".into()), None, cx).into_any_element());
-            }
-        } else if let Some(info) = &summary.environment {
+        if let Some(info) = &summary.environment {
             let (icon, place) = location_of(&info.workspace);
             environment.push(self.location_row(icon, place, cx));
             environment.push(inline_row(Some(IconName::Folder), info.name.clone(), Some(info.workspace.display().to_string()), None, cx).into_any_element());
@@ -755,19 +716,6 @@ impl Render for SessionDockView {
                     .into_any_element(),
             );
         }
-        if let Some(run) = cloud.as_ref().and_then(|cloud| cloud.run.clone())
-            && let Some(url) = run.pr_url.clone()
-        {
-            let number = environment::parse_pull_request_url(&url).map(|(_, number)| format!("#{number} · ")).unwrap_or_default();
-            change_rows.insert(
-                0,
-                row(Some(IconName::GitPullRequest), run.title.clone(), Some(format!("{number}{}", run.branch)), Some(ui::Badge::new("Draft").tone(ui::Tone::Success).into_any_element()), cx)
-                    .id("cloud-pull-request")
-                    .hover(|style| style.text_color(colors.foreground))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-                    .into_any_element(),
-            );
-        }
         if !change_rows.is_empty() {
             // The totals open every change in one review.
             let change_reading = (!changes.files.is_empty()).then(|| {
@@ -822,35 +770,6 @@ impl Render for SessionDockView {
         }
 
         let mut running_rows: Vec<AnyElement> = Vec::new();
-        if let Some(run) = cloud.as_ref().filter(|cloud| cloud.working()).and_then(|cloud| cloud.run.clone()) {
-            let seconds = environment::run_sandbox_seconds(&run, chrono::Utc::now().timestamp_millis());
-            let label = if run.status == RunStatus::Queued { "Starting sandbox".to_string() } else { format!("Sandbox · {}", environment::format_sandbox_time(seconds)) };
-            running_rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(dot(colors.success))
-                    .child(
-                        row(
-                            None,
-                            label,
-                            Some(format!("Up to {} min", run.max_minutes)),
-                            Some(
-                                Button::icon("cloud-stop", IconName::Stop)
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::XSmall)
-                                    .tooltip("Stop run")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.with_session(cx, |session, cx| session.cancel_cloud_run(cx))))
-                                    .into_any_element(),
-                            ),
-                            cx,
-                        )
-                        .flex_1(),
-                    )
-                    .into_any_element(),
-            );
-        }
         for (index, url) in summary.servers.iter().enumerate() {
             let label = url.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string();
             let url = url.clone();
@@ -904,19 +823,6 @@ impl Render for SessionDockView {
                 )
                 .into_any_element();
             boxes.push(self.section("connectors", "Connectors", Some(manage), rows, &collapsed, cx));
-        }
-
-        if let Some(run) = cloud.as_ref().and_then(|cloud| cloud.run.clone()) {
-            let spent = environment::run_spent_micros(&run);
-            let label = if run.billing.as_deref() == Some("own-key") { "Sandbox time, models on your key" } else { "Sandbox time and models" };
-            let rows = match run.spend_cap_micros.filter(|cap| *cap > 0) {
-                Some(cap) => vec![
-                    div().pb(px(6.)).child(segmented_bar(&[(spent as f32 / cap as f32, if spent >= cap { colors.warning } else { colors.primary })], cx)).into_any_element(),
-                    row(None, label, None, Some(reading(format!("{} of {}", environment::format_credit_micros(spent), environment::format_credit_micros(cap)), cx)), cx).into_any_element(),
-                ],
-                None => vec![note(format!("{} so far · {}", environment::format_credit_micros(spent), label.to_lowercase()), cx)],
-            };
-            boxes.push(self.section("cloud-cost", "Cost", Some(reading(environment::format_credit_micros(spent), cx)), rows, &collapsed, cx));
         }
 
         div()

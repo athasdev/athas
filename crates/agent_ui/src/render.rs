@@ -760,8 +760,6 @@ impl SessionView {
                 }
             })
             .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
-            .children(self.render_cloud_tool_calls(index, cx))
-            .children(self.render_cloud_run_actions(index, cx))
             // While the reply is still being written it has no row yet: the words under it keep
             // moving, and half a reply is not one to copy or fork from.
             .children(reply_actions)
@@ -934,51 +932,6 @@ impl SessionView {
             )
             .when(!plan.after_plan.is_empty(), |this| this.children(render_blocks(&crate::markdown::parse(&plan.after_plan), &SpanPath::entry(index).child(3), &self.selecting(cx), cx)))
             .into_any_element()
-    }
-
-    /// The steps a cloud run took, read from its log (`CloudSessionSync`'s tool calls).
-    fn render_cloud_tool_calls(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::cloud::transcript::CallStatus;
-        let calls = self.cloud_tool_calls.get(&index).filter(|calls| !calls.is_empty())?;
-        let colors = colors(cx);
-        let rows = calls.iter().enumerate().map(|(position, call)| {
-            let (icon, color, status) = match call.status {
-                CallStatus::InProgress => (IconName::CircleDotted, colors.muted_foreground, Some("Running")),
-                CallStatus::Failed => (IconName::WarningCircle, colors.destructive, Some("Failed")),
-                CallStatus::Completed => (
-                    match call.kind {
-                        Some("execute") => IconName::Terminal,
-                        Some("edit") => IconName::PencilLine,
-                        Some("fetch") => IconName::Globe,
-                        _ => IconName::Wrench,
-                    },
-                    colors.subtle_foreground,
-                    None,
-                ),
-            };
-            let detail = call.detail().map(|detail| {
-                let line = crate::shell_command::first_line(detail);
-                if call.kind == Some("execute") { crate::shell_command::clean_command(line) } else { line.to_string() }
-            });
-            let duration = call.duration_ms.and_then(|duration| crate::tool_groups::format_duration(Some(duration)));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .min_h(px(22.))
-                .min_w_0()
-                .text_size(typography::text_sm())
-                .text_color(colors.muted_foreground)
-                .child(match call.status {
-                    CallStatus::InProgress => busy_spinner(("cloud-call", position), colors.muted_foreground),
-                    _ => Icon::new(icon).size(IconSize::Small).color(color).into_any_element(),
-                })
-                .child(div().flex_none().text_color(colors.foreground).child(call.name.clone()))
-                .children(detail.map(|detail| div().min_w_0().flex_shrink(1.).truncate().child(detail)))
-                .children(status.map(|status| div().flex_none().text_size(typography::text_caption()).text_color(color).child(status)))
-                .children(duration.map(|duration| div().flex_none().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(duration)))
-        });
-        Some(div().flex().flex_col().gap(px(2.)).children(rows).into_any_element())
     }
 
     fn render_thought(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -2683,151 +2636,10 @@ impl SessionView {
             .when(!terminal_mode, |this| {
                 this.children(self.render_completion(cx))
                     .children(self.render_composer_notice(cx))
-                    .children(self.render_cloud_composer_notice(cx))
                     .children(self.render_queue(cx))
             })
             .child(composer_box)
             .into_any_element()
-    }
-
-    /// Where a cloud run stands, under the reply it fills (`CloudRunCard`): working with a way to
-    /// stop it, the pull request it opened, how it ended, or why it could not start with what
-    /// fixes that.
-    fn render_cloud_run_actions(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::cloud::{RunStatus, environment::{self, ProblemAction}};
-        let entry = self.transcript.cloud.as_ref()?.runs.iter().find(|run| run.entry == index)?.clone();
-        let colors = colors(cx);
-        if entry.error.is_some() {
-            let mut buttons = Vec::new();
-            let fix = entry.action.filter(|action| *action != ProblemAction::Retry);
-            if let Some(action) = fix {
-                let label = match action {
-                    ProblemAction::SignIn => "Sign in",
-                    ProblemAction::ConnectGithub => "Connect GitHub",
-                    ProblemAction::OpenBilling => "Add credit",
-                    ProblemAction::SeePlans => "See plans",
-                    ProblemAction::Retry => "Try again",
-                };
-                buttons.push(Button::new(("cloud-fix", index), label).size(ButtonSize::Small).on_click(move |_, window, cx| match action {
-                    ProblemAction::SignIn => window.dispatch_action(Box::new(account::SignIn), cx),
-                    ProblemAction::OpenBilling | ProblemAction::SeePlans => window.dispatch_action(Box::new(account::ManageBilling), cx),
-                    _ => window.dispatch_action(Box::new(account::ManageAccount), cx),
-                }));
-            }
-            if !self.is_running() {
-                buttons.push(
-                    Button::new(("cloud-retry", index), if fix.is_some() { "Retry" } else { "Try again" })
-                        .leading_icon(IconName::ArrowClockwise)
-                        .variant(if fix.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Default })
-                        .size(ButtonSize::Small)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.retry_cloud_run(index, cx))),
-                );
-            }
-            return Some(div().flex().gap(px(6.)).children(buttons).into_any_element());
-        }
-        let id = entry.run_id.clone()?;
-        let open_log = {
-            let id = id.clone();
-            Button::new(("cloud-log", index), "Log")
-                .leading_icon(IconName::Terminal)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .on_click(move |_, _, cx| workbench_api::open_resource(cx, crate::cloud::RUN_KIND, &id, "Cloud run"))
-        };
-        let Some(run) = self.last_cloud_run.clone().filter(|run| run.id == id) else {
-            return Some(div().flex().child(open_log).into_any_element());
-        };
-        let seconds = environment::run_sandbox_seconds(&run, chrono::Utc::now().timestamp_millis());
-        let spent = environment::run_spent_micros(&run);
-        let mut meta = if run.status == RunStatus::Queued { "Starting sandbox".to_string() } else { format!("{} in the sandbox", environment::format_sandbox_time(seconds)) };
-        if spent > 0 {
-            meta.push_str(&format!(" · {} {}", environment::format_credit_micros(spent), if run.billing.as_deref() == Some("own-key") { "sandbox" } else { "credit" }));
-        }
-        let row = |icon: AnyElement, title: String, description: Option<String>, actions: Vec<AnyElement>| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(8.))
-                .min_w_0()
-                .child(div().flex_none().child(icon))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().text_color(colors.foreground).child(title))
-                        .children(description.map(|description| div().truncate().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description))),
-                )
-                .child(div().flex_none().flex().items_center().gap(px(4.)).children(actions))
-                .into_any_element()
-        };
-        let icon = |name: IconName, color| Icon::new(name).size(IconSize::Small).color(color).into_any_element();
-        let rows = match run.status {
-            RunStatus::Queued | RunStatus::Running => {
-                let title = if run.status == RunStatus::Queued { "Starting the sandbox" } else { "Working in the cloud" };
-                let stop = Button::new(("cloud-stop", index), "Stop")
-                    .leading_icon(IconName::Stop)
-                    .variant(ButtonVariant::Ghost)
-                    .tone(ui::ButtonTone::Danger)
-                    .size(ButtonSize::Small)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_cloud_run(cx)));
-                vec![row(
-                    ui::Spinner::new(("cloud-spinner", index)).compact().label("Running in the cloud").into_any_element(),
-                    title.to_string(),
-                    Some(format!("{} · {} · {meta}", run.repo, run.base_branch)),
-                    vec![open_log.into_any_element(), stop.into_any_element()],
-                )]
-            }
-            RunStatus::Succeeded if run.pr_url.is_some() => {
-                let url = run.pr_url.clone().unwrap_or_default();
-                let target = match environment::parse_pull_request_url(&url) {
-                    Some((repo, number)) => format!("{repo} #{number}"),
-                    None => run.repo.clone(),
-                };
-                let open = Button::new(("cloud-open-pr", index), "Open on GitHub")
-                    .leading_icon(IconName::BrandGithub)
-                    .size(ButtonSize::Small)
-                    .on_click(move |_, _, cx| cx.open_url(&url));
-                vec![
-                    row(
-                        icon(IconName::GitPullRequest, colors.success),
-                        run.title.clone(),
-                        Some(format!("{target} · {} → {}", run.branch, run.base_branch)),
-                        vec![ui::Badge::new("Draft").tone(ui::Tone::Success).into_any_element()],
-                    ),
-                    row(icon(IconName::Cloud, colors.subtle_foreground), meta, None, vec![open_log.into_any_element(), open.into_any_element()]),
-                ]
-            }
-            status => {
-                let (icon_name, color, title, description) = match status {
-                    RunStatus::Failed => (
-                        IconName::WarningCircle,
-                        colors.destructive,
-                        "The run failed",
-                        run.error.clone().filter(|error| !error.trim().is_empty()).unwrap_or_else(|| "The agent stopped before it opened a pull request.".into()),
-                    ),
-                    RunStatus::Cancelled => (IconName::MinusCircle, colors.subtle_foreground, "Run stopped", meta),
-                    _ => (IconName::Cloud, colors.subtle_foreground, "Finished without changes to push", meta),
-                };
-                vec![row(icon(icon_name, color), title.to_string(), Some(description), vec![open_log.into_any_element()])]
-            }
-        };
-        Some(
-            div()
-                .mt(px(8.))
-                .flex()
-                .flex_col()
-                .rounded(metrics::radius_lg())
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.raised)
-                .text_size(typography::text_sm())
-                .children(rows)
-                .into_any_element(),
-        )
     }
 
     /// The `@` and `/` menu, above the composer.
@@ -3043,7 +2855,7 @@ impl SessionView {
     }
 
 
-    /// The composer toolbar: Add context, the agent menu, and where a cloud session runs.
+    /// The composer toolbar: Add context, the agent menu, and where the session's commands run.
     fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut pickers = vec![
             Button::icon("add-context", IconName::Plus)
@@ -3082,14 +2894,9 @@ impl SessionView {
             button = button.tooltip(agent);
         }
         pickers.push(button.into_any_element());
-        let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
-        let cloud_session = self.transcript.cloud.is_some();
-        // Shown by the account's cloud-agents capability, whatever the agent: Cloud with an agent
-        // that runs only locally gets the composer notice offering one that does.
-        let cloud_agents = Self::has_cloud_agents(cx);
         // Where this session's commands run, always, in one chip: there is no such thing as a
-        // prompt that runs nowhere, and this computer, a sandbox and the cloud are three answers
-        // to the one question, not two questions.
+        // prompt that runs nowhere, and this computer and a sandbox are two answers to the one
+        // question, not two questions.
         #[cfg(not(target_family = "wasm"))]
         {
             let target = self.sandbox_target();
@@ -3097,7 +2904,6 @@ impl SessionView {
             let ran = self.sandbox_commands_run();
             let live = self.sandbox_live_id();
             let label = match (chosen, &self.sandbox_work()) {
-                _ if cloud_session => "Cloud".to_string(),
                 (Some(choice), Some(work)) => format!("{} · {work}", choice.name),
                 (Some(choice), None) if choice.machine => choice.name.clone(),
                 (Some(choice), None) => format!("{} · {}", choice.name, live.clone().unwrap_or_else(|| "not started".into())),
@@ -3106,7 +2912,6 @@ impl SessionView {
             // The honest answer to "did it really run there", which is a number, and the reason
             // it can be zero: an agent with a shell of its own never asks Athas to run anything.
             let tooltip = match (chosen, ran) {
-                _ if cloud_session => "This session runs in the cloud".to_string(),
                 (None, _) => "Commands run on this computer".to_string(),
                 (Some(choice), 0) => format!(
                     "Nothing has run in {} yet. Only commands the agent asks Athas to run go there; one that runs its own shell does not.",
@@ -3116,7 +2921,6 @@ impl SessionView {
                 (Some(choice), count) => format!("{count} commands have run in {}.", choice.name),
             };
             let icon = match chosen {
-                _ if cloud_session => IconName::Cloud,
                 Some(choice) if choice.machine => IconName::Remote,
                 Some(_) => IconName::Cube,
                 None => IconName::Laptop,
@@ -3129,52 +2933,6 @@ impl SessionView {
                     }))
                     .into_any_element(),
             );
-        }
-        // On the web there is no sandbox chip to carry the cloud, so it keeps its own.
-        #[cfg(target_family = "wasm")]
-        if cloud_agents && !(settled && !cloud_session) {
-            let (label, icon) = if cloud_session {
-                ("Cloud".to_string(), IconName::Cloud)
-            } else {
-                (crate::session_view::local_machine_name(), IconName::Laptop)
-            };
-            pickers.push(
-                picker_button("environment-picker", label, Some(icon), true)
-                    .disabled(settled)
-                    .tooltip(if settled { "This session runs in the cloud" } else { "Where the agent runs" })
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu_at(event.position(), window, cx)))
-                    .into_any_element(),
-            );
-        }
-        if let Some(cloud) = self.transcript.cloud.as_ref().filter(|_| cloud_agents && !settled) {
-            let locked = !cloud.runs.is_empty();
-            pickers.push(
-                picker_button(
-                    "cloud-repo-picker",
-                    cloud.repo.as_deref().map_or_else(|| "Choose repository".to_string(), |repo| repo.split('/').nth(1).unwrap_or(repo).to_string()),
-                    Some(IconName::Github),
-                    true,
-                )
-                .tooltip(cloud.repo.clone().unwrap_or_else(|| "Choose the repository to clone".to_string()))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if !locked {
-                            this.open_cloud_repo_menu(event, window, cx);
-                        }
-                    }))
-                    .into_any_element(),
-            );
-            if cloud.repo.is_some() {
-                pickers.push(
-                    picker_button("cloud-branch-picker", cloud.branch.clone().unwrap_or_else(|| "Default branch".to_string()), Some(IconName::GitBranch), true)
-                        .tooltip(cloud.branch.as_ref().map_or_else(|| "Choose the branch to start from".to_string(), |branch| format!("Starts from {branch}")))
-                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                            if !locked {
-                                this.open_cloud_branch_menu(event, window, cx);
-                            }
-                        }))
-                        .into_any_element(),
-                );
-            }
         }
         // Mode, model, effort and the agent's other settings live in the agent menu.
         pickers

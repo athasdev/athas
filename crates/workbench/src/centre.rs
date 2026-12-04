@@ -1036,7 +1036,6 @@ impl Workbench {
                     "github-run" => IconName::PlayCircle,
                     "agent-review" => IconName::GitDiff,
                     "skills" => IconName::BookOpen,
-                    "cloud-runs" | "cloud-run" => IconName::Cloud,
                     "acp-inspector" => IconName::ArrowsLeftRight,
                     "browser" => IconName::Globe,
                     "preview" => IconName::Eye,

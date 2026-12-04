@@ -219,7 +219,6 @@ impl Workbench {
                 workbench_api::OpenRequest::ProjectInNewWindow { path } => self.open_folder_in_new_window(PathBuf::from(path), cx),
                 workbench_api::OpenRequest::RemoteConnection { id } => self.open_remote_connection(&id, None, window, cx),
                 workbench_api::OpenRequest::AddRemoteConnection => self.show_remote_form(window, cx),
-                workbench_api::OpenRequest::CloudRunSession { run_id } => self.open_cloud_run_session(&run_id, window, cx),
                 workbench_api::OpenRequest::SessionLink { session, url } => self.route_session_link(&session, &url, window, cx),
                 workbench_api::OpenRequest::ClearChatHistory => self.update_state(cx, |state| state.clear_sessions()),
                 workbench_api::OpenRequest::ProviderApiKey { provider } => {
@@ -400,56 +399,6 @@ impl Workbench {
         }
     }
 
-    /// A new session set to run in the cloud, with the agent in front when it can run there
-    /// (`ai.openCloudAgents`, `openNewCloudAgentChat`).
-    pub(crate) fn start_cloud_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agent = self
-            .state
-            .focused_session()
-            .map(|session| session.agent.clone())
-            .filter(|agent| agent_ui::cloud::session::cloud_agent(agent).is_some())
-            .unwrap_or_else(|| crate::DEFAULT_AGENT.to_string());
-        let project = self.state.active_project.clone();
-        let mut id = None;
-        self.update_state(cx, |state| id = Some(state.new_session(project, &agent)));
-        let Some(id) = id else { return };
-        let Some(view) = self.ensure_session_view(&id, window, cx) else { return };
-        view.update(cx, |session, cx| session.start_in_cloud(cx));
-        self.open_session(id, window, cx);
-    }
-
-    /// A cloud run started elsewhere, as a session: the open one following it, or a new one in
-    /// the project whose repository it ran on (`openCloudRunSession`).
-    pub(crate) fn open_cloud_run_session(&mut self, run_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let existing = self.state.sessions.iter().map(|session| session.id.clone()).find(|id| {
-            self.centre_views
-                .get(&tab_key(&TabItem::Session { id: id.clone() }))
-                .and_then(|view| view.session.as_ref())
-                .is_some_and(|view| view.read(cx).follows_cloud_run(run_id))
-        });
-        let run = agent_ui::cloud::session::take_pending_run(run_id, cx);
-        if let Some(id) = existing {
-            self.open_session(id, window, cx);
-            return;
-        }
-        let Some(run) = run else { return };
-        let project = self
-            .state
-            .projects
-            .iter()
-            .find(|project| {
-                agent_ui::chat_link::project_repository(std::path::Path::new(&project.path)).is_some_and(|(owner, name)| format!("{owner}/{name}").eq_ignore_ascii_case(&run.repo))
-            })
-            .map(|project| project.id.clone());
-        let agent = agent_ui::cloud::session::session_agent(&run.agent);
-        let mut id = None;
-        self.update_state(cx, |state| id = Some(state.new_session(project, agent)));
-        let Some(id) = id else { return };
-        let Some(view) = self.ensure_session_view(&id, window, cx) else { return };
-        view.update(cx, |session, cx| session.adopt_cloud_run(run, cx));
-        self.open_session(id, window, cx);
-    }
-
     /// Follows the pull requests of sessions with no view open, every minute, so the sidebar
     /// shows them opened and merged (`use-session-pull-request.ts`).
     pub(crate) fn watch_closed_pull_requests(cx: &mut Context<Self>) {
@@ -528,31 +477,6 @@ impl Workbench {
         view.update(cx, |session, cx| session.attach_skill(skill, cx));
         self.open_session(id, window, cx);
         window.focus(&view.focus_handle(cx), cx);
-    }
-
-    /// A continuous agent is due: start a session of its agent in its project, in the background,
-    /// and send it the goal.
-    pub(crate) fn launch_continuous(&mut self, event: &agent_ui::cloud::ContinuousEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let agent_ui::cloud::ContinuousEvent::Launch { task, prompt } = event;
-        let path = task.workspace_path.to_string_lossy().into_owned();
-        let project = self.state.projects.iter().find(|project| std::path::Path::new(&project.path) == task.workspace_path).map(|project| project.id.clone());
-        let Some(project) = project else {
-            agent_ui::cloud::ContinuousAgents::global(cx).update(cx, |agents, cx| agents.pause(&task.id, &format!("{path} is not open"), cx));
-            return;
-        };
-        let (focus, active) = (self.state.focus.clone(), self.state.active_project.clone());
-        let mut id = None;
-        self.update_state(cx, |state| {
-            let session = state.new_session(Some(project), &task.agent_id);
-            state.rename_session(&session, &task.name);
-            state.focus = focus;
-            state.active_project = active;
-            id = Some(session);
-        });
-        let Some(id) = id else { return };
-        let Some(view) = self.ensure_session_view(&id, window, cx) else { return };
-        view.update(cx, |session, cx| session.send(prompt.clone(), cx));
-        agent_ui::cloud::ContinuousAgents::global(cx).update(cx, |agents, cx| agents.attach_session(&task.id, &id.0, cx));
     }
 
     fn build_centre_view(&mut self, item: &TabItem, key: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<CentreView> {

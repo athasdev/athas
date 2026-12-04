@@ -1876,6 +1876,20 @@ impl WorkspaceState {
         }
     }
 
+    /// Closes every tab of a tool's kind, whatever its id: for a tool that no longer exists, so
+    /// a saved workspace does not keep a tab that draws nothing.
+    pub fn close_resource_kind(&mut self, kind: &str) {
+        let matches = |tab: &TabItem| matches!(tab, TabItem::Resource { kind: k, .. } if k == kind);
+        for panes in self.every_panes_mut() {
+            for set in panes.groups.iter_mut().map(|group| &mut group.tabs) {
+                while let Some(index) = set.tabs.iter().position(matches) {
+                    set.close(index);
+                }
+            }
+            panes.prune_empty();
+        }
+    }
+
     /// Opens a tool's view among the tabs in front, as `open_file` does for files.
     pub fn open_resource(&mut self, kind: &str, id: &str, title: &str) {
         let owner = match self.focus.clone() {

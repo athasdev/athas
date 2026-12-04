@@ -490,7 +490,8 @@ impl SessionView {
                     self.open_effort(id, position, cx);
                 }
             }
-            "environment" => self.open_environment_menu_at(position, window, cx),
+            #[cfg(not(target_family = "wasm"))]
+            "environment" => self.deploy_environment_menu(position, window, cx),
             _ => self.open_preferences_menu(position, window, cx),
         }
     }

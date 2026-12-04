@@ -174,8 +174,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "editor.addSelectionToChat",
     "editor.addSelectionToNewChat",
     "ai.openCustomize",
-    "ai.openContinuousAgents",
-    "ai.openCloudAgents",
     "ai.manageAllowedCommands",
     "ai.openAcpInspector",
     "ai.importAgentSession",

@@ -3,7 +3,7 @@
 //! `cargo run -p ai_snapshot -- out.png [dark|light] [scene] [width] [height]`, where the scene is
 //! `session`, `dock` (the session with connectors in its side column), `history`, `review` (agent edit review),
 //! `session-review` (a session with changes waiting), `inline-edit`, `ai-settings`, `skills`,
-//! `cloud`, `cloud-run`, `api-keys` (the API key dialog; `ai-settings` with `ATHAS_SNAPSHOT_MCP_EDITOR` set to a server id or `new` opens the MCP server dialog) or `model-menu` (a long model menu; `ATHAS_SNAPSHOT_TYPE` types into it); `ATHAS_SNAPSHOT_INTEGRATION` (`skills`, `skills:catalog`) shows an Integrations view in `ai-settings`, `ATHAS_SNAPSHOT_REVEAL` (`mcp:github`) reveals an installed row there. The model, cloud service and files the scenes show are local stand-ins:
+//! `api-keys` (the API key dialog; `ai-settings` with `ATHAS_SNAPSHOT_MCP_EDITOR` set to a server id or `new` opens the MCP server dialog) or `model-menu` (a long model menu; `ATHAS_SNAPSHOT_TYPE` types into it); `ATHAS_SNAPSHOT_INTEGRATION` (`skills`, `skills:catalog`) shows an Integrations view in `ai-settings`, `ATHAS_SNAPSHOT_REVEAL` (`mcp:github`) reveals an installed row there. The model service and files the scenes show are local stand-ins:
 //! a mock HTTP server and a temporary folder; nothing reaches a real API or the keychain.
 //!
 //! `ATHAS_AGENT_FIXTURE` sets the session's transcript (see `agent_ui::SessionView`),
@@ -21,7 +21,6 @@ use std::{path::PathBuf, sync::Arc};
 use agent_ui::{
     AiSettingsView, HistoryView, ReviewView, SessionInfo, SessionView,
     agent_registry::AgentRegistry,
-    cloud::{self, CloudClient, ContinuousAgents, continuous::TaskList},
     inline_edit::{InlineEditPrompt, InlineEditRequest},
     review::{FileChange, Store},
     skills::{SkillRoots, SkillsView},
@@ -149,51 +148,6 @@ fn main() -> Result<()> {
                 "sourceId": "athas.release-notes", "upstreamTitle": "Release notes", "upstreamContent": "Write release notes from the merged pull requests." }));
         }
     }
-    if scene == "cloud" {
-        let run = |id: &str, title: &str, status: &str, branch: &str, pr: Option<&str>| {
-            json!({ "id": id, "repo": "athasdev/athas", "baseBranch": "main", "branch": branch, "title": title, "agent": "claude-code", "status": status,
-                "maxMinutes": 30, "billedSeconds": 340, "chargedCents": 0, "prUrl": pr, "error": null, "createdAt": "2026-11-11T09:42:10Z" })
-        };
-        server.push(MockResponse::json(
-            200,
-            json!({ "runs": [
-                run("r3", "Add retries to the HTTP client", "running", "athas/http-retries", None),
-                run("r2", "Fix flaky terminal resize test", "succeeded", "athas/terminal-resize", Some("https://github.com/athasdev/athas/pull/912")),
-                run("r1", "Upgrade tree-sitter grammars", "failed", "athas/tree-sitter", None),
-            ] }),
-        ));
-    }
-    if scene == "cloud-run" {
-        server.push(MockResponse::json(
-            200,
-            json!({ "run": { "id": "r3", "repo": "athasdev/athas", "baseBranch": "main", "branch": "athas/http-retries", "title": "Add retries to the HTTP client",
-                "agent": "claude-code", "status": "succeeded", "maxMinutes": 30, "billedSeconds": 412, "chargedCents": 0, "prUrl": "https://github.com/athasdev/athas/pull/913",
-                "prompt": "Retry failed GET requests three times with a timeout, and add tests.", "createdAt": "2026-11-11T09:42:10Z", "spentMicros": 410000 } }),
-        ));
-        server.push(MockResponse::json(
-            200,
-            json!({ "lines": [
-                { "at": 1000, "stream": "system", "text": "Cloning athasdev/athas at main" },
-                { "at": 2000, "stream": "stdout", "text": json!({ "type": "assistant", "message": { "content": [
-                    { "type": "text", "text": "I'll add a retry loop around GET requests and a request timeout." },
-                    { "type": "tool_use", "id": "t0", "name": "TodoWrite", "input": { "todos": [
-                        { "content": "Add a timeout to Client", "status": "completed" },
-                        { "content": "Retry failed GETs three times", "status": "completed" },
-                        { "content": "Cover retries with tests", "status": "in_progress" } ] } },
-                    { "type": "tool_use", "id": "t1", "name": "Read", "input": { "file_path": "src/http/client.rs" } } ] } }).to_string() },
-                { "at": 2300, "stream": "stdout", "text": json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "pub struct Client" }] } }).to_string() },
-                { "at": 3000, "stream": "stdout", "text": json!({ "type": "assistant", "message": { "content": [
-                    { "type": "tool_use", "id": "t2", "name": "Edit", "input": { "file_path": "src/http/client.rs" } } ] } }).to_string() },
-                { "at": 3400, "stream": "stdout", "text": json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": "ok" }] } }).to_string() },
-                { "at": 4000, "stream": "stdout", "text": json!({ "type": "assistant", "message": { "content": [
-                    { "type": "tool_use", "id": "t3", "name": "Bash", "input": { "command": "cargo test -p http" } } ] } }).to_string() },
-                { "at": 12600, "stream": "stdout", "text": json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t3", "content": "test result: ok. 42 passed" }] } }).to_string() },
-                { "at": 13000, "stream": "stdout", "text": json!({ "type": "result", "result": "GET requests now retry three times with a 10 second timeout; 4 new tests cover it." }).to_string() },
-                { "at": 14000, "stream": "system", "text": "Opened pull request #913" },
-            ], "cursor": 7 }),
-        ));
-    }
-
     let text_system = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(ui::Assets), || gpui_platform::current_headless_renderer());
     cx.update(|cx| -> Result<()> {
@@ -206,12 +160,6 @@ fn main() -> Result<()> {
         agent_ui::init(cx);
         let registry = cx.new(|cx| AgentRegistry::new(Some(temp.join("agents")), false, cx));
         AgentRegistry::set_global(registry, cx);
-        let mut tasks = TaskList::load(None);
-        let project = std::path::Path::new("/code/athas");
-        let _ = tasks.create("Keep CI green", "Fix failing checks on main and push the fixes.", "athas", project, cloud::Cadence::Hourly, 0);
-        let _ = tasks.create("Triage new issues", "Label and reproduce new GitHub issues.", "claude-acp", project, cloud::Cadence::Daily, 0);
-        let continuous = cx.new(|cx| ContinuousAgents::new(tasks, cx));
-        ContinuousAgents::set_global(continuous, cx);
         Ok(())
     })?;
 
@@ -222,7 +170,6 @@ fn main() -> Result<()> {
         record_agent_edits(&temp.join("app"))?;
     }
     let skill_roots = if scene == "skills" { Some(skill_folders(&temp)?) } else { None };
-    let cloud_client = CloudClient::new(account::Client::new(account::ServiceUrls::local(&server.url)), Some("snapshot".into()));
 
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {
         cx.new(|cx| match scene.as_str() {
@@ -377,14 +324,6 @@ fn main() -> Result<()> {
             }
             "skills" => {
                 let view = cx.new(|cx| SkillsView::with_roots(skill_roots.clone().unwrap_or_default(), window, cx));
-                Root { centre: view.into(), dock: None, page: false }
-            }
-            "cloud" => {
-                let view = cx.new(|cx| cloud::CloudAgentsView::with_client(Some(cloud_client.clone()), Some("/code/athas".into()), cx));
-                Root { centre: view.into(), dock: None, page: false }
-            }
-            "cloud-run" => {
-                let view = cx.new(|cx| cloud::CloudRunView::with_client("r3".into(), Some(cloud_client.clone()), cx));
                 Root { centre: view.into(), dock: None, page: false }
             }
             _ => {
