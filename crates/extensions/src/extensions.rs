@@ -347,6 +347,50 @@ impl Extensions {
         self.active_manifests().filter_map(|(_, manifest)| manifest.theme_file_json()).collect()
     }
 
+    /// Every colour theme the catalog offers that is not installed yet, each with the extension
+    /// that carries it. A theme extension keeps its colours in its manifest, so Settings can
+    /// show the theme as itself -- a swatch of its own colours -- before anything is downloaded,
+    /// and install it when it is picked.
+    pub fn catalog_themes(&self, settings: &settings::Settings, cx: &App) -> Vec<(String, std::sync::Arc<theme::Theme>)> {
+        let options = theme::options(None, cx);
+        self.catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == ExtensionKind::Theme)
+            .filter(|entry| !self.status(&entry.manifest.id, settings, cx).installed)
+            .flat_map(|entry| {
+                let mut registry = theme::ThemeRegistry::default();
+                let file = entry.manifest.theme_file_json()?;
+                registry.load_json(&file, options).ok()?;
+                let id = entry.manifest.id.clone();
+                Some(registry.themes().iter().map(move |theme| (id.clone(), theme.clone())).collect::<Vec<_>>())
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Every file icon theme the catalog offers that is not installed yet, each with the
+    /// extension that carries it. As with the colour themes, the icons are in the manifest --
+    /// inline SVG -- so the picker can draw the theme's own icons before anything is downloaded.
+    pub fn catalog_icon_themes(&self, settings: &settings::Settings, cx: &App) -> Vec<(String, Arc<IconTheme>)> {
+        self.catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == ExtensionKind::IconTheme)
+            .filter(|entry| !self.status(&entry.manifest.id, settings, cx).installed)
+            .flat_map(|entry| {
+                let id = entry.manifest.id.clone();
+                entry
+                    .manifest
+                    .icon_themes()
+                    .map(|contribution| {
+                        (id.clone(), Arc::new(IconTheme::from_contribution(&id, contribution, icon_theme::IconRoot::Embedded, false)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// The MCP servers of enabled extensions, with the extension each comes from.
     pub fn mcp_servers(&self) -> Vec<(String, McpServerContribution)> {
         self.active_manifests()

@@ -81,12 +81,28 @@ fn field_placeholder(key: &str) -> Option<&'static str> {
     })
 }
 
-/// The icon themes the extensions provide, as (id, name).
+/// The icon themes on offer, as (id, name): the ones installed, then the ones the catalog has
+/// that are not. Icon themes are chosen here and nowhere else, so the list has to hold both.
 fn installed_icon_themes(cx: &App) -> Vec<(String, String)> {
     if cx.try_global::<extensions::Extensions>().is_none() {
         return Vec::new();
     }
-    extensions::get(cx).icon_themes().iter().map(|theme| (theme.id.clone(), theme.name.clone())).collect()
+    let extensions = extensions::get(cx);
+    let mut themes: Vec<(String, String)> = extensions.icon_themes().iter().map(|theme| (theme.id.clone(), theme.name.clone())).collect();
+    themes.extend(extensions.catalog_icon_themes(settings::get(cx), cx).into_iter().map(|(_, theme)| (theme.id.clone(), theme.name.clone())));
+    themes
+}
+
+/// For an icon theme that is not installed yet, the extension to fetch when it is picked.
+fn icon_theme_installs(cx: &App) -> std::collections::HashMap<String, String> {
+    if cx.try_global::<extensions::Extensions>().is_none() {
+        return Default::default();
+    }
+    extensions::get(cx)
+        .catalog_icon_themes(settings::get(cx), cx)
+        .into_iter()
+        .map(|(extension, theme)| (theme.id.clone(), extension))
+        .collect()
 }
 
 /// The width of a searchable select's input trigger (an `<input>`'s default size at 12px).
@@ -1275,7 +1291,23 @@ impl SettingsView {
         // A shell or profile that is gone (uninstalled, deleted) reads as the default.
         let selected = if matches!(def.kind, SettingKind::Select(_)) || options.iter().any(|(id, _)| *id == current) { current } else { String::new() };
         let options = options.into_iter().map(|(value, label)| (value == selected, label, value)).collect();
-        (options, Rc::new(move |value: String, cx: &mut App| Self::set(key, Value::String(value), cx)))
+        // An icon theme that is not installed yet is fetched first, and set once it is in.
+        let installs = if key == "iconTheme" { icon_theme_installs(cx) } else { Default::default() };
+        (
+            options,
+            Rc::new(move |value: String, cx: &mut App| {
+                let Some(extension) = installs.get(&value).cloned() else {
+                    return Self::set(key, Value::String(value), cx);
+                };
+                let task = extensions::install(&extension, cx);
+                cx.spawn(async move |cx| {
+                    if task.await.is_ok() {
+                        cx.update(|cx| Self::set(key, Value::String(value), cx));
+                    }
+                })
+                .detach();
+            }),
+        )
     }
 
     /// Clicking a row away from its control works the control (`SettingRow.handleRowClick`):

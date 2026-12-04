@@ -520,8 +520,7 @@ impl ExtensionsView {
         let filter = self.filter(cx);
         let extensions = extensions::get(cx);
         let settings = settings::get(cx);
-        let mut entries: Vec<(CatalogEntry, ExtensionStatus)> = extensions
-            .entries()
+        let mut entries: Vec<(CatalogEntry, ExtensionStatus)> = catalog_entries(cx)
             .into_iter()
             .filter(|entry| query.is_empty() || matches_query(entry, &query))
             .map(|entry| {
@@ -539,14 +538,23 @@ impl ExtensionsView {
     /// How many integrations the catalog could show, and how many it does.
     fn counts(&self, visible: usize, cx: &App) -> String {
         let extensions = extensions::get(cx);
-        let total = extensions.entries().len();
+        let total = catalog_entries(cx).len();
         let narrowed = visible != total;
         let mut detail = if narrowed {
             format!("{visible} of {total} integrations")
         } else {
             format!("{total} integration{}", if total == 1 { "" } else { "s" })
         };
-        let installed = extensions.installed_count(cx);
+        // Counted over what this page lists: the themes, colour and icon, are installed from
+        // Settings and are not part of the number beside it.
+        let settings = settings::get(cx);
+        let themes = extensions::get(cx)
+            .entries()
+            .iter()
+            .filter(|entry| is_theme(entry.kind))
+            .filter(|entry| extensions.status(&entry.manifest.id, settings, cx).installed)
+            .count();
+        let installed = extensions.installed_count(cx).saturating_sub(themes);
         if installed > 0 {
             detail.push_str(&format!(" · {installed} installed"));
         }
@@ -597,7 +605,7 @@ impl ExtensionsView {
         if !self.embedded() {
             return;
         }
-        let total = extensions::get(cx).entries().len();
+        let total = catalog_entries(cx).len();
         if self.placeholder_total == Some(total) {
             return;
         }
@@ -701,8 +709,7 @@ impl ExtensionsView {
         /// The category tabs: a segmented control, labels only, one per kind the catalog holds.
     fn render_filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.filter(cx);
-        let extensions = extensions::get(cx);
-        let entries = extensions.entries();
+        let entries = catalog_entries(cx);
         let mut triggers = vec![ui::TabsTrigger::new(Filter::All.setting(), "All")];
         for kind in ExtensionKind::ALL {
             if entries.iter().any(|entry| entry.kind == kind) {
@@ -948,6 +955,19 @@ fn client_for(provider: &str, key: &str) -> Option<Box<dyn sandbox::Provider>> {
         sandbox::providers::Auth::ApiKey => sandbox::providers::with_key(provider, key),
         _ => sandbox::providers::connect(provider).ok(),
     }
+}
+
+/// What the Integrations page may list: everything in the catalog but the themes, colour and
+/// icon. A theme is picked by looking at it -- in Settings > Appearance, where each is drawn in
+/// its own colours or its own icons and installs when it is chosen. Listed here as well it was a
+/// second, worse way to the same thing: a row of text for something nobody picks by its name.
+fn catalog_entries(cx: &App) -> Vec<CatalogEntry> {
+    extensions::get(cx).entries().into_iter().filter(|entry| !is_theme(entry.kind)).collect()
+}
+
+/// The kinds Settings picks and the catalog therefore does not list.
+fn is_theme(kind: ExtensionKind) -> bool {
+    matches!(kind, ExtensionKind::Theme | ExtensionKind::IconTheme)
 }
 
 /// The hover group of a catalog row, so its Install shows only under the pointer.
