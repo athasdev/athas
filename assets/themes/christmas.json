@@ -1,12 +1,10 @@
 {
   "name": "Christmas",
   "author": "Athas",
-  "description": "Festive holiday themes with classic Christmas colors",
   "themes": [
     {
       "id": "christmas-dark",
       "name": "Christmas Eve",
-      "description": "Dark festive theme with red and green accents",
       "appearance": "dark",
       "colors": {
         "background": "#1a1f16",
@@ -59,7 +57,6 @@
     {
       "id": "christmas-light",
       "name": "Christmas Morning",
-      "description": "Light festive theme inspired by fresh snow",
       "appearance": "light",
       "colors": {
         "background": "#faf8f5",

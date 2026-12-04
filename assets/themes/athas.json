@@ -1,12 +1,10 @@
 {
   "name": "Athas",
   "author": "Athas Team",
-  "description": "Athas theme family with calm neutral surfaces and sky accents",
   "themes": [
     {
       "id": "athas-light",
       "name": "Athas Light",
-      "description": "White editor on soft neutral chrome, with a deep sky accent",
       "appearance": "light",
       "colors": {
         "background": "#ffffff",
@@ -76,7 +74,6 @@
     {
       "id": "athas-dark",
       "name": "Athas Dark",
-      "description": "Charcoal editor on darker chrome, with a bright sky accent",
       "appearance": "dark",
       "colors": {
         "background": "#18191b",

@@ -17,7 +17,6 @@
     {
       "id": "gruvbox-dark",
       "name": "Gruvbox Dark",
-      "description": "The medium dark variant of the retro groove palette.",
       "appearance": "dark",
       "colors": {
         "background": "#282828",
@@ -83,7 +82,6 @@
     {
       "id": "gruvbox-light",
       "name": "Gruvbox Light",
-      "description": "The medium light variant of the retro groove palette.",
       "appearance": "light",
       "colors": {
         "background": "#fbf1c7",

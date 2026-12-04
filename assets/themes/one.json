@@ -1,12 +1,10 @@
 {
   "name": "One",
   "author": "Atom",
-  "description": "Atom's iconic One theme with light and dark variants",
   "themes": [
     {
       "id": "one-light",
       "name": "One Light",
-      "description": "Clean light theme with balanced colors",
       "appearance": "light",
       "colors": {
         "background": "#fafafa",
@@ -63,7 +61,6 @@
     {
       "id": "one-dark",
       "name": "One Dark",
-      "description": "Original One Dark theme with balanced colors",
       "appearance": "dark",
       "colors": {
         "background": "#282c34",
@@ -120,7 +117,6 @@
     {
       "id": "one-dark-pro",
       "name": "One Dark Pro",
-      "description": "Enhanced variant with improved contrast",
       "appearance": "dark",
       "colors": {
         "background": "#1e2127",

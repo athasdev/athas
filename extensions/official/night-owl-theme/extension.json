@@ -17,7 +17,6 @@
     {
       "id": "night-owl",
       "name": "Night Owl",
-      "description": "The deep blue night variant.",
       "appearance": "dark",
       "colors": {
         "background": "#011627",
@@ -83,7 +82,6 @@
     {
       "id": "light-owl",
       "name": "Light Owl",
-      "description": "The daytime counterpart.",
       "appearance": "light",
       "colors": {
         "background": "#fbfbfb",

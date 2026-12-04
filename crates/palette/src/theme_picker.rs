@@ -110,10 +110,7 @@ impl PickerDelegate for ThemePickerDelegate {
             .iter()
             .enumerate()
             .filter_map(|(index, theme)| {
-                fuzzy_match(query, &theme.name).map(|matched| (index, matched)).or_else(|| {
-                    let description = theme.description.as_deref().unwrap_or_default();
-                    fuzzy_match(query, description).map(|matched| (index, FuzzyMatch { positions: Vec::new(), ..matched }))
-                })
+                fuzzy_match(query, &theme.name).map(|matched| (index, matched))
             })
             .collect();
         if query.trim().is_empty() {
@@ -128,10 +125,11 @@ impl PickerDelegate for ThemePickerDelegate {
     fn render_match(&self, index: usize, selected: bool, _: &mut Window, _: &mut Context<Picker<Self>>) -> AnyElement {
         let (theme_index, matched) = &self.matches[index];
         let theme = &self.themes[*theme_index];
-        let category = if theme.appearance.is_dark() { "Dark" } else { "Light" };
+        // The name and its swatch, nothing else. A theme was described by a line of copy ("Light
+        // variant with warm, cozy colors") that said less than the swatch beside it and made
+        // every row of forty-eight two lines tall.
         let mut row = PaletteRow::new(theme.name.clone())
             .leading(theme_preview(theme))
-            .description(theme.description.clone().filter(|description| !description.is_empty()).unwrap_or_else(|| category.into()))
             .highlights(matched.positions.clone())
             .selected(selected);
         if theme.id == self.original.id {

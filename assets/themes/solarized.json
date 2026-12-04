@@ -1,12 +1,10 @@
 {
   "name": "Solarized",
   "author": "Ethan Schoonover",
-  "description": "Precision colors for machines and people",
   "themes": [
     {
       "id": "solarized-light",
       "name": "Solarized Light",
-      "description": "Light variant with carefully chosen colors",
       "appearance": "light",
       "colors": {
         "background": "#fdf6e3",
@@ -63,7 +61,6 @@
     {
       "id": "solarized-dark",
       "name": "Solarized Dark",
-      "description": "Dark variant with carefully chosen colors",
       "appearance": "dark",
       "colors": {
         "background": "#002b36",
