@@ -1403,14 +1403,19 @@ impl TerminalPanel {
             .on_action(cx.listener(|this, _: &ResetFontSize, _, cx| this.change_font_size(|_| 14., cx)))
     }
 
+    /// Ctrl-Tab and Ctrl-PageDown (and their backwards halves) move between the terminal's own
+    /// tabs. Taken here, before the keymap: `workbench.nextTabCtrlTab` would otherwise reach the
+    /// workbench, which answers Ctrl-Tab in a terminal by moving between its panes.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = &event.keystroke.modifiers;
-        if !modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform || self.tabs.len() < 2 {
+        if !modifiers.control || modifiers.alt || modifiers.platform || self.tabs.len() < 2 {
             return;
         }
-        let offset = match event.keystroke.key.as_str() {
-            "pagedown" => 1,
-            "pageup" => -1,
+        let offset = match (event.keystroke.key.as_str(), modifiers.shift) {
+            ("pagedown", false) => 1,
+            ("pageup", false) => -1,
+            ("tab", false) => 1,
+            ("tab", true) => -1,
             _ => return,
         };
         self.switch_tab(offset, window, cx);
