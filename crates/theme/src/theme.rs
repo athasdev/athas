@@ -22,7 +22,7 @@ pub use accessibility::{SystemAccessibility, accessibility, refresh_accessibilit
 pub use color::{mix, parse_color, with_alpha};
 pub use glass::{activate, glass, options, set_glass};
 use theme_file::{ThemeData, normalize_theme_colors};
-use color::{TRANSPARENT, black, white};
+use color::{TRANSPARENT, black, readable_on, white};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -262,7 +262,7 @@ impl Theme {
             primary: primary.into(),
             primary_hover: mix(primary, 0.88, foreground).into(),
             primary_soft: soft(primary, 0.12).into(),
-            primary_foreground: if options.system_accent.is_some() { white().into() } else { background.into() },
+            primary_foreground: if options.system_accent.is_some() { white().into() } else { readable_on(primary, background, foreground).into() },
             destructive: destructive.into(),
             destructive_soft: soft(destructive, 0.12).into(),
             success: success.into(),
@@ -540,5 +540,35 @@ mod tests {
         assert!(registry.themes().len() >= 30, "{}", registry.themes().len());
         assert!(registry.get("athas-dark").is_some());
         assert!(registry.get("athas-light").is_some());
+    }
+
+    /// A filled button's label is picked for contrast, so a theme whose accent sits in the
+    /// middle of the ramp -- too dark for the ink, too light for the background -- still reads.
+    #[test]
+    fn every_builtin_primary_button_reads() {
+        let registry = ThemeRegistry::builtin(ThemeOptions::default());
+        for theme in registry.themes() {
+            let ratio = color::contrast(theme.colors.primary.into(), theme.colors.primary_foreground.into());
+            assert!(ratio >= 4.5, "{}: label on the accent is {ratio:.2}:1", theme.id);
+        }
+    }
+
+    #[test]
+    fn athas_text_clears_aa_on_its_own_background() {
+        let registry = ThemeRegistry::builtin(ThemeOptions::default());
+        for id in ["athas-dark", "athas-light"] {
+            let theme = registry.get(id).unwrap();
+            let background = theme.colors.background.into();
+            let mut text: Vec<(&str, Hsla)> = vec![
+                ("foreground", theme.colors.foreground),
+                ("muted-foreground", theme.colors.muted_foreground),
+                ("subtle-foreground", theme.colors.subtle_foreground),
+            ];
+            text.extend(theme.colors.syntax.iter().map(|(key, color)| (key.as_str(), *color)));
+            for (name, color) in text {
+                let ratio = color::contrast(color.into(), background);
+                assert!(ratio >= 4.5, "{id}: {name} is {ratio:.2}:1 on the background");
+            }
+        }
     }
 }
