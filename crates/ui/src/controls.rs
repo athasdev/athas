@@ -266,7 +266,10 @@ impl RenderOnce for ButtonGroupSeparator {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabsVariant {
-    /// A segmented control: a recessed track with the active tab raised out of it.
+    /// A row of chips: the one in front takes the selected fill, the rest are quiet until the
+    /// pointer is on them. It was a stadium track with a raised knob, which at chrome height came
+    /// out as a grey pill of 11px labels -- small, and nothing else in Athas is shaped that way.
+    /// A chip is the shape a control already has here, at a size that can be read and hit.
     #[default]
     Default,
     /// Text with an underline under the active tab.
@@ -361,7 +364,10 @@ impl RenderOnce for Tabs {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .h(metrics::chrome_control())
+                .h(match variant {
+                    TabsVariant::Default => metrics::rail_control(),
+                    _ => metrics::chrome_control(),
+                })
                 .whitespace_nowrap()
                 .text_color(text)
                 .map(|this| match (vertical, wrap) {
@@ -372,14 +378,21 @@ impl RenderOnce for Tabs {
                     (false, false) => this.flex_1().justify_center(),
                 })
                 .map(|this| match variant {
-                    TabsVariant::Default => this.px(px(12.)).rounded_full().when(active, |this| this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone())),
+                    TabsVariant::Default => this
+                        .px(px(12.))
+                        .rounded(metrics::radius_md())
+                        .when(active, |this| this.bg(colors.selected)),
                     TabsVariant::Line => this.px(px(12.)).child(
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(-1.)).h(px(2.)).rounded_full().when(active, |this| this.bg(colors.primary)),
                     ),
                     TabsVariant::Text => this.px(px(6.)),
                 })
                 .when(trigger.disabled, |this| this.opacity(0.5))
-                .when(!active && !trigger.disabled, |this| this.hover(move |style| style.text_color(hover_text)))
+                // One hover style: a chip takes the row's fill under it, the others only brighten.
+                .when(hoverable, |this| {
+                    let fill = if variant == TabsVariant::Default { colors.accent } else { gpui::transparent_black() };
+                    this.hover(move |style| style.text_color(hover_text).bg(fill))
+                })
                 .children(trigger.icon.map(|icon| {
                     let icon = Icon::new(icon).size(IconSize::Small).color(text);
                     if hoverable { icon.group_hover_color("ui-tabs-trigger", hover_text) } else { icon }
@@ -397,10 +410,14 @@ impl RenderOnce for Tabs {
             .when(wrap, |this| this.flex_wrap())
             .font_family(typography::ui_font())
             .font_weight(typography::MEDIUM)
-            .text_size(typography::text_chrome())
+            .text_size(match variant {
+                TabsVariant::Default => typography::text_sm(),
+                _ => typography::text_chrome(),
+            })
             .map(|this| match variant {
-                // Over more than one row the stadium shape no longer fits what it holds.
-                TabsVariant::Default => this.gap(px(2.)).p(px(2.)).bg(colors.segment_track).map(|this| if wrap { this.rounded(metrics::radius_lg()) } else { this.rounded_full() }),
+                // No track: the chips stand on the page, so a second row of them is a second row
+                // and not a grey block that has outgrown its shape.
+                TabsVariant::Default => this.gap(metrics::chrome_gap_tight()),
                 TabsVariant::Line => this.gap(metrics::chrome_gap()),
                 TabsVariant::Text => this.gap(metrics::chrome_gap_tight()),
             })
