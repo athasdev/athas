@@ -1,9 +1,11 @@
 //! Small pieces the GitHub views share: badges, label chips, status icons, list rows, hover
 //! previews and the resource page layout (`src/ui/resource.tsx`, `github-chips.tsx`).
 
+use std::{cell::Cell, rc::Rc};
+
 use ui::scale::px;
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Render, SharedString,
+    AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString,
     Stateful, Styled, Window, div, prelude::*,
 };
 use theme::{ActiveTheme, ThemeColors};
@@ -401,7 +403,7 @@ pub fn field(title: impl Into<SharedString>, action: Option<AnyElement>, body: i
     div()
         .flex()
         .flex_col()
-        .gap(metrics::space::tight())
+        .gap(metrics::space::snug())
         .min_w_0()
         .child(
             div()
@@ -410,7 +412,10 @@ pub fn field(title: impl Into<SharedString>, action: Option<AnyElement>, body: i
                 .justify_between()
                 .gap(metrics::space::base())
                 .h(px(20.))
-                .child(div().text_size(typography::text_caption()).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(title.into()))
+                // Puts an action icon over the chevron below it: the row is shifted left by its
+                // own inset, and an XSmall icon button carries more padding than the chevron does.
+                .pr(metrics::space::cozy())
+                .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child(title.into()))
                 .children(action),
         )
         .child(div().min_w_0().ml(-ui::trigger_inset()).child(body))
@@ -420,11 +425,13 @@ pub fn field(title: impl Into<SharedString>, action: Option<AnyElement>, body: i
 /// same height, inset, hover fill and chevron, so Assignees and Labels are the same control as
 /// Type and Milestone rather than a button and a row of chips. It grows past one row when the
 /// chips inside it wrap.
-pub fn field_trigger(id: impl Into<ElementId>, disabled: bool, colors: &ThemeColors, body: impl IntoElement) -> Stateful<Div> {
+pub fn field_trigger(id: impl Into<ElementId>, disabled: bool, bounds: &Rc<Cell<Option<Bounds<Pixels>>>>, colors: &ThemeColors, body: impl IntoElement) -> Stateful<Div> {
     let hover_fg = colors.foreground;
     let hover_bg = colors.accent;
+    let slot = bounds.clone();
     div()
         .id(id)
+        .relative()
         .flex()
         .w_full()
         .items_center()
@@ -439,8 +446,15 @@ pub fn field_trigger(id: impl Into<ElementId>, disabled: bool, colors: &ThemeCol
         .text_color(colors.subtle_foreground)
         .when(disabled, |this| this.opacity(0.5))
         .when(!disabled, |this| this.hover(move |style| style.bg(hover_bg).text_color(hover_fg)))
+        .child(gpui::canvas(move |row, _, _| slot.set(Some(row)), |_, _, _, _| {}).absolute().size_full())
         .child(div().flex().flex_1().flex_wrap().min_w_0().items_center().gap(metrics::space::snug()).child(body))
         .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(colors.subtle_foreground))
+}
+
+/// Where the picker a field opens hangs: its top right corner under the row's, as a select's
+/// menu hangs under its trigger, rather than wherever in the row the pointer happened to be.
+pub fn field_popover_position(bounds: &Rc<Cell<Option<Bounds<Pixels>>>>) -> Option<gpui::Point<Pixels>> {
+    bounds.get().map(|row| row.bottom_right())
 }
 
 /// The ring on the timeline's line: an event icon or an avatar (`GitHubTimelineMarker`).

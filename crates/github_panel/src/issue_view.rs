@@ -3,16 +3,16 @@
 //! assignees and labels in the sidebar.
 
 use ui::WithScrollbar as _;
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use crate::gh::{IssueComment, IssueDetails, Label};
 use chrono::Utc;
 use ui::scale::px;
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Window, div, prelude::*,
 };
 use theme::{ActiveTheme, ThemeColors};
-use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, OpenMenu, Select, SelectEvent, SelectOption, SelectVariant, SelectWidth, TextInput, TextInputEvent, typography};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, OpenMenu, Select, SelectEvent, SelectOption, SelectVariant, SelectWidth, TextInput, TextInputEvent, metrics, typography};
 
 use crate::{
     editor::{self, AssigneePicker, ConfirmHost, Confirmation, EditorEvent, LabelPicker, MarkdownEditor, PickerEvent, Popover},
@@ -20,9 +20,9 @@ use crate::{
     menus::{self, MenuHost, below},
     model::{self, IssueEvent, Tone},
     mutation::{self, IssueChange, IssueState, LOCK_REASONS, Mutation, Outcome},
-    pr_view::{add_button, comment_item, editable_title, metadata_error, repository_url},
+    pr_view::{comment_item, editable_title, metadata_error, repository_url},
     store::{self, Metadata},
-    widgets::{Summary, badge, event_row, fill_message, label_chip, meta_chip, rail, section, timeline, tone_color, user_chip},
+    widgets::{Summary, avatar, badge, event_row, field, field_popover_position, field_trigger, fill_message, label_chip, meta_chip, rail, section, timeline, tone_color, user_chip},
 };
 
 struct Page {
@@ -59,6 +59,9 @@ pub struct IssueView {
     type_select: Entity<Select>,
     milestone_select: Entity<Select>,
     popover: Option<Popover>,
+    /// Where the Assignees and Labels rows were last drawn, so their pickers hang under them.
+    assignee_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    label_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     confirmation: Option<Confirmation>,
     _subscriptions: Vec<Subscription>,
 }
@@ -149,6 +152,8 @@ impl IssueView {
             type_select,
             milestone_select,
             popover: None,
+            assignee_bounds: Rc::default(),
+            label_bounds: Rc::default(),
             confirmation: None,
             _subscriptions: subscriptions,
         };
@@ -452,6 +457,9 @@ impl IssueView {
     }
 
     fn open_label_picker(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation.is_some() {
+            return;
+        }
         let Some(page) = self.page.clone() else { return };
         if self.popover.take().is_some_and(|popover| popover.key == "labels") {
             cx.notify();
@@ -471,11 +479,14 @@ impl IssueView {
                 cx.notify();
             }),
         ];
-        self.popover = Some(Popover::new("labels", picker.into(), editor::popover_position(event), subscriptions));
+        self.popover = Some(Popover::new("labels", picker.into(), field_popover_position(&self.label_bounds).unwrap_or_else(|| editor::popover_position(event)), subscriptions));
         cx.notify();
     }
 
     fn open_assignee_picker(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation.is_some() {
+            return;
+        }
         let Some(page) = self.page.clone() else { return };
         if self.popover.take().is_some_and(|popover| popover.key == "assignees") {
             cx.notify();
@@ -494,7 +505,7 @@ impl IssueView {
                 cx.notify();
             }),
         ];
-        self.popover = Some(Popover::new("assignees", picker.into(), editor::popover_position(event), subscriptions));
+        self.popover = Some(Popover::new("assignees", picker.into(), field_popover_position(&self.assignee_bounds).unwrap_or_else(|| editor::popover_position(event)), subscriptions));
         cx.notify();
     }
 
@@ -752,38 +763,33 @@ impl IssueView {
     fn render_sidebar(&self, page: &Page, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let issue = &page.issue;
         let busy = self.mutation.is_some();
-        let assignees = if issue.assignees.is_empty() {
-            div().flex().ml(px(-8.)).child(add_button("issue-assignees-add", "Add assignees", busy).on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)))).into_any_element()
-        } else {
-            div()
+        let assignees = field_trigger("issue-assignees", busy, &self.assignee_bounds, colors, match issue.assignees.is_empty() {
+            true => div().child("No assignees").into_any_element(),
+            false => div()
                 .flex()
-                .flex_col()
-                .gap(px(8.))
+                .flex_wrap()
+                .items_center()
+                .gap(metrics::space::base())
+                .min_w_0()
                 .text_color(colors.foreground)
-                .children(issue.assignees.iter().enumerate().map(|(index, user)| user_chip(SharedString::from(format!("issue-assignee-{index}")), &user.login, colors)))
-                .into_any_element()
-        };
-        let assignee_action = (!issue.assignees.is_empty()).then(|| {
-            Button::icon("issue-assignees-edit", IconName::User)
-                .size(ButtonSize::XSmall)
-                .tooltip("Edit assignees")
-                .disabled(busy)
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)))
-                .into_any_element()
-        });
-        let labels = if issue.labels.is_empty() {
-            div().flex().ml(px(-8.)).child(add_button("issue-labels-add", "Add labels", busy).on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)))).into_any_element()
-        } else {
-            div().flex().flex_wrap().gap(px(4.)).children(issue.labels.iter().map(|label| label_chip(&label.name, &label.color, colors))).into_any_element()
-        };
-        let label_action = (!issue.labels.is_empty()).then(|| {
-            Button::icon("issue-labels-edit", IconName::Tag)
-                .size(ButtonSize::XSmall)
-                .tooltip("Edit labels")
-                .disabled(busy)
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)))
-                .into_any_element()
-        });
+                .children(issue.assignees.iter().map(|user| {
+                    div().flex().items_center().gap(metrics::space::snug()).min_w_0().child(avatar(&user.login, 18.)).child(div().min_w_0().truncate().child(user.login.clone()))
+                }))
+                .into_any_element(),
+        })
+        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)));
+        let labels = field_trigger("issue-labels", busy, &self.label_bounds, colors, match issue.labels.is_empty() {
+            true => div().child("No labels").into_any_element(),
+            false => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(metrics::space::snug())
+                .min_w_0()
+                .children(issue.labels.iter().map(|label| label_chip(&label.name, &label.color, colors)))
+                .into_any_element(),
+        })
+        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)));
         let milestone_action = issue.milestone.as_ref().map(|milestone| {
             let url = format!("{}/milestone/{}", repository_url(&issue.url), milestone.number);
             Button::icon("issue-milestone-open", IconName::OpenExternal).size(ButtonSize::XSmall).tooltip("Open milestone on GitHub").on_click(move |_, _, cx| cx.open_url(&url)).into_any_element()
@@ -791,14 +797,14 @@ impl IssueView {
         div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(metrics::space::group())
             .w(px(240.))
             .flex_none()
             .children(self.metadata_error.clone().map(|error| metadata_error("issue-metadata-retry", error, colors).on_click(cx.listener(|this, _, _, cx| this.load_metadata(cx)))))
-            .child(section("Type", None, div().ml(px(-8.)).child(self.type_select.clone()), colors))
-            .child(section("Milestone", milestone_action, div().ml(px(-8.)).child(self.milestone_select.clone()), colors))
-            .child(section("Assignees", assignee_action, assignees, colors))
-            .child(section("Labels", label_action, labels, colors))
+            .child(field("Type", None, self.type_select.clone(), colors))
+            .child(field("Milestone", milestone_action, self.milestone_select.clone(), colors))
+            .child(field("Assignees", None, assignees, colors))
+            .child(field("Labels", None, labels, colors))
             .into_any_element()
     }
 
