@@ -364,6 +364,25 @@ impl Workbench {
                 self.centre_views.insert(key, view);
             }
         }
+        self.focus_pending_session(window, cx);
+    }
+
+    /// A session opened from outside its own tab -- the sidebar, a menu, Cmd-N -- puts the
+    /// keyboard in its composer. The loop above focuses only a view it has just built, and a
+    /// session reopened (or an unused one started again) already has one.
+    fn focus_pending_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.pending_session_focus.clone() else { return };
+        if self.overlay_has_focus() {
+            return;
+        }
+        self.pending_session_focus = None;
+        let item = TabItem::Session { id };
+        if self.state.focused_tabs().and_then(|tabs| tabs.active_item()) != Some(&item) {
+            return;
+        }
+        if let Some(focus) = self.centre_views.get(&tab_key(&item)).and_then(|view| view.focus.clone()) {
+            window.focus(&focus, cx);
+        }
     }
 
     /// Records where each open file's caret and scroll are, so the file reopens there.

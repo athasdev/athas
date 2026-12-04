@@ -530,6 +530,11 @@ pub struct Workbench {
     /// Outside sessions to take over once their view exists: the agent's session id and when the
     /// agent last touched it (Unix ms, 0 when unknown).
     pub(crate) pending_imports: std::collections::HashMap<String, (String, u64)>,
+    /// The session whose composer takes the keyboard once its view is in front: a session opened
+    /// from anywhere but its own tab (the sidebar, a menu, Cmd-N). A view built for the group in
+    /// front is focused as it is made, but a session that already has one -- an unused session
+    /// started again, or one opened a second time -- is not.
+    pub(crate) pending_session_focus: Option<SessionId>,
     account_menu: Option<(Entity<account::AccountMenu>, Vec<Subscription>)>,
     /// Where and when a press outside closed the account menu: the press on its trigger closes it
     /// first, and the click after it must not open it again.
@@ -802,6 +807,7 @@ impl Workbench {
             session_panes: Default::default(),
             pending_selections: Default::default(),
             pending_imports: Default::default(),
+            pending_session_focus: None,
             account_menu: None,
             account_menu_pressed: None,
             secondary: None,
@@ -1572,9 +1578,11 @@ impl Workbench {
     fn start_session(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         self.centre_maximized = false;
         let agent = self.new_session_agent(cx);
+        let mut started = None;
         self.update_state(cx, |state| {
-            state.new_session(project, &agent);
+            started = Some(state.new_session(project, &agent));
         });
+        self.pending_session_focus = started;
     }
 
     /// The agent a new session starts with: the one used last, while this machine can run it,
@@ -1746,6 +1754,7 @@ impl Workbench {
         if Self::is_narrow(window) {
             self.sidebar_overlay_open = false;
         }
+        self.pending_session_focus = Some(id.clone());
         self.update_state(cx, |state| state.open_session(&id));
     }
 
