@@ -102,6 +102,8 @@ fn top_right(node: &PaneNode) -> u64 {
     }
 }
 
+use gpui::AnimationExt as _;
+
 use crate::{Drag, NewSession, OpenProject, QuickOpen, Workbench};
 
 impl Workbench {
@@ -419,7 +421,7 @@ impl Workbench {
                         }
                     }));
                 let drop_group = SharedString::from(format!("tab-drop-{group_id}-{index}"));
-                div()
+                let element = div()
                     .id(gpui::ElementId::Name(format!("tab-drag-{group_id}-{index}").into()))
                     .group(drop_group.clone())
                     .relative()
@@ -434,7 +436,17 @@ impl Workbench {
                         this.update_state(cx, |state| state.drop_tab_before(from, from_index, group_id, index));
                     }))
                     .child(tab)
-                    .child(tab_drop_marker(drop_group, drop_marker, if index == 0 { px(0.) } else { marker_left }))
+                    .child(tab_drop_marker(drop_group, drop_marker, if index == 0 { px(0.) } else { marker_left }));
+                // A tab opened lands in the strip rather than blinking into it. The id carries the
+                // slot, so only a slot that was not there last frame -- the new tab -- plays it.
+                div()
+                    .flex_none()
+                    .child(element)
+                    .with_animation(
+                        gpui::ElementId::Name(format!("tab-in-{group_id}-{index}").into()),
+                        gpui::Animation::new(std::time::Duration::from_millis(160)).with_easing(gpui::ease_out_quint()),
+                        |this, delta| this.opacity(delta).mt(px((1. - delta) * 8.)),
+                    )
                     .into_any_element()
             })
             .collect();
