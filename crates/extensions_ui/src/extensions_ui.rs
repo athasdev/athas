@@ -486,6 +486,17 @@ impl ExtensionsView {
         cx.notify();
     }
 
+    /// The mark of the extension whose page is open, as a path or URL and whether it is drawn in
+    /// the text colour: the tab holding this view wears it, the way a browser tab wears a
+    /// favicon. Without it every integration's tab is the same puzzle piece.
+    pub fn open_mark(&self, cx: &App) -> Option<(SharedString, bool)> {
+        let entry = extensions::get(cx).entry(self.selected.as_ref()?)?;
+        match entry.icon? {
+            extensions::ExtensionIcon::Embedded { path, monochrome } => Some((path.into(), monochrome)),
+            extensions::ExtensionIcon::Remote(url) => Some((url.into(), false)),
+        }
+    }
+
     pub(crate) fn install(&mut self, id: &str, cx: &mut Context<Self>) {
         let task = extensions::install(id, cx);
         let theme_extension = extensions::get(cx).entry(id).is_some_and(|entry| entry.kind == ExtensionKind::Theme);

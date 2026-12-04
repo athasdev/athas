@@ -39,6 +39,9 @@ enum TabLeading {
     /// The agent's id, not its mark: a dragged tab carries this and draws the mark later.
     Brand(String),
     Favicon(SharedString),
+    /// An extension's own mark: its asset path or a CDN URL, and whether it is drawn in the text
+    /// colour (a monochrome glyph) or as it comes (a brand's own colours).
+    Mark { source: SharedString, monochrome: bool },
     File(String),
     Icon(IconName),
 }
@@ -52,6 +55,10 @@ impl TabLeading {
                 let fallback = move || Icon::new(IconName::Globe).size(IconSize::XSmall).color(globe).into_any_element();
                 tab.leading(gpui::img(url.clone()).flex_none().size(px(12.)).object_fit(gpui::ObjectFit::Contain).with_loading(fallback).with_fallback(fallback))
             }
+            TabLeading::Mark { source, monochrome } => match monochrome {
+                true => tab.leading(gpui::svg().path(source.clone()).flex_none().size(px(12.)).text_color(cx.theme().colors.foreground)),
+                false => tab.leading(gpui::img(source.clone()).flex_none().size(px(12.)).object_fit(gpui::ObjectFit::Contain)),
+            },
             TabLeading::File(name) => match extensions::file_icon(name, px(12.), cx) {
                 Some(icon) => tab.leading(icon),
                 None => tab.icon(IconName::File),
@@ -357,11 +364,13 @@ impl Workbench {
                 let active = tabs.active == Some(index) && !welcome_active;
                 let pinned = tabs.is_pinned(index);
                 let (brand, attention) = self.tab_decoration(item);
-                let leading = show_icons.then(|| match (brand, self.tab_favicon(group_id, item, cx), item) {
-                    (Some(brand), _, _) => TabLeading::Brand(brand),
-                    (None, Some(url), _) => TabLeading::Favicon(url),
-                    (None, None, TabItem::File { path }) => TabLeading::File(path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()),
-                    (None, None, _) => TabLeading::Icon(icon),
+                let mark = self.tab_mark(group_id, item, cx);
+                let leading = show_icons.then(|| match (brand, self.tab_favicon(group_id, item, cx), mark, item) {
+                    (Some(brand), _, _, _) => TabLeading::Brand(brand),
+                    (None, Some(url), _, _) => TabLeading::Favicon(url),
+                    (None, None, Some((source, monochrome)), _) => TabLeading::Mark { source, monochrome },
+                    (None, None, None, TabItem::File { path }) => TabLeading::File(path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()),
+                    (None, None, None, _) => TabLeading::Icon(icon),
                 });
                 let dragged = DraggedTab { group: group_id, index, label: label.clone(), leading: leading.clone() };
                 let warning = cx.theme().colors.warning;
@@ -980,6 +989,17 @@ impl Workbench {
         let view = self.centre_views.get(&crate::centre_views::view_key(group_id, item))?;
         let page = view.view.clone().downcast::<browser_view::BrowserPage>().ok()?;
         page.read(cx).state().favicon.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://")).map(SharedString::from)
+    }
+
+    /// The mark an Integrations tab wears: the extension whose page it has open, if any.
+    fn tab_mark(&self, group_id: u64, item: &TabItem, cx: &App) -> Option<(SharedString, bool)> {
+        let TabItem::Resource { kind, .. } = item else { return None };
+        if kind != "extensions" {
+            return None;
+        }
+        let view = self.centre_views.get(&crate::centre_views::view_key(group_id, item))?;
+        let extensions = view.view.clone().downcast::<extensions_ui::ExtensionsView>().ok()?;
+        extensions.read(cx).open_mark(cx)
     }
 
     pub(crate) fn tab_label(&self, item: &TabItem) -> (String, IconName) {
