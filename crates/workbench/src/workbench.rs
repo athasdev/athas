@@ -1502,7 +1502,12 @@ impl Workbench {
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
         if Self::is_narrow(window) {
-            self.sidebar_overlay_open = !self.sidebar_overlay_open;
+            if self.secondary.is_some() {
+                self.close_secondary(window, cx);
+                self.sidebar_overlay_open = true;
+            } else {
+                self.sidebar_overlay_open = !self.sidebar_overlay_open;
+            }
             cx.notify();
         } else {
             self.update_state(cx, |state| state.layout.sidebar_visible = !state.layout.sidebar_visible);
@@ -1516,6 +1521,9 @@ impl Workbench {
             return;
         }
         let narrow = Self::is_narrow(window);
+        if narrow && self.secondary.is_some() {
+            self.close_secondary(window, cx);
+        }
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
         self.remember_settings_return(view);
         if shown && self.state.layout.sidebar_view == view {
@@ -2064,35 +2072,19 @@ impl Workbench {
         )
     }
 
-    /// In a narrow window the Inbox floats over the centre, as the sidebar does.
     fn render_inbox_overlay(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !narrow {
             return None;
         }
         let panel = self.render_secondary_panel(cx)?;
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(div().id("inbox-backdrop").absolute().inset_0().occlude().on_click(cx.listener(|this, _, window, cx| this.close_secondary(window, cx))))
-                .child(
-                    div()
-                        .absolute()
-                        .top(metrics::workbench_gap() + metrics::pane_header())
-                        .bottom(metrics::workbench_gap())
-                        .left(metrics::workbench_gap() + metrics::rail_control())
-                        .w(notifications::inbox_width())
-                        .flex()
-                        .flex_col()
-                        .rounded(metrics::island_radius())
-                        // Over the centre it really does float, so here it keeps a surface, a
-                        // corner and a shadow; docked beside the sidebar it has none of them.
-                        .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
-                        .shadow(cx.theme().shadows.popover.clone())
-                        .occlude()
-                        .child(panel),
-                ),
-        )
+        Some(crate::sidebar::narrow_overlay_surface(
+            cx,
+            px(0.),
+            px(0.),
+            px(0.),
+            px(self.state.layout.sidebar_width),
+            panel,
+        ))
     }
 
     /// "Editor: 110%" at the top right for a moment after a zoom level changes.
@@ -2899,7 +2891,11 @@ impl Render for Workbench {
         self.publish_editor_index(window, cx);
         let theme = cx.theme().clone();
         let narrow = Self::is_narrow(window);
-        let fade_plane = if narrow && self.sidebar_overlay_open { theme.colors.surface } else { theme.colors.background };
+        let fade_plane = if narrow && (self.sidebar_overlay_open || self.secondary.is_some()) {
+            theme.colors.surface
+        } else {
+            theme.colors.background
+        };
         ui::set_sidebar_fade_plane(cx, fade_plane);
         // A full-screen editor group takes the whole workbench, sidebars included.
         let pane_fullscreen = self
@@ -2933,7 +2929,8 @@ impl Render for Workbench {
             .when(!narrow && !pane_fullscreen, |this| this.children(self.render_inbox_column(cx)))
             .relative()
             .child(self.render_centre(window, cx))
-            .children(self.render_sidebar_overlay(narrow, window, cx));
+            .children(self.render_sidebar_overlay(narrow, window, cx))
+            .children(self.render_inbox_overlay(narrow, cx));
         let body = div()
             .relative()
             .flex()
@@ -2956,8 +2953,7 @@ impl Render for Workbench {
             .flex_1()
             .min_h_0()
             .child(title_row)
-            .child(body)
-            .children(self.render_inbox_overlay(narrow, cx));
+            .child(body);
 
         let root = div()
             .id("workbench")
