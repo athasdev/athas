@@ -91,6 +91,9 @@ pub struct Button {
     align_between: bool,
     medium_weight: bool,
     filled_when_active: bool,
+    solid_icon: bool,
+    quiet_hover: bool,
+    tooltip_wait: Option<std::time::Duration>,
     shrink: bool,
     tooltip: Option<SharedString>,
     tooltip_side: crate::TooltipSide,
@@ -138,6 +141,9 @@ impl Button {
             align_between: false,
             medium_weight: true,
             filled_when_active: false,
+            solid_icon: false,
+            quiet_hover: false,
+            tooltip_wait: None,
             shrink: false,
             tooltip: None,
             tooltip_side: crate::TooltipSide::Top,
@@ -227,6 +233,28 @@ impl Button {
 
     pub fn regular_weight(mut self) -> Self {
         self.medium_weight = false;
+        self
+    }
+
+    /// Hover by colour alone: the icon lifts to the full foreground and no fill is painted behind
+    /// it. For navigation that is icons only -- the activity rail -- where a fill under every pass
+    /// of the pointer flickers down the whole column. The active control still fills.
+    pub fn quiet_hover(mut self) -> Self {
+        self.quiet_hover = true;
+        self
+    }
+
+    /// Show the tooltip as soon as gpui allows, with no wait of our own: for a control whose
+    /// tooltip is its only label, so reading the name is what hovering it is for.
+    pub fn tooltip_quick(mut self) -> Self {
+        self.tooltip_wait = Some(std::time::Duration::ZERO);
+        self
+    }
+
+    /// Draw the icon in its solid weight whatever the button's state: the activity rail, where the
+    /// icons are the navigation itself and a hairline outline reads as a toolbar.
+    pub fn solid_icon(mut self) -> Self {
+        self.solid_icon = true;
         self
     }
 
@@ -399,6 +427,10 @@ impl RenderOnce for Button {
             hover_fg = fg;
         }
 
+        if self.quiet_hover && !self.active {
+            hover_bg = bg;
+        }
+
         if self.forced_hover && !self.disabled {
             bg = hover_bg;
             fg = hover_fg;
@@ -413,7 +445,7 @@ impl RenderOnce for Button {
                 None => icon,
             }
         };
-        let filled = self.filled_when_active && self.active;
+        let filled = self.solid_icon || (self.filled_when_active && self.active);
 
         let mut button = div()
             .id(self.id.clone())
@@ -482,7 +514,14 @@ impl RenderOnce for Button {
         if let Some(tooltip) = self.tooltip {
             let shortcut = self.shortcut;
             let side = self.tooltip_side;
-            button = button.relative().anchored_tooltip(move || Tooltip::new(tooltip.clone()).shortcut(shortcut.clone()).side(side));
+            let wait = self.tooltip_wait;
+            button = button.relative().anchored_tooltip(move || {
+                let built = Tooltip::new(tooltip.clone()).shortcut(shortcut.clone()).side(side);
+                match wait {
+                    Some(wait) => built.wait(wait),
+                    None => built,
+                }
+            });
         }
 
         button

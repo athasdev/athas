@@ -63,11 +63,10 @@ use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 use file_tree::{FileTree, FileTreeEvent};
 use git_panel::{GitPanel, GitPanelEvent};
 use ui::scale::px;
-use ui::OpenOutbound;
 use gpui::{
     Anchor, AnyView, App, Bounds, ClipboardItem, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
-    Point, SharedString, Subscription, Window, WindowAppearance, actions, div, point, prelude::*,
+    Point, SharedString, Subscription, Window, WindowAppearance, actions, div, prelude::*,
 };
 use terminal_view::{TerminalPanel, TerminalPanelEvent};
 use theme::{ActiveTheme, Appearance};
@@ -1361,125 +1360,6 @@ impl Workbench {
         .with_lenses(lenses);
         let picker = cx.new(|cx| palette::Picker::new(delegate, window, cx));
         self.open_modal(picker, window, cx);
-    }
-
-    /// The rail's Help menu: what's new, the docs, the community and feedback.
-    pub fn show_help_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let urls = account::urls(cx);
-        let open = |label: &'static str, icon: ui::IconName, url: String| -> MenuEntry {
-            MenuItem::new(label).icon(icon).external().on_select(move |_, cx| cx.open_outbound(&url)).into()
-        };
-        let entries = vec![
-            MenuItem::new("What's New")
-                .icon(ui::IconName::Megaphone)
-                .on_select(|window, cx| {
-                    if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action("help.showWhatsNew")) {
-                        window.dispatch_action(action, cx);
-                    }
-                })
-                .into(),
-            open("Documentation", ui::IconName::BookOpen, urls.docs()),
-            open("Community", ui::IconName::ChatBubbleText, account::service_urls::COMMUNITY_URL.into()),
-            MenuEntry::Separator,
-            MenuItem::new("Keyboard Shortcuts")
-                .icon(ui::IconName::Keyboard)
-                .shortcut("⇧?")
-                .on_select(|window, cx| window.dispatch_action(Box::new(ShowShortcuts), cx))
-                .into(),
-            MenuItem::new("Send Feedback")
-                .icon(ui::IconName::Megaphone)
-                .on_select({
-                    let weak = cx.weak_entity();
-                    move |window, cx| {
-                        weak.update(cx, |this, cx| {
-                            let dialog = cx.new(|cx| account::FeedbackDialog::new(env!("CARGO_PKG_VERSION"), window, cx));
-                            this.open_modal(dialog, window, cx);
-                        })
-                        .ok();
-                    }
-                })
-                .into(),
-        ];
-        self.show_menu("help", entries, position, Anchor::BottomLeft, window, cx);
-    }
-
-    /// The rail's Run dropdown: the same actions as the run menu, grouped by source.
-    pub fn show_run_dropdown(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.state.active_project().map(|project| PathBuf::from(&project.path)) else {
-            notifications::info(cx, "Open a project to run its scripts");
-            return;
-        };
-        let weak = cx.weak_entity();
-        let workspace_path = Some(root.to_string_lossy().into_owned());
-        let lens_editor = self.active_editor().filter(|editor| !editor.read(cx).is_untitled());
-        let lenses = lens_editor
-            .as_ref()
-            .map(|editor| {
-                let editor = editor.read(cx);
-                run_actions::lens_actions(editor.path(), &editor.runnable_lenses())
-            })
-            .unwrap_or_default();
-        let lens_target = lens_editor.map(|editor| editor.downgrade());
-        let actions = run_actions::with_lens_group(run_actions::discover(&root, &run_actions::load_custom_actions()), &lenses);
-
-        let mut entries: Vec<MenuEntry> = Vec::new();
-        let mut group: Option<String> = None;
-        for action in actions {
-            if group.as_deref() != Some(action.source_label.as_str()) {
-                if group.is_some() {
-                    entries.push(MenuEntry::Separator);
-                }
-                entries.push(MenuEntry::Label(action.source_label.clone().into()));
-                group = Some(action.source_label.clone());
-            }
-            let weak = weak.clone();
-            let lens_target = lens_target.clone();
-            let item = MenuItem::new(action.name.clone()).icon(ui::IconName::Play).tooltip(action.command.clone()).on_select(move |window, cx| {
-                if let (Some(index), Some(editor)) = (action.lens, lens_target.as_ref()) {
-                    editor.update(cx, |editor, cx| editor.run_runnable_lens(index, window, cx)).ok();
-                    return;
-                }
-                let command = action.command.clone();
-                let cwd = action.working_directory.clone();
-                weak.update(cx, |this, cx| {
-                    this.update_state(cx, |state| state.show_bottom_tab(workspace::BottomTab::Terminal));
-                    let terminal = this.ensure_terminal(window, cx);
-                    terminal.update(cx, |terminal, cx| terminal.run_command(&command, Some(cwd), window, cx));
-                })
-                .ok();
-            });
-            entries.push(item.into());
-        }
-        if entries.is_empty() {
-            entries.push(MenuEntry::Text("No scripts or tasks found in this project".into()));
-        }
-        entries.push(MenuEntry::Separator);
-        let manage = |label: &'static str, icon: ui::IconName, request: fn() -> run_actions::ManageRequest| {
-            let weak = weak.clone();
-            let workspace_path = workspace_path.clone();
-            MenuItem::new(label)
-                .icon(icon)
-                .on_select(move |window, cx| {
-                    let workspace_path = workspace_path.clone();
-                    weak.update(cx, |this, cx| this.manage_run_action(request(), workspace_path, window, cx)).ok();
-                })
-                .into()
-        };
-        entries.push(manage("New action…", ui::IconName::Plus, || run_actions::ManageRequest::New));
-        entries.push(manage("Manage workspace…", ui::IconName::Gear, || run_actions::ManageRequest::Workspace));
-        if self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == "run-actions") {
-            self.close_menu(window, cx);
-            return;
-        }
-        // A 224px dropdown with a search field, opening beside the rail from the
-        // button rather than wherever the pointer was.
-        let x = metrics::workbench_gap() + metrics::rail_control() + px(6.);
-        let y = if position.y > px(0.) { position.y + px(12.) } else { window.viewport_size().height - px(48.) };
-        self.open_menu = Some(
-            OpenMenu::sized("run-actions", entries, ui::MenuSize::Default, point(x, y), Anchor::BottomLeft, window, cx, |this: &mut Self, _| this.open_menu = None)
-                .searchable("Search actions", "No actions match", cx),
-        );
-        cx.notify();
     }
 
     /// New action…, Edit action… and Delete action… from the run menu.

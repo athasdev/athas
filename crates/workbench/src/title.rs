@@ -161,7 +161,7 @@ impl Workbench {
                 .items_center()
                 .justify_center()
                 .w(px(36.))
-                .h(metrics::rail_control())
+                .h(metrics::chrome_hit_target())
                 .rounded(metrics::radius_md())
                 .window_control_area(area)
                 // The title row under them moves the window on a press; the control keeps it.
