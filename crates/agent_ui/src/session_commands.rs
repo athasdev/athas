@@ -51,6 +51,7 @@ pub fn agent_cli(agent: &str) -> Option<(&'static str, &'static str)> {
         "kimi-cli" => ("Kimi CLI", "kimi"),
         "opencode" => ("OpenCode", "opencode"),
         "qwen-code" => ("Qwen Code", "qwen"),
+        "cursor" => ("Cursor CLI", "agent"),
         "codex" | "codex-acp" => ("Codex CLI", "codex"),
         _ => return None,
     })

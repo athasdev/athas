@@ -68,6 +68,13 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         args: &["--acp", "--experimental-skills"],
         install_hint: "npm install -g @qwen-code/qwen-code",
     },
+    KnownAgent {
+        id: "cursor",
+        name: "Cursor",
+        binary: "agent",
+        args: &["acp"],
+        install_hint: "curl https://cursor.com/install -fsS | bash",
+    },
 ];
 
 /// The catalog id behind a session's agent id. Sessions made before Athas moved Claude to ACP say
