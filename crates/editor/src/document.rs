@@ -575,20 +575,41 @@ impl Document {
         self.apply(items, EditKind::Insert);
     }
 
+    /// Comments or uncomments the selected lines in the language under each block, so a Vue,
+    /// Svelte or HTML file's `<script>` takes `//` and its `<style>` `/* */`, not `<!-- -->`.
     pub fn toggle_comment(&mut self) {
-        let language = self.syntax.language.clone();
-        if let Some(prefix) = language.line_comment {
-            self.toggle_line_comment(prefix);
-        } else if let Some((open, close)) = language.block_comment {
-            self.toggle_block_comment(open, close);
+        type Style = (Option<&'static str>, Option<(&'static str, &'static str)>);
+        let mut groups: Vec<(Style, Vec<(usize, usize)>)> = Vec::new();
+        for block in self.line_blocks() {
+            let at = self.buffer.line_start(block.0) + self.buffer.indent_len(block.0);
+            let language = self.syntax.language_at(self.buffer.rope(), at);
+            let style = (language.line_comment, language.block_comment);
+            match groups.iter_mut().find(|(existing, _)| *existing == style) {
+                Some((_, blocks)) => blocks.push(block),
+                None => groups.push((style, vec![block])),
+            }
         }
+        let mut edits: Vec<Edit> = Vec::new();
+        for (style, blocks) in groups {
+            match style {
+                (Some(prefix), _) => edits.extend(self.line_comment_edits(prefix, &blocks)),
+                (None, Some((open, close))) => edits.extend(self.block_comment_edits(open, close, &blocks)),
+                (None, None) => {}
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        // Groups come one after another; the edits go in text order.
+        edits.sort_by_key(|(range, _)| range.start);
+        let targets = self.selections.iter().map(|selection| Target::Mapped { anchor: selection.anchor, head: selection.head }).collect();
+        self.apply_edits(edits, targets, EditKind::Other);
     }
 
-    fn toggle_line_comment(&mut self, prefix: &str) {
-        let blocks = self.line_blocks();
+    fn line_comment_edits(&self, prefix: &str, blocks: &[(usize, usize)]) -> Vec<Edit> {
         let lines: Vec<usize> = blocks.iter().flat_map(|(first, last)| *first..=*last).filter(|line| !self.buffer.is_blank_line(*line)).collect();
         if lines.is_empty() {
-            return;
+            return Vec::new();
         }
         let commented = lines.iter().all(|line| self.buffer.line(*line).trim_start().starts_with(prefix));
         let mut edits: Vec<Edit> = Vec::new();
@@ -602,7 +623,7 @@ impl Document {
             }
         } else {
             // Comment at the shallowest indent of each block so the markers line up.
-            for (first, last) in blocks {
+            for &(first, last) in blocks {
                 let block_lines: Vec<usize> = (first..=last).filter(|line| !self.buffer.is_blank_line(*line)).collect();
                 let indent = block_lines.iter().map(|line| self.buffer.indent_len(*line)).min().unwrap_or(0);
                 for line in block_lines {
@@ -611,13 +632,12 @@ impl Document {
                 }
             }
         }
-        let targets = self.selections.iter().map(|selection| Target::Mapped { anchor: selection.anchor, head: selection.head }).collect();
-        self.apply_edits(edits, targets, EditKind::Other);
+        edits
     }
 
-    fn toggle_block_comment(&mut self, open: &str, close: &str) {
+    fn block_comment_edits(&self, open: &str, close: &str, blocks: &[(usize, usize)]) -> Vec<Edit> {
         let mut edits: Vec<Edit> = Vec::new();
-        for (first, last) in self.line_blocks() {
+        for &(first, last) in blocks {
             let start = self.buffer.line_start(first) + self.buffer.indent_len(first);
             let end = self.buffer.line_end(last);
             let text = self.buffer.slice(start..end);
@@ -633,8 +653,7 @@ impl Document {
                 edits.push((end..end, format!(" {close}")));
             }
         }
-        let targets = self.selections.iter().map(|selection| Target::Mapped { anchor: selection.anchor, head: selection.head }).collect();
-        self.apply_edits(edits, targets, EditKind::Other);
+        edits
     }
 
     pub fn undo(&mut self) -> bool {
@@ -1120,6 +1139,44 @@ mod tests {
         assert_eq!(document.buffer.text(), "// fn a() {\n//     b();\n// }");
         document.toggle_comment();
         assert_eq!(document.buffer.text(), "fn a() {\n    b();\n}");
+    }
+
+    /// A parsed document of `path`'s language with the caret at `|` in `text`.
+    fn parsed(path: &str, text: &str) -> Document {
+        let caret = text.find('|').expect("a caret");
+        let mut document = Document::new(&text.replacen('|', "", 1), language_for_path(Path::new(path)));
+        let rope = document.buffer.rope().clone();
+        document.syntax.reparse_now(&rope);
+        document.set_cursor(caret);
+        document
+    }
+
+    #[test]
+    fn comments_take_the_embedded_language() {
+        let vue = "<template>\n  <div>{{ count }}</div>\n</template>\n\n<script>\nconst count = 1\n</script>\n\n<style>\ndiv { color: red; }\n</style>\n";
+        let at = |line: &str| vue.replacen(line, &format!("|{line}"), 1);
+
+        let mut document = parsed("a.vue", &at("const count"));
+        document.toggle_comment();
+        assert!(document.buffer.text().contains("\n// const count = 1\n"), "{}", document.buffer.text());
+        document.toggle_comment();
+        assert_eq!(document.buffer.text(), vue);
+
+        let mut document = parsed("a.vue", &at("div { color"));
+        document.toggle_comment();
+        assert!(document.buffer.text().contains("\n/* div { color: red; } */\n"), "{}", document.buffer.text());
+        document.toggle_comment();
+        assert_eq!(document.buffer.text(), vue);
+
+        // The template is HTML.
+        let mut document = parsed("a.vue", &at("<div>"));
+        document.toggle_comment();
+        assert!(document.buffer.text().contains("\n  <!-- <div>{{ count }}</div> -->\n"), "{}", document.buffer.text());
+
+        // A script in an HTML file too.
+        let mut document = parsed("a.html", "<p>hi</p>\n<script>\n|let a = 1;\n</script>\n");
+        document.toggle_comment();
+        assert_eq!(document.buffer.text(), "<p>hi</p>\n<script>\n// let a = 1;\n</script>\n");
     }
 
     #[test]
