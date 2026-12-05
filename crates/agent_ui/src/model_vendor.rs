@@ -99,6 +99,7 @@ pub fn provider_icon(id: &str) -> IconName {
         "qwen" | "alibaba" | "qwen-code" => IconName::BrandQwen,
         "opencode" => IconName::BrandOpencode,
         "github-copilot" | "copilot" | "github-copilot-cli" => IconName::BrandGithub,
+        "cursor" => IconName::BrandCursor,
         _ => IconName::Sparkle,
     }
 }
@@ -183,6 +184,7 @@ mod tests {
         assert_eq!(model_icon("athas", "x-ai/grok-4"), IconName::BrandXai);
         assert_eq!(model_icon("openai", "gpt-5"), IconName::BrandOpenai);
         assert_eq!(provider_icon("claude-acp"), IconName::BrandClaude);
+        assert_eq!(provider_icon("cursor"), IconName::BrandCursor);
         assert_eq!(provider_icon("athas"), IconName::Sparkle);
     }
 

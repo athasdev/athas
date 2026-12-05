@@ -1,0 +1,41 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.cursor",
+  "name": "Cursor",
+  "displayName": "Cursor",
+  "description": "Cursor's coding agent with native ACP support.",
+  "version": "1.0.0",
+  "publisher": "Cursor",
+  "categories": ["Agent"],
+  "agents": [
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "binaryName": "agent",
+      "description": "Sign in with your Cursor account (agent login) or CURSOR_API_KEY.",
+      "args": ["acp"],
+      "install": {
+        "runtime": "binary",
+        "package": "cursor-agent",
+        "version": "2026.12.02-5c6ebdc",
+        "command": "dist-package/cursor-agent",
+        "commandsByPlatform": {
+          "darwin-arm64": "dist-package/cursor-agent",
+          "darwin-x64": "dist-package/cursor-agent",
+          "linux-arm64": "dist-package/cursor-agent",
+          "linux-x64": "dist-package/cursor-agent",
+          "win32-arm64": "dist-package/cursor-agent.cmd",
+          "win32-x64": "dist-package/cursor-agent.cmd"
+        },
+        "downloadUrls": {
+          "darwin-arm64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/darwin/arm64/agent-cli-package.tar.gz",
+          "darwin-x64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/darwin/x64/agent-cli-package.tar.gz",
+          "linux-arm64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/linux/arm64/agent-cli-package.tar.gz",
+          "linux-x64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/linux/x64/agent-cli-package.tar.gz",
+          "win32-arm64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/windows/arm64/agent-cli-package.zip",
+          "win32-x64": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/windows/x64/agent-cli-package.zip"
+        }
+      }
+    }
+  ]
+}
