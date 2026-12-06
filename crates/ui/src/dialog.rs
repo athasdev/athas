@@ -231,7 +231,7 @@ impl RenderOnce for Dialog {
                         .child(div().flex().items_center().gap(px(4.)).children(header_actions).when(!hide_header, |this| this.child(header_close))),
                 )
             })
-            .map(|this| if scrollable { this.child(crate::with_scrollbar(body, crate::Scrollbar::new("dialog-scrollbar", &scroll))) } else { this.child(body) })
+            .map(|this| if scrollable { this.child(crate::with_scrollbar_on(body, crate::Scrollbar::new("dialog-scrollbar", &scroll), Plane::Overlay)) } else { this.child(body) })
             .when(!footer.is_empty(), |this| {
                 this.child(
                     div()

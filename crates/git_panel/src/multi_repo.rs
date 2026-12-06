@@ -537,7 +537,6 @@ impl GitPanel {
 
     /// Source Control with several repositories: a header, then one section per repository.
     pub(crate) fn render_multi(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let root_key = path_key(&self.root);
         let mut sections: Vec<AnyElement> = Vec::new();
 
@@ -582,7 +581,6 @@ impl GitPanel {
             )
             .child(self.render_header_buttons(cx));
         let more = self.render_more_button(cx);
-        let plane = colors.background;
 
         div()
             .flex()
@@ -590,7 +588,7 @@ impl GitPanel {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Source Control").detail(detail).more(more).trailing(header_buttons))
-            .child(ui::faded_scroll(
+            .child(
                 div()
                     .id("git-multi-scroll")
                     .flex()
@@ -602,10 +600,8 @@ impl GitPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.multi_scroll)
                     .children(sections)
-                    .scrollbar(window, cx),
-                &self.multi_scroll,
-                plane,
-            ).flex_1())
+                    .scrollbar_with_on(ui::Plane::Page, &self.multi_scroll),
+            )
             .into_any_element()
     }
 

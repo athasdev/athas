@@ -532,12 +532,8 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .children(empty)
             .when(count > 0, |this| {
                 this.child(
-                    ui::faded_list_scroll(
-                        ui::with_scrollbar(list, ui::Scrollbar::list("picker-scrollbar", &self.list).always().priority(3)),
-                        &self.list,
-                        colors.overlay,
-                    )
-                    .flex_1(),
+                    ui::with_scrollbar_on(list, ui::Scrollbar::list("picker-scrollbar", &self.list).always().priority(3), ui::Plane::Overlay)
+                        .flex_1(),
                 )
             })
             .child(footer)

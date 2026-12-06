@@ -1158,7 +1158,7 @@ impl Render for ExtensionsView {
                         .flex_1()
                         .min_h_0()
                         .child(div().flex_none().w_full().child(header))
-                        .child(ui::faded_scroll(catalog, &self.list_scroll, colors.background).flex_1().min_h_0())
+                        .child(catalog)
                         .into_any_element()
                 }
             }

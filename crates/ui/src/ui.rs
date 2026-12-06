@@ -77,8 +77,8 @@ pub use popover::{Popover, PopoverHeader, anchored_overlay};
 pub use progress::{Progress, ProgressCircle, ProgressTone, ToggleGroup, ToggleOption};
 pub use questionnaire::{Questionnaire, QuestionnaireChoice, QuestionnaireEvent, QuestionnaireQuestion};
 pub use resource_drag::{DraggedResource, DraggedResourcePreview, WORKTREE_KIND};
-pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar};
-pub use scroll_fade::{faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll};
+pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar, with_scrollbar_on};
+pub use scroll_fade::{FadePlane, edge_fades, faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll, plane_color};
 pub use select::{Select, SelectEvent, SelectOption, SelectSearch, SelectVariant, SelectWidth, trigger_inset};
 pub use step_slider::{StepSlider, StepSliderStep};
 pub use surfaces::{

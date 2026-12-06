@@ -8,6 +8,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use ai_providers::{Connection, SecretStore, catalog, secrets};
+use ui::WithScrollbar as _;
 use ui::scale::px;
 use ui::OpenOutbound;
 use gpui::{
@@ -254,7 +255,7 @@ impl ProviderKeyDialog {
         }));
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let visible = filter(&self.providers, self.search.read(cx).text());
         let rows: Vec<AnyElement> = visible
@@ -290,6 +291,7 @@ impl ProviderKeyDialog {
             .w(px(200.))
             .flex_none()
             .overflow_y_scroll()
+            .scrollbar_on(ui::Plane::Overlay, window, cx)
             .p(px(4.))
             .flex()
             .flex_col()
@@ -394,8 +396,8 @@ impl ProviderKeyDialog {
 }
 
 impl Render for ProviderKeyDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.render_list(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.render_list(window, cx);
         let detail = self.render_detail(cx);
         Dialog::new("provider-api-keys", "API keys")
             .icon(IconName::Key)

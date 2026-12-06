@@ -8,6 +8,7 @@
 //!
 //! `ATHAS_AGENT_FIXTURE` sets the session's transcript (see `agent_ui::SessionView`),
 //! `ATHAS_SNAPSHOT_COMPOSER_MENU` (`effort` or `preferences`) opens a composer menu,
+//! `ATHAS_SNAPSHOT_CHANGES` opens the Changes sidebar in the session's side column,
 //! `ATHAS_SNAPSHOT_SCROLL=x,y:dy[:times]` turns the wheel over a point (negative `dy` scrolls
 //! down);
 //! `ATHAS_SNAPSHOT_DROP=x,y:/path[:/path]` drops files on the window at that point, as the
@@ -324,6 +325,10 @@ fn main() -> Result<()> {
             }
             "skills" => {
                 let view = cx.new(|cx| SkillsView::with_roots(skill_roots.clone().unwrap_or_default(), window, cx));
+                // `ATHAS_SNAPSHOT_MARKETPLACE` opens the catalog tab instead of the library.
+                if std::env::var_os("ATHAS_SNAPSHOT_MARKETPLACE").is_some() {
+                    view.update(cx, |view, cx| view.show_marketplace(cx));
+                }
                 Root { centre: view.into(), dock: None, page: false }
             }
             _ => {
@@ -331,6 +336,10 @@ fn main() -> Result<()> {
                 let session = cx.new(|cx| SessionView::new(info, window, cx));
                 if let Ok(menu) = std::env::var("ATHAS_SNAPSHOT_COMPOSER_MENU") {
                     session.update(cx, |session, cx| session.show_composer_menu(&menu, window, cx));
+                }
+                // The Changes sidebar in the side column's place, as clicking a Changes row opens it.
+                if std::env::var_os("ATHAS_SNAPSHOT_CHANGES").is_some() {
+                    session.update(cx, |session, cx| session.show_changes_panel(cx));
                 }
                 // The side column is part of the session view; `dock` adds connectors to it.
                 Root { centre: session.into(), dock: None, page: false }

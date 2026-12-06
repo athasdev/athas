@@ -220,11 +220,10 @@ impl GitPanel {
     /// Changes, which is the panel: the composer, the toolbar and the list, with nothing to
     /// unfold. It was a row you clicked open above its own contents -- a heading for a section
     /// that had no sibling to be chosen over, so the click only ever cost a click.
-    fn render_changes_section(&self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_changes_section(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         // The composer, the toolbar and the footer hold still; only the files move. Scrolling the
         // commit box off the top to reach a file, and losing the Commit button with it, made the
         // panel feel like a document rather than a tool.
-        let plane = ui::sidebar_fade_plane(cx);
         div()
             .flex()
             .flex_col()
@@ -233,7 +232,7 @@ impl GitPanel {
             .min_w_0()
             .child(self.render_composer(colors, cx))
             .child(self.render_changes_toolbar(cx))
-            .child(ui::faded_scroll(
+            .child(
                 div()
                     .id("git-scroll")
                     .flex()
@@ -247,10 +246,8 @@ impl GitPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.changes_scroll)
                     .child(self.render_changes(colors, cx))
-                    .scrollbar(window, cx),
-                &self.changes_scroll,
-                plane,
-            ).flex_1())
+                    .scrollbar_with_on(ui::Plane::Page, &self.changes_scroll),
+            )
     }
 
     /// The bar over the list: the file count, the filter behind its button, then Compare.
@@ -1115,7 +1112,7 @@ impl Render for GitPanel {
                 let title = self.render_title_only(cx).into_any_element();
                 let identity = self.render_identity(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
-                let changes = self.render_changes_section(&colors, window, cx).into_any_element();
+                let changes = self.render_changes_section(&colors, cx).into_any_element();
                 let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
                 let footer = self.render_footer(&colors, cx).into_any_element();
                 div()

@@ -335,6 +335,15 @@ pub struct SessionView {
     pub(crate) rules_budget_task: Option<Task<()>>,
     /// The side column's boxes, made the first time the column shows.
     pub(crate) side_boxes: Option<Entity<crate::dock_view::SessionDockView>>,
+    /// Where the open file's diff is scrolled.
+    pub(crate) changes_scroll: gpui::ScrollHandle,
+    /// The file whose diff is open in the pane beside the rail.
+    pub(crate) changes_file: Option<PathBuf>,
+    /// The rail's and its detail pane's widths while the user drags the island's edge, and the
+    /// drag in progress.
+    pub(crate) side_width: Option<f32>,
+    pub(crate) detail_width: Option<f32>,
+    pub(crate) side_drag: Option<crate::dock_view::SideDrag>,
     /// Whether the view was wide enough for the side column when last measured.
     pub(crate) side_wide: Option<bool>,
     /// Re-reads attached open files from their editors while any is attached.
@@ -717,6 +726,11 @@ impl SessionView {
             tab_watch: None,
             rules_budget_task: None,
             side_boxes: None,
+            changes_file: None,
+            changes_scroll: gpui::ScrollHandle::new(),
+            side_width: None,
+            detail_width: None,
+            side_drag: None,
             side_wide: None,
             seen_at: None,
             following: cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).ai_follow_agent),

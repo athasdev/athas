@@ -350,6 +350,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .scrollbar(window, cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)

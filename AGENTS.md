@@ -57,6 +57,33 @@ the user sees one new window rather than one per edit.
 Don't spawn subagents for this kind of interactive UI work: they share `target/`, wait on each
 other's build lock, and one agent's half-finished edit breaks the other's build. Do it yourself.
 
+## Every scrolling surface fades at its clipped edge
+
+A list that runs past its box must say so. Whichever edge is hiding a row fades into the plane
+behind it (`crates/ui/src/scroll_fade.rs`), and the fade goes flat the moment everything fits --
+the scrollbar only shows while you are already scrolling, so the fade is the sign that there is
+more. There is no surface this is optional on: a sidebar list, a settings page, a dialog body, a
+menu, a popover, a log, a preview inside a card.
+
+The fade rides with the scrollbar, so you get it by attaching the bar the usual way:
+
+- a scrolling div: `.scrollbar(window, cx)` or `.scrollbar_with(&handle)`;
+- a `uniform_list` or `list`, which cannot take a child: `ui::with_scrollbar(element, bar)`;
+- `ui::ScrollArea`, which builds both itself.
+
+Each has an `_on` twin that names the plane the surface sits on -- `scrollbar_on`,
+`scrollbar_with_on`, `with_scrollbar_on`, `ScrollArea::plane` -- because the fade has to be the
+colour behind it: `Plane::Content` (the default) for the editor and document areas,
+`Plane::Page` for the sidebar and the panels on the chrome, `Plane::Overlay` for menus,
+popovers, dialogs and the command surface. The wrong plane shows as a grey band at the edge.
+
+`ui::faded_scroll`, `faded_list_scroll` and `faded_uniform_scroll` wrap an element that already
+has its bar elsewhere; `faded_scroll_x` is the sideways one, for a strip of tabs. Reading the
+offset needs a `ScrollHandle`, so a surface with nowhere to keep one keeps it on its view (see
+`MarkdownField::slash_scroll`) rather than going without.
+
+Code blocks are the exception: they scroll sideways and a fade over them would dim the code.
+
 ## GPUI re-entrancy (this crashed the app several times)
 
 An entity can't be read or updated while it is being updated. These all panic

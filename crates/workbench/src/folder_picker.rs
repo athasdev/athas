@@ -234,7 +234,7 @@ impl Render for FolderPicker {
                         .leading_icon(IconName::Folder)
                         .on_click(cx.listener(move |this, _, _, cx| this.navigate(&path, cx)))
                 }))
-                .scrollbar(window, cx)
+                .scrollbar_on(ui::Plane::Overlay, window, cx)
                 .into_any_element(),
         };
         Dialog::new("folder-picker", "Open Folder")

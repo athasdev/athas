@@ -82,6 +82,7 @@ pub mod provider_key_dialog;
 pub mod pull_request;
 mod quote;
 mod render;
+mod changes_panel;
 pub mod review;
 mod selection;
 pub mod session_commands;

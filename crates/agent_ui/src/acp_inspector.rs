@@ -5,6 +5,7 @@
 
 use std::{collections::HashSet, time::Duration};
 
+use ui::WithScrollbar as _;
 use ui::scale::px;
 use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
@@ -173,7 +174,7 @@ impl AcpInspectorView {
         cx.notify();
     }
 
-    fn render_messages(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_messages(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let colors = cx.theme().colors.clone();
         let filter = self.filter(cx);
         let visible = traffic::filter(&self.messages, &filter);
@@ -257,7 +258,7 @@ impl AcpInspectorView {
                 rows.push(self.render_detail(message, cx));
             }
         }
-        div().flex().flex_col().flex_1().min_h_0().child(header).child(div().id("acp-log").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().children(rows)).into_any_element()
+        div().flex().flex_col().flex_1().min_h_0().child(header).child(div().id("acp-log").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().scrollbar(window, cx).children(rows)).into_any_element()
     }
 
     fn render_detail(&self, message: &Message, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -301,7 +302,7 @@ impl AcpInspectorView {
             .into_any_element()
     }
 
-    fn render_capabilities(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_capabilities(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.initialize.request.is_none() {
             return div().flex().flex_1().justify_center().pt(px(48.)).child(EmptyState::new("No initialize yet").message("This agent process has not sent initialize yet.")).into_any_element();
         }
@@ -324,6 +325,7 @@ impl AcpInspectorView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .scrollbar(window, cx)
             .child(div().flex().flex_col().gap(px(24.)).px(px(16.)).py(px(16.)).max_w(px(860.)).children(sections))
             .into_any_element()
     }
@@ -377,7 +379,7 @@ impl AcpInspectorView {
 }
 
 impl Render for AcpInspectorView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let process = self.selected_process().cloned();
         let filter = self.filter(cx);
@@ -512,8 +514,8 @@ impl Render for AcpInspectorView {
                     .when(has_sessions, |tabs| tabs.child(self.session.clone()))
             });
         let body = match self.tab {
-            Tab::Messages => self.render_messages(cx),
-            Tab::Capabilities => self.render_capabilities(cx),
+            Tab::Messages => self.render_messages(window, cx),
+            Tab::Capabilities => self.render_capabilities(window, cx),
         };
         root.child(tabs).child(body).into_any_element()
     }

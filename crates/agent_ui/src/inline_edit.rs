@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use ai_providers::{InlineEditor, SecretStore};
 use futures::StreamExt as _;
+use ui::WithScrollbar as _;
 use ui::scale::px;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled,
@@ -310,7 +311,7 @@ impl InlineEditPrompt {
         cx.emit(InlineEditEvent::Dismissed);
     }
 
-    fn render_preview(&self, original: &str, replacement: &str, cx: &App) -> impl IntoElement + use<> {
+    fn render_preview(&self, original: &str, replacement: &str, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let colors = cx.theme().colors.clone();
         let theme = cx.theme().clone();
         let path = std::path::Path::new(&self.request.path);
@@ -367,6 +368,7 @@ impl InlineEditPrompt {
             .id("inline-edit-preview")
             .max_h(px(260.))
             .overflow_y_scroll()
+            .scrollbar(window, cx)
             .rounded(metrics::radius_md())
             .border_1()
             .border_color(cx.theme().colors.border)
@@ -466,13 +468,13 @@ pub fn rebase_range(previous: &str, next: &str, range: Range<usize>) -> Option<R
 }
 
 impl Render for InlineEditPrompt {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let (status, preview): (Option<gpui::AnyElement>, Option<gpui::AnyElement>) = match &self.state {
             State::Idle => (None, None),
             State::Running { partial, .. } => (
                 Some(div().text_color(colors.subtle_foreground).child("Editing…").into_any_element()),
-                (!partial.is_empty()).then(|| self.render_preview(&self.original, partial, cx).into_any_element()),
+                (!partial.is_empty()).then(|| self.render_preview(&self.original, partial, window, cx).into_any_element()),
             ),
             State::Done(edit) => {
                 let (added, removed) = crate::review::hunks::count_lines(&edit.hunks);
@@ -485,7 +487,7 @@ impl Render for InlineEditPrompt {
                             .child(div().text_color(colors.git_deleted).child(format!("−{removed}")))
                             .into_any_element(),
                     ),
-                    Some(self.render_preview(&edit.original, &edit.replacement, cx).into_any_element()),
+                    Some(self.render_preview(&edit.original, &edit.replacement, window, cx).into_any_element()),
                 )
             }
             State::Failed(error) => (

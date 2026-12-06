@@ -285,7 +285,7 @@ impl Render for ProjectIconPicker {
                 command_surface::list("icon-options")
                     .children(empty.map(|message| command_surface::empty(message, cx)))
                     .children(rows)
-                    .scrollbar_with(&self.scroll),
+                    .scrollbar_with_on(ui::Plane::Overlay, &self.scroll),
             )
             .when(self.current.is_some(), |this| {
                 this.child(command_surface::footer(cx).child(

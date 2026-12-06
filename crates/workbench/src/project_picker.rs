@@ -730,9 +730,9 @@ impl Render for ProjectPicker {
                 .child(close),
         };
         let body: AnyElement = match self.step {
-            Step::Picker => command_surface::list("project-picker-list").children(self.render_picker(cx)).scrollbar_with(&self.scroll).into_any_element(),
-            Step::Source => command_surface::list("project-starters").children(self.render_sources(cx)).scrollbar_with(&self.scroll).into_any_element(),
-            Step::Details => command_surface::list("new-project-form").child(self.render_details(cx)).scrollbar(window, cx).into_any_element(),
+            Step::Picker => command_surface::list("project-picker-list").children(self.render_picker(cx)).scrollbar_with_on(ui::Plane::Overlay, &self.scroll).into_any_element(),
+            Step::Source => command_surface::list("project-starters").children(self.render_sources(cx)).scrollbar_with_on(ui::Plane::Overlay, &self.scroll).into_any_element(),
+            Step::Details => command_surface::list("new-project-form").child(self.render_details(cx)).scrollbar_on(ui::Plane::Overlay, window, cx).into_any_element(),
             Step::Creating => div()
                 .flex()
                 .flex_col()

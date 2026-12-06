@@ -11,6 +11,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, ThemeColors};
 use ui::TooltipExt as _;
+use ui::WithScrollbar as _;
 use ui::{Badge, Button, ButtonSize, ButtonTone, ButtonVariant, Icon, IconName, IconSize, MenuEntry, MenuItem, OpenMenu, metrics, pane_header, typography};
 
 use crate::{
@@ -848,7 +849,7 @@ impl DebuggerView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.console_scroll)
+                    .scrollbar_with(&self.console_scroll)
                     .py(px(4.))
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_sm())
@@ -899,6 +900,7 @@ impl Render for DebuggerView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .scrollbar_with(&self.panel_scroll)
                     .py(px(4.))
                     .gap(px(1.))
                     .children(rows)

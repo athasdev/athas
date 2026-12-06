@@ -507,12 +507,13 @@ impl Workbench {
             _ => None,
         };
         // The header moves the window on a press and drag; its buttons keep their press so a
-        // slight move between down and up does not swallow the click (Fullscreen, New, More).
+        // slight move between down and up does not swallow the click (New, More).
+        // Fullscreen lives in the More actions menu rather than the strip.
+        let more_session = front_session.clone();
         let actions = crate::over_drag_region(pane_actions().id(gpui::ElementId::Name(format!("centre-actions-{group_id}").into())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(vim_editor, |this, editor| this.child(editor::VimModeIndicator::new(editor)))
             .when_some(front_session, |this, id| {
-                let key = format!("session-more-{}", id.0);
                 let side_shown = agent_ui::session_side_panel_shown(cx);
                 this.child(
                     Button::icon(gpui::ElementId::Name(format!("session-side-{}", id.0).into()), IconName::SidebarRight)
@@ -529,13 +530,6 @@ impl Workbench {
                         .tooltip(if has_server { "Open dev server" } else { "Open browser" })
                         .on_click(cx.listener(move |this, _, window, cx| this.open_session_browser_for(&session, None, true, window, cx)))
                 })
-                .child(
-                    Button::icon(gpui::ElementId::Name(key.into()), IconName::Dots)
-                        .size(ButtonSize::Small)
-                        .tooltip("More actions")
-                        .active(self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == SESSION_MORE_MENU))
-                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.show_session_more_actions(group_id, &id, event.position(), window, cx))),
-                )
             })
             .when(split, |this| {
                 this.child(
@@ -558,14 +552,17 @@ impl Workbench {
                         .shortcut(platform.shortcut("⌘N", "Ctrl+N"))
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewSession), cx)),
                 )
-                .child(
-                    Button::icon("centre-maximize", if self.fullscreen_group.is_some() { IconName::ArrowsIn } else { IconName::ArrowsOut })
+            })
+            // The More actions menu carries Fullscreen, so it stands wherever that group can be
+            // made fullscreen -- the trailing group -- as well as over any session.
+            .when(trailing || more_session.is_some(), |this| {
+                this.child(
+                    Button::icon(gpui::ElementId::Name(format!("centre-more-{group_id}").into()), IconName::Dots)
                         .size(ButtonSize::Small)
-                        .tooltip(if self.fullscreen_group.is_some() { "Exit fullscreen" } else { "Fullscreen" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.fullscreen_group = if this.fullscreen_group.is_some() { None } else { Some(group_id) };
-                            this.centre_maximized = this.fullscreen_group.is_some();
-                            cx.notify();
+                        .tooltip("More actions")
+                        .active(self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == SESSION_MORE_MENU))
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.show_group_more_actions(group_id, more_session.clone(), event.position(), window, cx)
                         })),
                 )
             });
@@ -1280,54 +1277,80 @@ impl Workbench {
     /// `position` (the header's … button).
     pub fn show_front_session_more_actions(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(group) = self.state.focused_panes().map(|panes| panes.active) else { return };
-        if let Some(TabItem::Session { id }) = self.state.focused_tabs().and_then(|tabs| tabs.active_item()).cloned() {
-            self.show_session_more_actions(group, &id, position, window, cx);
-        }
+        let id = match self.state.focused_tabs().and_then(|tabs| tabs.active_item()).cloned() {
+            Some(TabItem::Session { id }) => Some(id),
+            _ => None,
+        };
+        self.show_group_more_actions(group, id, position, window, cx);
     }
 
-    fn show_session_more_actions(&mut self, group_id: u64, id: &workspace::SessionId, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The header's More actions menu: the session's own actions when one is in front, and
+    /// Fullscreen, which this menu holds in place of a button on the tab strip.
+    fn show_group_more_actions(
+        &mut self,
+        group_id: u64,
+        id: Option<workspace::SessionId>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == SESSION_MORE_MENU) {
             self.close_menu(window, cx);
             return;
         }
         let weak = cx.weak_entity();
-        let view = self.centre_views.get(&format!("session:{}", id.0)).and_then(|view| view.session.clone());
-        let (has_plan, has_messages) = view.as_ref().map_or((false, false), |view| {
-            let transcript = view.read(cx).transcript();
-            (!transcript.plan.is_empty(), !transcript.entries.is_empty())
-        });
         let mut entries: Vec<ui::MenuEntry> = Vec::new();
-        // The plan unfolds in the session's side column (`openSessionTool(chatId, "plan")`).
-        if has_plan {
-            let (weak, id) = (weak.clone(), id.clone());
-            entries.push(
-                ui::MenuItem::new("Plan")
-                    .icon(IconName::ListChecks)
-                    .on_select(move |_, cx| {
-                        weak.update(cx, |this, cx| this.open_session_plan(&id.0, cx)).ok();
-                    })
-                    .into(),
-            );
-        }
-        if !entries.is_empty() {
+        if let Some(id) = id.as_ref() {
+            let view = self.centre_views.get(&format!("session:{}", id.0)).and_then(|view| view.session.clone());
+            let (has_plan, has_messages) = view.as_ref().map_or((false, false), |view| {
+                let transcript = view.read(cx).transcript();
+                (!transcript.plan.is_empty(), !transcript.entries.is_empty())
+            });
+            // The plan unfolds in the session's side column (`openSessionTool(chatId, "plan")`).
+            if has_plan {
+                let (weak, id) = (weak.clone(), id.clone());
+                entries.push(
+                    ui::MenuItem::new("Plan")
+                        .icon(IconName::ListChecks)
+                        .on_select(move |_, cx| {
+                            weak.update(cx, |this, cx| this.open_session_plan(&id.0, cx)).ok();
+                        })
+                        .into(),
+                );
+                entries.push(ui::MenuEntry::Separator);
+            }
+            let run = |action: Box<dyn gpui::Action>| {
+                let weak = weak.clone();
+                let id = id.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    // The action works on the session in front, so this one comes to the front first.
+                    weak.update(cx, |this, cx| this.update_state(cx, |state| {
+                        state.focus_group(group_id);
+                        state.open_session(&id);
+                    }))
+                    .ok();
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }
+            };
+            entries.push(ui::MenuItem::new("Open as Markdown").icon(IconName::File).on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript))).into());
+            entries.push(ui::MenuItem::new("Share").icon(IconName::Upload).disabled(!has_messages).on_select(run(Box::new(collaboration::ShareSession))).into());
+            entries.push(ui::MenuItem::new("Open in New Window").icon(IconName::WindowExpand).on_select(run(Box::new(crate::agent_commands::OpenAgentInNewWindow))).into());
             entries.push(ui::MenuEntry::Separator);
         }
-        let run = |action: Box<dyn gpui::Action>| {
-            let weak = weak.clone();
-            let id = id.clone();
-            move |window: &mut Window, cx: &mut App| {
-                // The action works on the session in front, so this one comes to the front first.
-                weak.update(cx, |this, cx| this.update_state(cx, |state| {
-                    state.focus_group(group_id);
-                    state.open_session(&id);
-                }))
-                .ok();
-                window.dispatch_action(action.boxed_clone(), cx);
-            }
-        };
-        entries.push(ui::MenuItem::new("Open as Markdown").icon(IconName::File).on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript))).into());
-        entries.push(ui::MenuItem::new("Share").icon(IconName::Upload).disabled(!has_messages).on_select(run(Box::new(collaboration::ShareSession))).into());
-        entries.push(ui::MenuItem::new("Open in New Window").icon(IconName::WindowExpand).on_select(run(Box::new(crate::agent_commands::OpenAgentInNewWindow))).into());
+        let full_screen = self.fullscreen_group.is_some();
+        entries.push(
+            ui::MenuItem::new(if full_screen { "Exit Fullscreen" } else { "Fullscreen" })
+                .icon(if full_screen { IconName::ArrowsIn } else { IconName::ArrowsOut })
+                .on_select(move |_, cx| {
+                    weak.update(cx, |this, cx| {
+                        this.fullscreen_group = if this.fullscreen_group.is_some() { None } else { Some(group_id) };
+                        this.centre_maximized = this.fullscreen_group.is_some();
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .into(),
+        );
         self.open_menu = Some(ui::OpenMenu::sized(SESSION_MORE_MENU, entries, ui::MenuSize::Default, position, gpui::Anchor::TopRight, window, cx, |this, _| this.open_menu = None));
         cx.notify();
     }

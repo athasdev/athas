@@ -92,6 +92,7 @@ pub struct Button {
     medium_weight: bool,
     filled_when_active: bool,
     solid_icon: bool,
+    icon_size: Option<IconSize>,
     quiet_hover: bool,
     tooltip_wait: Option<std::time::Duration>,
     shrink: bool,
@@ -142,6 +143,7 @@ impl Button {
             medium_weight: true,
             filled_when_active: false,
             solid_icon: false,
+            icon_size: None,
             quiet_hover: false,
             tooltip_wait: None,
             shrink: false,
@@ -255,6 +257,13 @@ impl Button {
     /// icons are the navigation itself and a hairline outline reads as a toolbar.
     pub fn solid_icon(mut self) -> Self {
         self.solid_icon = true;
+        self
+    }
+
+    /// Draws the icon at a size of its own rather than the one the button's size implies: the
+    /// activity rail, where the icon is the whole control and wants the room.
+    pub fn icon_size(mut self, size: IconSize) -> Self {
+        self.icon_size = Some(size);
         self
     }
 
@@ -438,8 +447,9 @@ impl RenderOnce for Button {
         let icon_color = fg;
         // Icons are `currentColor` in the original: they follow the label on hover.
         let icon_hover = (!self.disabled && hover_fg != fg).then_some(hover_fg);
-        let icon = |name: IconName, filled: bool| {
-            let icon = Icon::new(name).size(spec.icon).color(icon_color).filled(filled);
+        let icon_size = self.icon_size.unwrap_or(spec.icon);
+        let icon = move |name: IconName, filled: bool| {
+            let icon = Icon::new(name).size(icon_size).color(icon_color).filled(filled);
             match icon_hover {
                 Some(color) => icon.group_hover_color(BUTTON_GROUP, color),
                 None => icon,
@@ -482,7 +492,7 @@ impl RenderOnce for Button {
         }
 
         if let Some(path) = self.icon_path {
-            let icon = Icon::from_path(path).size(spec.icon).color(icon_color);
+            let icon = Icon::from_path(path).size(icon_size).color(icon_color);
             button = button.child(match icon_hover {
                 Some(color) => icon.group_hover_color(BUTTON_GROUP, color),
                 None => icon,

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use ui::scale::px;
 use gpui::{AnyElement, App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Render, SharedString, Window, div, prelude::*,};
 use theme::{ActiveTheme, ThemeColors};
-use ui::{Avatar, Button, ButtonSize, Icon, IconName, IconSize, metrics, typography};
+use ui::{Avatar, Button, ButtonSize, Icon, IconName, IconSize, WithScrollbar, metrics, typography};
 
 use crate::{
     git::{self, ChangedFile, CommitDetails},
@@ -197,7 +197,7 @@ impl CommitView {
 }
 
 impl Render for CommitView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let container = div()
             .id("git-commit-view")
@@ -224,6 +224,7 @@ impl Render for CommitView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .scrollbar(window, cx)
                 .px(px(16.))
                 .py(px(12.))
                 .child(

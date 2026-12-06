@@ -50,27 +50,6 @@ impl SessionView {
         self.open_changes(call_id, changes, cx);
     }
 
-    /// A Changes row: the file's net change over the session, from its state before the first
-    /// edit to after the last (`openAgentSessionReview([change])`).
-    pub(crate) fn open_net_diff(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        let mut net: Option<FileChange> = None;
-        for entry in &self.transcript.entries {
-            let crate::thread::Entry::ToolCall(call) = entry else { continue };
-            for (changed, old, new) in call.diffs() {
-                if changed.as_path() != path {
-                    continue;
-                }
-                match &mut net {
-                    Some(change) => change.new = new.to_string(),
-                    None => net = Some(FileChange { path: changed.clone(), old: old.map(str::to_string), new: new.to_string() }),
-                }
-            }
-        }
-        let Some(change) = net else { return };
-        let key: String = path.to_string_lossy().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
-        self.open_changes(&format!("net-{key}"), vec![change], cx);
-    }
-
     fn open_changes(&mut self, call_id: &str, changes: Vec<FileChange>, cx: &mut Context<Self>) {
         if changes.is_empty() {
             return;

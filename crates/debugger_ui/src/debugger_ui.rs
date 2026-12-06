@@ -159,6 +159,8 @@ pub struct DebuggerView {
     pub(crate) open_menu: Option<OpenMenu>,
     pub(crate) console_input: Entity<TextInput>,
     pub(crate) console_scroll: ScrollHandle,
+    /// The stack, variables, watches and breakpoints share one panel, and its scroll.
+    pub(crate) panel_scroll: ScrollHandle,
     pub(crate) editing: Option<BreakpointEdit>,
     pub(crate) variable_edit: Option<VariableEdit>,
     java_start: Option<Task<()>>,
@@ -240,6 +242,7 @@ impl DebuggerView {
             open_menu: None,
             console_input,
             console_scroll: ScrollHandle::new(),
+            panel_scroll: ScrollHandle::new(),
             editing: None,
             variable_edit: None,
             java_start: None,

@@ -339,9 +339,10 @@ impl ImportDialog {
                     .child("No sites match")
                     .into_any_element()
             } else {
-                ui::with_scrollbar(
+                ui::with_scrollbar_on(
                     uniform_list("import-sites", shown, cx.processor(Self::render_sites)).track_scroll(&self.scroll).h(px(SITE_LIST_HEIGHT)).py(px(4.)),
                     ui::Scrollbar::uniform("import-sites-scrollbar", &self.scroll),
+                    ui::Plane::Overlay,
                 )
                 .into_any_element()
             })

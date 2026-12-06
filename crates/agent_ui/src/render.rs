@@ -142,7 +142,7 @@ impl Render for SessionView {
                                 .children(self.render_agent_state(cx))
                                 .children(self.render_plan(cx))
                                 .children(self.render_review_bar(cx))
-                                .children(self.render_permission(cx))
+                                .children(self.render_permission(window, cx))
                                 .children(self.render_elicitation(window, cx))
                                 .child(self.render_composer(window, cx)),
                         ),
@@ -206,7 +206,7 @@ impl Render for SessionView {
             .child(body)
             .child(self.render_session_drop_hint(cx))
             .children(self.render_effort_popover(cx))
-            .children(self.render_quote_card(cx))
+            .children(self.render_quote_card(window, cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
     }
 }
@@ -1699,7 +1699,7 @@ impl SessionView {
         )
     }
 
-    fn render_permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_permission(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let permission = self.permissions.front()?;
         let colors = colors(cx);
         let queued = self.permissions.len() - 1;
@@ -1804,6 +1804,7 @@ impl SessionView {
                 .w_full()
                 .max_h(px(288.))
                 .overflow_y_scroll()
+                .scrollbar(window, cx)
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -2162,7 +2163,7 @@ impl SessionView {
     /// the passage itself; truncated to 180px it says nothing about which part of the answer the
     /// prompt is about. They sit above the chips as what they are: the passage behind its rule,
     /// the reply under it.
-    fn render_quote_attachments(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_quote_attachments(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let colors = colors(cx);
         self.attachments
             .iter()
@@ -2186,7 +2187,7 @@ impl SessionView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(crate::quote::quote_block(text, cx))
+                                .child(crate::quote::quote_block(text, window, cx))
                                 .when(!reply.trim().is_empty(), |this| {
                                     this.child(div().text_size(typography::text_sm()).line_height(gpui::relative(typography::LEADING_ROW)).text_color(colors.foreground).child(reply.trim().to_string()))
                                 }),
@@ -2212,7 +2213,7 @@ impl SessionView {
     /// The composer's attachments. A handful show one chip each — its icon, its name and a way to
     /// take it off — because "2 files" never said *which* files; past that they fall back to a chip
     /// per kind that opens on its items.
-    fn render_attachment_groups(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_attachment_groups(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::attachment_groups;
         let mut groups = attachment_groups::groups(&self.attachments);
         // `render_quote_attachments` has already drawn these in full.
@@ -2317,7 +2318,7 @@ impl SessionView {
                                 })),
                         ),
                 )
-                .child(div().id("attachment-group-items").flex().flex_col().gap(px(1.)).max_h(px(256.)).overflow_y_scroll().children(rows))
+                .child(div().id("attachment-group-items").flex().flex_col().gap(px(1.)).max_h(px(256.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).children(rows))
         });
         Some(
             div()
@@ -2448,7 +2449,7 @@ impl SessionView {
             .unwrap_or_else(|| Icon::new(attachment_kind_icon(kind)).size(IconSize::XSmall).color(colors.subtle_foreground).into_any_element())
     }
 
-    fn render_composer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let running = self.is_running();
         let has_text = !self.composer.read(cx).text().trim().is_empty();
@@ -2503,8 +2504,8 @@ impl SessionView {
             vec![send_button("Send message", cx)]
         };
         let composer = self.composer.clone();
-        let quotes = self.render_quote_attachments(cx);
-        let attachments = self.render_attachment_groups(cx);
+        let quotes = self.render_quote_attachments(window, cx);
+        let attachments = self.render_attachment_groups(window, cx);
         let composer_box = div()
             .id("composer-box")
             .group("composer-box")

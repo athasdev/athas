@@ -27,6 +27,7 @@ pub struct Tab {
     pinned: bool,
     preview: bool,
     stretch: bool,
+    closable: bool,
     show_close: Option<bool>,
     close_shortcut: Option<SharedString>,
     forced_hover: bool,
@@ -50,6 +51,7 @@ impl Tab {
             pinned: false,
             preview: false,
             stretch: false,
+            closable: true,
             show_close: None,
             close_shortcut: None,
             forced_hover: false,
@@ -125,6 +127,13 @@ impl Tab {
         self
     }
 
+    /// A tab that cannot be closed, such as the ones that switch a page between its views: no
+    /// close button and no room kept for one, so the label sits in the middle of the pill.
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+
     /// Keeps the close button shown instead of only on hover; by default it shows on the tab in
     /// front (`tabCloseButtonVisibility`).
     pub fn show_close(mut self, show: bool) -> Self {
@@ -185,8 +194,11 @@ impl RenderOnce for Tab {
             .gap(metrics::chrome_gap())
             .h(metrics::tab())
             .when(self.stretch, |this| this.flex_1().min_w_0().justify_center().px(px(20.)))
-            .when(!self.stretch, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(8.)).pr(px(28.)))
-            .rounded(metrics::radius_md())
+            .when(!self.stretch && self.closable, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(10.)).pr(px(28.)))
+            .when(!self.stretch && !self.closable, |this| this.flex_none().max_w(metrics::tab_max_width()).px(px(10.)))
+            // A pill, not a card: the tab strips read as a row of chips, and the curve wants the
+            // extra step of inline padding so the label does not sit against it.
+            .rounded_full()
             .text_size(typography::text_chrome())
             .text_color(text)
             .when(self.active, |this| {
@@ -220,7 +232,7 @@ impl RenderOnce for Tab {
             })
             .when(self.dirty, |this| this.child(div().flex_none().size(px(8.)).rounded_full().bg(colors.primary)))
             .children(self.indicator)
-            .child(
+            .when(self.closable, |this| this.child(
                 div()
                     .id(close_id)
                     .absolute()
@@ -230,7 +242,7 @@ impl RenderOnce for Tab {
                     .items_center()
                     .justify_center()
                     .size(px(20.))
-                    .rounded(metrics::radius_md())
+                    .rounded_full()
                     .group("ui-tab-close")
                     .text_color(subtle)
                     .hover(move |style| style.bg(close_hover))
@@ -251,7 +263,7 @@ impl RenderOnce for Tab {
                             handler(event, window, cx)
                         })
                     }),
-            )
+            ))
             .when_some(self.on_click, |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })

@@ -11,7 +11,7 @@ use gpui::{
     Styled, Subscription, Task, Window, div, prelude::*,
 };
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, TextInput, TextInputEvent, metrics, pane_header, typography};
+use ui::{Button, ButtonSize, ButtonVariant, EmptyState, IconName, Tab, TextInput, TextInputEvent, metrics, typography};
 
 use super::{SettingSkill, Skill, SkillRoots, SkillSource, marketplace::{self, MarketplaceSkill}};
 use crate::composer::{Composer, ComposerEvent};
@@ -48,6 +48,8 @@ pub struct SkillsView {
     install_tasks: Vec<Task<()>>,
     /// A skill whose editor opens once the library has loaded (a skill's "Edit…").
     pending_edit: Option<String>,
+    /// The skill in front shown in the workbench's own editor, made when the choice changes.
+    preview: Option<(String, Entity<editor::Editor>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -89,6 +91,7 @@ impl SkillsView {
             marketplace_error: None,
             install_tasks: Vec::new(),
             pending_edit: None,
+            preview: None,
             _subscriptions: subscriptions,
         };
         this.reload(cx);
@@ -205,6 +208,13 @@ impl SkillsView {
     }
 
     /// The catalog's skills matching the search.
+    /// Opens the Marketplace tab (the snapshot harness).
+    pub fn show_marketplace(&mut self, cx: &mut Context<Self>) {
+        self.browsing = true;
+        self.editor = None;
+        cx.notify();
+    }
+
     fn marketplace_skills(&self, cx: &App) -> Vec<MarketplaceSkill> {
         let Some(extensions) = cx.try_global::<extensions::Extensions>() else { return Vec::new() };
         let base_url = extensions.cdn_base_url().unwrap_or(extensions::CDN_BASE_URL);
@@ -250,7 +260,7 @@ impl SkillsView {
         self.install_tasks.push(task);
     }
 
-    fn render_marketplace(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_marketplace(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let skills = self.marketplace_skills(cx);
         let saved = Self::saved_skills(cx);
@@ -269,33 +279,34 @@ impl SkillsView {
                 (None, false, _) => Button::new(("marketplace-install", index), "Install").variant(ButtonVariant::Default),
             };
             let target = skill.clone();
-            let meta = [skill.author.clone(), skill.version.clone().map(|version| format!("v{version}")), skill.license.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            // The same two lines as a library row -- name, then a description cut to one -- with
+            // the install where the library's source label sits. A catalog row that wraps to
+            // four lines in a 272px rail leaves no gap between one skill and the next.
             div()
                 .id(("marketplace-skill", index))
                 .flex()
-                .items_start()
-                .gap(px(8.))
+                .flex_col()
+                .gap(px(2.))
                 .px(px(8.))
-                .py(px(8.))
+                .py(px(6.))
                 .rounded(metrics::radius_md())
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(div().truncate().font_weight(typography::MEDIUM).child(skill.title.clone()))
-                        .child(div().text_size(typography::text_caption()).text_color(colors.muted_foreground).child(skill.description.clone()))
-                        .when(!meta.is_empty(), |this| this.child(div().truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(meta))),
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().flex_1().min_w_0().truncate().font_weight(typography::MEDIUM).child(skill.title.clone()))
+                        .child(button.size(ButtonSize::XSmall).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.install(target.clone(), cx)))),
                 )
-                .child(button.size(ButtonSize::Small).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.install(target.clone(), cx))))
+                .child(div().truncate().text_size(typography::text_caption()).text_color(colors.muted_foreground).child(skill.description.clone()))
         });
+        let rows: Vec<_> = rows.collect();
         div()
             .id("marketplace-list")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .scrollbar(window, cx)
             .px(px(6.))
             .py(px(4.))
             .flex()
@@ -306,7 +317,7 @@ impl SkillsView {
             .into_any_element()
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let skills = self.visible();
         if self.skills.is_some() && skills.is_empty() {
@@ -351,7 +362,8 @@ impl SkillsView {
                         .child(if skill.description.is_empty() { format!("/{}", skill.command()) } else { skill.description.clone() }),
                 )
         });
-        div().id("skill-list").flex_1().min_h_0().overflow_y_scroll().px(px(6.)).py(px(4.)).flex().flex_col().gap(px(1.)).children(rows).into_any_element()
+        let rows: Vec<_> = rows.collect();
+        div().id("skill-list").flex_1().min_h_0().overflow_y_scroll().scrollbar(window, cx).px(px(6.)).py(px(4.)).flex().flex_col().gap(px(1.)).children(rows).into_any_element()
     }
 
     fn render_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> AnyElement {
@@ -391,10 +403,27 @@ impl SkillsView {
             .into_any_element()
     }
 
-    fn render_detail(&self, skill: &Skill, cx: &mut Context<Self>) -> AnyElement {
+    /// The chosen skill in the workbench's editor. A skill that lives in a file opens that file;
+    /// one saved in settings opens as a read-only snapshot, which is what it is.
+    fn preview_for(&mut self, skill: &Skill, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.preview.as_ref().is_none_or(|(id, _)| id != &skill.id) {
+            let path = match skill.source.file() {
+                Some(file) => file.to_path_buf(),
+                None => editor::register_snapshot(&format!("skill-{}", skill.id), &format!("{}.md", skill.command()), std::path::Path::new("SKILL.md"), skill.content.clone()),
+            };
+            let view = cx.new(|cx| editor::Editor::open(path, window, cx));
+            self.preview = Some((skill.id.clone(), view));
+        }
+        match &self.preview {
+            Some((_, view)) => view.clone().into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn render_detail(&self, skill: &Skill, preview: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let editable = skill.source == SkillSource::Settings;
-        let (use_skill, edit_skill, delete_id, file) = (skill.clone(), skill.clone(), skill.id.clone(), skill.source.file().map(|path| path.to_path_buf()));
+        let (use_skill, edit_skill, delete_id) = (skill.clone(), skill.clone(), skill.id.clone());
         let origin = match &skill.source {
             SkillSource::Settings => "Saved in settings".to_string(),
             SkillSource::Project(path) | SkillSource::User(path) => path.display().to_string(),
@@ -403,18 +432,21 @@ impl SkillsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .size_full()
+            .min_h_0()
             .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(8.))
+                    .p(px(16.))
+                    .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().truncate().text_size(typography::text_lg()).font_weight(typography::SEMIBOLD).child(skill.title.clone()))
-                    .when_some(file, |this, file| {
-                        this.child(Button::new("skill-open", "Open file").variant(ButtonVariant::Ghost).size(ButtonSize::Small).leading_icon(IconName::OpenExternal).on_click(
-                            move |_, _, cx| workbench_api::open_file(cx, file.clone(), None),
-                        ))
-                    })
                     .when(editable, |this| {
                         this.child(Button::new("skill-delete", "Delete").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| this.delete(delete_id.clone(), cx),
@@ -436,19 +468,12 @@ impl SkillsView {
                     .child(div().font_family(typography::MONO_FONT).text_color(colors.muted_foreground).child(format!("/{}", skill.command())))
                     .child(div().min_w_0().truncate().child(origin)),
             )
-            .when(!skill.description.is_empty(), |this| this.child(div().text_color(colors.muted_foreground).child(skill.description.clone())))
-            .child(
-                div()
-                    .p(px(12.))
-                    .rounded(metrics::radius_lg())
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.raised)
-                    .font_family(typography::MONO_FONT)
-                    .text_size(typography::text_sm())
-                    .line_height(px(19.))
-                    .child(skill.content.clone()),
+            .when(!skill.description.is_empty(), |this| this.child(div().text_color(colors.muted_foreground).child(skill.description.clone()))),
             )
+            // The skill itself opens in the workbench's own editor rather than a block of mono
+            // text with a button to open it somewhere else: it is a Markdown file, and this is
+            // the app that edits Markdown files.
+            .child(div().flex_1().min_h_0().child(preview))
             .into_any_element()
     }
 }
@@ -462,77 +487,100 @@ impl Render for SkillsView {
             self.edit(Some(&skill), window, cx);
         }
         let colors = cx.theme().colors.clone();
-        let count = self.skills.as_ref().map_or(0, |skills| skills.len());
         let detail = match (&self.editor, self.selected_skill()) {
-            (Some(editor), _) => self.render_editor(editor, cx),
-            (None, Some(skill)) => self.render_detail(&skill, cx),
-            (None, None) => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(EmptyState::new("Pick a skill").message("Type / in the composer to attach one to a prompt.").icon(IconName::BookOpen))
-                .into_any_element(),
+            (Some(editor), _) => div().id("skill-form").size_full().min_h_0().overflow_y_scroll().scrollbar(window, cx).p(px(20.)).child(self.render_editor(editor, cx)).into_any_element(),
+            (None, Some(skill)) => {
+                let preview = self.preview_for(&skill, window, cx);
+                self.render_detail(&skill, preview, cx)
+            }
+            (None, None) => {
+                self.preview = None;
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(EmptyState::new("Pick a skill").message("Type / in the composer to attach one to a prompt.").icon(IconName::BookOpen))
+                    .into_any_element()
+            }
         };
         div()
             .id("skills")
             .key_context("Skills")
             .size_full()
             .flex()
-            .flex_col()
+            .flex_row()
+            // A sidebar and one content pane, with no header over them: the tab already says
+            // Skills, so what a header would hold -- Library, Marketplace, New skill -- belongs
+            // with the list it switches. Only the content floats.
             .bg(colors.background)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)
             .child(
-                pane_header(cx)
-                    .gap(px(8.))
-                    .child(Icon::new(IconName::BookOpen).size(IconSize::Small).color(colors.muted_foreground))
-                    .child(div().font_weight(typography::MEDIUM).child("Skills"))
-                    .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(format!("{count}")))
-                    .child(div().flex_1())
+                div()
+                    .w(px(272.))
+                    .flex_none()
+                    .h_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
                     .child(
-                        Button::new("skills-library", "Library")
-                            .variant(if self.browsing { ButtonVariant::Ghost } else { ButtonVariant::Default })
-                            .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.browsing = false;
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(metrics::chrome_gap())
+                            .px(px(8.))
+                            .pt(px(8.))
+                            // The workbench's own tab, which is where a pill that switches what a
+                            // pane shows belongs; it just cannot be closed.
+                            .child(
+                                Tab::new("skills-library", "Library").closable(false).active(!self.browsing).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.browsing = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                Tab::new("skills-marketplace", "Marketplace").icon(IconName::Globe).closable(false).active(self.browsing).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.browsing = true;
+                                        this.editor = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::icon("skill-new", IconName::Plus)
+                                    .size(ButtonSize::Small)
+                                    .tooltip("New skill")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.edit(None, window, cx))),
+                            ),
                     )
-                    .child(
-                        Button::new("skills-marketplace", "Marketplace")
-                            .variant(if self.browsing { ButtonVariant::Default } else { ButtonVariant::Ghost })
-                            .size(ButtonSize::Small)
-                            .leading_icon(IconName::Globe)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.browsing = true;
-                                this.editor = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(Button::new("skill-new", "New skill").variant(ButtonVariant::Default).size(ButtonSize::Small).leading_icon(IconName::Plus).on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.edit(None, window, cx)),
-                    )),
+                    .child(div().px(px(8.)).py(px(8.)).child(self.search.clone()))
+                    .child(if self.browsing { self.render_marketplace(window, cx) } else { self.render_list(window, cx) }),
             )
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
+                    .my(metrics::workbench_gap())
+                    .mr(metrics::workbench_gap())
                     .flex()
-                    .child(
-                        div()
-                            .w(px(300.))
-                            .flex_none()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .border_r_1()
-                            .border_color(colors.border)
-                            .child(div().px(metrics::pane_inset()).py(px(8.)).child(self.search.clone()))
-                            .child(if self.browsing { self.render_marketplace(cx) } else { self.render_list(cx) }),
-                    )
-                    .child(div().id("skill-detail").flex_1().min_w_0().h_full().overflow_y_scroll().scrollbar(window, cx).p(px(20.)).child(detail)),
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(metrics::island_radius())
+                    // The content plane, which is what the editor inside paints itself: the
+                    // skill's name and counts sit on the same colour as its text rather than in
+                    // a band of their own. The island is told from the sidebar by floating --
+                    // the gutter, the hairline ring and the shadow -- not by a second colour.
+                    .bg(colors.background)
+                    .shadow(cx.theme().shadows.popover.clone())
+                    .child(detail),
             )
     }
 }

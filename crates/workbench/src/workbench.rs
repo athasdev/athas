@@ -562,6 +562,8 @@ pub struct Workbench {
     /// What the window last told the OS: unsaved changes, and the file in front.
     document_state: Option<(bool, Option<PathBuf>)>,
     window_tabs_preview: Option<Vec<WindowTab>>,
+    /// The window tab strip's scroll, so its ends fade the way the centre's strip does.
+    pub(crate) window_tab_scroll: gpui::ScrollHandle,
     /// Each tab strip's scroll, and the tab it last brought into view.
     tab_scrolls: std::cell::RefCell<std::collections::HashMap<u64, (gpui::ScrollHandle, Option<usize>)>>,
     /// The editor group that fills the centre on its own (`togglePaneFullscreen`).
@@ -582,10 +584,7 @@ pub struct Workbench {
     pub(crate) expanded_session_lists: std::collections::HashMap<String, usize>,
     /// What the Sessions list is narrowed to, from the sidebar's Filter menu.
     pub(crate) session_filter: crate::sidebar::SessionFilter,
-    /// The devices whose sessions are unfolded in the sidebar, and how many rows each one shows
-    /// past its first few (absent: the first few).
-    pub(crate) expanded_devices: std::collections::HashMap<String, usize>,
-    /// The device whose sidebar row is being renamed, and its field.
+    /// The device whose row in the Devices panel is being renamed, and its field.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) device_rename: Option<(String, Entity<ui::TextInput>, Subscription, std::time::Instant)>,
     /// The debounced write of the workspace state (`save_soon`).
@@ -816,6 +815,7 @@ impl Workbench {
             window_label: None,
             document_state: None,
             window_tabs_preview: None,
+            window_tab_scroll: gpui::ScrollHandle::new(),
             tab_scrolls: Default::default(),
             fullscreen_group: None,
             _references_full_screen: None,
@@ -827,7 +827,6 @@ impl Workbench {
             session_rename: None,
             expanded_session_lists: Default::default(),
             session_filter: Default::default(),
-            expanded_devices: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             device_rename: None,
             save_task: None,

@@ -212,7 +212,7 @@ impl Render for ReferencesView {
         } else {
             // The original's `Accordion`: a file per item (file icon, name, chevron; the count at
             // the end), its references as `SidebarListItem`s led by the line number, 20px in.
-            let mut list = div().id("references-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll();
+            let mut list = div().id("references-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().scrollbar(window, cx);
             for (group_index, group) in self.groups.iter().enumerate() {
                 let name = group.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| display_path(&group.path, self.project_root.as_deref()));
                 let expanded = !self.collapsed.contains(&group.path);

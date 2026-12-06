@@ -9,9 +9,6 @@ use ui::{
     Button, ButtonSize, EmptyState, Icon, IconName, IconSize, MenuEntry, MenuItem, SidebarListItem,
     island, metrics,
 };
-// Only the Devices section is left with a label of its own, and the web has no machines to list.
-#[cfg(not(target_family = "wasm"))]
-use ui::SectionLabel;
 use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_time};
 
 use crate::{Drag, Workbench};
@@ -185,9 +182,6 @@ const PROJECT_SESSION_LIMIT: usize = 5;
 /// How many more rows each "Show more" adds. Every row of the sidebar is built on every frame,
 /// so a list of hundreds is paged rather than opened whole.
 const SESSION_PAGE: usize = 25;
-/// Sessions a device shows under it before "Show more", and how many more each press adds.
-const DEVICE_SESSION_LIMIT: usize = 5;
-const DEVICE_SESSION_PAGE: usize = 5;
 /// How long a new rename field keeps its focus through the menu closing.
 const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -573,11 +567,6 @@ impl Workbench {
         }
         content = content.child(section.child(list));
 
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(devices) = self.render_devices_section(cx) {
-            content = content.child(devices);
-        }
-
         let scroll = window.use_keyed_state("sessions-scroll-handle", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
         let list = div()
             .id("sessions-scroll")
@@ -615,221 +604,8 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
-            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush()), &scroll, ui::sidebar_fade_plane(cx)).flex_1())
+            .child(ui::with_scrollbar_on(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush(), ui::Plane::Page).flex_1())
             .child(self.render_sessions_footer(cx))
-    }
-
-    /// Your other machines under the session list: each one a row that unfolds into the sessions
-    /// it syncs here (`collaboration::device_list`). A session of another machine opens as a
-    /// tab that drives it; one of this machine's is the session already in the list above.
-    #[cfg(not(target_family = "wasm"))]
-    fn render_devices_section(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use collaboration::device_list;
-
-        let colors = cx.theme().colors.clone();
-        let now = now_ms() as i64;
-        let sync_on = device_list::sync_on(cx);
-        // Signed out there is no account to have machines: the row says so and opens the page
-        // that signs in, rather than a list that is empty for a reason it does not give.
-        if !account::AccountStore::global(cx).is_some_and(|store| store.read(cx).is_signed_in()) {
-            return Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(SectionLabel::new("Devices"))
-                    .child(
-                        SidebarListItem::new("devices-signed-out", "Sign in to see your machines")
-                            .leading(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let mut devices = device_list::devices(cx).to_vec();
-        // The machine in front of you is always one of your machines, whether or not it syncs
-        // anything yet. Without it the section is empty on the day it matters most: before the
-        // second machine has ever synced.
-        if !devices.iter().any(|device| device.here) {
-            devices.push(device_list::this_device(now));
-        }
-        let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for device in &devices {
-            let presence = device_list::presence_of(device, now);
-            let (dot, tone) = match presence {
-                device_list::Presence::Active => (colors.success, colors.foreground),
-                device_list::Presence::Idle => (colors.warning, colors.muted_foreground),
-                device_list::Presence::Away => (colors.subtle_foreground, colors.subtle_foreground),
-            };
-            let shown = self.expanded_devices.get(&device.id).copied();
-            let open = shown.is_some();
-            let last_synced = Some(device.last_seen).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
-            let leading = div()
-                .flex()
-                .items_center()
-                .gap(px(3.))
-                .child(
-                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                        .size(IconSize::XSmall)
-                        .color(colors.subtle_foreground),
-                )
-                .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(tone));
-            let toggle_id = device.id.clone();
-            if let Some((_, input, _, _)) = self.device_rename.as_ref().filter(|(key, ..)| *key == device.key) {
-                rows.push(
-                    div()
-                        .flex()
-                        .w_full()
-                        .items_center()
-                        .gap(metrics::chrome_gap())
-                        .min_h(metrics::list_row())
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(metrics::radius_md())
-                        .bg(colors.selected)
-                        .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
-                        .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
-            let row = SidebarListItem::new(gpui::ElementId::Name(format!("device-{}", device.id).into()), device.name.clone())
-                .leading(leading)
-                .detail(if device.here { "This device".to_string() } else { last_synced.clone().unwrap_or_default() })
-                .indicator(Some(div().flex_none().size(px(6.)).rounded_full().bg(dot)))
-                .trailing(device.sessions.len().to_string())
-                .active(open)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    match this.expanded_devices.contains_key(&toggle_id) {
-                        true => {
-                            this.expanded_devices.remove(&toggle_id);
-                        }
-                        false => {
-                            this.expanded_devices.insert(toggle_id.clone(), DEVICE_SESSION_LIMIT);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
-                    this.show_menu("device-context", entries, event.position, Anchor::TopLeft, window, cx);
-                }));
-            // What the row's parts mean, said once where a person would ask: the system, whether
-            // the machine is still syncing, and when it last did.
-            let tooltip = match (device.here, last_synced.clone()) {
-                (true, _) => format!("{} · this machine", device.platform.label()),
-                (false, Some(synced)) => format!("{} · {} · last synced {synced} ago", device.platform.label(), presence.label()),
-                (false, None) => format!("{} · {}", device.platform.label(), presence.label()),
-            };
-            rows.push(
-                div()
-                    .id(gpui::ElementId::Name(format!("device-row-{}", device.id).into()))
-                    .tooltip(ui::Tooltip::text(tooltip))
-                    .child(row)
-                    .into_any_element(),
-            );
-            let Some(shown) = shown else { continue };
-            if device.sessions.is_empty() {
-                rows.push(
-                    div()
-                        .pl(px(14.))
-                        .child(ui::quiet_note(if sync_on { "No sessions synced yet" } else { "Session sync is off" }, cx).px(px(6.)).py(px(2.)))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            let visible = device.sessions.len().min(shown);
-            let hidden = device.sessions.len() - visible;
-            let here = device.here;
-            rows.extend(device.sessions.iter().take(visible).map(|session| {
-                let age = Some(session.updated_at).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
-                let (share_id, title) = (session.share_id.clone(), session.title.clone());
-                let source = session.source_id.clone();
-                let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
-                let whole = session.title.clone();
-                div()
-                    .id(gpui::ElementId::Name(format!("device-session-row-{}", session.share_id).into()))
-                    .pl(px(14.))
-                    .when(!whole.trim().is_empty(), |this| this.tooltip(ui::Tooltip::text(whole)))
-                    .child(
-                        SidebarListItem::new(gpui::ElementId::Name(format!("device-session-{}", session.share_id).into()), label)
-                            .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .trailing(
-                                div()
-                                    .text_size(ui::typography::text_caption())
-                                    .text_color(colors.subtle_foreground)
-                                    .children(age),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                // A session of this machine is one of the list above; the tab
-                                // that drives a session is for the machines that are not here.
-                                match (here, source.clone()) {
-                                    (true, Some(id)) => this.open_session(workspace::SessionId(id), window, cx),
-                                    (true, None) => {}
-                                    (false, _) => {
-                                        let (share_id, title) = (share_id.clone(), title.clone());
-                                        this.update_state(cx, |state| {
-                                            state.open_resource(collaboration::DEVICE_SESSION_KIND, &share_id, &title)
-                                        });
-                                    }
-                                }
-                            })),
-                    )
-                    .into_any_element()
-            }));
-            if hidden > 0 || shown > DEVICE_SESSION_LIMIT {
-                let step = hidden.min(DEVICE_SESSION_PAGE);
-                let label = if hidden == 0 { "Show less".to_string() } else { format!("Show {step} more") };
-                let more_id = device.id.clone();
-                rows.push(
-                    div()
-                        .pl(px(14.))
-                        .child(
-                            SidebarListItem::new(gpui::ElementId::Name(format!("device-more-{}", device.id).into()), label)
-                                .leading(
-                                    Icon::new(if hidden == 0 { IconName::ChevronUp } else { IconName::ChevronDown })
-                                        .size(IconSize::XSmall)
-                                        .color(colors.subtle_foreground),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let shown = this.expanded_devices.entry(more_id.clone()).or_insert(DEVICE_SESSION_LIMIT);
-                                    *shown = if hidden == 0 { DEVICE_SESSION_LIMIT } else { *shown + DEVICE_SESSION_PAGE };
-                                    cx.notify();
-                                })),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    SectionLabel::new("Devices").trailing(
-                        Button::icon("devices-open", IconName::SidebarRight)
-                            .size(ButtonSize::Small)
-                            .plane(ui::Plane::Page)
-                            .active(self.secondary_is("sessions-devices"))
-                            .tooltip("All devices")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_secondary(crate::secondary::Secondary::Devices, window, cx)
-                            })),
-                    ),
-                )
-                .child(div().flex().flex_col().gap(px(1.)).children(rows))
-                .when(!sync_on, |this| {
-                    this.child(
-                        SidebarListItem::new("devices-sync-off", "Turn on session sync")
-                            .leading(Icon::new(IconName::CloudSlash).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
-                    )
-                })
-                .into_any_element(),
-        )
     }
 
     /// What a device's row offers: the name it goes by here. This machine takes the name with
@@ -933,6 +709,10 @@ impl Workbench {
         // Archived sits with them, counted the same way whether or not there is anything in it,
         // and opens in the same column.
         add("sessions-archived", "Archived", IconName::Archive, || crate::secondary::Secondary::Archived);
+        // Devices was a section the list unfolded; it is a row here with the rest, and the
+        // machines and their sessions are the panel it opens. The web has no machines to list.
+        #[cfg(not(target_family = "wasm"))]
+        add("sessions-devices", "Devices", IconName::Laptop, || crate::secondary::Secondary::Devices);
         div().flex().flex_col().flex_none().gap(px(2.)).py(px(4.)).children(rows)
     }
 

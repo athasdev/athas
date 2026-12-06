@@ -372,7 +372,9 @@ impl Workbench {
             .pl(inset)
             .pr(metrics::workbench_gap())
             .w_full()
-            .child(
+            // The ends fade while the strip is scrolled, as the centre's tab strip does: a tab
+            // cut off at the edge says it is cut off.
+            .child(ui::faded_scroll_x(
                 div()
                     .id("window-tab-strip")
                     .flex()
@@ -381,8 +383,11 @@ impl Workbench {
                     .items_center()
                     .gap(px(2.))
                     .overflow_x_scroll()
+                    .track_scroll(&self.window_tab_scroll)
                     .children(items),
-            )
+                &self.window_tab_scroll,
+                ui::plane_color(Plane::Page, cx),
+            ).flex_1().min_w_0())
             .child(keep_press().child(
                 Button::icon("window-new-tab", IconName::Plus)
                     .size(ButtonSize::Small)

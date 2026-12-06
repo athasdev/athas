@@ -343,7 +343,7 @@ impl Render for InboxPanel {
                 .pb(px(8.))
                 .gap(px(2.))
                 .children(rows)
-                .scrollbar(window, cx)
+                .scrollbar_on(ui::Plane::Page, window, cx)
                 .into_any_element()
         };
 

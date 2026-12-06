@@ -308,7 +308,6 @@ impl Editor {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .track_scroll(&peek.list_scroll)
             .border_l_1()
             .border_color(colors.divider)
             .py(px(4.));
@@ -405,7 +404,7 @@ impl Editor {
                 }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(header)
-                .child(div().flex().flex_1().min_h_0().child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(preview)).child(list.scrollbar_with(&peek.list_scroll)))
+                .child(div().flex().flex_1().min_h_0().child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(preview)).child(list.scrollbar_with_on(ui::Plane::Overlay, &peek.list_scroll)))
                 .into_any_element(),
         )
     }

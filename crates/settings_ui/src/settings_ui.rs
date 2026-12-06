@@ -1813,7 +1813,7 @@ impl SettingsView {
                         .gap(px(2.))
                         .overflow_y_scroll()
                         .children(nav)
-                        .scrollbar_with(&self.nav_scroll),
+                        .scrollbar_with_on(ui::Plane::Page, &self.nav_scroll),
                 )
             }),
             )

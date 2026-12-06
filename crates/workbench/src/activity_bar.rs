@@ -123,7 +123,15 @@ impl Workbench {
                 .into_any_element()
         })
     }
+}
 
+/// The rail's icons draw bigger than a Large button's 16px: at 32px of chip, 16 left the glyph
+/// swimming, and Nucleo's 18px art is what the set was drawn at.
+fn rail_icon() -> ui::IconSize {
+    ui::IconSize::Custom(ui::scale::px(18.))
+}
+
+impl Workbench {
     /// The column down the left edge that picks what the sidebar shows: the agents, then every
     /// project tool. Workbench status and the account (which also holds Help) sit at its foot.
     pub(crate) fn render_activity_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -158,7 +166,9 @@ impl Workbench {
             };
             button
                 .size(ButtonSize::Large)
-                .solid_icon()
+                // Outline until it is the tool in front, then solid: one weight down the rail,
+                // and the fill is what says which one is open.
+                .icon_size(rail_icon())
                 .variant(ui::ButtonVariant::Chrome)
                 .quiet_hover()
                 .filled_when_active()
@@ -206,7 +216,7 @@ impl Workbench {
                     .child(
                         Button::icon("integrations", IconName::PuzzlePiece)
                             .size(ButtonSize::Large)
-                            .solid_icon()
+                            .icon_size(rail_icon())
                             .variant(ui::ButtonVariant::Chrome)
                             .quiet_hover()
                             .filled_when_active()
@@ -222,7 +232,7 @@ impl Workbench {
                     .child(
                         Button::icon("toggle-terminal", IconName::TerminalWindow)
                             .size(ButtonSize::Large)
-                            .solid_icon()
+                            .icon_size(rail_icon())
                             .variant(ui::ButtonVariant::Chrome)
                             .quiet_hover()
                             .filled_when_active()
@@ -239,7 +249,7 @@ impl Workbench {
                             .child(
                                 Button::icon("notifications", IconName::Bell)
                                     .size(ButtonSize::Large)
-                                    .solid_icon()
+                                    .icon_size(rail_icon())
                                     .variant(ui::ButtonVariant::Chrome)
                                     .quiet_hover()
                                     .tooltip("Inbox")
@@ -264,7 +274,11 @@ impl Workbench {
                             }),
                     )
                     .child(
-                        (if signed_out { Button::icon("account", IconName::User).solid_icon() } else { Button::new("account", "").icon_only().leading(account_avatar) })
+                        (if signed_out {
+                            Button::icon("account", IconName::User).icon_size(rail_icon())
+                        } else {
+                            Button::new("account", "").icon_only().leading(account_avatar)
+                        })
                             .size(ButtonSize::Large)
                             .variant(ui::ButtonVariant::Chrome)
                             .quiet_hover()

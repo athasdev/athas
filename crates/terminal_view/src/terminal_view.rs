@@ -1521,8 +1521,8 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// The header's own menu, on empty space beside the tabs.
-    fn deploy_toolbar_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The header's own menu, on empty space beside the tabs and under its More actions button.
+    fn deploy_toolbar_menu(&mut self, position: Point<Pixels>, anchor: Anchor, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let item = |label: &'static str, icon: IconName, action: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let this = this.clone();
@@ -1549,7 +1549,7 @@ impl TerminalPanel {
                 |_, _, cx| cx.emit(TerminalPanelEvent::ToggleFullScreen),
             ),
         ];
-        self.menu = Some(OpenMenu::new("terminal-toolbar", entries, position, Anchor::TopLeft, window, cx, |this: &mut Self, _| this.menu = None));
+        self.menu = Some(OpenMenu::new("terminal-toolbar", entries, position, anchor, window, cx, |this: &mut Self, _| this.menu = None));
         cx.notify();
     }
 
@@ -1700,7 +1700,7 @@ impl TerminalPanel {
             .gap(metrics::chrome_gap())
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| this.deploy_toolbar_menu(event.position, window, cx)),
+                cx.listener(|this, event: &MouseDownEvent, window, cx| this.deploy_toolbar_menu(event.position, Anchor::TopLeft, window, cx)),
             )
             .children(pinned)
             .child({
@@ -1767,11 +1767,13 @@ impl TerminalPanel {
                         .on_click(cx.listener(|this, _, window, cx| this.split(SplitAxis::Horizontal, None, window, cx))),
                 )
             })
+            // Fullscreen and the rest of the header's actions live in this menu, not in the strip.
             .child(
-                Button::icon("terminal-full-screen", if self.full_screen { IconName::ArrowsIn } else { IconName::ArrowsOut })
+                Button::icon("terminal-more", IconName::Dots)
                     .size(ButtonSize::Small)
-                    .tooltip(if self.full_screen { "Exit Full Screen" } else { "Full Screen Terminal" })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalPanelEvent::ToggleFullScreen))),
+                    .tooltip("More actions")
+                    .active(self.menu.as_ref().is_some_and(|menu| menu.key.as_ref() == "terminal-toolbar"))
+                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| this.deploy_toolbar_menu(event.position(), Anchor::TopRight, window, cx))),
             )
             .child(
                 Button::icon("terminal-hide", IconName::X)
