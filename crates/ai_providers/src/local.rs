@@ -63,6 +63,8 @@ pub fn is_local_provider(settings: &ProviderSettings) -> bool {
             !is_ollama_cloud_url(&base) && is_local_endpoint_url(&base)
         }
         catalog::CUSTOM => is_local_endpoint_url(&settings.custom_base_url),
+        // A LiteLLM proxy forwards to the providers behind it, so even one on this machine may
+        // send code out; it never counts as local.
         _ => false,
     }
 }
@@ -89,5 +91,7 @@ mod tests {
         assert!(is_local_provider(&settings("custom", "", "http://127.0.0.1:1234/v1")));
         assert!(!is_local_provider(&settings("custom", "", "https://openrouter.ai/api/v1")));
         assert!(!is_local_provider(&settings("openai", "", "http://localhost")));
+        let litellm = ProviderSettings { provider_id: "litellm".into(), litellm_base_url: "http://localhost:4000".into(), ..Default::default() };
+        assert!(!is_local_provider(&litellm));
     }
 }

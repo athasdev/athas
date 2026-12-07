@@ -173,7 +173,7 @@ impl Render for CompletionStatusItem {
 }
 
 fn settings_key(provider: &ai_providers::ProviderSettings) -> String {
-    format!("{}|{}|{}|{}|{}", provider.provider_id, provider.model_id, provider.custom_base_url, provider.custom_model_id, provider.ollama_base_url)
+    format!("{}|{}|{}|{}|{}|{}", provider.provider_id, provider.model_id, provider.custom_base_url, provider.custom_model_id, provider.ollama_base_url, provider.litellm_base_url)
 }
 
 fn secrets(cx: &mut App) -> Arc<dyn SecretStore> {
