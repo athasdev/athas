@@ -308,7 +308,6 @@ impl Editor {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .track_scroll(&peek.list_scroll)
             .border_l_1()
             .border_color(colors.divider)
             .py(px(4.));
@@ -405,7 +404,7 @@ impl Editor {
                 }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(header)
-                .child(div().flex().flex_1().min_h_0().child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(preview)).child(list.scrollbar_with(&peek.list_scroll)))
+                .child(div().flex().flex_1().min_h_0().child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(preview)).child(list.scrollbar_with_on(ui::Plane::Overlay, &peek.list_scroll)))
                 .into_any_element(),
         )
     }
@@ -420,7 +419,7 @@ impl Editor {
         let end = text.offset(location.range.end);
         let range = start.min(end)..start.max(end);
         let digits = text.line_count().to_string().len().max(2);
-        let mut lines = div().flex().flex_col().py(px(0.));
+        let mut lines = div().flex().flex_col().flex_none().min_w_full().py(px(0.));
         for line in first..last {
             let line_range = text.line_range(line);
             let runs = line_runs(text, line_range.clone(), &range, mono, colors.foreground, colors.primary.opacity(0.26), |kind| kind.color(theme));
@@ -441,12 +440,14 @@ impl Editor {
                             .text_color(if line == target { colors.foreground } else { colors.subtle_foreground })
                             .child((line + 1).to_string()),
                     )
-                    .child(div().whitespace_nowrap().child(StyledText::new(SharedString::from(content)).with_runs(runs))),
+                    .child(div().flex_none().whitespace_nowrap().child(StyledText::new(SharedString::from(content)).with_runs(runs))),
             );
         }
         div()
             .id("references-peek-preview")
             .size_full()
+            // The preview is code: a line that runs past it is reached by scrolling sideways.
+            .overflow_x_scroll()
             .font(mono.clone())
             .on_mouse_down(
                 MouseButton::Left,

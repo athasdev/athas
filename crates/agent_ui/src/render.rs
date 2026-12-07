@@ -140,9 +140,9 @@ impl Render for SessionView {
                                 .flex_col()
                                 .gap(px(6.))
                                 .children(self.render_agent_state(cx))
-                                .children(self.render_plan(cx))
+                                .children(self.render_plan(window, cx))
                                 .children(self.render_review_bar(cx))
-                                .children(self.render_permission(cx))
+                                .children(self.render_permission(window, cx))
                                 .children(self.render_elicitation(window, cx))
                                 .child(self.render_composer(window, cx)),
                         ),
@@ -206,7 +206,7 @@ impl Render for SessionView {
             .child(body)
             .child(self.render_session_drop_hint(cx))
             .children(self.render_effort_popover(cx))
-            .children(self.render_quote_card(cx))
+            .children(self.render_quote_card(window, cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
     }
 }
@@ -278,20 +278,23 @@ impl SessionView {
         };
         let content = match entry {
             Entry::User(message) => self.render_user_message(index, &message, cx),
-            Entry::Agent(message) => self.render_agent_message(index, &message.text, cx),
+            Entry::Agent(message) => self.render_agent_message(index, &message.text, window, cx),
             Entry::Thought(_) | Entry::ToolCall(_) => {
                 match self.render_group_header(index, cx) {
                     // A group: its summary, and while open all its steps in one box that shows
                     // about eight rows and scrolls the rest. It follows the newest step while the
                     // agent works.
                     Some(header) => {
+                        let fold = ("tool-group-fold", index);
+                        let amount = ui::disclosure_frame(fold, self.open_run_at(index).is_some(), window, cx);
                         let steps: Vec<AnyElement> = self
-                            .open_run_at(index)
+                            .run_for_header(index)
+                            .filter(|_| amount > 0.)
                             .into_iter()
                             .flatten()
                             .filter_map(|step| match self.transcript.entries.get(step) {
                                 Some(Entry::ToolCall(call)) => Some(self.render_tool_call(step, call, false, window, cx)),
-                                Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, cx)),
+                                Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, window, cx)),
                                 _ => None,
                             })
                             .collect();
@@ -318,12 +321,18 @@ impl SessionView {
                                 .children(steps)
                                 .scrollbar_with(&handle)
                         });
-                        div().flex().flex_col().gap(px(6.)).child(header).children(body).into_any_element()
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(header)
+                            .children(ui::disclosure_body(fold, amount, div().children(body), window, cx))
+                            .into_any_element()
                     }
                     None => div().into_any_element(),
                 }
             }
-            Entry::Notice(notice) if notice.kind == NoticeKind::Error => self.render_error(index, &notice.text, cx),
+            Entry::Notice(notice) if notice.kind == NoticeKind::Error => self.render_error(index, &notice.text, window, cx),
             Entry::Notice(notice) if notice.kind == NoticeKind::Warning => self.render_stop_notice(index, &notice.text, cx),
             Entry::Notice(notice) => {
                 let sel = self.selecting(cx);
@@ -377,7 +386,7 @@ impl SessionView {
         alert.into_any_element()
     }
 
-    fn render_error(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_error(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::turn_error::Action;
         let is_acp = !builtin::is_builtin(&self.info.agent);
         let hosted = !is_acp
@@ -528,9 +537,13 @@ impl SessionView {
                     .when(!buttons.is_empty(), |this| this.child(div().mt(px(6.)).flex().flex_wrap().items_center().gap(px(6.)).children(buttons)))
                     .children(failure.setup_hint.filter(|_| auth_choice.is_none()).map(|hint| div().mt(px(4.)).text_color(colors.muted_foreground).child(hint)))
                     .children(auth_choice.map(|choice| div().mt(px(6.)).child(choice)))
-                    .when(open, |this| {
-                        let sel = self.selecting(cx);
-                        this.child(div().mt(px(6.)).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx)))
+                    .children({
+                        let amount = ui::disclosure_frame(("error-details", index), open, window, cx);
+                        let body = (amount > 0.).then(|| {
+                            let sel = self.selecting(cx);
+                            div().mt(px(6.)).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx))
+                        });
+                        ui::disclosure_body(("error-details", index), amount, div().children(body), window, cx)
                     }),
             );
         card.into_any_element()
@@ -677,7 +690,7 @@ impl SessionView {
             .into_any_element()
     }
 
-    fn render_agent_message(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_agent_message(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (text, follow_ups) = crate::follow_ups::extract(text);
         let text = text.as_str();
         let plan = crate::plan_block::has_plan_block(text).then(|| crate::plan_block::parse_plan(text)).flatten();
@@ -753,15 +766,13 @@ impl SessionView {
             .when(!images.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(images)))
             .when(!views.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(views)))
             .map(|this| match &plan {
-                Some(plan) => this.child(self.render_plan_block(index, plan, running_last, cx)),
+                Some(plan) => this.child(self.render_plan_block(index, plan, running_last, window, cx)),
                 None => {
                     let sel = self.selecting(cx);
                     this.children(render_blocks(&blocks, &SpanPath::entry(index).child(0), &sel, cx))
                 }
             })
             .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
-            .children(self.render_cloud_tool_calls(index, cx))
-            .children(self.render_cloud_run_actions(index, cx))
             // While the reply is still being written it has no row yet: the words under it keep
             // moving, and half a reply is not one to copy or fork from.
             .children(reply_actions)
@@ -834,7 +845,7 @@ impl SessionView {
 
     /// A `[PLAN_BLOCK]` plan between the text around it (`PlanBlockDisplay`): its steps, each
     /// opening on its description, and Execute Plan once the reply is complete.
-    fn render_plan_block(&self, index: usize, plan: &crate::plan_block::ParsedPlan, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_plan_block(&self, index: usize, plan: &crate::plan_block::ParsedPlan, streaming: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let executing = self.executing_plans.contains(&index);
         let count = plan.steps.len();
@@ -875,9 +886,11 @@ impl SessionView {
                                 }
                             })),
                     )
-                    .when(expanded && has_description, |this| {
-                        let blocks = crate::markdown::parse(&step.description);
-                        this.child(
+                    .children({
+                        let key = ("plan-step-description", index * 1000 + step.index);
+                        let amount = ui::disclosure_frame(key, expanded && has_description, window, cx);
+                        let body = (amount > 0.).then(|| {
+                            let blocks = crate::markdown::parse(&step.description);
                             div()
                                 .border_t_1()
                                 .border_color(colors.border)
@@ -885,8 +898,9 @@ impl SessionView {
                                 .py(px(10.))
                                 .text_size(typography::text_sm())
                                 .text_color(colors.muted_foreground)
-                                .children(render_blocks(&blocks, &SpanPath::entry(index).child(2).child(step.index), &self.selecting(cx), cx)),
-                        )
+                                .children(render_blocks(&blocks, &SpanPath::entry(index).child(2).child(step.index), &self.selecting(cx), cx))
+                        });
+                        ui::disclosure_body(key, amount, div().children(body), window, cx)
                     })
                     .into_any_element()
             })
@@ -936,52 +950,7 @@ impl SessionView {
             .into_any_element()
     }
 
-    /// The steps a cloud run took, read from its log (`CloudSessionSync`'s tool calls).
-    fn render_cloud_tool_calls(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::cloud::transcript::CallStatus;
-        let calls = self.cloud_tool_calls.get(&index).filter(|calls| !calls.is_empty())?;
-        let colors = colors(cx);
-        let rows = calls.iter().enumerate().map(|(position, call)| {
-            let (icon, color, status) = match call.status {
-                CallStatus::InProgress => (IconName::CircleDotted, colors.muted_foreground, Some("Running")),
-                CallStatus::Failed => (IconName::WarningCircle, colors.destructive, Some("Failed")),
-                CallStatus::Completed => (
-                    match call.kind {
-                        Some("execute") => IconName::Terminal,
-                        Some("edit") => IconName::PencilLine,
-                        Some("fetch") => IconName::Globe,
-                        _ => IconName::Wrench,
-                    },
-                    colors.subtle_foreground,
-                    None,
-                ),
-            };
-            let detail = call.detail().map(|detail| {
-                let line = crate::shell_command::first_line(detail);
-                if call.kind == Some("execute") { crate::shell_command::clean_command(line) } else { line.to_string() }
-            });
-            let duration = call.duration_ms.and_then(|duration| crate::tool_groups::format_duration(Some(duration)));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .min_h(px(22.))
-                .min_w_0()
-                .text_size(typography::text_sm())
-                .text_color(colors.muted_foreground)
-                .child(match call.status {
-                    CallStatus::InProgress => busy_spinner(("cloud-call", position), colors.muted_foreground),
-                    _ => Icon::new(icon).size(IconSize::Small).color(color).into_any_element(),
-                })
-                .child(div().flex_none().text_color(colors.foreground).child(call.name.clone()))
-                .children(detail.map(|detail| div().min_w_0().flex_shrink(1.).truncate().child(detail)))
-                .children(status.map(|status| div().flex_none().text_size(typography::text_caption()).text_color(color).child(status)))
-                .children(duration.map(|duration| div().flex_none().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(duration)))
-        });
-        Some(div().flex().flex_col().gap(px(2.)).children(rows).into_any_element())
-    }
-
-    fn render_thought(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_thought(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let key = format!("thought-{index}");
         let expanded = self.expanded.contains(&key);
@@ -1008,8 +977,9 @@ impl SessionView {
                     .child(disclosure(expanded, colors.subtle_foreground))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_expanded(toggle_key.clone(), index, cx))),
             )
-            .when(expanded, |this| {
-                this.child(
+            .children({
+                let amount = ui::disclosure_frame(("thought-body", index), expanded, window, cx);
+                let body = (amount > 0.).then(|| {
                     div()
                         .ml(px(20.))
                         .mt(px(2.))
@@ -1020,8 +990,9 @@ impl SessionView {
                         .child({
                             let sel = self.selecting(cx);
                             selectable_text(text.trim(), SpanPath::entry(index).child(0), &sel, cx)
-                        }),
-                )
+                        })
+                });
+                ui::disclosure_body(("thought-body", index), amount, div().children(body), window, cx)
             })
             .into_any_element()
     }
@@ -1235,9 +1206,11 @@ impl SessionView {
                         )
                     }),
             )
-            .when(expanded && has_body, |this| {
+            .children({
+                let key = ("tool-call-fold", index);
+                let amount = ui::disclosure_frame(key, expanded && has_body, window, cx);
                 // One height for every open step; longer output scrolls inside it.
-                this.child(
+                let body = (amount > 0.).then(|| {
                     div()
                         .id(("tool-call-body", index))
                         .ml(px(20.))
@@ -1250,8 +1223,9 @@ impl SessionView {
                         .gap(px(6.))
                         .min_w_0()
                         .children(body)
-                        .scrollbar(window, cx),
-                )
+                        .scrollbar(window, cx)
+                });
+                ui::disclosure_body(key, amount, div().children(body), window, cx)
             })
             .into_any_element()
     }
@@ -1679,7 +1653,7 @@ impl SessionView {
         }
     }
 
-    fn render_plan(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_plan(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.transcript.plan.is_empty() {
             return None;
         }
@@ -1718,8 +1692,10 @@ impl SessionView {
                         .child(div().flex_1())
                         .child(disclosure(!collapsed, colors.subtle_foreground)),
                 )
-                .when(!collapsed, |this| {
-                    this.child(div().flex().flex_col().gap(px(2.)).px(px(10.)).pb(px(8.)).children(self.transcript.plan.iter().map(
+                .children({
+                    let amount = ui::disclosure_frame("plan-box", !collapsed, window, cx);
+                    let body = (amount > 0.).then(|| {
+                    div().flex().flex_col().gap(px(2.)).px(px(10.)).pb(px(8.)).children(self.transcript.plan.iter().map(
                         |entry| {
                             let (icon, color, text) = match entry.status {
                                 PlanStatus::Completed => (IconName::CheckCircle, colors.success, colors.subtle_foreground),
@@ -1740,13 +1716,15 @@ impl SessionView {
                                         .child(entry.content.clone()),
                                 )
                         },
-                    )))
+                    ))
+                    });
+                    ui::disclosure_body("plan-box", amount, div().children(body), window, cx)
                 })
                 .into_any_element(),
         )
     }
 
-    fn render_permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_permission(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let permission = self.permissions.front()?;
         let colors = colors(cx);
         let queued = self.permissions.len() - 1;
@@ -1851,6 +1829,7 @@ impl SessionView {
                 .w_full()
                 .max_h(px(288.))
                 .overflow_y_scroll()
+                .scrollbar(window, cx)
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -2209,7 +2188,7 @@ impl SessionView {
     /// the passage itself; truncated to 180px it says nothing about which part of the answer the
     /// prompt is about. They sit above the chips as what they are: the passage behind its rule,
     /// the reply under it.
-    fn render_quote_attachments(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_quote_attachments(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let colors = colors(cx);
         self.attachments
             .iter()
@@ -2233,7 +2212,7 @@ impl SessionView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(crate::quote::quote_block(text, cx))
+                                .child(crate::quote::quote_block(text, window, cx))
                                 .when(!reply.trim().is_empty(), |this| {
                                     this.child(div().text_size(typography::text_sm()).line_height(gpui::relative(typography::LEADING_ROW)).text_color(colors.foreground).child(reply.trim().to_string()))
                                 }),
@@ -2259,7 +2238,7 @@ impl SessionView {
     /// The composer's attachments. A handful show one chip each — its icon, its name and a way to
     /// take it off — because "2 files" never said *which* files; past that they fall back to a chip
     /// per kind that opens on its items.
-    fn render_attachment_groups(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_attachment_groups(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::attachment_groups;
         let mut groups = attachment_groups::groups(&self.attachments);
         // `render_quote_attachments` has already drawn these in full.
@@ -2364,7 +2343,7 @@ impl SessionView {
                                 })),
                         ),
                 )
-                .child(div().id("attachment-group-items").flex().flex_col().gap(px(1.)).max_h(px(256.)).overflow_y_scroll().children(rows))
+                .child(div().id("attachment-group-items").flex().flex_col().gap(px(1.)).max_h(px(256.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).children(rows))
         });
         Some(
             div()
@@ -2495,7 +2474,7 @@ impl SessionView {
             .unwrap_or_else(|| Icon::new(attachment_kind_icon(kind)).size(IconSize::XSmall).color(colors.subtle_foreground).into_any_element())
     }
 
-    fn render_composer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let running = self.is_running();
         let has_text = !self.composer.read(cx).text().trim().is_empty();
@@ -2550,8 +2529,8 @@ impl SessionView {
             vec![send_button("Send message", cx)]
         };
         let composer = self.composer.clone();
-        let quotes = self.render_quote_attachments(cx);
-        let attachments = self.render_attachment_groups(cx);
+        let quotes = self.render_quote_attachments(window, cx);
+        let attachments = self.render_attachment_groups(window, cx);
         let composer_box = div()
             .id("composer-box")
             .group("composer-box")
@@ -2683,151 +2662,10 @@ impl SessionView {
             .when(!terminal_mode, |this| {
                 this.children(self.render_completion(cx))
                     .children(self.render_composer_notice(cx))
-                    .children(self.render_cloud_composer_notice(cx))
                     .children(self.render_queue(cx))
             })
             .child(composer_box)
             .into_any_element()
-    }
-
-    /// Where a cloud run stands, under the reply it fills (`CloudRunCard`): working with a way to
-    /// stop it, the pull request it opened, how it ended, or why it could not start with what
-    /// fixes that.
-    fn render_cloud_run_actions(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::cloud::{RunStatus, environment::{self, ProblemAction}};
-        let entry = self.transcript.cloud.as_ref()?.runs.iter().find(|run| run.entry == index)?.clone();
-        let colors = colors(cx);
-        if entry.error.is_some() {
-            let mut buttons = Vec::new();
-            let fix = entry.action.filter(|action| *action != ProblemAction::Retry);
-            if let Some(action) = fix {
-                let label = match action {
-                    ProblemAction::SignIn => "Sign in",
-                    ProblemAction::ConnectGithub => "Connect GitHub",
-                    ProblemAction::OpenBilling => "Add credit",
-                    ProblemAction::SeePlans => "See plans",
-                    ProblemAction::Retry => "Try again",
-                };
-                buttons.push(Button::new(("cloud-fix", index), label).size(ButtonSize::Small).on_click(move |_, window, cx| match action {
-                    ProblemAction::SignIn => window.dispatch_action(Box::new(account::SignIn), cx),
-                    ProblemAction::OpenBilling | ProblemAction::SeePlans => window.dispatch_action(Box::new(account::ManageBilling), cx),
-                    _ => window.dispatch_action(Box::new(account::ManageAccount), cx),
-                }));
-            }
-            if !self.is_running() {
-                buttons.push(
-                    Button::new(("cloud-retry", index), if fix.is_some() { "Retry" } else { "Try again" })
-                        .leading_icon(IconName::ArrowClockwise)
-                        .variant(if fix.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Default })
-                        .size(ButtonSize::Small)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.retry_cloud_run(index, cx))),
-                );
-            }
-            return Some(div().flex().gap(px(6.)).children(buttons).into_any_element());
-        }
-        let id = entry.run_id.clone()?;
-        let open_log = {
-            let id = id.clone();
-            Button::new(("cloud-log", index), "Log")
-                .leading_icon(IconName::Terminal)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .on_click(move |_, _, cx| workbench_api::open_resource(cx, crate::cloud::RUN_KIND, &id, "Cloud run"))
-        };
-        let Some(run) = self.last_cloud_run.clone().filter(|run| run.id == id) else {
-            return Some(div().flex().child(open_log).into_any_element());
-        };
-        let seconds = environment::run_sandbox_seconds(&run, chrono::Utc::now().timestamp_millis());
-        let spent = environment::run_spent_micros(&run);
-        let mut meta = if run.status == RunStatus::Queued { "Starting sandbox".to_string() } else { format!("{} in the sandbox", environment::format_sandbox_time(seconds)) };
-        if spent > 0 {
-            meta.push_str(&format!(" · {} {}", environment::format_credit_micros(spent), if run.billing.as_deref() == Some("own-key") { "sandbox" } else { "credit" }));
-        }
-        let row = |icon: AnyElement, title: String, description: Option<String>, actions: Vec<AnyElement>| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(8.))
-                .min_w_0()
-                .child(div().flex_none().child(icon))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().text_color(colors.foreground).child(title))
-                        .children(description.map(|description| div().truncate().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description))),
-                )
-                .child(div().flex_none().flex().items_center().gap(px(4.)).children(actions))
-                .into_any_element()
-        };
-        let icon = |name: IconName, color| Icon::new(name).size(IconSize::Small).color(color).into_any_element();
-        let rows = match run.status {
-            RunStatus::Queued | RunStatus::Running => {
-                let title = if run.status == RunStatus::Queued { "Starting the sandbox" } else { "Working in the cloud" };
-                let stop = Button::new(("cloud-stop", index), "Stop")
-                    .leading_icon(IconName::Stop)
-                    .variant(ButtonVariant::Ghost)
-                    .tone(ui::ButtonTone::Danger)
-                    .size(ButtonSize::Small)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_cloud_run(cx)));
-                vec![row(
-                    ui::Spinner::new(("cloud-spinner", index)).compact().label("Running in the cloud").into_any_element(),
-                    title.to_string(),
-                    Some(format!("{} · {} · {meta}", run.repo, run.base_branch)),
-                    vec![open_log.into_any_element(), stop.into_any_element()],
-                )]
-            }
-            RunStatus::Succeeded if run.pr_url.is_some() => {
-                let url = run.pr_url.clone().unwrap_or_default();
-                let target = match environment::parse_pull_request_url(&url) {
-                    Some((repo, number)) => format!("{repo} #{number}"),
-                    None => run.repo.clone(),
-                };
-                let open = Button::new(("cloud-open-pr", index), "Open on GitHub")
-                    .leading_icon(IconName::BrandGithub)
-                    .size(ButtonSize::Small)
-                    .on_click(move |_, _, cx| cx.open_url(&url));
-                vec![
-                    row(
-                        icon(IconName::GitPullRequest, colors.success),
-                        run.title.clone(),
-                        Some(format!("{target} · {} → {}", run.branch, run.base_branch)),
-                        vec![ui::Badge::new("Draft").tone(ui::Tone::Success).into_any_element()],
-                    ),
-                    row(icon(IconName::Cloud, colors.subtle_foreground), meta, None, vec![open_log.into_any_element(), open.into_any_element()]),
-                ]
-            }
-            status => {
-                let (icon_name, color, title, description) = match status {
-                    RunStatus::Failed => (
-                        IconName::WarningCircle,
-                        colors.destructive,
-                        "The run failed",
-                        run.error.clone().filter(|error| !error.trim().is_empty()).unwrap_or_else(|| "The agent stopped before it opened a pull request.".into()),
-                    ),
-                    RunStatus::Cancelled => (IconName::MinusCircle, colors.subtle_foreground, "Run stopped", meta),
-                    _ => (IconName::Cloud, colors.subtle_foreground, "Finished without changes to push", meta),
-                };
-                vec![row(icon(icon_name, color), title.to_string(), Some(description), vec![open_log.into_any_element()])]
-            }
-        };
-        Some(
-            div()
-                .mt(px(8.))
-                .flex()
-                .flex_col()
-                .rounded(metrics::radius_lg())
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.raised)
-                .text_size(typography::text_sm())
-                .children(rows)
-                .into_any_element(),
-        )
     }
 
     /// The `@` and `/` menu, above the composer.
@@ -3043,7 +2881,7 @@ impl SessionView {
     }
 
 
-    /// The composer toolbar: Add context, the agent menu, and where a cloud session runs.
+    /// The composer toolbar: Add context, the agent menu, and where the session's commands run.
     fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut pickers = vec![
             Button::icon("add-context", IconName::Plus)
@@ -3082,14 +2920,9 @@ impl SessionView {
             button = button.tooltip(agent);
         }
         pickers.push(button.into_any_element());
-        let settled = self.transcript.entries.iter().any(|entry| matches!(entry, Entry::User(_) | Entry::Agent(_)));
-        let cloud_session = self.transcript.cloud.is_some();
-        // Shown by the account's cloud-agents capability, whatever the agent: Cloud with an agent
-        // that runs only locally gets the composer notice offering one that does.
-        let cloud_agents = Self::has_cloud_agents(cx);
         // Where this session's commands run, always, in one chip: there is no such thing as a
-        // prompt that runs nowhere, and this computer, a sandbox and the cloud are three answers
-        // to the one question, not two questions.
+        // prompt that runs nowhere, and this computer and a sandbox are two answers to the one
+        // question, not two questions.
         #[cfg(not(target_family = "wasm"))]
         {
             let target = self.sandbox_target();
@@ -3097,7 +2930,6 @@ impl SessionView {
             let ran = self.sandbox_commands_run();
             let live = self.sandbox_live_id();
             let label = match (chosen, &self.sandbox_work()) {
-                _ if cloud_session => "Cloud".to_string(),
                 (Some(choice), Some(work)) => format!("{} · {work}", choice.name),
                 (Some(choice), None) if choice.machine => choice.name.clone(),
                 (Some(choice), None) => format!("{} · {}", choice.name, live.clone().unwrap_or_else(|| "not started".into())),
@@ -3106,7 +2938,6 @@ impl SessionView {
             // The honest answer to "did it really run there", which is a number, and the reason
             // it can be zero: an agent with a shell of its own never asks Athas to run anything.
             let tooltip = match (chosen, ran) {
-                _ if cloud_session => "This session runs in the cloud".to_string(),
                 (None, _) => "Commands run on this computer".to_string(),
                 (Some(choice), 0) => format!(
                     "Nothing has run in {} yet. Only commands the agent asks Athas to run go there; one that runs its own shell does not.",
@@ -3116,7 +2947,6 @@ impl SessionView {
                 (Some(choice), count) => format!("{count} commands have run in {}.", choice.name),
             };
             let icon = match chosen {
-                _ if cloud_session => IconName::Cloud,
                 Some(choice) if choice.machine => IconName::Remote,
                 Some(_) => IconName::Cube,
                 None => IconName::Laptop,
@@ -3129,52 +2959,6 @@ impl SessionView {
                     }))
                     .into_any_element(),
             );
-        }
-        // On the web there is no sandbox chip to carry the cloud, so it keeps its own.
-        #[cfg(target_family = "wasm")]
-        if cloud_agents && !(settled && !cloud_session) {
-            let (label, icon) = if cloud_session {
-                ("Cloud".to_string(), IconName::Cloud)
-            } else {
-                (crate::session_view::local_machine_name(), IconName::Laptop)
-            };
-            pickers.push(
-                picker_button("environment-picker", label, Some(icon), true)
-                    .disabled(settled)
-                    .tooltip(if settled { "This session runs in the cloud" } else { "Where the agent runs" })
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_environment_menu_at(event.position(), window, cx)))
-                    .into_any_element(),
-            );
-        }
-        if let Some(cloud) = self.transcript.cloud.as_ref().filter(|_| cloud_agents && !settled) {
-            let locked = !cloud.runs.is_empty();
-            pickers.push(
-                picker_button(
-                    "cloud-repo-picker",
-                    cloud.repo.as_deref().map_or_else(|| "Choose repository".to_string(), |repo| repo.split('/').nth(1).unwrap_or(repo).to_string()),
-                    Some(IconName::Github),
-                    true,
-                )
-                .tooltip(cloud.repo.clone().unwrap_or_else(|| "Choose the repository to clone".to_string()))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if !locked {
-                            this.open_cloud_repo_menu(event, window, cx);
-                        }
-                    }))
-                    .into_any_element(),
-            );
-            if cloud.repo.is_some() {
-                pickers.push(
-                    picker_button("cloud-branch-picker", cloud.branch.clone().unwrap_or_else(|| "Default branch".to_string()), Some(IconName::GitBranch), true)
-                        .tooltip(cloud.branch.as_ref().map_or_else(|| "Choose the branch to start from".to_string(), |branch| format!("Starts from {branch}")))
-                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                            if !locked {
-                                this.open_cloud_branch_menu(event, window, cx);
-                            }
-                        }))
-                        .into_any_element(),
-                );
-            }
         }
         // Mode, model, effort and the agent's other settings live in the agent menu.
         pickers
@@ -3332,7 +3116,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
             .bg(colors.surface)
             .text_color(colors.subtle_foreground)
             .child(div().w(px(100.)).flex_none().px(px(8.)).border_r_1().border_color(colors.divider).flex().justify_end().child("@@"))
-            .child(div().px(px(10.)).whitespace_nowrap().child(range.clone()))
+            .child(div().flex_none().px(px(10.)).whitespace_nowrap().child(range.clone()))
             .into_any_element(),
         NumberedRow::Line { kind, text, old, new } => {
             let (marker, bar, marker_color) = match kind {
@@ -3350,7 +3134,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
                 .child(number(*old))
                 .child(number(*new))
                 .child(div().w(px(20.)).flex_none().flex().justify_center().text_color(marker_color).child(marker))
-                .child(div().pl(px(2.)).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
+                .child(div().flex_none().pl(px(2.)).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
                 .into_any_element()
         }
     }

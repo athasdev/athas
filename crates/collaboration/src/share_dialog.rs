@@ -301,7 +301,7 @@ impl Render for ShareDialog {
                             .font_family(typography::MONO_FONT)
                             .text_color(colors.muted_foreground)
                             .child(preview)
-                            .scrollbar(window, cx),
+                            .scrollbar_on(colors.field, window, cx),
                     ),
                 None,
                 cx,

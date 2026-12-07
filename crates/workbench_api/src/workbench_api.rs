@@ -33,8 +33,6 @@ pub enum OpenRequest {
     AddRemoteConnection,
     /// The API key dialog, on this provider when given.
     ProviderApiKey { provider: Option<String> },
-    /// A cloud run as an agent session: the one following it, or a new one.
-    CloudRunSession { run_id: String },
     /// A web link clicked inside an agent session: a server the session runs opens in its own
     /// browser, any other page in a browser tab.
     SessionLink { session: String, url: String },

@@ -1,15 +1,98 @@
 //! Sections that open and close: `ui/accordion.tsx` and `ui/collapsible.tsx`. The owner keeps
 //! which are open and flips them in `on_toggle`.
+//!
+//! Every one of them opens the same way, through [`disclosure`]: the body grows to its own
+//! height and fades in, and folds back the same way. A section that appears and disappears
+//! between two frames reads as a redraw; this reads as the section opening, and it is the same
+//! movement everywhere -- the rail's boxes, a panel's sections, an accordion on a page.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use crate::scale::px;
-use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, Window, div, prelude::*,};
+use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, Window, canvas, div, prelude::*,};
 use theme::ActiveTheme;
 
-use crate::{Icon, IconName, IconSize, metrics, typography};
+use crate::{Icon, IconName, IconSize, Transition, metrics, typography};
 
 type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// How long a section takes to open or close. A shade quicker than a pane's motion: a section is
+/// a smaller move, and it is usually one of several on the way to something else.
+pub const DISCLOSURE_MOTION: Duration = Duration::from_millis(160);
+
+/// A section's motion, kept per section id between frames: how far open it is, and the height its
+/// body last measured.
+struct Disclosure {
+    motion: Transition,
+    /// Written by the body's own measurement, read on the next frame. A plain cell, not the
+    /// entity's state: a notify from inside a paint would redraw the window over and over.
+    height: Rc<Cell<Pixels>>,
+}
+
+/// How far open a section is this frame: 0 shut, 1 open, and in between while it moves. Call it
+/// where you decide whether to build the body at all -- a section whose rows cost something to
+/// build skips them while this is 0 -- and give what it returns to [`disclosure_body`].
+///
+/// `id` is the section's, and has to be stable: the motion is kept under it between frames.
+pub fn disclosure_frame(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> f32 {
+    state(id, open, window, cx).update(cx, |state, _| state.motion.frame(open, window))
+}
+
+/// The body of a section, with the standard motion on it, at the openness [`disclosure_frame`]
+/// gave. `None` while the section is shut -- give it to `children`, not `child`, so a shut
+/// section adds no row and no gap to the column it is in.
+///
+/// The body is measured by a canvas inside it, so the first frame of an opening it has never
+/// drawn before is spent measuring, clipped to nothing -- after that it knows the height to grow
+/// to. Fully open it takes no height of its own, so a body that grows while it is open (a row
+/// arriving) is not clipped to the height it had when it opened.
+pub fn disclosure_body(id: impl Into<ElementId>, amount: f32, body: impl IntoElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    if amount <= 0.001 {
+        return None;
+    }
+    let height = state(id, amount >= 1., window, cx).read(cx).height.clone();
+    let measured = height.get();
+    let settled = amount >= 1.;
+    let measure = height.clone();
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        // Open, it is the body and nothing else. On the way, it is a window on to the body: the
+        // body keeps its own height inside (`flex_none`), the window grows into it.
+        .when(!settled, |this| this.flex_none().overflow_hidden().opacity(amount).h(measured * amount))
+        .child(
+            div().relative().flex().flex_col().flex_none().min_w_0().child(body).child(
+                canvas(
+                    move |bounds, window, _| {
+                        if measure.get() != bounds.size.height {
+                            measure.set(bounds.size.height);
+                            window.refresh();
+                        }
+                    },
+                    |_, _: (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            ),
+        )
+        .into_any_element()
+        .into()
+}
+
+/// Both halves at once, for a section whose body is already built.
+pub fn disclosure(id: impl Into<ElementId>, open: bool, body: impl IntoElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let id = id.into();
+    let amount = disclosure_frame(id.clone(), open, window, cx);
+    disclosure_body(id, amount, body, window, cx)
+}
+
+fn state(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> gpui::Entity<Disclosure> {
+    window.use_keyed_state((id.into(), "disclosure"), cx, |_, _| Disclosure {
+        motion: Transition::new(open).duration(DISCLOSURE_MOTION),
+        height: Rc::new(Cell::new(px(0.))),
+    })
+}
 
 /// An accordion header (`AccordionTrigger`): the label and a chevron that turns down when open,
 /// with an optional action at the far end.
@@ -91,6 +174,7 @@ impl RenderOnce for AccordionTrigger {
 /// One accordion section: its trigger and, while open, its content.
 #[derive(IntoElement)]
 pub struct AccordionItem {
+    id: ElementId,
     trigger: AccordionTrigger,
     open: bool,
     children: Vec<AnyElement>,
@@ -98,7 +182,8 @@ pub struct AccordionItem {
 
 impl AccordionItem {
     pub fn new(id: impl Into<ElementId>, label: impl IntoElement) -> Self {
-        Self { trigger: AccordionTrigger::new(id, label), open: false, children: Vec::new() }
+        let id = id.into();
+        Self { id: id.clone(), trigger: AccordionTrigger::new(id, label), open: false, children: Vec::new() }
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -130,13 +215,9 @@ impl ParentElement for AccordionItem {
 }
 
 impl RenderOnce for AccordionItem {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(self.trigger)
-            .when(self.open, |this| this.child(div().flex().flex_col().gap(px(4.)).text_size(typography::text_sm()).children(self.children)))
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let body = div().flex().flex_col().gap(px(4.)).text_size(typography::text_sm()).children(self.children);
+        div().flex().flex_col().min_w_0().child(self.trigger).children(disclosure(self.id, self.open, body, window, cx))
     }
 }
 
@@ -208,18 +289,20 @@ impl ParentElement for Collapsible {
 }
 
 impl RenderOnce for Collapsible {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
+        let id = self.id;
+        let body = div().flex().flex_col().min_w_0().children(self.children);
         div()
             .flex()
             .flex_col()
             .children(self.trigger.map(|trigger| {
                 div()
-                    .id(self.id)
+                    .id(id.clone())
                     .child(trigger)
                     .when_some(self.on_open_change, |this, handler| this.on_click(move |_: &ClickEvent, window, cx| handler(!open, window, cx)))
             }))
-            .when(open, |this| this.children(self.children))
+            .children(disclosure(id, open, body, window, cx))
     }
 }
 

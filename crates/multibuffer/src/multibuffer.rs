@@ -545,15 +545,18 @@ impl<V: 'static> Multibuffer<V> {
                 .child("No files match")
                 .into_any_element()
         } else {
-            uniform_list(
-                SharedString::from(format!("{}-navigator-list", self.id)),
-                count,
-                cx.processor(move |owner: &mut V, range: Range<usize>, window, cx| accessor(owner).render_navigator_rows(range, window, cx)),
+            ui::with_scrollbar(
+                uniform_list(
+                    SharedString::from(format!("{}-navigator-list", self.id)),
+                    count,
+                    cx.processor(move |owner: &mut V, range: Range<usize>, window, cx| accessor(owner).render_navigator_rows(range, window, cx)),
+                )
+                .track_scroll(&self.navigator_scroll)
+                .flex_1()
+                .min_h_0()
+                .p(px(4.)),
+                ui::Scrollbar::uniform(SharedString::from(format!("{}-navigator-scrollbar", self.id)), &self.navigator_scroll),
             )
-            .track_scroll(&self.navigator_scroll)
-            .flex_1()
-            .min_h_0()
-            .p(px(4.))
             .into_any_element()
         };
         div()

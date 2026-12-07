@@ -379,6 +379,10 @@ impl IconName {
     pub fn filled_path(self) -> Option<&'static str> {
         match self {
             IconName::Bug => Some("icons/bug_filled.svg"),
+            IconName::Download => Some("icons/download_filled.svg"),
+            IconName::FileText => Some("icons/file_text_filled.svg"),
+            IconName::PuzzlePiece => Some("icons/puzzle_piece_filled.svg"),
+            IconName::Settings => Some("icons/settings_filled.svg"),
             IconName::ChatBubbleText => Some("icons/chat_bubble_text_filled.svg"),
             IconName::Database => Some("icons/database_filled.svg"),
             IconName::Dots => Some("icons/dots_filled.svg"),

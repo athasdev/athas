@@ -253,7 +253,9 @@ pub fn theme_file_from_base(id: &str, name: &str, description: Option<&str>, bas
         schema: None,
         name: name.to_string(),
         author: Some("Your name".into()),
-        description: Some(description.map_or_else(|| format!("Custom theme based on {}", base.name), str::to_string)),
+        // Only what the author wrote: a theme that describes itself ("Custom theme based on
+        // Athas Dark") is a line nobody reads and nobody asked for.
+        description: description.map(str::to_string),
         repository: None,
         license: None,
         version: Some("1.0.0".into()),
@@ -379,7 +381,9 @@ mod tests {
         let registry = ThemeRegistry::builtin(ThemeOptions::default());
         let base = registry.get("athas-dark").unwrap();
         let file = theme_file_from_base("my-theme", "My Theme", None, &base);
-        assert_eq!(file.description.as_deref(), Some(format!("Custom theme based on {}", base.name).as_str()));
+        // No description unless its author wrote one.
+        assert_eq!(file.description, None);
+        assert_eq!(theme_file_from_base("my-theme", "My Theme", Some("Mine"), &base).description.as_deref(), Some("Mine"));
         let parsed = parse_theme_file_json(&format_theme_file(&file)).unwrap();
         assert_eq!(parsed.themes[0].appearance, Appearance::Dark);
         assert!(unsupported_color_issues(&parsed.themes).is_empty());

@@ -95,10 +95,14 @@ fn code_sample(theme: &Theme) -> StyledText {
 
 /// One theme: its name and a line of code on its editor background. Chosen, it gets a thin ring
 /// in the accent, set off by a gap, and a check in the theme's own accent.
-fn theme_swatch(theme: &Theme, key: &'static str, active: bool, cx: &App) -> AnyElement {
+/// One theme, drawn in its own colours. `install` is the extension to fetch first when the theme
+/// is one the catalog offers but nothing has downloaded yet; picking it installs it and switches
+/// to it in one go, so a theme is chosen the same way whether or not it is here already.
+fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<String>, cx: &App) -> AnyElement {
     let app = &cx.theme().colors;
     let colors = &theme.colors;
     let id = theme.id.clone();
+    let pending = install.is_some();
     let hover_border = app.border_strong;
     div()
         .id(SharedString::from(format!("theme-swatch-{key}-{}", theme.id)))
@@ -132,7 +136,9 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, cx: &App) -> Any
                         .text_color(colors.foreground)
                         .when(active, |this| this.font_weight(typography::MEDIUM))
                         .child(div().min_w_0().truncate().child(theme.name.clone()))
-                        .when(active, |this| this.child(Icon::new(IconName::Check).size(IconSize::XSmall).color(theme.own_primary()))),
+                        .when(active, |this| this.child(Icon::new(IconName::Check).size(IconSize::XSmall).color(theme.own_primary())))
+                        // Not downloaded yet: the same glyph the catalog installs by.
+                        .when(pending, |this| this.child(Icon::new(IconName::Download).size(IconSize::XSmall).color(colors.muted_foreground))),
                 )
                 .child(
                     div()
@@ -146,9 +152,24 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, cx: &App) -> Any
         )
         .on_click(move |_, _, cx| {
             let id = id.clone();
-            settings::update(cx, |settings| {
-                settings.set(key, id.into()).ok();
-            });
+            let Some(extension) = install.clone() else {
+                settings::update(cx, |settings| {
+                    settings.set(key, id.into()).ok();
+                });
+                return;
+            };
+            // The theme only exists in the registry once its extension is in: ask for it after.
+            let task = extensions::install(&extension, cx);
+            cx.spawn(async move |cx| {
+                if task.await.is_ok() {
+                    cx.update(|cx| {
+                        settings::update(cx, |settings| {
+                            settings.set(key, id.into()).ok();
+                        });
+                    });
+                }
+            })
+            .detach();
         })
         .into_any_element()
 }
@@ -157,12 +178,21 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, cx: &App) -> Any
 fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark: bool, cx: &App) -> AnyElement {
     let value = settings::saved(cx).get(key).and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default();
     let muted = cx.theme().colors.muted_foreground;
-    let swatches: Vec<AnyElement> = theme::registry(cx)
+    let mut swatches: Vec<AnyElement> = theme::registry(cx)
         .themes()
         .iter()
         .filter(|theme| theme.appearance.is_dark() == dark)
-        .map(|theme| theme_swatch(theme, key, theme.id == value, cx))
+        .map(|theme| theme_swatch(theme, key, theme.id == value, None, cx))
         .collect();
+    // Then the ones the catalog offers. Colour themes are picked here and nowhere else now, so
+    // the ones that are not installed have to be here to be found at all.
+    swatches.extend(
+        extensions::get(cx)
+            .catalog_themes(settings::get(cx), cx)
+            .into_iter()
+            .filter(|(_, theme)| theme.appearance.is_dark() == dark)
+            .map(|(extension, theme)| theme_swatch(&theme, key, theme.id == value, Some(extension), cx)),
+    );
     div()
         .flex()
         .flex_col()

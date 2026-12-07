@@ -1,12 +1,10 @@
 {
   "name": "Vitesse",
   "author": "Anthony Fu",
-  "description": "A theme with fine-tuned colors based on Vue's official color scheme",
   "themes": [
     {
       "id": "vitesse-light",
       "name": "Vitesse Light",
-      "description": "Clean and elegant light theme with warm tones",
       "appearance": "light",
       "colors": {
         "background": "#ffffff",
@@ -63,7 +61,6 @@
     {
       "id": "vitesse-light-soft",
       "name": "Vitesse Light Soft",
-      "description": "Softer variant of Vitesse Light with reduced contrast",
       "appearance": "light",
       "colors": {
         "background": "#F1F0E9",
@@ -120,7 +117,6 @@
     {
       "id": "vitesse-dark",
       "name": "Vitesse Dark",
-      "description": "Elegant dark theme with balanced contrast",
       "appearance": "dark",
       "colors": {
         "background": "#121212",
@@ -177,7 +173,6 @@
     {
       "id": "vitesse-dark-soft",
       "name": "Vitesse Dark Soft",
-      "description": "Softer dark variant with warmer background tones",
       "appearance": "dark",
       "colors": {
         "background": "#222222",
@@ -234,7 +229,6 @@
     {
       "id": "vitesse-black",
       "name": "Vitesse Black",
-      "description": "Pure black variant for maximum contrast and focus",
       "appearance": "dark",
       "colors": {
         "background": "#000000",

@@ -1,14 +1,12 @@
 {
   "name": "Ayu",
   "author": "teabyii",
-  "description": "A simple theme with bright colors and comes in three variants",
   "repository": "https://github.com/ayu-theme/ayu-colors",
   "license": "MIT",
   "themes": [
     {
       "id": "ayu-light",
       "name": "Ayu Light",
-      "description": "Warm light variant with restrained contrast",
       "appearance": "light",
       "colors": {
         "background": "#fafafa",
@@ -68,7 +66,6 @@
     {
       "id": "ayu-mirage",
       "name": "Ayu Mirage",
-      "description": "Balanced dark variant with softer contrast than Ayu Dark",
       "appearance": "dark",
       "colors": {
         "background": "#1f2430",
@@ -131,7 +128,6 @@
     {
       "id": "ayu-dark",
       "name": "Ayu Dark",
-      "description": "High-contrast dark variant with vivid accents",
       "appearance": "dark",
       "colors": {
         "background": "#10141c",

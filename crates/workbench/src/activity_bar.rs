@@ -37,7 +37,7 @@ pub(crate) fn diagnostics_activity_status(enabled: bool, errors: usize, warnings
 impl Workbench {
     /// `DiagnosticsActivityControl`: opens Problems, highlighted while it is the tab in front.
     fn render_diagnostics_control(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let counts = cx.try_global::<lsp_client::DiagnosticsStore>().map(|store| store.counts()).unwrap_or_default();
+        let counts = cx.try_global::<lsp_client::DiagnosticsStore>().map(|store| store.counts_within(&self.diagnostics_roots())).unwrap_or_default();
         let enabled = settings::get(cx).core_features.diagnostics;
         let (tone, tooltip) = diagnostics_activity_status(enabled, counts.errors, counts.warnings, counts.infos + counts.hints)?;
         let active = matches!(
@@ -46,13 +46,16 @@ impl Workbench {
         );
         Some(
             Button::icon("diagnostics-activity", IconName::Warning)
-                .size(ButtonSize::Medium)
+                .size(ButtonSize::Large)
+                .solid_icon()
                 .variant(ui::ButtonVariant::Chrome)
+                .quiet_hover()
                 .tone(tone)
                 .filled_when_active()
                 .active(active)
                 .tooltip(tooltip)
                 .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_quick()
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowProblems), cx))
                 .into_any_element(),
         )
@@ -86,10 +89,12 @@ impl Workbench {
             let verb = if status.download_only { "Download" } else { "Install" };
             return Some(
                 Button::icon("app-update", IconName::Download)
-                    .size(ButtonSize::Medium)
+                    .size(ButtonSize::Large)
+                    .solid_icon()
                     .variant(ui::ButtonVariant::Accent)
                     .tooltip(tooltip)
                     .tooltip_side(ui::TooltipSide::Right)
+                    .tooltip_quick()
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         let item = |label: String, icon: IconName, command: &'static str| -> ui::MenuEntry {
                             ui::MenuItem::new(label).icon(icon).on_select(move |window, cx| run_command(command, window, cx)).into()
@@ -107,17 +112,28 @@ impl Workbench {
         let unread = *self.whats_new_unread.get_or_insert_with(|| onboarding::whats_new::WhatsNewStore::default_location().is_unread(env!("CARGO_PKG_VERSION")));
         unread.then(|| {
             Button::icon("whats-new", IconName::FileText)
-                .size(ButtonSize::Medium)
+                .size(ButtonSize::Large)
+                .solid_icon()
                 .variant(ui::ButtonVariant::Chrome)
+                .quiet_hover()
                 .tooltip("What's new in Athas")
                 .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_quick()
                 .on_click(|_, window, cx| run_command("help.showWhatsNew", window, cx))
                 .into_any_element()
         })
     }
+}
 
+/// The rail's icons draw bigger than a Large button's 16px: at 32px of chip, 16 left the glyph
+/// swimming, and Nucleo's 18px art is what the set was drawn at.
+fn rail_icon() -> ui::IconSize {
+    ui::IconSize::Custom(ui::scale::px(18.))
+}
+
+impl Workbench {
     /// The column down the left edge that picks what the sidebar shows: the agents, then every
-    /// project tool. Workbench status and the account sit at its foot.
+    /// project tool. Workbench status and the account (which also holds Help) sit at its foot.
     pub(crate) fn render_activity_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window);
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
@@ -132,7 +148,7 @@ impl Workbench {
         };
         let signed_out = signed_in_name.is_none();
         let account_avatar = match signed_in_name {
-            Some(name) => Avatar::new(&name).size(px(16.)).image(ui::avatar::account(cx).and_then(|me| me.picture())).into_any_element(),
+            Some(name) => Avatar::new(&name).size(px(18.)).image(ui::avatar::account(cx).and_then(|me| me.picture())).into_any_element(),
             None => gpui::Empty.into_any_element(),
         };
         let primary = theme::ActiveTheme::theme(&**cx).colors.primary;
@@ -149,12 +165,17 @@ impl Workbench {
                 SidebarView::Notifications => Button::icon("activity-notifications", IconName::Bell),
             };
             button
-                .size(ButtonSize::Medium)
+                .size(ButtonSize::Large)
+                // Outline until it is the tool in front, then solid: one weight down the rail,
+                // and the fill is what says which one is open.
+                .icon_size(rail_icon())
                 .variant(ui::ButtonVariant::Chrome)
+                .quiet_hover()
                 .filled_when_active()
                 .active(active_view == Some(view))
                 .tooltip(view.title())
                 .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_quick()
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_sidebar_view(view, window, cx)))
         };
         let extension_items = self.extension_activity_items(shown, cx);
@@ -194,8 +215,10 @@ impl Workbench {
                     .children(self.render_diagnostics_control(cx))
                     .child(
                         Button::icon("integrations", IconName::PuzzlePiece)
-                            .size(ButtonSize::Medium)
+                            .size(ButtonSize::Large)
+                            .icon_size(rail_icon())
                             .variant(ui::ButtonVariant::Chrome)
+                            .quiet_hover()
                             .filled_when_active()
                             .active(matches!(
                                 self.state.focused_tabs().and_then(|tabs| tabs.active_item()),
@@ -203,28 +226,20 @@ impl Workbench {
                             ))
                             .tooltip("Integrations")
                             .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowExtensions), cx)),
                     )
                     .child(
-                        Button::icon("run-actions", IconName::Play)
-                            .size(ButtonSize::Medium)
-                            .variant(ui::ButtonVariant::Chrome)
-                            .tooltip("Run")
-                            .tooltip_side(ui::TooltipSide::Right)
-                            .active(self.menu_is_open("run-actions"))
-                            .filled_when_active()
-                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                                this.show_run_dropdown(event.position(), window, cx);
-                            })),
-                    )
-                    .child(
                         Button::icon("toggle-terminal", IconName::TerminalWindow)
-                            .size(ButtonSize::Medium)
+                            .size(ButtonSize::Large)
+                            .icon_size(rail_icon())
                             .variant(ui::ButtonVariant::Chrome)
+                            .quiet_hover()
                             .filled_when_active()
                             .active(terminal_open)
                             .tooltip(if terminal_open { "Hide Terminal" } else { "Show Terminal" })
                             .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_quick()
                             .shortcut(platform.shortcut("⌘J", "Ctrl+J"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTerminal), cx)),
                     )
@@ -233,20 +248,23 @@ impl Workbench {
                             .relative()
                             .child(
                                 Button::icon("notifications", IconName::Bell)
-                                    .size(ButtonSize::Medium)
+                                    .size(ButtonSize::Large)
+                                    .icon_size(rail_icon())
                                     .variant(ui::ButtonVariant::Chrome)
+                                    .quiet_hover()
                                     .tooltip("Inbox")
                                     .filled_when_active()
                                     .active(active_view == Some(SidebarView::Notifications))
                                     .tooltip_side(ui::TooltipSide::Right)
+                                    .tooltip_quick()
                                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowNotifications), cx)),
                             )
                             .when(unread > 0, |this| {
                                 this.child(
                                     div()
                                         .absolute()
-                                        .top(px(6.))
-                                        .right(px(6.))
+                                        .top(px(7.))
+                                        .right(px(7.))
                                         .size(px(6.))
                                         .rounded_full()
                                         .bg(primary)
@@ -256,26 +274,19 @@ impl Workbench {
                             }),
                     )
                     .child(
-                        Button::icon("help", IconName::Question)
-                            .size(ButtonSize::Medium)
+                        (if signed_out {
+                            Button::icon("account", IconName::User).icon_size(rail_icon())
+                        } else {
+                            Button::new("account", "").icon_only().leading(account_avatar)
+                        })
+                            .size(ButtonSize::Large)
                             .variant(ui::ButtonVariant::Chrome)
-                            .filled_when_active()
-                            .active(self.menu_is_open("help"))
-                            .tooltip("Help")
-                            .tooltip_side(ui::TooltipSide::Right)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                let position = gpui::point(metrics::workbench_gap() + metrics::rail_control() + px(4.), window.viewport_size().height - px(12.));
-                                this.show_help_menu(position, window, cx);
-                            })),
-                    )
-                    .child(
-                        (if signed_out { Button::icon("account", IconName::User) } else { Button::new("account", "").icon_only().leading(account_avatar) })
-                            .size(ButtonSize::Medium)
-                            .variant(ui::ButtonVariant::Chrome)
+                            .quiet_hover()
                             .filled_when_active()
                             .active(self.account_menu.is_some() || self.web_account_menu_open())
                             .tooltip("Account")
                             .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleAccountMenu), cx)),
                     ),
             )

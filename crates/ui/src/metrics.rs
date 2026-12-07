@@ -110,9 +110,10 @@ pub fn island_radius() -> Pixels { scale::px(10.) }
 /// Where a pane's first item starts from its island's edge.
 pub fn pane_inset() -> Pixels { scale::px(12.) }
 pub fn chrome_control() -> Pixels { scale::px(24.) }
-/// The activity bar's controls, and the bar's width: one trigger wide, no slack around it, so a
-/// rail icon measures the same as the list row beside it.
-pub fn rail_control() -> Pixels { scale::px(28.) }
+/// The activity bar's controls, and the bar's width: one trigger wide, no slack around it. The
+/// rail runs a step wider than a list row so its icons can carry the app's primary navigation at
+/// full size instead of reading as toolbar buttons.
+pub fn rail_control() -> Pixels { scale::px(32.) }
 pub fn chrome_hit_target() -> Pixels { scale::px(28.) }
 pub fn chrome_gap_tight() -> Pixels { scale::px(2.) }
 pub fn chrome_gap() -> Pixels { scale::px(4.) }

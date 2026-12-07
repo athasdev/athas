@@ -26,8 +26,8 @@ pub enum AccountMenuEvent {
     OpenSettings(Option<&'static str>),
     /// Open the Team view.
     OpenTeam,
-    /// Open the Devices view: the sessions this account syncs from your other machines.
-    OpenDevices,
+    /// Open the feedback dialog.
+    SendFeedback,
 }
 
 type Handler = Rc<dyn Fn(&mut AccountMenu, &mut Window, &mut Context<AccountMenu>)>;
@@ -63,6 +63,15 @@ impl Item {
         let mut item = Self::new(id, icon, label, move |_, _, cx| cx.open_url(&url));
         item.external = true;
         item
+    }
+
+    /// An item that runs the command `command` (`help.showWhatsNew`, …) through the registry.
+    fn command(id: &'static str, icon: IconName, label: &'static str, command: &'static str) -> Self {
+        Self::new(id, icon, label, move |_, window, cx| {
+            if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action(command)) {
+                window.dispatch_action(action, cx);
+            }
+        })
     }
 }
 
@@ -182,7 +191,6 @@ impl AccountMenu {
                     None => Item::open("github-connect", IconName::Github, "Connect GitHub", urls.integrations()),
                 },
             ];
-            items.push(Item::new("devices", IconName::Laptop, "Devices", |_, _, cx| cx.emit(AccountMenuEvent::OpenDevices)));
             if store.subscription().and_then(|subscription| subscription.team()).is_some() {
                 items.push(Item::new("team", IconName::Users, "Team", |_, _, cx| cx.emit(AccountMenuEvent::OpenTeam)));
             }
@@ -210,7 +218,19 @@ impl AccountMenu {
             ]
         };
 
-        vec![(if signed_in { None } else { Some("Account") }, account), (None, session)]
+        // What the rail's Help button used to hold: what's new, the docs, the community, the keys
+        // and feedback.
+        let mut shortcuts = Item::command("shortcuts", IconName::Keyboard, "Keyboard Shortcuts", "help.shortcuts");
+        shortcuts.shortcut = Some("\u{21e7}?".into());
+        let help = vec![
+            Item::command("whats-new", IconName::Megaphone, "What's New", "help.showWhatsNew"),
+            Item::open("docs", IconName::BookOpen, "Documentation", urls.docs()),
+            Item::open("community", IconName::ChatBubbleText, "Community", crate::service_urls::COMMUNITY_URL.into()),
+            shortcuts,
+            Item::new("feedback", IconName::Megaphone, "Send Feedback", |_, _, cx| cx.emit(AccountMenuEvent::SendFeedback)),
+        ];
+
+        vec![(if signed_in { None } else { Some("Account") }, account), (Some("Help"), help), (None, session)]
     }
 
     fn render_item(&self, index: usize, item: Item, cx: &mut Context<Self>) -> AnyElement {

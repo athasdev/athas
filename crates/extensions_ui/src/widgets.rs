@@ -39,8 +39,10 @@ pub(crate) fn extension_icon(entry: &CatalogEntry, size: Pixels, colors: &ThemeC
         .size(size)
         .rounded(if size > px(40.) { metrics::radius_lg() + px(2.) } else { metrics::radius_lg() })
         .bg(colors.raised)
+        // The tile is what the mark stands on, and on a page with no card under it that is all
+        // that holds the mark together: `divider` is too faint to be the only line on the page.
         .border_1()
-        .border_color(colors.divider)
+        .border_color(colors.border)
         .child(inner)
         .into_any_element()
 }

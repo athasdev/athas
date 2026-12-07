@@ -1,12 +1,10 @@
 {
   "name": "Dracula",
   "author": "Dracula Theme",
-  "description": "A dark theme with rich purples and vibrant accents",
   "themes": [
     {
       "id": "dracula",
       "name": "Dracula",
-      "description": "Official Dracula theme with rich purples and vibrant accents",
       "appearance": "dark",
       "colors": {
         "background": "#282a36",
@@ -63,7 +61,6 @@
     {
       "id": "dracula-soft",
       "name": "Dracula Soft",
-      "description": "Softer variant with reduced contrast",
       "appearance": "dark",
       "colors": {
         "background": "#21222c",

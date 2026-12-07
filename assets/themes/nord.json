@@ -1,12 +1,10 @@
 {
   "name": "Nord",
   "author": "Arctic Ice Studio",
-  "description": "An arctic, north-bluish color palette",
   "themes": [
     {
       "id": "nord",
       "name": "Nord",
-      "description": "Clean arctic theme with north-bluish colors",
       "appearance": "dark",
       "colors": {
         "background": "#2e3440",
@@ -59,7 +57,6 @@
     {
       "id": "nord-aurora",
       "name": "Nord Aurora",
-      "description": "Nord variant with aurora-inspired accent colors",
       "appearance": "dark",
       "colors": {
         "background": "#2e3440",

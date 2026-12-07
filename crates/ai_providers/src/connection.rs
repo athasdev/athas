@@ -30,6 +30,18 @@ pub struct ProviderSettings {
     pub custom_base_url: String,
     pub custom_model_id: String,
     pub ollama_base_url: String,
+    pub litellm_base_url: String,
+}
+
+/// What a provider that lists its models at runtime reports about one of them (a LiteLLM
+/// proxy's `/model/info`), for models the catalog does not know.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModelMeta {
+    /// Tokens the model reads at once; 0 when unknown.
+    pub context_window: u64,
+    /// Tokens it writes at most; 0 when unknown.
+    pub max_output_tokens: u64,
+    pub supports_images: Option<bool>,
 }
 
 /// Why no connection could be made.
@@ -78,6 +90,8 @@ pub struct Connection {
     /// billed twice.
     run_id: String,
     requests: std::sync::Arc<AtomicU64>,
+    /// What the provider reported about a model the catalog does not list.
+    meta: Option<ModelMeta>,
 }
 
 impl fmt::Debug for Connection {
@@ -107,6 +121,7 @@ impl Connection {
         let url = match provider.id {
             catalog::ATHAS => format!("{}{}", catalog::api_base(), provider.url),
             catalog::OLLAMA => format!("{}/v1/chat/completions", catalog::normalize_ollama_base_url(&settings.ollama_base_url)),
+            catalog::LITELLM => format!("{}/v1/chat/completions", catalog::normalize_litellm_base_url(&settings.litellm_base_url)),
             catalog::CUSTOM => {
                 if settings.custom_base_url.trim().is_empty() {
                     return Err(ConnectError::NotConfigured("Add the custom provider's base URL in Settings > AI.".into()));
@@ -143,7 +158,14 @@ impl Connection {
         static RUNS: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or_default();
         let run_id = format!("{nanos:x}-{}", RUNS.fetch_add(1, Ordering::Relaxed));
-        Self { provider, model, url, credential, run_id, requests: Default::default() }
+        Self { provider, model, url, credential, run_id, requests: Default::default(), meta: None }
+    }
+
+    /// The connection with what the provider reported about its model, which the context window,
+    /// image support and output budget fall back to when the catalog does not list the model.
+    pub fn with_meta(mut self, meta: ModelMeta) -> Self {
+        self.meta = Some(meta);
+        self
     }
 
     /// Whether an extension's provider serves the model.
@@ -157,12 +179,19 @@ impl Connection {
     }
 
     pub fn context_window(&self) -> u64 {
-        self.model_info().map_or(0, |model| model.context_window)
+        match self.model_info() {
+            Some(model) => model.context_window,
+            None => self.meta.map_or(0, |meta| meta.context_window),
+        }
     }
 
-    /// Whether the model reads images. Models the catalog does not list are assumed to.
+    /// Whether the model reads images. Models neither the catalog nor the provider describe are
+    /// assumed to.
     pub fn supports_images(&self) -> bool {
-        self.model_info().is_none_or(|model| model.supports_images)
+        match self.model_info() {
+            Some(model) => model.supports_images,
+            None => self.meta.and_then(|meta| meta.supports_images).unwrap_or(true),
+        }
     }
 
     /// The output budget for one request when the caller has none.
@@ -170,7 +199,10 @@ impl Connection {
         match self.model_info() {
             Some(model) if self.provider.is_hosted() => model.max_output_tokens,
             Some(model) => model.max_output_tokens.min(16_384),
-            None => 4096,
+            None => match self.meta.map(|meta| meta.max_output_tokens).filter(|tokens| *tokens > 0) {
+                Some(tokens) => tokens.min(16_384),
+                None => 4096,
+            },
         }
     }
 
@@ -208,7 +240,7 @@ impl Connection {
                 let id = self.provider.id;
                 let dialect = openai::Dialect {
                     max_completion_tokens: matches!(id, "openai" | catalog::ATHAS),
-                    include_usage: matches!(id, catalog::ATHAS | "openai" | "openrouter" | catalog::OLLAMA),
+                    include_usage: matches!(id, catalog::ATHAS | "openai" | "openrouter" | catalog::OLLAMA | catalog::LITELLM),
                     openrouter_cost: id == "openrouter",
                 };
                 openai::body(&self.model, request, dialect)
@@ -575,5 +607,33 @@ mod tests {
             .collect();
         assert_ne!(keys[0], keys[1]);
         assert!(format!("{athas:?}").contains("athas") && !format!("{athas:?}").contains("tok\""));
+    }
+
+    #[test]
+    fn resolves_a_litellm_proxy_and_uses_what_it_reports() {
+        let litellm = |base: &str, model: &str| ProviderSettings { litellm_base_url: base.into(), ..settings("litellm", model) };
+        // A proxy without a master key needs no key; the setting's `/v1` is dropped.
+        let keyless = Connection::resolve(&litellm("http://proxy:4000/v1/", "gpt-4.1-mini"), &MemorySecrets::default()).unwrap();
+        assert_eq!(keyless.url, "http://proxy:4000/v1/chat/completions");
+        assert!(!keyless.headers().iter().any(|(name, _)| name == "authorization"));
+        let default = Connection::resolve(&litellm("", "gpt-4.1-mini"), &MemorySecrets::default()).unwrap();
+        assert_eq!(default.url, "http://localhost:4000/v1/chat/completions");
+        assert!(matches!(Connection::resolve(&litellm("", ""), &MemorySecrets::default()), Err(ConnectError::NotConfigured(_))));
+
+        let keyed = Connection::resolve(&litellm("https://llm.corp", "claude-sonnet"), &MemorySecrets::with(&[("ai_token_litellm", "sk-proxy")])).unwrap();
+        assert!(keyed.headers().iter().any(|(name, value)| name == "authorization" && value == "Bearer sk-proxy"));
+        let body = keyed.body(&Request::default());
+        assert_eq!(body["model"], "claude-sonnet");
+        assert_eq!(body["stream_options"]["include_usage"], true);
+
+        // The catalog lists no LiteLLM models, so the proxy's report decides the limits.
+        assert_eq!((keyed.context_window(), keyed.default_max_tokens()), (0, 4096));
+        assert!(keyed.supports_images());
+        let described = keyed.clone().with_meta(ModelMeta { context_window: 1_000_000, max_output_tokens: 128_000, supports_images: Some(false) });
+        assert_eq!((described.context_window(), described.default_max_tokens()), (1_000_000, 16_384));
+        assert!(!described.supports_images());
+        let small = keyed.with_meta(ModelMeta { context_window: 8192, max_output_tokens: 2048, supports_images: None });
+        assert_eq!(small.default_max_tokens(), 2048);
+        assert!(small.supports_images());
     }
 }

@@ -133,8 +133,9 @@ impl FileLogger {
     }
 }
 
-/// Records from this workspace's crates (built from relative paths) and from Athas's own crates
-/// it links by path.
+/// Records from Athas's own crates: every one is a member of this workspace, so it is built from
+/// a path relative to the root (`crates/…`), where a dependency's file is an absolute path into
+/// the cargo registry or git checkouts.
 fn is_athas_record(target: &str, file: Option<&str>) -> bool {
     target.starts_with("athas") || file.is_some_and(|file| file.starts_with("crates/") || file.starts_with("crates\\"))
 }
@@ -313,7 +314,8 @@ mod tests {
     #[test]
     fn athas_records_are_told_apart_from_dependencies() {
         assert!(is_athas_record("editor::lsp", Some("crates/editor/src/lsp.rs")));
-        assert!(is_athas_record("project::watcher", Some("/Users/x/athas/crates/project/src/watcher/mod.rs")));
+        assert!(is_athas_record("project::watcher", Some("crates/project/src/watcher/mod.rs")));
+        assert!(is_athas_record("athas", Some("crates\\athas\\src\\main.rs")));
         assert!(!is_athas_record("wgpu_core", Some("/Users/x/.cargo/registry/src/wgpu-core/src/lib.rs")));
         assert!(!is_athas_record("notify", None));
 

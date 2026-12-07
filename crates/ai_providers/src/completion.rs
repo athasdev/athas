@@ -226,6 +226,7 @@ pub fn autocomplete_settings(
         custom_base_url: custom_base_url.to_string(),
         custom_model_id: custom_model_id.to_string(),
         ollama_base_url: ollama_base_url.to_string(),
+        ..Default::default()
     }
 }
 

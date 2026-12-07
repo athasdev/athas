@@ -1,12 +1,10 @@
 {
   "name": "Catppuccin",
   "author": "Catppuccin",
-  "description": "Soothing pastel theme for the high-spirited",
   "themes": [
     {
       "id": "catppuccin-latte",
       "name": "Catppuccin Latte",
-      "description": "Light variant with warm, cozy colors",
       "appearance": "light",
       "colors": {
         "background": "#eff1f5",
@@ -64,7 +62,6 @@
     {
       "id": "catppuccin-frappe",
       "name": "Catppuccin Frappe",
-      "description": "Dark variant with soft, calm colors",
       "appearance": "dark",
       "colors": {
         "background": "#303446",
@@ -122,7 +119,6 @@
     {
       "id": "catppuccin-macchiato",
       "name": "Catppuccin Macchiato",
-      "description": "Medium dark variant with balanced contrast",
       "appearance": "dark",
       "colors": {
         "background": "#24273a",
@@ -180,7 +176,6 @@
     {
       "id": "catppuccin-mocha",
       "name": "Catppuccin Mocha",
-      "description": "Darkest variant with warm, cozy colors",
       "appearance": "dark",
       "colors": {
         "background": "#1e1e2e",

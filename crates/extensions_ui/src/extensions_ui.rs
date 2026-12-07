@@ -11,7 +11,7 @@ mod tool_watch;
 pub mod ui_extensions;
 mod widgets;
 
-use extensions::{CatalogEntry, CatalogSource, ExtensionKind, ExtensionStatus, Extensions, Operation};
+use extensions::{CatalogEntry, CatalogSource, ExtensionKind, ExtensionStatus, Extensions};
 use ui::scale::px;
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, ScrollHandle,
@@ -20,14 +20,14 @@ use gpui::{
 use theme::{ActiveTheme, ThemeColors};
 use ui::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent,
-    WithScrollbar, metrics, typography,
+    TooltipExt, WithScrollbar, metrics, typography,
 };
 
 pub use extension_dialog::ExtensionDialog;
 pub use extension_view::{ExtensionView, Surface as ExtensionViewSurface};
 pub use icon_theme_picker::IconThemePickerDelegate;
 pub use install_prompt::prompt_for_path as prompt_install_for_path;
-use widgets::{extension_icon, operation_label, progress_bar, status_badge};
+use widgets::{extension_icon, operation_label};
 
 actions!(extensions_ui, [Back, FocusSearch]);
 
@@ -116,6 +116,9 @@ pub struct ExtensionsView {
     key_error: Option<SharedString>,
     /// A key is being checked against the provider right now.
     checking_key: bool,
+    /// How many updates Update All set out to install, while it is running. The catalog says how
+    /// many are left, so the two together are the count the button shows.
+    update_all_total: Option<usize>,
     /// What each provider says the account has, once a key has been checked.
     sandboxes: std::collections::HashMap<String, Vec<sandbox::Listed>>,
     _subscriptions: Vec<Subscription>,
@@ -135,7 +138,7 @@ impl ExtensionsView {
             TextInput::new(window, cx)
                 .placeholder("Search integrations")
                 .appearance(InputAppearance::Field)
-                .leading_icon(IconName::Search)
+                .appearance(InputAppearance::Search).leading_icon(IconName::Search)
         });
         let subscriptions = vec![
             cx.observe_global::<ui_extensions::UiExtensions>(|_, cx| cx.notify()),
@@ -167,6 +170,7 @@ impl ExtensionsView {
             sandboxes: std::collections::HashMap::new(),
             key_error: None,
             checking_key: false,
+            update_all_total: None,
             editing_key: None,
             selected: None,
             list_scroll: ScrollHandle::new(),
@@ -482,6 +486,17 @@ impl ExtensionsView {
         cx.notify();
     }
 
+    /// The mark of the extension whose page is open, as a path or URL and whether it is drawn in
+    /// the text colour: the tab holding this view wears it, the way a browser tab wears a
+    /// favicon. Without it every integration's tab is the same puzzle piece.
+    pub fn open_mark(&self, cx: &App) -> Option<(SharedString, bool)> {
+        let entry = extensions::get(cx).entry(self.selected.as_ref()?)?;
+        match entry.icon? {
+            extensions::ExtensionIcon::Embedded { path, monochrome } => Some((path.into(), monochrome)),
+            extensions::ExtensionIcon::Remote(url) => Some((url.into(), false)),
+        }
+    }
+
     pub(crate) fn install(&mut self, id: &str, cx: &mut Context<Self>) {
         let task = extensions::install(id, cx);
         let theme_extension = extensions::get(cx).entry(id).is_some_and(|entry| entry.kind == ExtensionKind::Theme);
@@ -520,8 +535,7 @@ impl ExtensionsView {
         let filter = self.filter(cx);
         let extensions = extensions::get(cx);
         let settings = settings::get(cx);
-        let mut entries: Vec<(CatalogEntry, ExtensionStatus)> = extensions
-            .entries()
+        let mut entries: Vec<(CatalogEntry, ExtensionStatus)> = catalog_entries(cx)
             .into_iter()
             .filter(|entry| query.is_empty() || matches_query(entry, &query))
             .map(|entry| {
@@ -539,14 +553,23 @@ impl ExtensionsView {
     /// How many integrations the catalog could show, and how many it does.
     fn counts(&self, visible: usize, cx: &App) -> String {
         let extensions = extensions::get(cx);
-        let total = extensions.entries().len();
+        let total = catalog_entries(cx).len();
         let narrowed = visible != total;
         let mut detail = if narrowed {
             format!("{visible} of {total} integrations")
         } else {
             format!("{total} integration{}", if total == 1 { "" } else { "s" })
         };
-        let installed = extensions.installed_count(cx);
+        // Counted over what this page lists: the themes, colour and icon, are installed from
+        // Settings and are not part of the number beside it.
+        let settings = settings::get(cx);
+        let themes = extensions::get(cx)
+            .entries()
+            .iter()
+            .filter(|entry| is_theme(entry.kind))
+            .filter(|entry| extensions.status(&entry.manifest.id, settings, cx).installed)
+            .count();
+        let installed = extensions.installed_count(cx).saturating_sub(themes);
         if installed > 0 {
             detail.push_str(&format!(" · {installed} installed"));
         }
@@ -597,7 +620,7 @@ impl ExtensionsView {
         if !self.embedded() {
             return;
         }
-        let total = extensions::get(cx).entries().len();
+        let total = catalog_entries(cx).len();
         if self.placeholder_total == Some(total) {
             return;
         }
@@ -630,7 +653,7 @@ impl ExtensionsView {
             .items_center()
             .justify_between()
             .gap(px(16.))
-            .mb(if embedded { px(12.) } else { px(26.) })
+            .mb(if embedded { px(12.) } else { px(16.) })
             // Settings floats its close button over the top right corner of the page.
             .when(embedded, |this| this.pr(px(32.)))
             .min_w_0()
@@ -664,18 +687,48 @@ impl ExtensionsView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                        .children(self.render_installed_toggle(cx))
-                    .when(updates > 0, |this| {
-                        this.child(
-                            Button::new("extensions-update-all", "Update All")
-                                .leading_icon(IconName::Download)
-                                .size(ButtonSize::Small)
-                                .variant(ButtonVariant::Accent)
-                                .on_click(cx.listener(|_, _, _, cx| extensions::update_all(cx).detach())),
-                        )
-                    })
+                    .children(self.render_update_all(updates, cx))
                     .child(div().w(px(196.)).child(self.search.clone())),
             )
+    }
+
+    /// Update All, and what it is doing while it runs: `3/7`, counted from how many updates are
+    /// left against how many it started with, with the spinner in place of its icon. A button
+    /// that only greys out says an update is running but not how far along it is, and these are
+    /// downloads -- the one thing the reader wants is whether it is moving.
+    fn render_update_all(&self, updates: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        match self.update_all_total {
+            Some(total) => {
+                let done = total.saturating_sub(updates).min(total);
+                Some(
+                    Button::new("extensions-update-all", format!("{done}/{total}"))
+                        .leading(ui::Spinner::new("extensions-update-all-spinner").compact().into_any_element())
+                        .size(ButtonSize::Small)
+                        .variant(ButtonVariant::Accent)
+                        .disabled(true),
+                )
+            }
+            None if updates > 0 => Some(
+                Button::new("extensions-update-all", "Update All")
+                    .leading_icon(IconName::Download)
+                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Accent)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.update_all_total = Some(updates);
+                        let task = extensions::update_all(cx);
+                        cx.spawn(async move |this, cx| {
+                            task.await.ok();
+                            this.update(cx, |this, cx| {
+                                this.update_all_total = None;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    })),
+            ),
+            None => None,
+        }
     }
 
         /// "Installed" is not a category -- a theme stays a theme once it is installed -- so it is a
@@ -688,7 +741,8 @@ impl ExtensionsView {
             let showing_installed = self.filter(cx) == Filter::Installed;
             Some(
                 Button::new("extensions-installed-filter", "Installed")
-                    .size(ButtonSize::Small)
+                    // The size of a chip beside it: it is one of the filters, and reads as one.
+                    .size(ButtonSize::Medium)
                     .variant(ButtonVariant::Ghost)
                     .filled_when_active()
                     .active(showing_installed)
@@ -701,8 +755,7 @@ impl ExtensionsView {
         /// The category tabs: a segmented control, labels only, one per kind the catalog holds.
     fn render_filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.filter(cx);
-        let extensions = extensions::get(cx);
-        let entries = extensions.entries();
+        let entries = catalog_entries(cx);
         let mut triggers = vec![ui::TabsTrigger::new(Filter::All.setting(), "All")];
         for kind in ExtensionKind::ALL {
             if entries.iter().any(|entry| entry.kind == kind) {
@@ -710,12 +763,25 @@ impl ExtensionsView {
             }
         }
         let view = cx.entity().downgrade();
-        div().id("extensions-filters").flex().when(!self.embedded(), |this| this.flex_none().mb(px(16.))).min_w_0().child(
-            ui::Tabs::new("extensions-filter-tabs", triggers, active.setting()).wrap().on_change(move |value, _, cx| {
-                let filter = Filter::from_setting(value);
-                view.update(cx, |this, cx| this.set_filter(filter, cx)).ok();
-            }),
-        )
+        // Installed rides at the end of this row rather than up beside the search: it narrows the
+        // catalog like the kinds beside it do, and read there it is plainly one of the filters.
+        div()
+            .id("extensions-filters")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(!self.embedded(), |this| this.flex_none().mb(px(12.)))
+            .min_w_0()
+            .child(
+                div().min_w_0().child(
+                    ui::Tabs::new("extensions-filter-tabs", triggers, active.setting()).wrap().on_change(move |value, _, cx| {
+                        let filter = Filter::from_setting(value);
+                        view.update(cx, |this, cx| this.set_filter(filter, cx)).ok();
+                    }),
+                ),
+            )
+            .child(div().flex_1().min_w_0())
+            .children(self.render_installed_toggle(cx))
     }
 
     fn render_catalog_notice(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -750,71 +816,114 @@ impl ExtensionsView {
         )
     }
 
-    /// One catalog row (`ExtensionCatalogCard`): the icon tile, name and description, and the
-    /// state at the end. An extension that is not installed yet carries its own Install, so the
-    /// catalog installs in place; the row still opens the extension's page.
+    /// What an integration's state looks like on a catalog card: one glyph, in the colour the
+    /// state has everywhere else. A grid of ninety cards cannot carry "Install", "Installed",
+    /// "Update" and "Disabled" as words -- four labels of four widths down three columns is what
+    /// the eye lands on instead of the names -- so the state is a mark in the same place and at
+    /// the same size on every card, and the word for it is in its tooltip.
+    fn render_state(&self, entry: &CatalogEntry, status: &ExtensionStatus, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let id = entry.manifest.id.clone();
+        // A state that can be acted on is a button; one that is only true is a glyph.
+        let glyph = |icon: IconName, color: gpui::Hsla, tooltip: &'static str| {
+            div()
+                .id("extension-state")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(metrics::chrome_hit_target())
+                .child(Icon::new(icon).size(IconSize::Small).color(color))
+                .anchored_tooltip(move || ui::Tooltip::new(tooltip))
+                .into_any_element()
+        };
+        if let Some(operation) = status.operation {
+            let label = operation_label(operation);
+            return div()
+                .id("extension-busy")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(metrics::chrome_hit_target())
+                .child(ui::Spinner::new(SharedString::from(format!("extension-busy-{id}"))).compact())
+                .anchored_tooltip(move || ui::Tooltip::new(label.clone()))
+                .into_any_element();
+        }
+        if status.error.is_some() {
+            return glyph(IconName::Warning, colors.destructive, "Failed to install");
+        }
+        if status.update_available {
+            let update_id = id.clone();
+            return Button::icon(SharedString::from(format!("extension-update-{id}")), IconName::Download)
+                .size(ButtonSize::Small)
+                .tone(ui::ButtonTone::Accent)
+                .tooltip("Update")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.install(&update_id, cx);
+                }))
+                .into_any_element();
+        }
+        if status.blocked {
+            return glyph(IconName::Lock, colors.warning, "Blocked");
+        }
+        if status.installed {
+            if has_tool_issue(&id, cx) {
+                return glyph(IconName::Warning, colors.warning, "Installed, with an issue");
+            }
+            if !status.enabled {
+                return glyph(IconName::Pause, colors.muted_foreground, "Disabled");
+            }
+            return glyph(IconName::Check, colors.success, "Installed");
+        }
+        let install_id = id.clone();
+        Button::icon(SharedString::from(format!("extension-install-{id}")), IconName::Plus)
+            .size(ButtonSize::Small)
+            .tooltip("Install")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The card opens the extension's page; its button only installs.
+                cx.stop_propagation();
+                this.install(&install_id, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// One catalog card: the mark, the name, and the state's glyph at the end. Three to a line.
+    /// The names are what the catalog is read by, so a card holds nothing else -- the sentence
+    /// that explains an integration belongs on its own page, where there is room to read it.
     fn render_row(&self, entry: &CatalogEntry, status: &ExtensionStatus, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.manifest.id.clone();
-        let manifest = &entry.manifest;
-        let state: Option<AnyElement> = match status.operation {
-            Some(operation) => Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(typography::text_caption())
-                    .text_color(colors.muted_foreground)
-                    .child(operation_label(operation))
-                    .child(progress_bar(
-                        match operation {
-                            Operation::Installing(fraction) => fraction,
-                            Operation::Uninstalling => 1.,
-                        },
-                        px(56.),
-                        colors,
-                    ))
-                    .into_any_element(),
-            ),
-            None if status.installed && status.error.is_none() && has_tool_issue(&id, cx) => {
-                Some(widgets::badge("Issue", widgets::Tone::Danger, colors).into_any_element())
-            }
-            None if !status.installed && !status.blocked => {
-                let install_id = id.clone();
-                // One Install on every row of a 90-row catalog is noise, so it waits for the
-                // row to be hovered; it keeps its place either way.
-                Some(
-                    div()
-                        .invisible()
-                        .group_hover(ROW_GROUP, |style| style.visible())
-                        .child(
-                            Button::new(SharedString::from(format!("extension-install-{id}")), "Install")
-                                .size(ButtonSize::Small)
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    // The row opens the extension's page; its button only installs.
-                                    cx.stop_propagation();
-                                    this.install(&install_id, cx);
-                                })),
-                        )
-                        .into_any_element(),
-                )
-            }
-            None => status_badge(status, colors),
-        };
         let open_id = id.clone();
         let view = cx.entity().downgrade();
-        let mut item = ui::Item::new(SharedString::from(format!("extension-{id}")))
-            .variant(ui::ItemVariant::Raised)
-            .hover_group(ROW_GROUP)
-            .media(ui::ItemMedia::Element(extension_icon(entry, px(32.), colors)))
-            .title(manifest.display_name.clone())
+        div()
+            .id(SharedString::from(format!("extension-{id}")))
+            .group(ROW_GROUP)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(56.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .rounded(metrics::radius_lg())
+            // Nothing at rest: no fill and no outline, so the page is the marks and the names and
+            // the grid they stand in. The card appears under the pointer, as a row does.
+            .hover(|style| style.bg(colors.accent))
+            .child(extension_icon(entry, px(32.), colors))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(typography::text_sm())
+                    .font_weight(typography::MEDIUM)
+                    .text_color(colors.foreground)
+                    .child(entry.manifest.display_name.clone()),
+            )
+            .child(self.render_state(entry, status, colors, cx))
             .on_click(move |_, _, cx| {
                 view.update(cx, |this, cx| this.open_extension(&open_id, cx)).ok();
-            });
-        if let Some(state) = state {
-            item = item.action(state);
-        }
-        item.into_any_element()
+            })
+            .into_any_element()
     }
 
     fn render_catalog(&self, entries: &[(CatalogEntry, ExtensionStatus)], colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -848,20 +957,25 @@ impl ExtensionsView {
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut current_kind: Option<ExtensionKind> = None;
+        let mut count = 0;
         for (entry, status) in entries {
             if grouped
                 && let Some(kind) = current_kind.filter(|kind| *kind != entry.kind)
             {
-                sections.push(self.section(kind.label(), std::mem::take(&mut rows), None));
+                sections.push(self.section(kind.label(), count, std::mem::take(&mut rows), None, colors));
             }
+            if current_kind != Some(entry.kind) {
+                count = 0;
+            }
+            count += 1;
             current_kind = Some(entry.kind);
             rows.push(self.render_row(entry, status, colors, cx));
         }
         if let Some(kind) = current_kind {
             let title = if grouped { kind.label() } else { self.filter_label(cx) };
-            sections.push(self.section(title, rows, None));
+            sections.push(self.section(title, count, rows, None, colors));
         }
-        div().flex().flex_col().gap(px(24.)).children(sections).into_any_element()
+        div().flex().flex_col().gap(px(22.)).children(sections).into_any_element()
     }
 
     /// The first page: every kind that has anything, cut to [`LANDING_PER_KIND`], each with the
@@ -885,36 +999,47 @@ impl ExtensionsView {
                     })
                     .into_any_element()
             });
-            sections.push(self.section(kind.label(), rows, more));
+            sections.push(self.section(kind.label(), of_kind.len(), rows, more, colors));
         }
-        div().flex().flex_col().gap(px(24.)).children(sections).into_any_element()
+        div().flex().flex_col().gap(px(22.)).children(sections).into_any_element()
     }
 
-    /// A headed section of the catalog, its rows laid out two to a line.
-    fn section(&self, title: &'static str, rows: Vec<AnyElement>, action: Option<AnyElement>) -> AnyElement {
-        let mut section = ui::GroupedSection::new(title).variant(ui::GroupedSectionVariant::Bare);
-        if let Some(action) = action {
-            section = section.action(action);
-        }
-        section.child(self.grid(rows)).into_any_element()
+    /// A headed section of the catalog: the kind, how many it holds, and the way into its own
+    /// list at the end of the heading. The heading keeps the rows' own inset, so the kind sits
+    /// over the names rather than over their icons.
+    fn section(&self, title: &'static str, count: usize, rows: Vec<AnyElement>, action: Option<AnyElement>, colors: &ThemeColors) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(26.))
+                    .px(px(2.))
+                    .text_size(typography::text_caption())
+                    .child(div().font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(title))
+                    // The count, unless the way into the kind's own list already carries it.
+                    .when(action.is_none(), |this| this.child(div().text_color(colors.muted_foreground).child(count.to_string())))
+                    .child(div().flex_1().min_w_0())
+                    .children(action),
+            )
+            .child(self.grid(rows))
+            .into_any_element()
     }
 
-    /// The column the page is read in: the header and the catalog under it share it, or the
-    /// categories would sit over a list that starts somewhere else.
-    fn page_width(&self, element: gpui::Div) -> gpui::Div {
-        element.flex().flex_col().w_full().max_w(px(768.)).mx_auto().px(px(24.))
-    }
-
-    /// Rows of two. Ninety integrations one above the other is a long scroll past things that
-    /// would have fitted side by side; as a page of Settings there is no room for two, so there
-    /// it stays one.
+    /// Cards three to a line, in a grid that keeps its columns on the last line so one odd card
+    /// does not stretch across the page. As a page of Settings the column is too narrow for
+    /// three, so there it is one.
     fn grid(&self, cells: Vec<AnyElement>) -> AnyElement {
-        let columns = if self.embedded() { 1 } else { 2 };
+        let columns = if self.embedded() { 1 } else { 3 };
         let mut cells = cells.into_iter().peekable();
         let mut lines: Vec<AnyElement> = Vec::new();
         while cells.peek().is_some() {
             let line: Vec<AnyElement> = cells.by_ref().take(columns).collect();
-            // The last line keeps the grid's columns, so one odd row does not stretch across it.
             let empty = columns - line.len();
             lines.push(
                 div()
@@ -926,6 +1051,13 @@ impl ExtensionsView {
             );
         }
         div().flex().flex_col().gap(px(8.)).children(lines).into_any_element()
+    }
+
+    /// The column the page is read in: the header and the catalog under it share it, or the
+    /// categories would sit over a list that starts somewhere else. One column of lines, wide
+    /// enough for a name and the sentence that explains it.
+    fn page_width(&self, element: gpui::Div) -> gpui::Div {
+        element.flex().flex_col().w_full().max_w(px(1040.)).mx_auto().px(px(24.))
     }
 
     fn filter_label(&self, cx: &App) -> &'static str {
@@ -950,11 +1082,25 @@ fn client_for(provider: &str, key: &str) -> Option<Box<dyn sandbox::Provider>> {
     }
 }
 
+/// What the Integrations page may list: everything in the catalog but the themes, colour and
+/// icon. A theme is picked by looking at it -- in Settings > Appearance, where each is drawn in
+/// its own colours or its own icons and installs when it is chosen. Listed here as well it was a
+/// second, worse way to the same thing: a row of text for something nobody picks by its name.
+fn catalog_entries(cx: &App) -> Vec<CatalogEntry> {
+    extensions::get(cx).entries().into_iter().filter(|entry| !is_theme(entry.kind)).collect()
+}
+
+/// The kinds Settings picks and the catalog therefore does not list.
+fn is_theme(kind: ExtensionKind) -> bool {
+    matches!(kind, ExtensionKind::Theme | ExtensionKind::IconTheme)
+}
+
 /// The hover group of a catalog row, so its Install shows only under the pointer.
 const ROW_GROUP: &str = "extension-row";
 
-/// How many of a kind the first page shows before it sends the reader to that kind's own list.
-const LANDING_PER_KIND: usize = 4;
+/// How many of a kind the first page shows before it sends the reader to that kind's own list:
+/// one line of the grid, so every kind is a line and the page is read down the headings.
+const LANDING_PER_KIND: usize = 3;
 
 fn has_tool_issue(id: &str, cx: &App) -> bool {
     extensions::get(cx).tool_statuses(id).is_some_and(|statuses| statuses.issue().is_some())
@@ -1012,7 +1158,7 @@ impl Render for ExtensionsView {
                         .flex_1()
                         .min_h_0()
                         .child(div().flex_none().w_full().child(header))
-                        .child(ui::faded_scroll(catalog, &self.list_scroll, colors.background).flex_1().min_h_0())
+                        .child(catalog)
                         .into_any_element()
                 }
             }

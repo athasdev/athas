@@ -253,13 +253,14 @@ impl Render for FontPicker {
                     .border_color(colors.divider)
                     .child(self.input.clone()),
             )
-            .child(ui::with_scrollbar(
+            .child(ui::with_scrollbar_on(
                 uniform_list("font-picker-rows", count, cx.processor(Self::render_rows))
                     .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .p(px(4.)),
                 ui::Scrollbar::uniform("font-picker-scrollbar", &self.scroll),
+                ui::Plane::Overlay,
             )
             )
             .child(

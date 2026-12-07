@@ -13,7 +13,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, Theme, ThemeColors};
 use ui::scale::px;
-use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, MenuItem, OpenMenu, TextArea, TextAreaEvent, TextAreaVariant, metrics, typography};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, MenuItem, OpenMenu, TextArea, TextAreaEvent, TextAreaVariant, WithScrollbar, metrics, typography};
 
 use crate::rich::{self, BlockCommand};
 
@@ -62,6 +62,8 @@ pub struct MarkdownField {
     disabled: bool,
     /// The `/` typed before the cursor, the commands it matches and the highlighted one.
     slash: Option<SlashMenu>,
+    /// The slash menu's scroll, kept here so its list can have a bar and an edge fade.
+    slash_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,7 +110,7 @@ impl MarkdownField {
             // The formatting bar follows the selection.
             cx.observe(&area, |_, _, cx| cx.notify()),
         ];
-        Self { id: id.into(), area, repository_url, open_menu: None, disabled: false, slash: None, _subscriptions: subscriptions }
+        Self { id: id.into(), area, repository_url, open_menu: None, disabled: false, slash: None, slash_scroll: gpui::ScrollHandle::new(), _subscriptions: subscriptions }
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -310,6 +312,7 @@ impl MarkdownField {
                     .w(px(240.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
+                    .scrollbar_with_on(ui::Plane::Overlay, &self.slash_scroll)
                     .p(px(4.))
                     .rounded(metrics::radius_lg())
                     .bg(colors.overlay)

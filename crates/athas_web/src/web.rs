@@ -849,6 +849,8 @@ fn account_menu_entries() -> Vec<ui::MenuEntry> {
                     "integrations" => item.icon(IconName::Github).external().on_select(page(pages::INTEGRATIONS)),
                     "settings" => item.icon(IconName::Settings).on_select(|_, cx| workbench_api::open_settings(cx, None, None)),
                     "docs" => item.icon(IconName::BookOpen).external().on_select(page(pages::DOCS)),
+                    "community" => item.icon(IconName::ChatBubbleText).external().on_select(|_, cx| cx.open_url(account::service_urls::COMMUNITY_URL)),
+                    "shortcuts" => item.icon(IconName::Keyboard).on_select(|window, cx| window.dispatch_action(Box::new(workbench::ShowShortcuts), cx)),
                     "sign-in" => item.icon(IconName::SignIn).on_select(|_, _| go_to_sign_in()),
                     "sign-out" => item.icon(IconName::SignOut).on_select(|_, _| {
                         let _ = crate::cloud::WebsiteApi::new(WebsiteFetch).sign_out();

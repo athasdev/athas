@@ -391,8 +391,12 @@ impl TerminalView {
             return;
         }
 
-        // The panel switches tabs on ctrl-pageup and ctrl-pagedown.
-        if modifiers.control && !modifiers.alt && !modifiers.shift && matches!(key, "pageup" | "pagedown") {
+        // The panel switches tabs on ctrl-tab, ctrl-shift-tab, ctrl-pageup and ctrl-pagedown.
+        if modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && (key == "tab" || (!modifiers.shift && matches!(key, "pageup" | "pagedown")))
+        {
             return;
         }
 

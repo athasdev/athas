@@ -8,16 +8,15 @@ use std::{path::PathBuf, time::Duration};
 
 use ui::scale::px;
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Pixels, Render, SharedString, Styled,
-    Subscription, Task, WeakEntity, Window, div, prelude::*, relative,
+    AnyElement, AnyView, App, ClickEvent, Context, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
+    Pixels, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div, prelude::*, relative,
 };
 use serde_json::Value;
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, typography};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, metrics, typography};
 
 use crate::{
     SessionView, builtin,
-    cloud::{CloudRun, api::RunStatus, environment},
     context_budget::estimate_tokens,
     summary::{self, SessionSummary},
     thread::{Entry, PlanStatus, ToolContent, ToolStatus},
@@ -25,13 +24,50 @@ use crate::{
 
 /// Files listed in the Changes box before "N more".
 const MAX_BOX_CHANGES: usize = 8;
-/// The column's width.
-fn side_column_width() -> Pixels { px(268.) }
+/// How wide the rail stands when it has never been dragged, and how far the drag goes either
+/// way: narrow enough to leave the conversation its width, wide enough to read a diff in.
+pub(crate) const SIDE_WIDTH_DEFAULT: f32 = 288.;
+pub(crate) const SIDE_WIDTH_MIN: f32 = 240.;
+pub(crate) const SIDE_WIDTH_MAX: f32 = 420.;
+/// The pane the rail opens beside itself: wide enough for a diff, and what the drag does to it.
+pub(crate) const DETAIL_WIDTH_DEFAULT: f32 = 460.;
+pub(crate) const DETAIL_WIDTH_MIN: f32 = 320.;
+pub(crate) const DETAIL_WIDTH_MAX: f32 = 900.;
+
+fn stored_width(key: &str, default: f32, min: f32, max: f32, cx: &App) -> f32 {
+    if cx.try_global::<settings::SettingsStore>().is_none() {
+        return default;
+    }
+    settings::get(cx).extra.get(key).and_then(Value::as_f64).map_or(default, |width| (width as f32).clamp(min, max))
+}
+
+fn store_width(key: &str, width: f32, min: f32, max: f32, cx: &mut App) {
+    if cx.try_global::<settings::SettingsStore>().is_none() {
+        return;
+    }
+    let width = f64::from(width.clamp(min, max).round());
+    settings::update(cx, |settings| {
+        settings.extra.insert(key.into(), Value::from(width));
+    });
+}
+
+/// The rail's width as it was last left.
+pub(crate) fn side_column_width(cx: &App) -> f32 {
+    stored_width(WIDTH_KEY, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MIN, SIDE_WIDTH_MAX, cx)
+}
+
+/// The detail pane's width as it was last left.
+pub(crate) fn side_detail_width(cx: &App) -> f32 {
+    stored_width(DETAIL_WIDTH_KEY, DETAIL_WIDTH_DEFAULT, DETAIL_WIDTH_MIN, DETAIL_WIDTH_MAX, cx)
+}
 /// Below this width of the session view the column stays hidden.
 fn side_min_view_width() -> Pixels { px(900.) }
 /// Settings keys: whether the column shows, and the boxes folded away.
 const SHOWN_KEY: &str = "agentSessionSidePanel";
 const COLLAPSED_KEY: &str = "agentSessionCollapsedBoxes";
+/// How wide the user dragged the rail, and the pane it opens.
+const WIDTH_KEY: &str = "agentSessionSideWidth";
+const DETAIL_WIDTH_KEY: &str = "agentSessionDetailWidth";
 
 /// Whether the session's side column is turned on (it still hides in a narrow view).
 pub fn side_panel_shown(cx: &App) -> bool {
@@ -64,6 +100,17 @@ pub fn reveal_box(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// A drag of one of the island's two edges: where it started and how wide each pane was then.
+/// The outer edge widens the rail out of the conversation; the divider between the panes trades
+/// width between them, as a sidebar's divider does, leaving the island the width it had.
+#[derive(Clone, Copy)]
+pub(crate) struct SideDrag {
+    start: f32,
+    rail: f32,
+    detail: f32,
+    divider: bool,
+}
+
 fn collapsed_boxes(cx: &App) -> Vec<String> {
     if cx.try_global::<settings::SettingsStore>().is_none() {
         return Vec::new();
@@ -82,6 +129,14 @@ impl SessionView {
     pub(crate) fn with_side_column(&mut self, body: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wide = self.side_wide.unwrap_or_else(|| window.viewport_size().width >= side_min_view_width() + px(300.));
         let show = wide && side_panel_shown(cx);
+        let rail_width = self.side_width.unwrap_or_else(|| side_column_width(cx));
+        let detail_width = self.detail_width.unwrap_or_else(|| side_detail_width(cx));
+        // The rail is the sidebar of what it opens: the detail pane stands beside it in the same
+        // island, and the edge the pointer grabs resizes whichever pane that edge belongs to.
+        let detail = self.changes_pane.clone().filter(|_| show).map(|pane| self.render_changes_detail(&pane, cx));
+        let open = detail.is_some();
+        let dragging = self.side_drag.is_some();
+        let colors = cx.theme().colors.clone();
         let side = show.then(|| {
             let view = match &self.side_boxes {
                 Some(view) => view.clone(),
@@ -93,7 +148,94 @@ impl SessionView {
                     view
                 }
             };
-            div().flex_none().w(side_column_width()).h_full().min_h_0().flex().flex_col().child(AnyView::from(view))
+            // The rail floats: an island set into the session rather than a slab against its
+            // edge, with the one gutter around it and the floating ring and shadow. Closed it is
+            // as tall as the boxes it holds and no taller; open it takes the height the diff
+            // beside it wants.
+            let (grab_rail, grab_detail) = (rail_width, detail_width);
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .h_full()
+                .min_h_0()
+                .py(metrics::workbench_gap())
+                .pr(metrics::workbench_gap())
+                .child(
+                    div()
+                        .flex()
+                        .when(open, |this| this.flex_1().min_h_0())
+                        .when(!open, |this| this.flex_none())
+                        .child(
+                            div()
+                                .id("session-side-resize")
+                                .flex()
+                                .flex_none()
+                                .justify_center()
+                                .w(metrics::workbench_gap())
+                                .cursor_col_resize()
+                                .group("session-side-handle")
+                                .child(
+                                    div()
+                                        .w(px(1.))
+                                        .h_full()
+                                        .when(dragging, |this| this.bg(colors.primary))
+                                        .group_hover("session-side-handle", move |style| style.bg(colors.border_strong)),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.side_drag =
+                                            Some(SideDrag { start: f32::from(event.position.x), rail: grab_rail, detail: grab_detail, divider: false });
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .flex_row()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .rounded(metrics::island_radius())
+                                .bg(colors.surface)
+                                .shadow(cx.theme().shadows.popover.clone())
+                                .child(div().flex().flex_col().flex_none().w(px(rail_width)).min_h_0().child(AnyView::from(view)))
+                                .when(open, |this| {
+                                    this.child(
+                                        div()
+                                            .id("session-side-divider")
+                                            .flex()
+                                            .flex_none()
+                                            .justify_center()
+                                            .w(px(5.))
+                                            .h_full()
+                                            .cursor_col_resize()
+                                            .group("session-side-divider")
+                                            .child(
+                                                div()
+                                                    .w(px(1.))
+                                                    .h_full()
+                                                    .bg(colors.divider)
+                                                    .when(dragging, |this| this.bg(colors.primary))
+                                                    .group_hover("session-side-divider", move |style| style.bg(colors.border_strong)),
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.side_drag =
+                                                        Some(SideDrag { start: f32::from(event.position.x), rail: grab_rail, detail: grab_detail, divider: true });
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                    )
+                                })
+                                .children(detail.map(|detail| div().flex().flex_col().flex_none().w(px(detail_width)).min_h_0().child(detail))),
+                        ),
+                )
         });
         let weak = cx.weak_entity();
         let measured = self.side_wide;
@@ -103,6 +245,51 @@ impl SessionView {
             .min_h_0()
             .flex()
             .flex_row()
+            // The drag runs over the conversation, so the move and the release are watched here
+            // rather than on the handle the pointer has already left.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some(drag) = this.side_drag else { return };
+                if !event.dragging() {
+                    this.side_drag = None;
+                    cx.notify();
+                    return;
+                }
+                let moved = f32::from(event.position.x) - drag.start;
+                let (rail, detail) = if drag.divider {
+                    // The divider trades: the rail gives the pane what it loses, and the island
+                    // stays the width it was.
+                    let total = drag.rail + drag.detail;
+                    let rail = (drag.rail + moved).clamp(SIDE_WIDTH_MIN, SIDE_WIDTH_MAX.min(total - DETAIL_WIDTH_MIN));
+                    (rail, Some(total - rail))
+                } else {
+                    // The outer edge widens the rail out of the conversation's side.
+                    ((drag.rail - moved).clamp(SIDE_WIDTH_MIN, SIDE_WIDTH_MAX), None)
+                };
+                if this.side_width != Some(rail) || detail.is_some_and(|detail| this.detail_width != Some(detail)) {
+                    this.side_width = Some(rail);
+                    if let Some(detail) = detail {
+                        this.detail_width = Some(detail);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.side_drag.take().is_none() {
+                        return;
+                    }
+                    // Kept only when the drag ends: a setting written every frame would redraw
+                    // every window of the app as the pointer moves.
+                    if let Some(width) = this.side_width {
+                        store_width(WIDTH_KEY, width, SIDE_WIDTH_MIN, SIDE_WIDTH_MAX, cx);
+                    }
+                    if let Some(width) = this.detail_width {
+                        store_width(DETAIL_WIDTH_KEY, width, DETAIL_WIDTH_MIN, DETAIL_WIDTH_MAX, cx);
+                    }
+                    cx.notify();
+                }),
+            )
             .child(
                 gpui::canvas(
                     move |bounds, _, cx| {
@@ -127,26 +314,6 @@ impl SessionView {
             .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(body))
             .children(side)
             .into_any_element()
-    }
-}
-
-/// What the boxes of a cloud session show (`cloud-session-boxes.tsx`): its repository and
-/// branch, and the run it sent last.
-#[derive(Clone, PartialEq)]
-struct CloudState {
-    repo: Option<String>,
-    branch: Option<String>,
-    run: Option<CloudRun>,
-}
-
-impl CloudState {
-    fn of(session: &SessionView) -> Option<Self> {
-        let cloud = session.transcript.cloud.as_ref()?;
-        Some(Self { repo: cloud.repo.clone(), branch: cloud.branch.clone(), run: session.last_cloud_run.clone() })
-    }
-
-    fn working(&self) -> bool {
-        self.run.as_ref().is_some_and(|run| matches!(run.status, RunStatus::Queued | RunStatus::Running))
     }
 }
 
@@ -234,10 +401,12 @@ pub struct SessionDockView {
     sandbox_work: Option<gpui::SharedString>,
     #[cfg(not(target_family = "wasm"))]
     sandbox_error: Option<gpui::SharedString>,
-    cloud: Option<CloudState>,
     context: Option<ContextState>,
     skipped_mcp: Vec<String>,
     pull_request: Option<crate::pull_request::BranchPullRequest>,
+    /// The file the rail has open beside itself, so its row can show as the open one. Read off
+    /// the session when the boxes refresh, never during a draw.
+    changes_pane: Option<crate::changes_panel::ChangesPane>,
     refresh: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -259,10 +428,10 @@ impl SessionDockView {
             sandbox_work: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_error: None,
-            cloud: None,
             context: None,
             skipped_mcp: Vec::new(),
             pull_request: None,
+            changes_pane: None,
             refresh: None,
             _observe: observe,
         };
@@ -273,7 +442,6 @@ impl SessionDockView {
     /// Takes what the boxes show from the session; whether anything changed.
     fn read_session(&mut self, session: &SessionView, _cx: &App) -> bool {
         let summary = session.summary();
-        let cloud = CloudState::of(session);
         let context = ContextState::of(session, &summary);
         let pull_request = session.pull_request().cloned();
         #[cfg(not(target_family = "wasm"))]
@@ -295,11 +463,12 @@ impl SessionDockView {
                 || sandbox_error != self.sandbox_error;
         #[cfg(target_family = "wasm")]
         let sandbox_changed = false;
+        let changes_pane = session.changes_pane.clone();
         let changed = summary != self.summary
-            || cloud != self.cloud
             || context != self.context
             || session.skipped_mcp != self.skipped_mcp
             || pull_request != self.pull_request
+            || changes_pane != self.changes_pane
             || sandbox_changed;
         if changed {
             #[cfg(not(target_family = "wasm"))]
@@ -311,10 +480,10 @@ impl SessionDockView {
                 self.sandbox_error = sandbox_error;
             }
             self.summary = summary;
-            self.cloud = cloud;
             self.context = context;
             self.skipped_mcp = session.skipped_mcp.clone();
             self.pull_request = pull_request;
+            self.changes_pane = changes_pane;
         }
         changed
     }
@@ -410,7 +579,7 @@ impl SessionDockView {
         }));
     }
 
-    fn with_session(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut SessionView, &mut Context<SessionView>)) {
+    pub(crate) fn with_session(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut SessionView, &mut Context<SessionView>)) {
         if let Some(session) = self.session.upgrade() {
             session.update(cx, f);
         }
@@ -432,18 +601,27 @@ impl SessionDockView {
     }
 
     /// One box: a quiet title that folds it, a short reading beside the title, and its rows.
-    fn section(&self, id: &'static str, title: &'static str, reading: Option<AnyElement>, rows: Vec<AnyElement>, collapsed: &[String], cx: &mut Context<Self>) -> AnyElement {
+    fn section(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        reading: Option<AnyElement>,
+        rows: Vec<AnyElement>,
+        collapsed: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let expanded = !collapsed.iter().any(|box_id| box_id == id);
         let group = SharedString::from(format!("side-box-{id}"));
+        // Flat inside the rail: the rail is the surface the boxes sit on, so each is a section of
+        // it with a hairline between, not a tinted card nested in a tinted card.
         div()
             .flex()
             .flex_col()
             .min_w_0()
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(ui::metrics::radius_lg())
-            .bg(colors.surface.opacity(0.55))
+            .px(px(10.))
+            .py(px(8.))
             .child(
                 div()
                     .id(SharedString::from(format!("side-box-title-{id}")))
@@ -465,7 +643,13 @@ impl SessionDockView {
                     .child(div().flex_1())
                     .children(reading),
             )
-            .when(expanded, |this| this.child(div().flex().flex_col().min_w_0().gap(px(2.)).pt(px(8.)).children(rows)))
+            .children(ui::disclosure(
+                SharedString::from(format!("side-box-body-{id}")),
+                expanded,
+                div().flex().flex_col().min_w_0().gap(px(2.)).pt(px(8.)).children(rows),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }
@@ -534,10 +718,7 @@ fn row_parts(leading: Option<AnyElement>, label: impl Into<SharedString>, detail
         .children(trailing.map(|trailing| div().flex().flex_none().items_center().child(trailing)))
 }
 
-fn note(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    div().text_size(typography::text_sm()).text_color(cx.theme().colors.subtle_foreground).child(text.into()).into_any_element()
-}
-
+/// A thin bar of coloured segments over the track; `fractions` add up to at most 1.
 fn reading(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div().text_size(typography::text_caption()).text_color(cx.theme().colors.subtle_foreground).child(text.into()).into_any_element()
 }
@@ -553,7 +734,6 @@ fn diff_stats(additions: usize, deletions: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A thin bar of coloured segments over the track; `fractions` add up to at most 1.
 fn segmented_bar(segments: &[(f32, Hsla)], cx: &App) -> AnyElement {
     div()
         .flex()
@@ -589,16 +769,7 @@ impl Render for SessionDockView {
         let mut boxes = Vec::new();
 
         let mut environment: Vec<AnyElement> = Vec::new();
-        let cloud = self.cloud.clone();
-        if let Some(cloud) = &cloud {
-            let billing = if cloud.run.as_ref().and_then(|run| run.billing.as_deref()) == Some("own-key") { "Your API key" } else { "Athas credit" };
-            environment.push(row(Some(IconName::Cloud), "Cloud sandbox", Some(billing.into()), None, cx).into_any_element());
-            environment.push(row(Some(IconName::Github), cloud.repo.clone().unwrap_or_else(|| "No repository".into()), None, None, cx).into_any_element());
-            environment.push(row(Some(IconName::GitBranch), cloud.branch.clone().unwrap_or_else(|| "Default branch".into()), None, None, cx).into_any_element());
-            if let Some(branch) = cloud.run.as_ref().map(|run| run.branch.clone()).filter(|branch| !branch.is_empty()) {
-                environment.push(row(Some(IconName::GitBranch), branch, Some("Pushes to".into()), None, cx).into_any_element());
-            }
-        } else if let Some(info) = &summary.environment {
+        if let Some(info) = &summary.environment {
             let (icon, place) = location_of(&info.workspace);
             environment.push(self.location_row(icon, place, cx));
             environment.push(inline_row(Some(IconName::Folder), info.name.clone(), Some(info.workspace.display().to_string()), None, cx).into_any_element());
@@ -624,7 +795,7 @@ impl Render for SessionDockView {
             }
         }
         if !environment.is_empty() {
-            boxes.push(self.section("environment", "Environment", None, environment, &collapsed, cx));
+            boxes.push(self.section("environment", "Environment", None, environment, &collapsed, window, cx));
         }
 
         if let Some(context) = self.context.clone() {
@@ -714,7 +885,7 @@ impl Render for SessionDockView {
                 );
             }
             let reading_text = percent.map(|percent| format!("{}%", percent.round()));
-            boxes.push(self.section("context", "Context", reading_text.map(|text| reading(text, cx)), rows, &collapsed, cx));
+            boxes.push(self.section("context", "Context", reading_text.map(|text| reading(text, cx)), rows, &collapsed, window, cx));
         }
 
         let changes = &summary.changes;
@@ -732,6 +903,8 @@ impl Render for SessionDockView {
                 .unwrap_or_default();
             let path: PathBuf = change.path.clone();
             let failed = change.status == ToolStatus::Failed;
+            let open = self.changes_pane.as_ref().is_some_and(|pane| matches!(pane, crate::changes_panel::ChangesPane::File(open) if open == &change.path));
+            let click = path.clone();
             change_rows.push(
                 file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, cx)), cx)
                     .id(("side-change", index))
@@ -739,8 +912,12 @@ impl Render for SessionDockView {
                     .mx(px(-4.))
                     .rounded(ui::metrics::radius_md())
                     .when(failed, |this| this.text_color(colors.destructive))
+                    .when(open, |this| this.bg(colors.selected).text_color(colors.foreground))
                     .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.with_session(cx, |session, cx| session.open_net_diff(&path, cx))))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let click = click.clone();
+                        this.with_session(cx, move |session, cx| session.toggle_changes_file(&click, cx));
+                    }))
                     .into_any_element(),
             );
         }
@@ -751,25 +928,16 @@ impl Render for SessionDockView {
                 row(Some(IconName::GitDiff), label, None, None, cx)
                     .id("side-changes-more")
                     .hover(|style| style.text_color(colors.foreground))
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::review::ReviewAgentChanges), cx))
-                    .into_any_element(),
-            );
-        }
-        if let Some(run) = cloud.as_ref().and_then(|cloud| cloud.run.clone())
-            && let Some(url) = run.pr_url.clone()
-        {
-            let number = environment::parse_pull_request_url(&url).map(|(_, number)| format!("#{number} · ")).unwrap_or_default();
-            change_rows.insert(
-                0,
-                row(Some(IconName::GitPullRequest), run.title.clone(), Some(format!("{number}{}", run.branch)), Some(ui::Badge::new("Draft").tone(ui::Tone::Success).into_any_element()), cx)
-                    .id("cloud-pull-request")
-                    .hover(|style| style.text_color(colors.foreground))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
+                    }))
                     .into_any_element(),
             );
         }
         if !change_rows.is_empty() {
-            // The totals open every change in one review.
+            // The totals open every change in the pane beside the rail, as a row opens its own
+            // file there: the sum of the rows opens what the rows open, not a tab of its own.
+            let all_open = self.changes_pane == Some(crate::changes_panel::ChangesPane::All);
             let change_reading = (!changes.files.is_empty()).then(|| {
                 div()
                     .id("side-changes-total")
@@ -777,15 +945,16 @@ impl Render for SessionDockView {
                     .mr(px(-4.))
                     .rounded(ui::metrics::radius_md())
                     .hover(|style| style.bg(colors.accent))
-                    .tooltip(ui::Tooltip::text("Review all changes"))
-                    .on_click(|_, window, cx| {
+                    .when(all_open, |this| this.bg(colors.selected))
+                    .tooltip(ui::Tooltip::text("Show every change"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        window.dispatch_action(Box::new(crate::review::ReviewAgentChanges), cx);
-                    })
+                        this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
+                    }))
                     .child(diff_stats(changes.additions, changes.deletions, cx))
                     .into_any_element()
             });
-            boxes.push(self.section("changes", "Changes", change_reading, change_rows, &collapsed, cx));
+            boxes.push(self.section("changes", "Changes", change_reading, change_rows, &collapsed, window, cx));
         }
 
         if let Some(plan) = &summary.plan {
@@ -818,39 +987,10 @@ impl Render for SessionDockView {
                         .into_any_element(),
                 );
             }
-            boxes.push(self.section("plan", "Plan", Some(reading(format!("{} of {total} done", plan.done), cx)), rows, &collapsed, cx));
+            boxes.push(self.section("plan", "Plan", Some(reading(format!("{} of {total} done", plan.done), cx)), rows, &collapsed, window, cx));
         }
 
         let mut running_rows: Vec<AnyElement> = Vec::new();
-        if let Some(run) = cloud.as_ref().filter(|cloud| cloud.working()).and_then(|cloud| cloud.run.clone()) {
-            let seconds = environment::run_sandbox_seconds(&run, chrono::Utc::now().timestamp_millis());
-            let label = if run.status == RunStatus::Queued { "Starting sandbox".to_string() } else { format!("Sandbox · {}", environment::format_sandbox_time(seconds)) };
-            running_rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(dot(colors.success))
-                    .child(
-                        row(
-                            None,
-                            label,
-                            Some(format!("Up to {} min", run.max_minutes)),
-                            Some(
-                                Button::icon("cloud-stop", IconName::Stop)
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::XSmall)
-                                    .tooltip("Stop run")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.with_session(cx, |session, cx| session.cancel_cloud_run(cx))))
-                                    .into_any_element(),
-                            ),
-                            cx,
-                        )
-                        .flex_1(),
-                    )
-                    .into_any_element(),
-            );
-        }
         for (index, url) in summary.servers.iter().enumerate() {
             let label = url.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string();
             let url = url.clone();
@@ -876,7 +1016,7 @@ impl Render for SessionDockView {
             running_rows.push(div().flex().items_center().gap(px(2.)).child(dot(colors.success)).child(row(None, short, None, None, cx).flex_1()).into_any_element());
         }
         if !running_rows.is_empty() {
-            boxes.push(self.section("running", "Running", None, running_rows, &collapsed, cx));
+            boxes.push(self.section("running", "Running", None, running_rows, &collapsed, window, cx));
         }
 
         let connectors = connectors(cx);
@@ -903,37 +1043,31 @@ impl Render for SessionDockView {
                         .on_click(|_, _, cx| workbench_api::open_settings(cx, Some("ai"), Some("MCP servers"))),
                 )
                 .into_any_element();
-            boxes.push(self.section("connectors", "Connectors", Some(manage), rows, &collapsed, cx));
+            boxes.push(self.section("connectors", "Connectors", Some(manage), rows, &collapsed, window, cx));
         }
 
-        if let Some(run) = cloud.as_ref().and_then(|cloud| cloud.run.clone()) {
-            let spent = environment::run_spent_micros(&run);
-            let label = if run.billing.as_deref() == Some("own-key") { "Sandbox time, models on your key" } else { "Sandbox time and models" };
-            let rows = match run.spend_cap_micros.filter(|cap| *cap > 0) {
-                Some(cap) => vec![
-                    div().pb(px(6.)).child(segmented_bar(&[(spent as f32 / cap as f32, if spent >= cap { colors.warning } else { colors.primary })], cx)).into_any_element(),
-                    row(None, label, None, Some(reading(format!("{} of {}", environment::format_credit_micros(spent), environment::format_credit_micros(cap)), cx)), cx).into_any_element(),
-                ],
-                None => vec![note(format!("{} so far · {}", environment::format_credit_micros(spent), label.to_lowercase()), cx)],
-            };
-            boxes.push(self.section("cloud-cost", "Cost", Some(reading(environment::format_credit_micros(spent), cx)), rows, &collapsed, cx));
+        let mut sections: Vec<AnyElement> = Vec::with_capacity(boxes.len() * 2);
+        for section in boxes {
+            if !sections.is_empty() {
+                sections.push(div().flex_none().h(px(1.)).w_full().bg(colors.divider).into_any_element());
+            }
+            sections.push(section);
         }
-
         div()
             .id("session-side")
-            .size_full()
+            .w_full()
+            // No height of its own: closed, the island is as tall as these boxes; open, the
+            // pane beside them gives the island its height and this scrolls inside it.
+            .max_h_full()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
             .overflow_y_scroll()
             .scrollbar(window, cx)
-            .pt(px(12.))
-            .pb(px(12.))
-            .pr(px(12.))
+            .py(px(4.))
             .font_family(typography::ui_font())
             .text_size(typography::text_sm())
             .text_color(colors.foreground)
-            .children(boxes)
+            .children(sections)
     }
 }

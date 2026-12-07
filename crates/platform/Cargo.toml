@@ -8,6 +8,11 @@ publish.workspace = true
 [lib]
 path = "src/platform.rs"
 
+[features]
+# What `athas-cli dev …` talks to: screenshots, synthetic input and recordings of the running
+# window. Development builds only; it turns on GPUI's test support to read a frame back.
+dev-bridge = ["gpui/test-support", "dep:image", "dep:gif"]
+
 [dependencies]
 paths.workspace = true
 gpui.workspace = true
@@ -41,6 +46,8 @@ dirs = "6"
 log.workspace = true
 rusqlite.workspace = true
 secure_storage.workspace = true
+image = { workspace = true, features = ["png"], optional = true }
+gif = { version = "0.14", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
@@ -48,6 +55,7 @@ raw-window-handle.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+image = { workspace = true, features = ["png", "gif"] }
 tempfile.workspace = true
 ring = "0.17"
 

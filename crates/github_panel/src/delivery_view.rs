@@ -12,7 +12,7 @@ use gpui::{
     prelude::*,
 };
 use theme::{ActiveTheme, ThemeColors};
-use ui::{AlertAction, AlertDialog, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, OpenMenu, Switch, TextInput, TextInputEvent, metrics, typography};
+use ui::{AlertAction, AlertDialog, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, InputAppearance, MenuEntry, OpenMenu, Switch, TextInput, TextInputEvent, metrics, typography};
 
 use crate::{
     editor::{self, ConfirmHost, Confirmation, EditorEvent, MarkdownEditor},
@@ -177,7 +177,7 @@ impl DeliveryView {
         let path = root.to_string_lossy().into_owned();
         let release = id.and_then(|id| store::get::<Release>(&release_key(&path, id), cx)).filter(|_| kind == DeliveryKind::Release);
         let deployment = id.and_then(|id| store::get::<Deployment>(&deployment_key(&path, id), cx)).filter(|_| kind == DeliveryKind::Deployment);
-        let asset_filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Filter assets").leading_icon(IconName::Search));
+        let asset_filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Filter assets").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let subscriptions = vec![cx.subscribe(&asset_filter, |_, _, _: &TextInputEvent, cx| cx.notify())];
         let poll = (kind == DeliveryKind::Deployment).then(|| {
             cx.spawn_in(window, async move |this, cx| {

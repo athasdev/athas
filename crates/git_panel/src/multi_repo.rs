@@ -537,7 +537,6 @@ impl GitPanel {
 
     /// Source Control with several repositories: a header, then one section per repository.
     pub(crate) fn render_multi(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let root_key = path_key(&self.root);
         let mut sections: Vec<AnyElement> = Vec::new();
 
@@ -549,8 +548,10 @@ impl GitPanel {
             let name = self.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string());
             let collapsed = self.self_collapsed;
             sections.push(self.render_repo_header(0, name.into(), RepoKind::Repository, &summary, collapsed, None, cx));
-            if !collapsed {
-                sections.push(div().id("git-repo-body-0").w_full().flex().flex_col().child(self.render_embedded_body(window, cx)).into_any_element());
+            let amount = ui::disclosure_frame("git-repo-fold-0", !collapsed, window, cx);
+            if amount > 0. {
+                let body = div().id("git-repo-body-0").w_full().flex().flex_col().child(self.render_embedded_body(window, cx));
+                sections.extend(ui::disclosure_body("git-repo-fold-0", amount, body, window, cx));
             }
         }
         let children: Vec<(String, PathBuf, RepoKind, Entity<GitPanel>)> =
@@ -561,8 +562,11 @@ impl GitPanel {
             let collapsed = self.collapsed_keys.contains(&key);
             let name = relative_name(&key, &root_key);
             sections.push(self.render_repo_header(index + 1, name.into(), kind, &summary, collapsed, Some(key.clone()), cx));
-            if !collapsed {
-                sections.push(div().id(("git-repo-body", index + 1)).w_full().flex().flex_col().child(panel).into_any_element());
+            let fold = ("git-repo-fold", index + 1);
+            let amount = ui::disclosure_frame(fold, !collapsed, window, cx);
+            if amount > 0. {
+                let body = div().id(("git-repo-body", index + 1)).w_full().flex().flex_col().child(panel);
+                sections.extend(ui::disclosure_body(fold, amount, body, window, cx));
             }
         }
 
@@ -582,7 +586,6 @@ impl GitPanel {
             )
             .child(self.render_header_buttons(cx));
         let more = self.render_more_button(cx);
-        let plane = colors.background;
 
         div()
             .flex()
@@ -590,7 +593,7 @@ impl GitPanel {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Source Control").detail(detail).more(more).trailing(header_buttons))
-            .child(ui::faded_scroll(
+            .child(
                 div()
                     .id("git-multi-scroll")
                     .flex()
@@ -602,10 +605,8 @@ impl GitPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.multi_scroll)
                     .children(sections)
-                    .scrollbar(window, cx),
-                &self.multi_scroll,
-                plane,
-            ).flex_1())
+                    .scrollbar_with_on(ui::Plane::Page, &self.multi_scroll),
+            )
             .into_any_element()
     }
 

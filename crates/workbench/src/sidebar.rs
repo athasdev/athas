@@ -6,8 +6,8 @@ use gpui::{
 };
 use theme::ActiveTheme;
 use ui::{
-    Button, ButtonSize, EmptyState, Icon, IconName, IconSize, MenuEntry, MenuItem, SectionLabel,
-    SidebarListItem, island, metrics,
+    Button, ButtonSize, EmptyState, Icon, IconName, IconSize, MenuEntry, MenuItem, SidebarListItem,
+    island, metrics,
 };
 use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_time};
 
@@ -18,8 +18,6 @@ pub(crate) struct SessionRowContext {
     colors: theme::ThemeColors,
     /// Sessions showing in a window of their own: their rows cannot open a menu.
     detached: std::collections::HashSet<String>,
-    /// Sessions whose work runs in the cloud: their rows carry the cloud mark.
-    cloud: std::collections::HashSet<String>,
     /// The moment the list was drawn, for "3m" and the like.
     now: u64,
 }
@@ -184,16 +182,16 @@ const PROJECT_SESSION_LIMIT: usize = 5;
 /// How many more rows each "Show more" adds. Every row of the sidebar is built on every frame,
 /// so a list of hundreds is paged rather than opened whole.
 const SESSION_PAGE: usize = 25;
-/// Sessions a device shows under it before "Show more", and how many more each press adds.
-const DEVICE_SESSION_LIMIT: usize = 5;
-const DEVICE_SESSION_PAGE: usize = 5;
 /// How long a new rename field keeps its focus through the menu closing.
 const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Workbench {
     /// The sidebar as a column beside the centre, with its resize edge.
     pub(crate) fn render_sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Opening and closing slides the column out from under the centre: the pane keeps its
+        // full width throughout and the column clips it, so nothing inside reflows as it moves.
         let width = px(self.state.layout.sidebar_width);
+        let shown = width * self.sidebar_motion.value();
         let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
         let hairline = cx.theme().colors.divider;
@@ -202,11 +200,11 @@ impl Workbench {
             .flex()
             .flex_none()
             .h_full()
-            .w(width)
+            .w(shown)
             .overflow_hidden()
             .rounded_b(metrics::island_radius())
             .flex_row()
-            .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_sidebar(false, window, cx)))
+            .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
             // Inside the shell the sidebar and the centre share a surface; a hairline divides
             // them, and both sit flush against it.
             .child(crate::resize_edge(
@@ -437,7 +435,6 @@ impl Workbench {
         let row = |session: &Session, this: &Self, cx: &mut Context<Self>| {
             this.render_session_row(session, focused_session.as_ref() == Some(&session.id), emphasized, &rows, cx)
         };
-        let mut cloud = self.cloud_sidebar_groups(cx);
 
         // The header is a line of its own, not a label stuck to the first row: the list starts a
         // gap below it, the same gap the footer keeps at the bottom.
@@ -568,27 +565,7 @@ impl Workbench {
                 );
             }
         }
-        if let Some(project) = &project {
-            let project_runs = cloud.runs_by_project.remove(&project.id.0).unwrap_or_default();
-            list = list.children(project_runs.iter().map(|run| self.render_cloud_run_row(run, now, cx)));
-        }
         content = content.child(section.child(list));
-
-        if !cloud.other_runs.is_empty() {
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(SectionLabel::new("Cloud"))
-                    .child(div().flex().flex_col().gap(px(1.)).children(cloud.other_runs.iter().map(|run| self.render_cloud_run_row(run, now, cx)))),
-            );
-        }
-
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(devices) = self.render_devices_section(cx) {
-            content = content.child(devices);
-        }
 
         let scroll = window.use_keyed_state("sessions-scroll-handle", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
         let list = div()
@@ -614,12 +591,6 @@ impl Workbench {
                                 }
                             })
                             .into(),
-                        ui::MenuItem::new("New chat")
-                            .icon(IconName::ChatBubbleText)
-                            .on_select(move |_, cx| {
-                                weak.update(cx, |this, cx| this.start_session(None, cx)).ok();
-                            })
-                            .into(),
                         ui::MenuEntry::Separator,
                     ];
                     entries.extend(this.add_project_entries(cx));
@@ -633,221 +604,8 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
-            .child(ui::faded_scroll(ui::with_scrollbar(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush()), &scroll, ui::sidebar_fade_plane(cx)).flex_1())
+            .child(ui::with_scrollbar_on(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush(), ui::Plane::Page).flex_1())
             .child(self.render_sessions_footer(cx))
-    }
-
-    /// Your other machines under the session list: each one a row that unfolds into the sessions
-    /// it syncs here (`collaboration::device_list`). A session of another machine opens as a
-    /// tab that drives it; one of this machine's is the session already in the list above.
-    #[cfg(not(target_family = "wasm"))]
-    fn render_devices_section(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use collaboration::device_list;
-
-        let colors = cx.theme().colors.clone();
-        let now = now_ms() as i64;
-        let sync_on = device_list::sync_on(cx);
-        // Signed out there is no account to have machines: the row says so and opens the page
-        // that signs in, rather than a list that is empty for a reason it does not give.
-        if !account::AccountStore::global(cx).is_some_and(|store| store.read(cx).is_signed_in()) {
-            return Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(SectionLabel::new("Devices"))
-                    .child(
-                        SidebarListItem::new("devices-signed-out", "Sign in to see your machines")
-                            .leading(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let mut devices = device_list::devices(cx).to_vec();
-        // The machine in front of you is always one of your machines, whether or not it syncs
-        // anything yet. Without it the section is empty on the day it matters most: before the
-        // second machine has ever synced.
-        if !devices.iter().any(|device| device.here) {
-            devices.push(device_list::this_device(now));
-        }
-        let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for device in &devices {
-            let presence = device_list::presence_of(device, now);
-            let (dot, tone) = match presence {
-                device_list::Presence::Active => (colors.success, colors.foreground),
-                device_list::Presence::Idle => (colors.warning, colors.muted_foreground),
-                device_list::Presence::Away => (colors.subtle_foreground, colors.subtle_foreground),
-            };
-            let shown = self.expanded_devices.get(&device.id).copied();
-            let open = shown.is_some();
-            let last_synced = Some(device.last_seen).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
-            let leading = div()
-                .flex()
-                .items_center()
-                .gap(px(3.))
-                .child(
-                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                        .size(IconSize::XSmall)
-                        .color(colors.subtle_foreground),
-                )
-                .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(tone));
-            let toggle_id = device.id.clone();
-            if let Some((_, input, _, _)) = self.device_rename.as_ref().filter(|(key, ..)| *key == device.key) {
-                rows.push(
-                    div()
-                        .flex()
-                        .w_full()
-                        .items_center()
-                        .gap(metrics::chrome_gap())
-                        .min_h(metrics::list_row())
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(metrics::radius_md())
-                        .bg(colors.selected)
-                        .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
-                        .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
-            let row = SidebarListItem::new(gpui::ElementId::Name(format!("device-{}", device.id).into()), device.name.clone())
-                .leading(leading)
-                .detail(if device.here { "This device".to_string() } else { last_synced.clone().unwrap_or_default() })
-                .indicator(Some(div().flex_none().size(px(6.)).rounded_full().bg(dot)))
-                .trailing(device.sessions.len().to_string())
-                .active(open)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    match this.expanded_devices.contains_key(&toggle_id) {
-                        true => {
-                            this.expanded_devices.remove(&toggle_id);
-                        }
-                        false => {
-                            this.expanded_devices.insert(toggle_id.clone(), DEVICE_SESSION_LIMIT);
-                        }
-                    }
-                    cx.notify();
-                }))
-                .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    let entries = this.device_menu_entries(&menu_key, &menu_name, cx);
-                    this.show_menu("device-context", entries, event.position, Anchor::TopLeft, window, cx);
-                }));
-            // What the row's parts mean, said once where a person would ask: the system, whether
-            // the machine is still syncing, and when it last did.
-            let tooltip = match (device.here, last_synced.clone()) {
-                (true, _) => format!("{} · this machine", device.platform.label()),
-                (false, Some(synced)) => format!("{} · {} · last synced {synced} ago", device.platform.label(), presence.label()),
-                (false, None) => format!("{} · {}", device.platform.label(), presence.label()),
-            };
-            rows.push(
-                div()
-                    .id(gpui::ElementId::Name(format!("device-row-{}", device.id).into()))
-                    .tooltip(ui::Tooltip::text(tooltip))
-                    .child(row)
-                    .into_any_element(),
-            );
-            let Some(shown) = shown else { continue };
-            if device.sessions.is_empty() {
-                rows.push(
-                    div()
-                        .pl(px(14.))
-                        .child(ui::quiet_note(if sync_on { "No sessions synced yet" } else { "Session sync is off" }, cx).px(px(6.)).py(px(2.)))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            let visible = device.sessions.len().min(shown);
-            let hidden = device.sessions.len() - visible;
-            let here = device.here;
-            rows.extend(device.sessions.iter().take(visible).map(|session| {
-                let age = Some(session.updated_at).filter(|at| *at > 0).map(|at| relative_time(at as u64, now as u64));
-                let (share_id, title) = (session.share_id.clone(), session.title.clone());
-                let source = session.source_id.clone();
-                let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
-                let whole = session.title.clone();
-                div()
-                    .id(gpui::ElementId::Name(format!("device-session-row-{}", session.share_id).into()))
-                    .pl(px(14.))
-                    .when(!whole.trim().is_empty(), |this| this.tooltip(ui::Tooltip::text(whole)))
-                    .child(
-                        SidebarListItem::new(gpui::ElementId::Name(format!("device-session-{}", session.share_id).into()), label)
-                            .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .trailing(
-                                div()
-                                    .text_size(ui::typography::text_caption())
-                                    .text_color(colors.subtle_foreground)
-                                    .children(age),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                // A session of this machine is one of the list above; the tab
-                                // that drives a session is for the machines that are not here.
-                                match (here, source.clone()) {
-                                    (true, Some(id)) => this.open_session(workspace::SessionId(id), window, cx),
-                                    (true, None) => {}
-                                    (false, _) => {
-                                        let (share_id, title) = (share_id.clone(), title.clone());
-                                        this.update_state(cx, |state| {
-                                            state.open_resource(collaboration::DEVICE_SESSION_KIND, &share_id, &title)
-                                        });
-                                    }
-                                }
-                            })),
-                    )
-                    .into_any_element()
-            }));
-            if hidden > 0 || shown > DEVICE_SESSION_LIMIT {
-                let step = hidden.min(DEVICE_SESSION_PAGE);
-                let label = if hidden == 0 { "Show less".to_string() } else { format!("Show {step} more") };
-                let more_id = device.id.clone();
-                rows.push(
-                    div()
-                        .pl(px(14.))
-                        .child(
-                            SidebarListItem::new(gpui::ElementId::Name(format!("device-more-{}", device.id).into()), label)
-                                .leading(
-                                    Icon::new(if hidden == 0 { IconName::ChevronUp } else { IconName::ChevronDown })
-                                        .size(IconSize::XSmall)
-                                        .color(colors.subtle_foreground),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let shown = this.expanded_devices.entry(more_id.clone()).or_insert(DEVICE_SESSION_LIMIT);
-                                    *shown = if hidden == 0 { DEVICE_SESSION_LIMIT } else { *shown + DEVICE_SESSION_PAGE };
-                                    cx.notify();
-                                })),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    SectionLabel::new("Devices").trailing(
-                        Button::icon("devices-open", IconName::SidebarRight)
-                            .size(ButtonSize::Small)
-                            .plane(ui::Plane::Page)
-                            .active(self.secondary_is("sessions-devices"))
-                            .tooltip("All devices")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_secondary(crate::secondary::Secondary::Devices, window, cx)
-                            })),
-                    ),
-                )
-                .child(div().flex().flex_col().gap(px(1.)).children(rows))
-                .when(!sync_on, |this| {
-                    this.child(
-                        SidebarListItem::new("devices-sync-off", "Turn on session sync")
-                            .leading(Icon::new(IconName::CloudSlash).size(IconSize::XSmall).color(colors.subtle_foreground))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
-                    )
-                })
-                .into_any_element(),
-        )
     }
 
     /// What a device's row offers: the name it goes by here. This machine takes the name with
@@ -951,6 +709,10 @@ impl Workbench {
         // Archived sits with them, counted the same way whether or not there is anything in it,
         // and opens in the same column.
         add("sessions-archived", "Archived", IconName::Archive, || crate::secondary::Secondary::Archived);
+        // Devices was a section the list unfolded; it is a row here with the rest, and the
+        // machines and their sessions are the panel it opens. The web has no machines to list.
+        #[cfg(not(target_family = "wasm"))]
+        add("sessions-devices", "Devices", IconName::Laptop, || crate::secondary::Secondary::Devices);
         div().flex().flex_col().flex_none().gap(px(2.)).py(px(4.)).children(rows)
     }
 
@@ -1118,20 +880,11 @@ impl Workbench {
     }
 
 
-    /// What every session row needs to know, read once for the whole list: the theme, the sessions
-    /// in a window of their own and the ones running in the cloud. Asking per row walked the open
-    /// windows and formatted a tab key for each of two hundred rows, on every frame.
+    /// What every session row needs to know, read once for the whole list: the theme and the
+    /// sessions in a window of their own. Asking per row walked the open windows and formatted a
+    /// tab key for each of two hundred rows, on every frame.
     pub(crate) fn session_row_context(&self, now: u64, cx: &mut Context<Self>) -> SessionRowContext {
-        let cloud = self
-            .centre_views
-            .iter()
-            .filter_map(|(key, view)| {
-                let session = view.session.as_ref()?;
-                let id = key.strip_prefix("session:")?;
-                session.read(cx).cloud_environment().is_some().then(|| id.to_string())
-            })
-            .collect();
-        SessionRowContext { colors: cx.theme().colors.clone(), detached: crate::detached::detached_sessions(cx), cloud, now }
+        SessionRowContext { colors: cx.theme().colors.clone(), detached: crate::detached::detached_sessions(cx), now }
     }
 
     /// A sidebar session row; `emphasized` while the sidebar has focus.
@@ -1165,7 +918,6 @@ impl Workbench {
             SessionStatus::Failed => status_icon(IconName::Xcircle, colors.destructive),
         };
         let detached = rows.detached.contains(&session.id.0);
-        let cloud = rows.cloud.contains(&session.id.0);
         if let Some((_, input, _, _)) = self.session_rename.as_ref().filter(|(id, ..)| renamable && *id == session.id) {
             return div()
                 .flex()
@@ -1186,14 +938,13 @@ impl Workbench {
         let more_id = session.id.clone();
         let more_key = format!("session-more:{}", session.id.0);
         let more_open = self.menu_is_open(&more_key);
-        // Unread, cloud, pinned and how long ago, in the caption colour (`tabular-nums`).
+        // Unread, pinned and how long ago, in the caption colour (`tabular-nums`).
         let trailing = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .text_size(ui::typography::text_caption())
             .text_color(colors.subtle_foreground)
-            .when(cloud, |this| this.child(Icon::new(IconName::Cloud).size(IconSize::XSmall).color(colors.subtle_foreground)))
             .when(session.pinned, |this| {
                 this.child(Icon::new(IconName::Pin).size(IconSize::XSmall).color(colors.subtle_foreground))
             })
@@ -1239,26 +990,6 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// Cloud runs with no session here yet (`use-cloud-sidebar-entries.ts`).
-    pub(crate) fn cloud_sidebar_groups(&self, cx: &mut Context<Self>) -> agent_ui::cloud::sidebar::CloudSidebarGroups {
-        use agent_ui::cloud::sidebar;
-        if sidebar::runs(cx).is_empty() {
-            return Default::default();
-        }
-        let ids: Vec<String> = self.state.sessions.iter().map(|session| session.id.0.clone()).collect();
-        let mut adopted = sidebar::followed_by_sessions(ids.iter().map(String::as_str), cx);
-        for view in self.centre_views.values().filter_map(|view| view.session.as_ref()) {
-            if let Some(cloud) = view.read(cx).cloud_environment() {
-                adopted.extend(cloud.runs.iter().filter_map(|run| run.run_id.clone()));
-            }
-        }
-        let projects: Vec<(String, Option<String>)> =
-            self.state.projects.iter().map(|project| (project.id.0.clone(), sidebar::project_repo(std::path::Path::new(&project.path), cx))).collect();
-        let runs = sidebar::runs(cx).to_vec();
-        sidebar::group_cloud_sidebar_entries(&runs, &adopted, &projects, now_ms())
-    }
-
-    /// A cloud run with no session here yet; opening it makes it one (`cloud-run-sidebar-row.tsx`).
     /// A conversation an agent keeps for the project outside Athas; opening it imports it as a
     /// session the agent replays.
     pub(crate) fn render_outside_session_row(&self, session: &agent_ui::outside_sessions::OutsideSession, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1280,56 +1011,6 @@ impl Workbench {
                         .into(),
                 ];
                 this.show_menu("outside-session-context", entries, event.position, Anchor::TopLeft, window, cx);
-            }))
-            .into_any_element()
-    }
-
-    pub(crate) fn render_cloud_run_row(&self, run: &agent_ui::cloud::CloudRun, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let colors = cx.theme().colors.clone();
-        let agent = agent_ui::cloud::session::session_agent(&run.agent);
-        let trailing = if run.status.is_active() {
-            div().child(Icon::new(IconName::CircleDotted).size(IconSize::XSmall).color(colors.primary))
-        } else {
-            let icon = match run.status {
-                agent_ui::cloud::RunStatus::Succeeded if run.pr_url.is_some() => IconName::GitPullRequest,
-                agent_ui::cloud::RunStatus::Failed => IconName::Xcircle,
-                _ => IconName::Cloud,
-            };
-            let created = Some(agent_ui::cloud::sidebar::created_ms(run)).filter(|ms| *ms > 0).map(|ms| relative_time(ms, now));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_color(colors.subtle_foreground)
-                .child(Icon::new(icon).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .children(created)
-        };
-        let title = if run.title.is_empty() { run.repo.clone() } else { run.title.clone() };
-        let open = run.clone();
-        let menu_run = run.clone();
-        SidebarListItem::new(gpui::ElementId::Name(format!("cloud-run-{}", run.id).into()), title)
-            .leading(Icon::new(agent_ui::model_vendor::provider_icon(agent)).size(IconSize::XSmall).color(colors.subtle_foreground))
-            .description(run.repo.clone())
-            .trailing(trailing)
-            .on_click(move |_, _, cx| agent_ui::cloud::session::open_run_as_session(open.clone(), cx))
-            .on_secondary_mouse_down(cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let run = menu_run.clone();
-                let mut entries: Vec<ui::MenuEntry> = vec![{
-                    let run = run.clone();
-                    ui::MenuItem::new("Open").icon(IconName::ChatBubbleText).on_select(move |_, cx| agent_ui::cloud::session::open_run_as_session(run.clone(), cx)).into()
-                }];
-                if let Some(url) = run.pr_url.clone() {
-                    entries.push(ui::MenuItem::new("Open Pull Request").icon(IconName::GitPullRequest).external().on_select(move |_, cx| cx.open_url(&url)).into());
-                }
-                let repo = run.repo.clone();
-                entries.push(
-                    ui::MenuItem::new("Copy Repository Name")
-                        .icon(IconName::Copy)
-                        .on_select(move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(repo.clone())))
-                        .into(),
-                );
-                this.show_menu("cloud-run-context", entries, event.position, Anchor::TopLeft, window, cx);
             }))
             .into_any_element()
     }

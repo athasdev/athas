@@ -150,9 +150,15 @@ impl Scrollbar {
     }
 }
 
-/// Gives a scrolling div its overlay scrollbar in place: `div().id(..).overflow_y_scroll()` gets
-/// `.scrollbar(window, cx)` (a scroll handle kept for it) or `.scrollbar_with(&handle)` (a handle
-/// it already tracks), and the bar shows on its right edge.
+/// Gives a scrolling div its overlay scrollbar and its edge fade in place:
+/// `div().id(..).overflow_y_scroll()` gets `.scrollbar(window, cx)` (a scroll handle kept for it)
+/// or `.scrollbar_with(&handle)` (a handle it already tracks), and the bar shows on its right
+/// edge while whichever edge hides a row fades into the plane behind it.
+///
+/// The fade and the bar always come together — one says the list goes on before you touch it,
+/// the other while you are moving it — so there is nothing to forget. A div on the chrome or in
+/// a dialog fades into the wrong grey with the default, so it names its plane: `.scrollbar_on`
+/// and `.scrollbar_with_on` take it.
 ///
 /// There are two ways to put a bar on something, and only two: this trait for a scrolling div,
 /// and [`with_scrollbar`] for a `uniform_list` or `list`, which cannot take a child. Both place
@@ -161,18 +167,31 @@ impl Scrollbar {
 pub trait WithScrollbar: Sized {
     fn scrollbar(self, window: &mut Window, cx: &mut App) -> Self;
     fn scrollbar_with(self, handle: &ScrollHandle) -> Self;
+    /// The same, for a div on a plane other than the content's.
+    fn scrollbar_on(self, plane: impl Into<crate::FadePlane>, window: &mut Window, cx: &mut App) -> Self;
+    fn scrollbar_with_on(self, plane: impl Into<crate::FadePlane>, handle: &ScrollHandle) -> Self;
 }
 
 impl WithScrollbar for gpui::Stateful<gpui::Div> {
-    fn scrollbar(mut self, window: &mut Window, cx: &mut App) -> Self {
-        let key = scrollbar_key(&mut self);
-        let handle = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new()).read(cx).clone();
-        self.track_scroll(&handle).scrollbar_with(&handle)
+    fn scrollbar(self, window: &mut Window, cx: &mut App) -> Self {
+        self.scrollbar_on(crate::Plane::Content, window, cx)
     }
 
-    fn scrollbar_with(mut self, handle: &ScrollHandle) -> Self {
+    fn scrollbar_with(self, handle: &ScrollHandle) -> Self {
+        self.scrollbar_with_on(crate::Plane::Content, handle)
+    }
+
+    fn scrollbar_on(mut self, plane: impl Into<crate::FadePlane>, window: &mut Window, cx: &mut App) -> Self {
         let key = scrollbar_key(&mut self);
-        self.track_scroll(handle).child(Scrollbar::new(key, handle).inside())
+        let handle = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        self.track_scroll(&handle).scrollbar_with_on(plane.into(), &handle)
+    }
+
+    fn scrollbar_with_on(mut self, plane: impl Into<crate::FadePlane>, handle: &ScrollHandle) -> Self {
+        let key = scrollbar_key(&mut self);
+        self.track_scroll(handle)
+            .child(ScrollFades::new(ScrollSource::Handle(handle.clone()), plane.into(), 0))
+            .child(Scrollbar::new(key, handle).inside())
     }
 }
 
@@ -187,13 +206,162 @@ fn scrollbar_key(element: &mut gpui::Stateful<gpui::Div>) -> ElementId {
 /// takes the remaining space of a flex column (`flex_1`, `min_h_0`); `content` must scroll itself
 /// and be tracked by `scrollbar`'s source.
 pub fn with_scrollbar(content: impl IntoElement, scrollbar: Scrollbar) -> gpui::Div {
-    div().relative().flex().flex_col().flex_1().min_h_0().min_w_0().child(content).child(scrollbar.inside())
+    with_scrollbar_on(content, scrollbar, crate::Plane::Content)
+}
+
+/// The same, for a list on a plane other than the content's: a sidebar list fades into the
+/// chrome, a palette's into the overlay.
+pub fn with_scrollbar_on(content: impl IntoElement, scrollbar: Scrollbar, plane: impl Into<crate::FadePlane>) -> gpui::Div {
+    let fades = ScrollFades::new(scrollbar.source.clone(), plane.into(), scrollbar.priority);
+    div().relative().flex().flex_col().flex_1().min_h_0().min_w_0().child(content).child(fades).child(scrollbar.inside())
 }
 
 struct Geometry {
     track: Bounds<Pixels>,
     thumb: Bounds<Pixels>,
     max: Pixels,
+}
+
+/// The edge fade of a scrolling element, drawn the way the thumb is: laid out with no size as a
+/// child of the scrolling element, painted later over whichever edge is hiding a row.
+///
+/// It rides with the bar — `scrollbar`, `scrollbar_with` and [`with_scrollbar`] add it — so a
+/// list cannot have one sign that it goes on without the other. What it fades into is the plane
+/// behind it, which only the caller knows: `Plane::Content` unless it says otherwise.
+pub struct ScrollFades {
+    source: ScrollSource,
+    plane: crate::FadePlane,
+    priority: usize,
+    painter: Option<(AnyElement, Rc<Cell<Bounds<Pixels>>>)>,
+}
+
+impl ScrollFades {
+    fn new(source: ScrollSource, plane: crate::FadePlane, priority: usize) -> Self {
+        Self { source, plane, priority, painter: None }
+    }
+}
+
+impl Element for ScrollFades {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("scroll-fades".into())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let cell = Rc::new(Cell::new(Bounds::default()));
+        let mut painter = FadeEdges { source: self.source.clone(), plane: self.plane, bounds: cell.clone() }.into_any_element();
+        let layout_id = painter.request_layout(window, cx);
+        self.painter = Some((painter, cell));
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _: &mut App,
+    ) -> Self::PrepaintState {
+        // The scrolling element's visible box, as the bar takes it: the fade sits on the edges
+        // of what is on screen, not of the content behind it.
+        let viewport = self.source.viewport();
+        let Some((painter, cell)) = self.painter.take() else { return };
+        cell.set(viewport);
+        window.defer_draw(painter, window.element_offset(), self.priority, Some(window.content_mask()));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+}
+
+/// The painted half of [`ScrollFades`]: the gradients themselves, at the bounds it measured.
+struct FadeEdges {
+    source: ScrollSource,
+    plane: crate::FadePlane,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Element for FadeEdges {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("fades".into())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // No size of its own, as the bar has none: a full-height box here would count as content
+        // and give the element something more to scroll to.
+        let mut style = Style::default();
+        style.position = Position::Absolute;
+        style.size.width = px(0.).into();
+        style.size.height = px(0.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let viewport = self.bounds.get();
+        if viewport.size.height <= px(0.) {
+            return;
+        }
+        let Some(plane) = self.plane.color(cx) else { return };
+        for (bounds, angle) in crate::scroll_fade::edge_bounds(viewport, self.source.offset(), self.source.max()) {
+            window.paint_quad(fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.))));
+        }
+    }
 }
 
 impl Scrollbar {
@@ -465,16 +633,33 @@ pub struct ScrollArea {
     id: ElementId,
     handle: Option<ScrollHandle>,
     max_height: Option<Pixels>,
+    plane: crate::FadePlane,
+    /// Scrolls both ways, for content that is lines rather than paragraphs (a diff, a log).
+    sideways: bool,
     children: Vec<AnyElement>,
 }
 
 impl ScrollArea {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), handle: None, max_height: None, children: Vec::new() }
+        Self { id: id.into(), handle: None, max_height: None, plane: crate::FadePlane::Content, sideways: false, children: Vec::new() }
+    }
+
+    /// The plane the area sits on, so its edge fade is the colour behind it. Content by default:
+    /// an area on the chrome or in a dialog says so.
+    pub fn plane(mut self, plane: impl Into<crate::FadePlane>) -> Self {
+        self.plane = plane.into();
+        self
     }
 
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Scrolls sideways as well as down: for content that keeps its own width (a diff's lines,
+    /// a log) rather than wrapping to the area's.
+    pub fn sideways(mut self) -> Self {
+        self.sideways = true;
         self
     }
 
@@ -515,10 +700,13 @@ impl RenderOnce for ScrollArea {
                     .min_h_0()
                     .when(fixed, |this| this.flex_1())
                     .when_some(self.max_height, |this, height| this.max_h(height))
-                    .overflow_y_scroll()
+                    .map(|this| if self.sideways { this.overflow_scroll() } else { this.overflow_y_scroll() })
                     .track_scroll(&handle)
                     .children(self.children),
             )
+            // Whichever edge hides a row fades into the plane behind it, as every other
+            // scrolling surface does; the wrapper here is already `relative`.
+            .children(self.plane.color(cx).map(|plane| crate::edge_fades(-handle.offset().y, handle.max_offset().y, plane)).unwrap_or_default())
             .child(Scrollbar::new("scrollbar", &handle).inside())
     }
 }

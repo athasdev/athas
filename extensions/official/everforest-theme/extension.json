@@ -17,7 +17,6 @@
     {
       "id": "everforest-dark",
       "name": "Everforest Dark",
-      "description": "The medium dark variant of the forest palette.",
       "appearance": "dark",
       "colors": {
         "background": "#2d353b",
@@ -85,7 +84,6 @@
     {
       "id": "everforest-light",
       "name": "Everforest Light",
-      "description": "The medium light variant of the forest palette.",
       "appearance": "light",
       "colors": {
         "background": "#fdf6e3",

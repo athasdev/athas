@@ -1,5 +1,4 @@
 /target
-/core/target
 # nix build output symlinks
 /result
 /result-*

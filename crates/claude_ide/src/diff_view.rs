@@ -140,7 +140,7 @@ impl Render for ClaudeDiffView {
                     .text_color(fg)
                     .whitespace_nowrap()
                     .child(div().w(px(16.)).flex_none().text_color(colors.subtle_foreground).child(sign))
-                    .child(text.clone())
+                    .child(div().flex_none().child(text.clone()))
                     .into_any_element()
             }
             DiffRow::Skipped(count) => div()
@@ -187,8 +187,8 @@ impl Render for ClaudeDiffView {
                     ),
             )
             .child(
-                ScrollArea::new("claude-diff-rows").child(
-                    div().py(px(6.)).font_family(typography::MONO_FONT).text_size(typography::text_sm()).line_height(px(20.)).children(rows),
+                ScrollArea::new("claude-diff-rows").sideways().child(
+                    div().flex().flex_col().flex_none().min_w_full().py(px(6.)).font_family(typography::MONO_FONT).text_size(typography::text_sm()).line_height(px(20.)).children(rows),
                 ),
             )
             .into_any_element()

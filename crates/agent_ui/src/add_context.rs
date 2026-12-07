@@ -41,14 +41,14 @@ impl SessionView {
         let root = self.info.cwd.clone();
         let label = reference.label(root.as_deref());
         let content = match &reference {
-            ContextRef::Problems if root.is_none() => Some(context_refs::format_problems(&context_refs::current_problems(cx), None)),
+            ContextRef::Problems if root.is_none() => Some(context_refs::format_problems(&context_refs::current_problems(&[], cx), None)),
             ContextRef::Selection { path, text, .. } => Some(context_refs::format_selection(path, text)),
             ContextRef::Quote { text, reply } => Some(context_refs::format_quote(text, reply)),
             ContextRef::Tab { path: None, .. } => Some(context_refs::resolve_tab(&reference, root.as_deref())),
             ContextRef::Problems | ContextRef::Folder(_) | ContextRef::GitDiff { .. } | ContextRef::Tab { .. } => None,
         };
         // Problems in files the project keeps from the AI stay out (`allowsPath`).
-        let problems = if matches!(reference, ContextRef::Problems) && root.is_some() { context_refs::current_problems(cx) } else { Vec::new() };
+        let problems = if matches!(reference, ContextRef::Problems) && root.is_some() { context_refs::current_problems(root.as_slice(), cx) } else { Vec::new() };
         if let Some(content) = content {
             self.add_attachment(Attachment::Context { reference, label, content });
             self.watch_tab_attachments(cx);
@@ -198,7 +198,7 @@ impl SessionView {
 
         // Sections with nothing in them stay out of the menu.
         // Errors, warnings and infos; hints are not counted (`diagnosticCounts`).
-        let problems = context_refs::current_problems(cx).iter().filter(|problem| problem.severity != "hint").count();
+        let problems = context_refs::current_problems(root.as_slice(), cx).iter().filter(|problem| problem.severity != "hint").count();
         if problems > 0 {
             let mut problems_item = self.reference_item("Problems".into(), IconName::Warning, ContextRef::Problems, None, &view);
             if let MenuEntry::Item(item) = problems_item {

@@ -40,9 +40,6 @@ pub struct Transcript {
     pub config_options: Vec<ConfigOption>,
     pub commands: Vec<AvailableCommand>,
     pub usage: Option<Usage>,
-    /// Where the session's prompts run when it runs in the cloud.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cloud: Option<crate::cloud::session::CloudEnvironment>,
     /// Where the session's commands run, when they do not run on this machine. Saved with the
     /// session: Athas restarts often, and a choice that disappears with the window is one the
     /// user has to make again every time.
