@@ -3133,6 +3133,81 @@
    "monochromeIcon": false
   },
   {
+   "path": "skills/discernment-nudge",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "anthropic.skill.discernment-nudge",
+    "name": "discernment-nudge",
+    "displayName": "Discernment Nudge",
+    "description": "Before finalising advice, a draft or an estimate, check the claims the reader would act on.",
+    "version": "1.0.0",
+    "publisher": "Anthropic",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "anthropic.discernment-nudge",
+       "name": "Discernment Nudge",
+       "description": "Before finalising advice, a draft or an estimate, check the claims the reader would act on.",
+       "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/discernment-nudge/SKILL.md",
+       "tags": [
+        "quality",
+        "review"
+       ]
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/anthropics/skills"
+    }
+   },
+   "icon": "extensions/icons/anthropic.skill.discernment-nudge.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/frontend-design",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "anthropic.skill.frontend-design",
+    "name": "frontend-design",
+    "displayName": "Frontend Design",
+    "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
+    "version": "1.0.0",
+    "publisher": "Anthropic",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "anthropic.frontend-design",
+       "name": "Frontend Design",
+       "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
+       "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+       "tags": [
+        "design",
+        "ui",
+        "frontend"
+       ]
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/anthropics/skills"
+    }
+   },
+   "icon": "extensions/icons/anthropic.skill.frontend-design.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "skills/implementation-plan",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",

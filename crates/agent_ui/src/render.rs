@@ -140,7 +140,7 @@ impl Render for SessionView {
                                 .flex_col()
                                 .gap(px(6.))
                                 .children(self.render_agent_state(cx))
-                                .children(self.render_plan(cx))
+                                .children(self.render_plan(window, cx))
                                 .children(self.render_review_bar(cx))
                                 .children(self.render_permission(window, cx))
                                 .children(self.render_elicitation(window, cx))
@@ -278,20 +278,23 @@ impl SessionView {
         };
         let content = match entry {
             Entry::User(message) => self.render_user_message(index, &message, cx),
-            Entry::Agent(message) => self.render_agent_message(index, &message.text, cx),
+            Entry::Agent(message) => self.render_agent_message(index, &message.text, window, cx),
             Entry::Thought(_) | Entry::ToolCall(_) => {
                 match self.render_group_header(index, cx) {
                     // A group: its summary, and while open all its steps in one box that shows
                     // about eight rows and scrolls the rest. It follows the newest step while the
                     // agent works.
                     Some(header) => {
+                        let fold = ("tool-group-fold", index);
+                        let amount = ui::disclosure_frame(fold, self.open_run_at(index).is_some(), window, cx);
                         let steps: Vec<AnyElement> = self
-                            .open_run_at(index)
+                            .run_for_header(index)
+                            .filter(|_| amount > 0.)
                             .into_iter()
                             .flatten()
                             .filter_map(|step| match self.transcript.entries.get(step) {
                                 Some(Entry::ToolCall(call)) => Some(self.render_tool_call(step, call, false, window, cx)),
-                                Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, cx)),
+                                Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, window, cx)),
                                 _ => None,
                             })
                             .collect();
@@ -318,12 +321,18 @@ impl SessionView {
                                 .children(steps)
                                 .scrollbar_with(&handle)
                         });
-                        div().flex().flex_col().gap(px(6.)).child(header).children(body).into_any_element()
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(header)
+                            .children(ui::disclosure_body(fold, amount, div().children(body), window, cx))
+                            .into_any_element()
                     }
                     None => div().into_any_element(),
                 }
             }
-            Entry::Notice(notice) if notice.kind == NoticeKind::Error => self.render_error(index, &notice.text, cx),
+            Entry::Notice(notice) if notice.kind == NoticeKind::Error => self.render_error(index, &notice.text, window, cx),
             Entry::Notice(notice) if notice.kind == NoticeKind::Warning => self.render_stop_notice(index, &notice.text, cx),
             Entry::Notice(notice) => {
                 let sel = self.selecting(cx);
@@ -377,7 +386,7 @@ impl SessionView {
         alert.into_any_element()
     }
 
-    fn render_error(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_error(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::turn_error::Action;
         let is_acp = !builtin::is_builtin(&self.info.agent);
         let hosted = !is_acp
@@ -528,9 +537,13 @@ impl SessionView {
                     .when(!buttons.is_empty(), |this| this.child(div().mt(px(6.)).flex().flex_wrap().items_center().gap(px(6.)).children(buttons)))
                     .children(failure.setup_hint.filter(|_| auth_choice.is_none()).map(|hint| div().mt(px(4.)).text_color(colors.muted_foreground).child(hint)))
                     .children(auth_choice.map(|choice| div().mt(px(6.)).child(choice)))
-                    .when(open, |this| {
-                        let sel = self.selecting(cx);
-                        this.child(div().mt(px(6.)).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx)))
+                    .children({
+                        let amount = ui::disclosure_frame(("error-details", index), open, window, cx);
+                        let body = (amount > 0.).then(|| {
+                            let sel = self.selecting(cx);
+                            div().mt(px(6.)).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx))
+                        });
+                        ui::disclosure_body(("error-details", index), amount, div().children(body), window, cx)
                     }),
             );
         card.into_any_element()
@@ -677,7 +690,7 @@ impl SessionView {
             .into_any_element()
     }
 
-    fn render_agent_message(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_agent_message(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (text, follow_ups) = crate::follow_ups::extract(text);
         let text = text.as_str();
         let plan = crate::plan_block::has_plan_block(text).then(|| crate::plan_block::parse_plan(text)).flatten();
@@ -753,7 +766,7 @@ impl SessionView {
             .when(!images.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(images)))
             .when(!views.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(views)))
             .map(|this| match &plan {
-                Some(plan) => this.child(self.render_plan_block(index, plan, running_last, cx)),
+                Some(plan) => this.child(self.render_plan_block(index, plan, running_last, window, cx)),
                 None => {
                     let sel = self.selecting(cx);
                     this.children(render_blocks(&blocks, &SpanPath::entry(index).child(0), &sel, cx))
@@ -832,7 +845,7 @@ impl SessionView {
 
     /// A `[PLAN_BLOCK]` plan between the text around it (`PlanBlockDisplay`): its steps, each
     /// opening on its description, and Execute Plan once the reply is complete.
-    fn render_plan_block(&self, index: usize, plan: &crate::plan_block::ParsedPlan, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_plan_block(&self, index: usize, plan: &crate::plan_block::ParsedPlan, streaming: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = colors(cx);
         let executing = self.executing_plans.contains(&index);
         let count = plan.steps.len();
@@ -873,9 +886,11 @@ impl SessionView {
                                 }
                             })),
                     )
-                    .when(expanded && has_description, |this| {
-                        let blocks = crate::markdown::parse(&step.description);
-                        this.child(
+                    .children({
+                        let key = ("plan-step-description", index * 1000 + step.index);
+                        let amount = ui::disclosure_frame(key, expanded && has_description, window, cx);
+                        let body = (amount > 0.).then(|| {
+                            let blocks = crate::markdown::parse(&step.description);
                             div()
                                 .border_t_1()
                                 .border_color(colors.border)
@@ -883,8 +898,9 @@ impl SessionView {
                                 .py(px(10.))
                                 .text_size(typography::text_sm())
                                 .text_color(colors.muted_foreground)
-                                .children(render_blocks(&blocks, &SpanPath::entry(index).child(2).child(step.index), &self.selecting(cx), cx)),
-                        )
+                                .children(render_blocks(&blocks, &SpanPath::entry(index).child(2).child(step.index), &self.selecting(cx), cx))
+                        });
+                        ui::disclosure_body(key, amount, div().children(body), window, cx)
                     })
                     .into_any_element()
             })
@@ -934,7 +950,7 @@ impl SessionView {
             .into_any_element()
     }
 
-    fn render_thought(&self, index: usize, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_thought(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let key = format!("thought-{index}");
         let expanded = self.expanded.contains(&key);
@@ -961,8 +977,9 @@ impl SessionView {
                     .child(disclosure(expanded, colors.subtle_foreground))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_expanded(toggle_key.clone(), index, cx))),
             )
-            .when(expanded, |this| {
-                this.child(
+            .children({
+                let amount = ui::disclosure_frame(("thought-body", index), expanded, window, cx);
+                let body = (amount > 0.).then(|| {
                     div()
                         .ml(px(20.))
                         .mt(px(2.))
@@ -973,8 +990,9 @@ impl SessionView {
                         .child({
                             let sel = self.selecting(cx);
                             selectable_text(text.trim(), SpanPath::entry(index).child(0), &sel, cx)
-                        }),
-                )
+                        })
+                });
+                ui::disclosure_body(("thought-body", index), amount, div().children(body), window, cx)
             })
             .into_any_element()
     }
@@ -1188,9 +1206,11 @@ impl SessionView {
                         )
                     }),
             )
-            .when(expanded && has_body, |this| {
+            .children({
+                let key = ("tool-call-fold", index);
+                let amount = ui::disclosure_frame(key, expanded && has_body, window, cx);
                 // One height for every open step; longer output scrolls inside it.
-                this.child(
+                let body = (amount > 0.).then(|| {
                     div()
                         .id(("tool-call-body", index))
                         .ml(px(20.))
@@ -1203,8 +1223,9 @@ impl SessionView {
                         .gap(px(6.))
                         .min_w_0()
                         .children(body)
-                        .scrollbar(window, cx),
-                )
+                        .scrollbar(window, cx)
+                });
+                ui::disclosure_body(key, amount, div().children(body), window, cx)
             })
             .into_any_element()
     }
@@ -1632,7 +1653,7 @@ impl SessionView {
         }
     }
 
-    fn render_plan(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_plan(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.transcript.plan.is_empty() {
             return None;
         }
@@ -1671,8 +1692,10 @@ impl SessionView {
                         .child(div().flex_1())
                         .child(disclosure(!collapsed, colors.subtle_foreground)),
                 )
-                .when(!collapsed, |this| {
-                    this.child(div().flex().flex_col().gap(px(2.)).px(px(10.)).pb(px(8.)).children(self.transcript.plan.iter().map(
+                .children({
+                    let amount = ui::disclosure_frame("plan-box", !collapsed, window, cx);
+                    let body = (amount > 0.).then(|| {
+                    div().flex().flex_col().gap(px(2.)).px(px(10.)).pb(px(8.)).children(self.transcript.plan.iter().map(
                         |entry| {
                             let (icon, color, text) = match entry.status {
                                 PlanStatus::Completed => (IconName::CheckCircle, colors.success, colors.subtle_foreground),
@@ -1693,7 +1716,9 @@ impl SessionView {
                                         .child(entry.content.clone()),
                                 )
                         },
-                    )))
+                    ))
+                    });
+                    ui::disclosure_body("plan-box", amount, div().children(body), window, cx)
                 })
                 .into_any_element(),
         )
@@ -3091,7 +3116,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
             .bg(colors.surface)
             .text_color(colors.subtle_foreground)
             .child(div().w(px(100.)).flex_none().px(px(8.)).border_r_1().border_color(colors.divider).flex().justify_end().child("@@"))
-            .child(div().px(px(10.)).whitespace_nowrap().child(range.clone()))
+            .child(div().flex_none().px(px(10.)).whitespace_nowrap().child(range.clone()))
             .into_any_element(),
         NumberedRow::Line { kind, text, old, new } => {
             let (marker, bar, marker_color) = match kind {
@@ -3109,7 +3134,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
                 .child(number(*old))
                 .child(number(*new))
                 .child(div().w(px(20.)).flex_none().flex().justify_center().text_color(marker_color).child(marker))
-                .child(div().pl(px(2.)).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
+                .child(div().flex_none().pl(px(2.)).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
                 .into_any_element()
         }
     }

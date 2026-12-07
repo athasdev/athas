@@ -138,7 +138,7 @@ impl ExtensionsView {
             TextInput::new(window, cx)
                 .placeholder("Search integrations")
                 .appearance(InputAppearance::Field)
-                .leading_icon(IconName::Search)
+                .appearance(InputAppearance::Search).leading_icon(IconName::Search)
         });
         let subscriptions = vec![
             cx.observe_global::<ui_extensions::UiExtensions>(|_, cx| cx.notify()),

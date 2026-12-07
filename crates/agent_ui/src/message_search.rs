@@ -8,7 +8,7 @@ use gpui::{
     prelude::*,
 };
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, ButtonVariant, IconName, TextInput, TextInputEvent, typography};
+use ui::{Button, ButtonSize, ButtonVariant, IconName, InputAppearance, TextInput, TextInputEvent, typography};
 
 use crate::{SessionView, thread::Entry};
 
@@ -53,7 +53,7 @@ impl SessionView {
             self.close_message_search(window, cx);
             return;
         }
-        let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Search messages").leading_icon(IconName::Search));
+        let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Search messages").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &TextInputEvent, window, cx| match event {
             TextInputEvent::Changed(query) => {
                 let found = matches(&this.transcript.entries, query);

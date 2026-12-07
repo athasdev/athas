@@ -84,6 +84,54 @@ offset needs a `ScrollHandle`, so a surface with nowhere to keep one keeps it on
 
 Code blocks are the exception: they scroll sideways and a fade over them would dim the code.
 
+## Every section opens with the same motion
+
+A section that folds -- a box in the session rail, a panel's section, an accordion on a page, a
+tool call in the transcript, a row in the Inbox -- opens through `ui::disclosure`
+(`crates/ui/src/disclosure.rs`): the body grows to its own height and fades in over
+`DISCLOSURE_MOTION`, and folds back the same way. Appearing between two frames reads as a
+redraw; this reads as the section opening, and it is one movement everywhere.
+
+Two halves, so a section whose rows cost something to build skips them while it is shut:
+
+```rust
+let amount = ui::disclosure_frame(id, open, window, cx);   // 0 shut, 1 open, between while moving
+if amount > 0. {
+    let body = /* build the rows */;
+    column = column.children(ui::disclosure_body(id, amount, body, window, cx));
+}
+```
+
+`ui::disclosure(id, open, body, window, cx)` is both at once, for a body that is already built;
+`Accordion`, `AccordionItem` and `Collapsible` call it themselves. Both return an `Option`, so
+give them to `children` rather than `child` -- a shut section must add no row and no gap to the
+column it is in. The `id` has to be stable: the motion is kept under it between frames.
+
+Not for a tree (the file tree, the outline, a diff's hunks): a row that unfolds other rows in a
+virtualised list is not a section, and the list measures its own heights.
+
+## Build from `crates/ui`, do not build beside it
+
+Every piece of chrome the app draws already exists in `crates/ui`: `Button`, `Tab`, `Badge`,
+`Icon`, `TextInput`, `Accordion`/`AccordionItem`, `EmptyState`, `AlertDialog`, `OpenMenu`,
+`Tooltip`, `Card`, `Checkbox`, `Select`, the scroll helpers. Reach for one before writing a div.
+`cargo run -p ui --example ui_gallery` draws them all: it is the catalogue, and it also shows how
+each is meant to be used -- a count in an accordion's trigger is a `Badge`, not a styled `div`,
+and copying the gallery is how a surface ends up looking like the rest of the app.
+
+- **Use the component, then its options.** If something is nearly right, add the option to the
+  component (`Tab::closable`, `Button::icon_size`, `InputAppearance::Search`) rather than
+  rebuilding it locally. The next surface that needs it then gets it for free, and the first one
+  cannot drift.
+- **One shape per kind of thing.** A search field is a pill wherever it turns up; a tab is a
+  pill; a control is `radius_md`. When a shape changes, change it in `crates/ui` and let every
+  call site follow -- never style one view to match a screenshot.
+- **Spacing is `metrics::space`**, radii and sizes are the other `metrics` constants, colours are
+  `cx.theme().colors`. A literal `px(14.)` or a hand-mixed colour is how two surfaces that should
+  match stop matching.
+- A hand-rolled version of something `ui` has is a bug even when it looks right: it will not
+  follow the next theme, token or shape change.
+
 ## GPUI re-entrancy (this crashed the app several times)
 
 An entity can't be read or updated while it is being updated. These all panic

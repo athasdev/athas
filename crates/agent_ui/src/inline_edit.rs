@@ -358,7 +358,7 @@ impl InlineEditPrompt {
                     .text_color(fg)
                     .whitespace_nowrap()
                     .child(div().w(px(14.)).flex_none().text_color(colors.subtle_foreground).child(sign))
-                    .child(styled_code_line(&text, &spans, &theme))
+                    .child(div().flex_none().child(styled_code_line(&text, &spans, &theme)))
                     .into_any_element()
             }
             DiffRow::Skipped(count) => div().px(px(8.)).text_color(colors.subtle_foreground).child(format!("⋯ {count} unchanged")).into_any_element(),
@@ -367,7 +367,9 @@ impl InlineEditPrompt {
         div()
             .id("inline-edit-preview")
             .max_h(px(260.))
-            .overflow_y_scroll()
+            // Sideways too: the preview is code, and a line that runs past the card is read by
+            // scrolling to it, not by guessing at what the edge cut off.
+            .overflow_scroll()
             .scrollbar(window, cx)
             .rounded(metrics::radius_md())
             .border_1()
@@ -376,7 +378,7 @@ impl InlineEditPrompt {
             .font_family(typography::MONO_FONT)
             .text_size(typography::text_caption())
             .line_height(px(17.))
-            .child(div().flex().flex_col().min_w_full().children(lines))
+            .child(div().flex().flex_col().flex_none().min_w_full().children(lines))
             .when(hidden > 0, |this| this.child(div().px(px(8.)).text_color(cx.theme().colors.subtle_foreground).child(format!("{hidden} more lines"))))
     }
 }

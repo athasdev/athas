@@ -220,7 +220,7 @@ impl GitPanel {
     /// Changes, which is the panel: the composer, the toolbar and the list, with nothing to
     /// unfold. It was a row you clicked open above its own contents -- a heading for a section
     /// that had no sibling to be chosen over, so the click only ever cost a click.
-    fn render_changes_section(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_changes_section(&self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The composer, the toolbar and the footer hold still; only the files move. Scrolling the
         // commit box off the top to reach a file, and losing the Commit button with it, made the
         // panel feel like a document rather than a tool.
@@ -245,7 +245,7 @@ impl GitPanel {
                     .overflow_x_hidden()
                     .overflow_y_scroll()
                     .track_scroll(&self.changes_scroll)
-                    .child(self.render_changes(colors, cx))
+                    .child(self.render_changes(colors, window, cx))
                     .scrollbar_with_on(ui::Plane::Page, &self.changes_scroll),
             )
     }
@@ -751,7 +751,7 @@ impl GitPanel {
             .into_any_element()
     }
 
-    fn render_changes(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_changes(&self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.filter_input.read(cx).text().to_string();
         let staged = filter_files(&self.groups.staged, &query);
         let (changed, untracked) = self.groups.split_unstaged();
@@ -801,19 +801,23 @@ impl GitPanel {
             if captioned {
                 block = block.child(self.render_section_header(section, collapsed, cx));
             }
-            if collapsed {
-                children.push(block.into_any_element());
-                continue;
+            // The rows cost a pass over the files, so they are built only while the section is
+            // open or still on its way shut.
+            let id = SharedString::from(format!("git-section-body-{}", Self::section_title(section)));
+            let amount = ui::disclosure_frame(id.clone(), !collapsed, window, cx);
+            if amount > 0. {
+                let mut body = div().flex().flex_col();
+                if self.section_has_toolbar(section) {
+                    body = body.child(self.render_history_toolbar());
+                }
+                body = body.child(div().child(match section {
+                    Section::Staged => self.render_file_rows(Section::Staged, &staged, colors, cx),
+                    Section::Changes => self.render_file_rows(Section::Changes, &changed, colors, cx),
+                    Section::Untracked => self.render_file_rows(Section::Untracked, &untracked, colors, cx),
+                    Section::History => self.render_history(now, colors, cx).into_any_element(),
+                }));
+                block = block.children(ui::disclosure_body(id, amount, body, window, cx));
             }
-            if self.section_has_toolbar(section) {
-                block = block.child(self.render_history_toolbar());
-            }
-            block = block.child(div().child(match section {
-                Section::Staged => self.render_file_rows(Section::Staged, &staged, colors, cx),
-                Section::Changes => self.render_file_rows(Section::Changes, &changed, colors, cx),
-                Section::Untracked => self.render_file_rows(Section::Untracked, &untracked, colors, cx),
-                Section::History => self.render_history(now, colors, cx).into_any_element(),
-            }));
             children.push(block.into_any_element());
         }
 
@@ -1043,14 +1047,13 @@ impl GitPanel {
     /// panel scrolls all sections together).
     pub(crate) fn render_embedded_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let _ = window;
         match &self.repo {
             RepoState::Ready(_) if self.tree.is_some() => {
                 let identity = self.render_identity(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
                 let composer = self.render_composer(&colors, cx).into_any_element();
                 let toolbar = self.render_changes_toolbar(cx).into_any_element();
-                let changes = self.render_changes(&colors, cx).into_any_element();
+                let changes = self.render_changes(&colors, window, cx).into_any_element();
                 let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
                 div()
                     .flex()
@@ -1112,7 +1115,7 @@ impl Render for GitPanel {
                 let title = self.render_title_only(cx).into_any_element();
                 let identity = self.render_identity(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
-                let changes = self.render_changes_section(&colors, cx).into_any_element();
+                let changes = self.render_changes_section(&colors, window, cx).into_any_element();
                 let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
                 let footer = self.render_footer(&colors, cx).into_any_element();
                 div()

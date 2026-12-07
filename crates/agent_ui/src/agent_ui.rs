@@ -183,6 +183,7 @@ pub fn init(cx: &mut App) {
     session_commands::register(cx);
     ui::bind_keys_once(cx, "agent_ui", review::view::bind_keys);
     ui::bind_keys_once(cx, "agent_ui_message_search", message_search::bind_keys);
+    ui::bind_keys_once(cx, "agent_ui_skills", skills::view::bind_keys);
     ui::bind_keys_once(cx, "agent_ui_selection", selection::bind_keys);
     keymap::register(cx, "ai.searchMessages", message_search::SearchMessages);
     dev_servers::track_typing(cx);

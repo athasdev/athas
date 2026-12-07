@@ -133,7 +133,7 @@ impl SessionView {
         let detail_width = self.detail_width.unwrap_or_else(|| side_detail_width(cx));
         // The rail is the sidebar of what it opens: the detail pane stands beside it in the same
         // island, and the edge the pointer grabs resizes whichever pane that edge belongs to.
-        let detail = self.changes_file.clone().filter(|_| show).map(|path| self.render_changes_detail(&path, cx));
+        let detail = self.changes_pane.clone().filter(|_| show).map(|pane| self.render_changes_detail(&pane, cx));
         let open = detail.is_some();
         let dragging = self.side_drag.is_some();
         let colors = cx.theme().colors.clone();
@@ -406,7 +406,7 @@ pub struct SessionDockView {
     pull_request: Option<crate::pull_request::BranchPullRequest>,
     /// The file the rail has open beside itself, so its row can show as the open one. Read off
     /// the session when the boxes refresh, never during a draw.
-    changes_file: Option<PathBuf>,
+    changes_pane: Option<crate::changes_panel::ChangesPane>,
     refresh: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -431,7 +431,7 @@ impl SessionDockView {
             context: None,
             skipped_mcp: Vec::new(),
             pull_request: None,
-            changes_file: None,
+            changes_pane: None,
             refresh: None,
             _observe: observe,
         };
@@ -463,12 +463,12 @@ impl SessionDockView {
                 || sandbox_error != self.sandbox_error;
         #[cfg(target_family = "wasm")]
         let sandbox_changed = false;
-        let changes_file = session.changes_file.clone();
+        let changes_pane = session.changes_pane.clone();
         let changed = summary != self.summary
             || context != self.context
             || session.skipped_mcp != self.skipped_mcp
             || pull_request != self.pull_request
-            || changes_file != self.changes_file
+            || changes_pane != self.changes_pane
             || sandbox_changed;
         if changed {
             #[cfg(not(target_family = "wasm"))]
@@ -483,7 +483,7 @@ impl SessionDockView {
             self.context = context;
             self.skipped_mcp = session.skipped_mcp.clone();
             self.pull_request = pull_request;
-            self.changes_file = changes_file;
+            self.changes_pane = changes_pane;
         }
         changed
     }
@@ -601,7 +601,16 @@ impl SessionDockView {
     }
 
     /// One box: a quiet title that folds it, a short reading beside the title, and its rows.
-    fn section(&self, id: &'static str, title: &'static str, reading: Option<AnyElement>, rows: Vec<AnyElement>, collapsed: &[String], cx: &mut Context<Self>) -> AnyElement {
+    fn section(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        reading: Option<AnyElement>,
+        rows: Vec<AnyElement>,
+        collapsed: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let expanded = !collapsed.iter().any(|box_id| box_id == id);
         let group = SharedString::from(format!("side-box-{id}"));
@@ -634,7 +643,13 @@ impl SessionDockView {
                     .child(div().flex_1())
                     .children(reading),
             )
-            .when(expanded, |this| this.child(div().flex().flex_col().min_w_0().gap(px(2.)).pt(px(8.)).children(rows)))
+            .children(ui::disclosure(
+                SharedString::from(format!("side-box-body-{id}")),
+                expanded,
+                div().flex().flex_col().min_w_0().gap(px(2.)).pt(px(8.)).children(rows),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }
@@ -780,7 +795,7 @@ impl Render for SessionDockView {
             }
         }
         if !environment.is_empty() {
-            boxes.push(self.section("environment", "Environment", None, environment, &collapsed, cx));
+            boxes.push(self.section("environment", "Environment", None, environment, &collapsed, window, cx));
         }
 
         if let Some(context) = self.context.clone() {
@@ -870,7 +885,7 @@ impl Render for SessionDockView {
                 );
             }
             let reading_text = percent.map(|percent| format!("{}%", percent.round()));
-            boxes.push(self.section("context", "Context", reading_text.map(|text| reading(text, cx)), rows, &collapsed, cx));
+            boxes.push(self.section("context", "Context", reading_text.map(|text| reading(text, cx)), rows, &collapsed, window, cx));
         }
 
         let changes = &summary.changes;
@@ -888,7 +903,7 @@ impl Render for SessionDockView {
                 .unwrap_or_default();
             let path: PathBuf = change.path.clone();
             let failed = change.status == ToolStatus::Failed;
-            let open = self.changes_file.as_deref() == Some(change.path.as_path());
+            let open = self.changes_pane.as_ref().is_some_and(|pane| matches!(pane, crate::changes_panel::ChangesPane::File(open) if open == &change.path));
             let click = path.clone();
             change_rows.push(
                 file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, cx)), cx)
@@ -913,12 +928,16 @@ impl Render for SessionDockView {
                 row(Some(IconName::GitDiff), label, None, None, cx)
                     .id("side-changes-more")
                     .hover(|style| style.text_color(colors.foreground))
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::review::ReviewAgentChanges), cx))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
+                    }))
                     .into_any_element(),
             );
         }
         if !change_rows.is_empty() {
-            // The totals open every change in one review.
+            // The totals open every change in the pane beside the rail, as a row opens its own
+            // file there: the sum of the rows opens what the rows open, not a tab of its own.
+            let all_open = self.changes_pane == Some(crate::changes_panel::ChangesPane::All);
             let change_reading = (!changes.files.is_empty()).then(|| {
                 div()
                     .id("side-changes-total")
@@ -926,15 +945,16 @@ impl Render for SessionDockView {
                     .mr(px(-4.))
                     .rounded(ui::metrics::radius_md())
                     .hover(|style| style.bg(colors.accent))
-                    .tooltip(ui::Tooltip::text("Review all changes"))
-                    .on_click(|_, window, cx| {
+                    .when(all_open, |this| this.bg(colors.selected))
+                    .tooltip(ui::Tooltip::text("Show every change"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        window.dispatch_action(Box::new(crate::review::ReviewAgentChanges), cx);
-                    })
+                        this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
+                    }))
                     .child(diff_stats(changes.additions, changes.deletions, cx))
                     .into_any_element()
             });
-            boxes.push(self.section("changes", "Changes", change_reading, change_rows, &collapsed, cx));
+            boxes.push(self.section("changes", "Changes", change_reading, change_rows, &collapsed, window, cx));
         }
 
         if let Some(plan) = &summary.plan {
@@ -967,7 +987,7 @@ impl Render for SessionDockView {
                         .into_any_element(),
                 );
             }
-            boxes.push(self.section("plan", "Plan", Some(reading(format!("{} of {total} done", plan.done), cx)), rows, &collapsed, cx));
+            boxes.push(self.section("plan", "Plan", Some(reading(format!("{} of {total} done", plan.done), cx)), rows, &collapsed, window, cx));
         }
 
         let mut running_rows: Vec<AnyElement> = Vec::new();
@@ -996,7 +1016,7 @@ impl Render for SessionDockView {
             running_rows.push(div().flex().items_center().gap(px(2.)).child(dot(colors.success)).child(row(None, short, None, None, cx).flex_1()).into_any_element());
         }
         if !running_rows.is_empty() {
-            boxes.push(self.section("running", "Running", None, running_rows, &collapsed, cx));
+            boxes.push(self.section("running", "Running", None, running_rows, &collapsed, window, cx));
         }
 
         let connectors = connectors(cx);
@@ -1023,7 +1043,7 @@ impl Render for SessionDockView {
                         .on_click(|_, _, cx| workbench_api::open_settings(cx, Some("ai"), Some("MCP servers"))),
                 )
                 .into_any_element();
-            boxes.push(self.section("connectors", "Connectors", Some(manage), rows, &collapsed, cx));
+            boxes.push(self.section("connectors", "Connectors", Some(manage), rows, &collapsed, window, cx));
         }
 
         let mut sections: Vec<AnyElement> = Vec::with_capacity(boxes.len() * 2);

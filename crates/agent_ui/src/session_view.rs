@@ -337,8 +337,8 @@ pub struct SessionView {
     pub(crate) side_boxes: Option<Entity<crate::dock_view::SessionDockView>>,
     /// Where the open file's diff is scrolled.
     pub(crate) changes_scroll: gpui::ScrollHandle,
-    /// The file whose diff is open in the pane beside the rail.
-    pub(crate) changes_file: Option<PathBuf>,
+    /// What the pane beside the rail is showing: one file's diff, or every one of them.
+    pub(crate) changes_pane: Option<crate::changes_panel::ChangesPane>,
     /// The rail's and its detail pane's widths while the user drags the island's edge, and the
     /// drag in progress.
     pub(crate) side_width: Option<f32>,
@@ -726,7 +726,7 @@ impl SessionView {
             tab_watch: None,
             rules_budget_task: None,
             side_boxes: None,
-            changes_file: None,
+            changes_pane: None,
             changes_scroll: gpui::ScrollHandle::new(),
             side_width: None,
             detail_width: None,

@@ -548,8 +548,10 @@ impl GitPanel {
             let name = self.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string());
             let collapsed = self.self_collapsed;
             sections.push(self.render_repo_header(0, name.into(), RepoKind::Repository, &summary, collapsed, None, cx));
-            if !collapsed {
-                sections.push(div().id("git-repo-body-0").w_full().flex().flex_col().child(self.render_embedded_body(window, cx)).into_any_element());
+            let amount = ui::disclosure_frame("git-repo-fold-0", !collapsed, window, cx);
+            if amount > 0. {
+                let body = div().id("git-repo-body-0").w_full().flex().flex_col().child(self.render_embedded_body(window, cx));
+                sections.extend(ui::disclosure_body("git-repo-fold-0", amount, body, window, cx));
             }
         }
         let children: Vec<(String, PathBuf, RepoKind, Entity<GitPanel>)> =
@@ -560,8 +562,11 @@ impl GitPanel {
             let collapsed = self.collapsed_keys.contains(&key);
             let name = relative_name(&key, &root_key);
             sections.push(self.render_repo_header(index + 1, name.into(), kind, &summary, collapsed, Some(key.clone()), cx));
-            if !collapsed {
-                sections.push(div().id(("git-repo-body", index + 1)).w_full().flex().flex_col().child(panel).into_any_element());
+            let fold = ("git-repo-fold", index + 1);
+            let amount = ui::disclosure_frame(fold, !collapsed, window, cx);
+            if amount > 0. {
+                let body = div().id(("git-repo-body", index + 1)).w_full().flex().flex_col().child(panel);
+                sections.extend(ui::disclosure_body(fold, amount, body, window, cx));
             }
         }
 

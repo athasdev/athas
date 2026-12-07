@@ -212,15 +212,15 @@ impl Render for ToolDiffView {
                         .child(number(*old))
                         .child(number(*new))
                         .child(div().flex_none().w(px(16.)).text_color(sign_color).child(sign))
-                        .child(div().pr(px(12.)).child(crate::inline_edit::styled_code_line(text, line_spans, &theme)))
+                        .child(div().flex_none().pr(px(12.)).child(crate::inline_edit::styled_code_line(text, line_spans, &theme)))
                         .into_any_element()
                 }
             });
             div()
-                .w_full()
-                .min_w_0()
+                .min_w_full()
                 .flex()
                 .flex_col()
+                .flex_none()
                 .border_b_1()
                 .border_color(colors.divider)
                 .child(header)
@@ -233,7 +233,8 @@ impl Render for ToolDiffView {
             .id("agent-tool-diff")
             .track_focus(&self.focus_handle)
             .size_full()
-            .overflow_y_scroll()
+            // Sideways too: a diff is lines that run past the pane, not paragraphs that wrap.
+            .overflow_scroll()
             .scrollbar(window, cx)
             .bg(colors.background)
             .flex()

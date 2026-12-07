@@ -12,10 +12,7 @@ use gpui::{
     Task, Window, div, prelude::*,
 };
 use theme::ActiveTheme;
-use ui::{
-    Badge, Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, ResourceSection, Select, SelectEvent, SelectOption, TextInput,
-    TextInputEvent, ToggleGroup, ToggleOption, Tone, pane_header, typography,
-};
+use ui::{Badge, Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, InputAppearance, pane_header, ResourceSection, Select, SelectEvent, SelectOption, TextInput, TextInputEvent, ToggleGroup, ToggleOption, Tone, typography};
 
 use crate::acp::traffic::{self, Direction, Filter, Initialize, Kind, Message, Process};
 
@@ -56,7 +53,7 @@ impl Focusable for AcpInspectorView {
 
 impl AcpInspectorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| TextInput::new(window, cx).placeholder("Filter by method or id").leading_icon(IconName::Search));
+        let query = cx.new(|cx| TextInput::new(window, cx).placeholder("Filter by method or id").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let session = cx.new(|cx| Select::new(vec![SelectOption::new(ALL_SESSIONS, "All sessions")], ALL_SESSIONS, cx));
         let process_picker = cx.new(|cx| Select::new(Vec::new(), "", cx));
         let subscriptions = vec![

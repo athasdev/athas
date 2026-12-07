@@ -20,11 +20,50 @@ use crate::{
 
 const ROW_HEIGHT: f32 = 18.;
 
+/// What the pane beside the rail is showing: one file's net change, or every one of them under
+/// each other. The totals in the Changes box open the second; a row opens the first.
+#[derive(Clone, PartialEq)]
+pub(crate) enum ChangesPane {
+    All,
+    File(std::path::PathBuf),
+}
+
+impl ChangesPane {
+    fn file(&self) -> Option<&Path> {
+        match self {
+            Self::All => None,
+            Self::File(path) => Some(path),
+        }
+    }
+}
+
 impl SessionView {
     /// Opens `path` in the pane beside the rail, or closes it when it is the one already open.
     pub(crate) fn toggle_changes_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.changes_file = (self.changes_file.as_deref() != Some(path)).then(|| path.to_path_buf());
+        let open = self.changes_pane.as_ref().and_then(ChangesPane::file) == Some(path);
+        self.set_changes_pane((!open).then(|| ChangesPane::File(path.to_path_buf())), cx);
+    }
+
+    /// Opens every change in that same pane, or closes it when it is the one already open. The
+    /// totals read as the sum of the rows under them, so they open what the rows open.
+    pub(crate) fn toggle_all_changes(&mut self, cx: &mut Context<Self>) {
+        let open = self.changes_pane == Some(ChangesPane::All);
+        self.set_changes_pane((!open).then_some(ChangesPane::All), cx);
+    }
+
+    fn set_changes_pane(&mut self, pane: Option<ChangesPane>, cx: &mut Context<Self>) {
+        self.changes_pane = pane;
         self.changes_scroll = gpui::ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// Opens the pane on every change at once (the snapshot harness).
+    pub fn show_all_changes(&mut self, cx: &mut Context<Self>) {
+        if crate::summary::changes(&self.transcript).files.is_empty() {
+            return;
+        }
+        self.changes_pane = Some(ChangesPane::All);
+        crate::dock_view::reveal_box("changes", cx);
         cx.notify();
     }
 
@@ -33,7 +72,7 @@ impl SessionView {
     pub fn show_changes_panel(&mut self, cx: &mut Context<Self>) {
         let first = crate::summary::changes(&self.transcript).files.first().map(|file| file.path.clone());
         if let Some(path) = first {
-            self.changes_file = Some(path);
+            self.changes_pane = Some(ChangesPane::File(path));
             crate::dock_view::reveal_box("changes", cx);
             cx.notify();
         }
@@ -61,42 +100,50 @@ impl SessionView {
 }
 
 impl SessionView {
-    /// The pane the rail opens beside itself: the chosen file's diff, with the rail acting as
-    /// its sidebar. Drawn from the session, which holds the transcript the diff comes from.
-    pub(crate) fn render_changes_detail(&mut self, path: &Path, cx: &mut Context<Self>) -> AnyElement {
+    /// The pane the rail opens beside itself: the chosen file's diff, or every file's one after
+    /// another, with the rail acting as its sidebar. Drawn from the session, which holds the
+    /// transcript the diffs come from.
+    pub(crate) fn render_changes_detail(&mut self, pane: &ChangesPane, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let changes = crate::summary::changes(&self.transcript);
-        let Some(file) = changes.files.iter().find(|file| file.path == path) else {
-            self.changes_file = None;
-            return div().into_any_element();
+        let files: Vec<_> = match pane {
+            ChangesPane::All => changes.files.iter().cloned().collect(),
+            ChangesPane::File(path) => match changes.files.iter().find(|file| &file.path == path) {
+                Some(file) => vec![file.clone()],
+                // The file left the summary (the session was compacted): the pane has nothing to
+                // show, so it closes rather than standing there empty.
+                None => {
+                    self.changes_pane = None;
+                    return div().into_any_element();
+                }
+            },
         };
-        let (edits, created, additions, deletions) = (file.edits, file.created, file.additions, file.deletions);
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let folder = path
-            .parent()
-            .map(|parent| match self.info.cwd.as_deref() {
-                Some(root) => parent.strip_prefix(root).unwrap_or(parent).display().to_string(),
-                None => parent.display().to_string(),
-            })
-            .unwrap_or_default();
-        let icon = extensions::file_icon(&name, px(13.), cx)
-            .unwrap_or_else(|| Icon::new(IconName::File).size(IconSize::XSmall).color(colors.subtle_foreground).into_any_element());
-
-        let (old, new) = self.net_text(path).unwrap_or((None, String::new()));
-        let rows = diff::numbered_rows(&diff::diff_rows(old.as_deref().unwrap_or(""), &new));
-        let code = rows.iter().map(|row| if let NumberedRow::Line { text, .. } = row { text.as_str() } else { "" }).collect::<Vec<_>>().join("\n");
-        let language = path.extension().map(|extension| extension.to_string_lossy().into_owned());
-        let spans = crate::render::code_line_spans(language.as_deref(), &code);
-        let theme = cx.theme().clone();
-        let lines: Vec<AnyElement> = rows.iter().enumerate().map(|(index, row)| changes_line(index, row, &spans, &colors, &theme)).collect();
-        let open = path.to_path_buf();
-        let edited = if created {
-            "New file".to_string()
-        } else if edits == 1 {
-            "1 edit".to_string()
-        } else {
-            format!("{edits} edits")
+        let header = match pane {
+            ChangesPane::All => self.render_all_header(&changes, &colors, cx),
+            ChangesPane::File(path) => self.render_file_header(path, files.first(), &colors, cx),
         };
+        let caption = match pane {
+            ChangesPane::All => {
+                let edits: usize = files.iter().map(|file| file.edits).sum();
+                format!("{} {} · {edits} {}", files.len(), if files.len() == 1 { "file" } else { "files" }, if edits == 1 { "edit" } else { "edits" })
+            }
+            ChangesPane::File(_) => match files.first() {
+                Some(file) if file.created => "New file".to_string(),
+                Some(file) if file.edits == 1 => "1 edit".to_string(),
+                Some(file) => format!("{} edits", file.edits),
+                None => String::new(),
+            },
+        };
+        // Every file under each other, each with the strip naming it: the pane reads as the list
+        // the totals stand for, in the order the Changes box lists it.
+        let named = matches!(pane, ChangesPane::All);
+        let mut body: Vec<AnyElement> = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            if named {
+                body.push(self.render_file_strip(index, file, &colors, cx));
+            }
+            body.extend(self.render_file_lines(&file.path, &colors, cx));
+        }
         let scroll = self.changes_scroll.clone();
 
         div()
@@ -106,47 +153,7 @@ impl SessionView {
             .min_h_0()
             .min_w_0()
             .bg(colors.background)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(32.))
-                    .pl(px(10.))
-                    .pr(px(4.))
-                    .border_b_1()
-                    .border_color(colors.divider)
-                    .child(div().flex_none().child(icon))
-                    .child(div().flex_1().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.foreground).child(name))
-                    .when(!folder.is_empty(), |this| {
-                        this.child(div().flex_none().max_w(px(140.)).truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(folder))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .gap(px(4.))
-                            .text_size(typography::text_caption())
-                            .when(additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
-                            .when(deletions > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("-{deletions}")))),
-                    )
-                    .child(
-                        Button::icon("changes-open-file", IconName::OpenExternal)
-                            .size(ButtonSize::XSmall)
-                            .tooltip("Open the file in the editor")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_file(open.clone(), cx))),
-                    )
-                    .child(
-                        Button::icon("changes-detail-close", IconName::X)
-                            .size(ButtonSize::XSmall)
-                            .tooltip("Close")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.changes_file = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(header)
             .child(
                 div()
                     .flex()
@@ -159,7 +166,7 @@ impl SessionView {
                     .border_color(colors.divider)
                     .text_size(typography::text_caption())
                     .text_color(colors.subtle_foreground)
-                    .child(edited),
+                    .child(caption),
             )
             .child(
                 div()
@@ -173,7 +180,7 @@ impl SessionView {
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_caption())
                     .line_height(px(ROW_HEIGHT))
-                    .child(if lines.is_empty() {
+                    .child(if body.is_empty() {
                         div()
                             .flex()
                             .min_w_full()
@@ -182,11 +189,144 @@ impl SessionView {
                             .text_color(colors.subtle_foreground)
                             .child("This file ends as it started.")
                     } else {
-                        div().flex().flex_col().flex_none().min_w_full().children(lines)
+                        div().flex().flex_col().flex_none().min_w_full().children(body)
                     }),
             )
             .into_any_element()
     }
+
+    /// The header over one file's diff: its icon, name and folder, its counts, and the buttons.
+    fn render_file_header(&self, path: &Path, file: Option<&crate::summary::FileChange>, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let folder = self.changes_folder(path);
+        let icon = extensions::file_icon(&name, px(13.), cx)
+            .unwrap_or_else(|| Icon::new(IconName::File).size(IconSize::XSmall).color(colors.subtle_foreground).into_any_element());
+        let (additions, deletions) = file.map_or((0, 0), |file| (file.additions, file.deletions));
+        let open = path.to_path_buf();
+        self.changes_header(colors)
+            .child(div().flex_none().child(icon))
+            .child(div().flex_1().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.foreground).child(name))
+            .when(!folder.is_empty(), |this| {
+                this.child(div().flex_none().max_w(px(140.)).truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(folder))
+            })
+            .child(diff_counts(additions, deletions, colors))
+            .child(
+                Button::icon("changes-open-file", IconName::OpenExternal)
+                    .size(ButtonSize::XSmall)
+                    .tooltip("Open the file in the editor")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_file(open.clone(), cx))),
+            )
+            .child(self.changes_close_button(cx))
+            .into_any_element()
+    }
+
+    /// The header over every file at once: what the Changes box's totals say, and the way out to
+    /// the review page, which is the place to keep or undo a change rather than read it.
+    fn render_all_header(&self, changes: &crate::summary::Changes, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let count = changes.files.len();
+        self.changes_header(colors)
+            .child(div().flex_none().child(Icon::new(IconName::GitDiff).size(IconSize::XSmall).color(colors.subtle_foreground)))
+            .child(div().flex_1().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.foreground).child("All changes"))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(typography::text_caption())
+                    .text_color(colors.subtle_foreground)
+                    .child(format!("{count} {}", if count == 1 { "file" } else { "files" })),
+            )
+            .child(diff_counts(changes.additions, changes.deletions, colors))
+            .child(
+                Button::icon("changes-review-all", IconName::ListChecks)
+                    .size(ButtonSize::XSmall)
+                    .tooltip("Review all changes")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::review::ReviewAgentChanges), cx)),
+            )
+            .child(self.changes_close_button(cx))
+            .into_any_element()
+    }
+
+    fn changes_header(&self, colors: &theme::ThemeColors) -> gpui::Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(32.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .border_b_1()
+            .border_color(colors.divider)
+    }
+
+    fn changes_close_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        Button::icon("changes-detail-close", IconName::X).size(ButtonSize::XSmall).tooltip("Close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.changes_pane = None;
+            cx.notify();
+        }))
+    }
+
+    /// The strip naming a file in the all-files pane: a click opens it on its own.
+    fn render_file_strip(&self, index: usize, file: &crate::summary::FileChange, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let path = file.path.clone();
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let folder = self.changes_folder(&path);
+        let click = path.clone();
+        div()
+            .id(("changes-file-strip", index))
+            .flex()
+            .min_w_full()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(10.))
+            .when(index > 0, |this| this.mt(px(8.)))
+            .bg(colors.surface)
+            .border_b_1()
+            .border_color(colors.divider)
+            .font_family(typography::ui_font())
+            .text_size(typography::text_caption())
+            .text_color(colors.muted_foreground)
+            .hover(|style| style.text_color(colors.foreground))
+            .tooltip(ui::Tooltip::text("Open this file on its own"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_changes_file(&click, cx)))
+            .child(div().flex_none().truncate().text_color(colors.foreground).child(name))
+            .when(!folder.is_empty(), |this| this.child(div().flex_none().min_w_0().max_w(px(180.)).truncate().child(folder)))
+            .child(div().flex_1())
+            .child(diff_counts(file.additions, file.deletions, colors))
+            .into_any_element()
+    }
+
+    /// One file's diff rows, syntax-highlighted.
+    fn render_file_lines(&self, path: &Path, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (old, new) = self.net_text(path).unwrap_or((None, String::new()));
+        let rows = diff::numbered_rows(&diff::diff_rows(old.as_deref().unwrap_or(""), &new));
+        let code = rows.iter().map(|row| if let NumberedRow::Line { text, .. } = row { text.as_str() } else { "" }).collect::<Vec<_>>().join("\n");
+        let language = path.extension().map(|extension| extension.to_string_lossy().into_owned());
+        let spans = crate::render::code_line_spans(language.as_deref(), &code);
+        let theme = cx.theme().clone();
+        rows.iter().enumerate().map(|(index, row)| changes_line(index, row, &spans, colors, &theme)).collect()
+    }
+
+    /// A changed file's folder, as the rail's rows name it: inside the session's project.
+    fn changes_folder(&self, path: &Path) -> String {
+        path.parent()
+            .map(|parent| match self.info.cwd.as_deref() {
+                Some(root) => parent.strip_prefix(root).unwrap_or(parent).display().to_string(),
+                None => parent.display().to_string(),
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// A file's `+`/`-`, in the tones the rest of the app counts changes in.
+fn diff_counts(additions: usize, deletions: usize, colors: &theme::ThemeColors) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(4.))
+        .text_size(typography::text_caption())
+        .when(additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
+        .when(deletions > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("-{deletions}"))))
 }
 
 /// One line of the diff, cut for a rail: a single line number, then the marker and the code. The

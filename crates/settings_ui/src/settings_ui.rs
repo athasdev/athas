@@ -38,11 +38,7 @@ use palette::Picker;
 use serde_json::Value;
 use settings::{SETTING_DEFS, SETTINGS_PAGES, SettingDef, SettingKind};
 use theme::ActiveTheme;
-use ui::{
-    Button, ButtonSize, ButtonTone, ButtonVariant, Icon, IconName, IconSize, MenuEntry,
-    MenuItem, OpenMenu, SidebarListItem, Switch, TextInput, TextInputEvent, Tone, metrics,
-    typography,
-};
+use ui::{Button, ButtonSize, ButtonTone, ButtonVariant, Icon, IconName, IconSize, InputAppearance, MenuEntry, MenuItem, OpenMenu, SidebarListItem, Switch, TextInput, TextInputEvent, Tone, metrics, typography};
 
 pub use appearance::theme_choices;
 pub use commands::{
@@ -509,7 +505,7 @@ impl SettingsView {
     /// Opens on `page`, or on the page Settings was last left on.
     pub fn new(page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(window, cx).placeholder("Search settings").leading_icon(IconName::Search).clearable()
+            TextInput::new(window, cx).placeholder("Search settings").appearance(InputAppearance::Search).leading_icon(IconName::Search).clearable()
         });
         let subscription = cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| match event {
             TextInputEvent::Changed(query) => {

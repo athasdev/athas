@@ -57,7 +57,7 @@ pub use controls::{
     ButtonGroup, ButtonGroupSeparator, ButtonGroupVariant, ChoiceCard, ChoiceCardSize, ChoiceCards, Menubar, Tabs, TabsTrigger, TabsVariant, Toggle, ToggleSize,
     ToggleTone, ToggleVariant,
 };
-pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible};
+pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible, DISCLOSURE_MOTION, disclosure, disclosure_body, disclosure_frame};
 pub use dialog::{AlertAction, AlertDialog, ConfirmOptions, Dialog, DialogLayout, DialogSize, PromptDialog, focus_ring};
 pub use dropdown::{DropdownAlign, DropdownMenu};
 pub use empty_state::EmptyState;

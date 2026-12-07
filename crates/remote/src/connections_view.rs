@@ -104,7 +104,7 @@ impl ConnectionsView {
             let placeholder = placeholder.to_string();
             cx.new(|cx| TextInput::new(window, cx).placeholder(placeholder))
         };
-        let filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Search connections").leading_icon(IconName::Search));
+        let filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Search connections").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let form = Form {
             name: input("Production server", window, cx),
             host: input("server.example.com", window, cx),

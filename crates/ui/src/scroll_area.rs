@@ -634,12 +634,14 @@ pub struct ScrollArea {
     handle: Option<ScrollHandle>,
     max_height: Option<Pixels>,
     plane: crate::FadePlane,
+    /// Scrolls both ways, for content that is lines rather than paragraphs (a diff, a log).
+    sideways: bool,
     children: Vec<AnyElement>,
 }
 
 impl ScrollArea {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), handle: None, max_height: None, plane: crate::FadePlane::Content, children: Vec::new() }
+        Self { id: id.into(), handle: None, max_height: None, plane: crate::FadePlane::Content, sideways: false, children: Vec::new() }
     }
 
     /// The plane the area sits on, so its edge fade is the colour behind it. Content by default:
@@ -651,6 +653,13 @@ impl ScrollArea {
 
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Scrolls sideways as well as down: for content that keeps its own width (a diff's lines,
+    /// a log) rather than wrapping to the area's.
+    pub fn sideways(mut self) -> Self {
+        self.sideways = true;
         self
     }
 
@@ -691,7 +700,7 @@ impl RenderOnce for ScrollArea {
                     .min_h_0()
                     .when(fixed, |this| this.flex_1())
                     .when_some(self.max_height, |this, height| this.max_h(height))
-                    .overflow_y_scroll()
+                    .map(|this| if self.sideways { this.overflow_scroll() } else { this.overflow_y_scroll() })
                     .track_scroll(&handle)
                     .children(self.children),
             )

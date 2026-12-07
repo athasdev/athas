@@ -130,6 +130,14 @@ pub struct PullRequestView {
     notice: Option<(SharedString, Tone)>,
     open_menu: Option<OpenMenu>,
     files: Multibuffer<Self>,
+    /// How far the diff is scrolled sideways, and the widest line it holds. The rows are items
+    /// of a virtual list, which scrolls one way only, so the lines slide under their numbers the
+    /// way the diff viewer's do.
+    diff_scroll_x: Pixels,
+    widest_line: usize,
+    /// The diff's width, read in `render` before the list lays out: reading a `ListState` from
+    /// inside a handler of its own is what the re-entrancy rule forbids.
+    diff_viewport: Rc<Cell<Pixels>>,
     current_user: Option<String>,
     metadata: Option<Arc<Metadata>>,
     metadata_error: Option<SharedString>,
@@ -244,6 +252,9 @@ impl PullRequestView {
             notice: None,
             open_menu: None,
             files: Multibuffer::new("pr-files", true, |this: &mut Self| &mut this.files, window, cx),
+            diff_scroll_x: px(0.),
+            widest_line: 0,
+            diff_viewport: Rc::new(Cell::new(px(0.))),
             current_user: None,
             metadata: None,
             metadata_error: None,
@@ -668,6 +679,7 @@ impl PullRequestView {
                     Ok(changes) => {
                         let changes = Arc::new(changes);
                         store::put(changes_key(&this.root, this.number), changes.clone(), cx);
+                        this.widest_line = changes.diffs.iter().flat_map(|file| file.lines.iter()).map(|line| line.text.chars().count()).max().unwrap_or(0);
                         this.changes = Some(changes);
                         this.changes_error = None;
                         this.highlight(cx);
@@ -1368,11 +1380,15 @@ impl PullRequestView {
         }
         let count = changes.diffs.len();
         let state = self.files.list().clone();
+        self.diff_viewport.set(state.viewport_bounds().size.width);
         let body = ui::with_scrollbar(
             list(state.clone(), cx.processor(|this, index: usize, _window, cx| this.render_file_entry(index, cx))).flex_1().size_full(),
             ui::Scrollbar::list("pr-files-scrollbar", &state),
         )
         .size_full()
+        // A trackpad swipe or shift-wheel slides the lines under their numbers: the rows are
+        // items of a virtual list, so there is no box of their own to scroll.
+        .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_diff_wheel(event, window, cx)))
         .into_any_element();
         let sticky = self.files.sticky_section().map(|file| self.render_file_header(file, cx));
         let header = Header {
@@ -1481,8 +1497,43 @@ impl PullRequestView {
             .child(number(line.old))
             .child(number(line.new))
             .child(div().w(px(16.)).flex_none().text_color(sign_color).child(sign))
-            .child(div().pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().flex_none().relative().left(-self.diff_scroll_x).pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx))),
+            )
             .into_any_element()
+    }
+
+    /// How far the widest line runs past the text column, which is as far as it can slide.
+    fn diff_overhang(&self, window: &Window) -> Pixels {
+        let Some(viewport) = Some(self.diff_viewport.get()).filter(|width| *width > px(0.)) else { return px(0.) };
+        let text_system = window.text_system();
+        let size = typography::text_sm();
+        let column = text_system.advance(text_system.resolve_font(&gpui::font(typography::MONO_FONT)), size, 'm').map(|advance| advance.width).unwrap_or(size * 0.6);
+        // The two numbers, the sign and the row's own padding stand before the text.
+        let cell = viewport - px(120.);
+        (column * self.widest_line as f32 + px(16.) - cell).max(px(0.))
+    }
+
+    fn on_diff_wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.));
+        let sideways = if event.modifiers.shift && delta.x == px(0.) { delta.y } else if delta.x.abs() > delta.y.abs() { delta.x } else { return };
+        if sideways == px(0.) {
+            return;
+        }
+        let max = self.diff_overhang(window);
+        if max <= px(0.) {
+            return;
+        }
+        let next = (self.diff_scroll_x - sideways).clamp(px(0.), max);
+        if next != self.diff_scroll_x {
+            self.diff_scroll_x = next;
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     /// A diff line's text, in its language's colours. Tabs are drawn as four spaces, so the

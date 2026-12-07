@@ -15,10 +15,7 @@ use gpui::{
 use keymap::{ImportFormat, Keybinding};
 use notifications::{NotificationCategory, NotificationKind};
 use theme::ActiveTheme;
-use ui::{
-    Badge, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, Kbd, TextInput,
-    TextInputEvent, ToggleGroup, ToggleOption, Tone, metrics, typography,
-};
+use ui::{Badge, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, InputAppearance, Kbd, TextInput, TextInputEvent, ToggleGroup, ToggleOption, Tone, metrics, typography};
 
 use crate::typed_confirm::{Confirmed, TypedConfirm};
 
@@ -170,7 +167,7 @@ pub fn apply_import(import: &keymap::KeybindingsImport, cx: &mut App) {
 
 impl KeybindingsEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new(window, cx).placeholder("Search keybindings").leading_icon(IconName::Search).clearable());
+        let search = cx.new(|cx| TextInput::new(window, cx).placeholder("Search keybindings").appearance(InputAppearance::Search).leading_icon(IconName::Search).clearable());
         let subscription = cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| {
             if let TextInputEvent::Changed(query) = event {
                 this.query = query.clone();

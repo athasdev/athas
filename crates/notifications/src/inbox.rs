@@ -93,7 +93,7 @@ impl InboxPanel {
     /// One notification in two lines: what happened, then where it comes from, with its age on
     /// the right. Delete and Open take the age's place under the pointer; a row without an
     /// action opens to its full text and Copy.
-    fn render_row(&self, index: usize, item: &Notification, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_row(&self, index: usize, item: &Notification, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = cx.theme().colors.clone();
         let open = self.open.as_ref() == Some(&item.id);
         let unread = !item.read;
@@ -226,8 +226,9 @@ impl InboxPanel {
                             ),
                     ),
             )
-            .when(open, |this| {
-                this.child(
+            .children({
+                let amount = ui::disclosure_frame(("inbox-row-body", index), open, window, cx);
+                let body = (amount > 0.).then(|| {
                     div()
                         .flex()
                         .flex_col()
@@ -248,8 +249,9 @@ impl InboxPanel {
                                         this.copy(&copy_item, cx);
                                     })),
                             ),
-                        ),
-                )
+                        )
+                });
+                ui::disclosure_body(("inbox-row-body", index), amount, div().children(body), window, cx)
             })
             .child(actions)
     }
@@ -331,7 +333,7 @@ impl Render for InboxPanel {
             };
             div().flex().flex_1().items_center().justify_center().p(px(16.)).child(EmptyState::new(title).icon(IconName::Bell).message(message)).into_any_element()
         } else {
-            let rows: Vec<_> = shown.iter().enumerate().map(|(index, item)| self.render_row(index, item, cx).into_any_element()).collect();
+            let rows: Vec<_> = shown.iter().enumerate().map(|(index, item)| self.render_row(index, item, window, cx).into_any_element()).collect();
             div()
                 .id("inbox-list")
                 .flex()

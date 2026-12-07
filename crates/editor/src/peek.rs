@@ -419,7 +419,7 @@ impl Editor {
         let end = text.offset(location.range.end);
         let range = start.min(end)..start.max(end);
         let digits = text.line_count().to_string().len().max(2);
-        let mut lines = div().flex().flex_col().py(px(0.));
+        let mut lines = div().flex().flex_col().flex_none().min_w_full().py(px(0.));
         for line in first..last {
             let line_range = text.line_range(line);
             let runs = line_runs(text, line_range.clone(), &range, mono, colors.foreground, colors.primary.opacity(0.26), |kind| kind.color(theme));
@@ -440,12 +440,14 @@ impl Editor {
                             .text_color(if line == target { colors.foreground } else { colors.subtle_foreground })
                             .child((line + 1).to_string()),
                     )
-                    .child(div().whitespace_nowrap().child(StyledText::new(SharedString::from(content)).with_runs(runs))),
+                    .child(div().flex_none().whitespace_nowrap().child(StyledText::new(SharedString::from(content)).with_runs(runs))),
             );
         }
         div()
             .id("references-peek-preview")
             .size_full()
+            // The preview is code: a line that runs past it is reached by scrolling sideways.
+            .overflow_x_scroll()
             .font(mono.clone())
             .on_mouse_down(
                 MouseButton::Left,

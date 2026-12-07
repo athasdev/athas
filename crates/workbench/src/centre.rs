@@ -1,10 +1,7 @@
 use ui::scale::px;
 use gpui::{AnyElement, App, Context, DragMoveEvent, IntoElement, MouseButton, ParentElement, SharedString, Styled, StyledImage, Window, canvas, div, prelude::*, relative};
 use theme::ActiveTheme;
-use ui::{
-    Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, Tab, framed_pane, metrics,
-    pane_actions, pane_header,
-};
+use ui::{Button, ButtonSize, ButtonVariant, EmptyState, framed_pane, Icon, IconName, IconSize, pane_actions, pane_header, Tab, metrics};
 use workspace::{DropZone, PaneNode, Panes, SplitAxis, TabItem, project_name};
 
 /// `shouldShowTabCloseButton`: pinned tabs always show their pin.

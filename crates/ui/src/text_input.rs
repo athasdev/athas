@@ -102,6 +102,9 @@ pub enum InputAppearance {
     Field,
     /// No box: inside a palette or a header that already draws one.
     Bare,
+    /// A pill with the magnifier and, when it has one, the key that focuses it: what every
+    /// search field in the app wears, so they are one shape wherever they turn up.
+    Search,
 }
 
 pub struct TextInput {
@@ -120,6 +123,8 @@ pub struct TextInput {
     context_menu: Option<crate::OpenMenu>,
     appearance: InputAppearance,
     leading_icon: Option<IconName>,
+    /// The key that focuses the field, shown at its trailing edge.
+    shortcut: Option<SharedString>,
     /// A Clear search (X) button at the end while there is text (`SearchField`).
     clearable: bool,
     disabled: bool,
@@ -184,6 +189,7 @@ impl TextInput {
             context_menu: None,
             appearance: InputAppearance::default(),
             leading_icon: None,
+            shortcut: None,
             clearable: false,
             disabled: false,
             centered: false,
@@ -276,6 +282,12 @@ impl TextInput {
     /// original's search fields do; clicking it empties the field (a `Changed("")`).
     pub fn clearable(mut self) -> Self {
         self.clearable = true;
+        self
+    }
+
+    /// The key that focuses the field, drawn at its trailing edge (search fields).
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 
@@ -960,6 +972,8 @@ impl Render for TextInput {
         // The ring leaves with the window's focus, as a page's focus ring does in a background window.
         let focused = self.focus_handle.is_focused(window) && window.is_window_active();
         let field = self.appearance == InputAppearance::Field;
+        let search = self.appearance == InputAppearance::Search;
+        let boxed = field || search;
         div()
             .id("text-input")
             .flex()
@@ -1002,24 +1016,30 @@ impl Render for TextInput {
             .line_height(px(18.))
             .text_color(theme.colors.foreground)
             .when(self.disabled, |this| this.opacity(0.5))
-            .when(field, |this| {
-                // A rounded box, not a pill: the rows and panels a field sits among are drawn the
-                // same way, and a capsule read as a web form control among them.
+            .when(boxed, |this| {
+                // A form field is a rounded box, not a pill: the rows and panels it sits among
+                // are drawn the same way, and a capsule read as a web form control among them.
+                // A search field is the exception -- it is a pill wherever it turns up, which is
+                // what tells it from the fields you type answers into.
                 this.h(px(28.))
                     .px(px(10.))
-                    .rounded(crate::metrics::radius_lg())
+                    .when(field, |this| this.rounded(crate::metrics::radius_lg()))
+                    .when(search, |this| this.rounded_full())
                     .bg(theme.colors.raised)
-                    // A 1px ring in the accent outside the pill, which keeps its size: the 3px ring
-                    // of the web build read as a thick halo at the app's scale.
+                    // A 1px ring in the accent, which keeps the field's size: the 3px ring of the
+                    // web build read as a thick halo at the app's scale. A pill's rings are drawn
+                    // inside it -- GPUI spreads a drop shadow's bounds without spreading its
+                    // corner radii, so an outside ring on a capsule grows a flat run down each
+                    // cap and reads thicker on the sides than on the top.
                     .shadow({
-                        let mut shadow = theme.shadows.raised.clone();
+                        let mut shadow = if search { theme.shadows.raised_inset.clone() } else { theme.shadows.raised.clone() };
                         if focused {
                             shadow.push(gpui::BoxShadow {
                                 color: theme.colors.focus_ring,
                                 offset: gpui::point(px(0.), px(0.)),
                                 blur_radius: px(0.),
                                 spread_radius: px(1.),
-                                inset: false,
+                                inset: search,
                             });
                         }
                         shadow
@@ -1036,6 +1056,9 @@ impl Render for TextInput {
                     .when(self.centered, |this| this.flex().justify_center())
                     .child(TextElement { input: cx.entity() }),
             )
+            .when_some(self.shortcut.clone().filter(|_| self.content.is_empty()), |this, shortcut| {
+                this.child(div().flex_none().child(crate::Kbd::new(shortcut)))
+            })
             .when(self.clearable && !self.content.is_empty() && !self.disabled, |this| {
                 this.child(
                     div()
