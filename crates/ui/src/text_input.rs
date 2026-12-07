@@ -974,6 +974,7 @@ impl Render for TextInput {
         let field = self.appearance == InputAppearance::Field;
         let search = self.appearance == InputAppearance::Search;
         let boxed = field || search;
+        let mark = crate::inspect::mark(crate::inspect::Role::Input, || self.placeholder.clone());
         div()
             .id("text-input")
             .flex()
@@ -1080,6 +1081,7 @@ impl Render for TextInput {
                         })),
                 )
             })
+            .children(mark)
     }
 }
 

@@ -13,6 +13,7 @@ impl Global for Overlays {}
 /// Starts a frame of `window`: forgets the overlays of the last one. Only windows that start
 /// frames keep reports.
 pub fn begin_frame(window: &Window, cx: &mut App) {
+    crate::inspect::begin_frame(window, cx);
     cx.default_global::<Overlays>().0.insert(window.window_handle().window_id(), Vec::new());
 }
 

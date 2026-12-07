@@ -166,6 +166,7 @@ impl Tab {
 
 impl RenderOnce for Tab {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mark = crate::inspect::mark(crate::inspect::Role::Tab, || self.label.clone());
         let theme = cx.theme();
         let colors = &theme.colors;
         let group = SharedString::from(format!("tab-{}", self.id));
@@ -273,5 +274,6 @@ impl RenderOnce for Tab {
             .when_some(self.on_middle, |this, handler| {
                 this.on_mouse_down(gpui::MouseButton::Middle, move |event, window, cx| handler(event, window, cx))
             })
+            .children(mark)
     }
 }

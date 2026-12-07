@@ -2,6 +2,7 @@
 //! Athas over, the `--wait` markers, and installing the command into `~/.local/bin`.
 
 pub mod args;
+pub mod dev;
 pub mod install;
 pub mod launch;
 pub mod protocol;

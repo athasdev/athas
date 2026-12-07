@@ -15,6 +15,7 @@ mod dropdown;
 mod empty_state;
 mod field;
 mod icon;
+pub mod inspect;
 mod item;
 mod kbd;
 mod link;
