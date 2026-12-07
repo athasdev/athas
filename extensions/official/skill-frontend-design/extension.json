@@ -1,0 +1,33 @@
+{
+ "$schema": "https://athas.dev/schemas/extension.json",
+ "id": "anthropic.skill.frontend-design",
+ "name": "frontend-design",
+ "displayName": "Frontend Design",
+ "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
+ "version": "1.0.0",
+ "publisher": "Anthropic",
+ "categories": [
+  "Skill"
+ ],
+ "contributes": {
+  "skills": [
+   {
+    "id": "anthropic.frontend-design",
+    "name": "Frontend Design",
+    "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
+    "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+    "tags": [
+     "design",
+     "ui",
+     "frontend"
+    ]
+   }
+  ]
+ },
+ "icon": "icon.svg",
+ "license": "Apache-2.0",
+ "repository": {
+  "type": "git",
+  "url": "https://github.com/anthropics/skills"
+ }
+}

@@ -91,7 +91,11 @@ fn check_package(id: &str, package: &Package) -> Result<()> {
 
 /// Reads a small text resource, such as the catalog.
 pub fn get_text(url: &str) -> Result<String> {
-    let mut response = ureq::get(url).call()?;
+    // A whole-request timeout: this is called from the UI (reading a catalog skill before
+    // installing it), and a host that accepts the connection and then says nothing would
+    // otherwise leave the view waiting for as long as the app is open.
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+    let mut response = agent.get(url).call()?;
     Ok(response.body_mut().with_config().limit(32 * 1024 * 1024).read_to_string()?)
 }
 

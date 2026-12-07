@@ -6,7 +6,7 @@
 //!
 //! Besides sessions: agent edit review and checkpoints (`review`), inline edit (`inline_edit`),
 //! the Settings > AI page (`ai_settings`), installable ACP agents (`agent_registry`), skills
-//! (`skills`), cloud and continuous agents (`cloud`), agent questions (`elicitation`), what the
+//! (`skills`), agent questions (`elicitation`), what the
 //! built-in agent may always do (`allowlist`) and `!` commands from the composer (`user_command`).
 //!
 //! # Integrating (crates/workbench, crates/settings_ui, crates/editor)
@@ -23,15 +23,9 @@
 //!   - `skills`: id = the project root (or empty). Its `SkillsEvent::Use(skill)` should reach the
 //!     active `SessionView` as `session.attach_skill(&skill, cx)` (subscribe when opening it, or
 //!     open `SkillsView` directly to subscribe).
-//!   - `cloud-runs`: id = the project root (or empty) whose continuous agents it lists.
-//!   - `cloud-run`: id = cloud run id.
 //!   - `acp-inspector`: id empty; the JSON-RPC traffic of the ACP agents that ran (`acp::traffic`).
-//!   Commands to open them: "Agent: Review Changes" (`agent-review`, the active session),
-//!   "Agent: Skills" (`skills`), "Agent: Cloud Agents" (`cloud-runs`).
-//! - Continuous agents: keep `cloud::ContinuousAgents::global(cx)` told about the open projects
-//!   (`set_open_projects`), subscribe to `ContinuousEvent::Launch { task, prompt }`, start a
-//!   session of `task.agent_id` in `task.workspace_path`, `send` it `prompt`, then call
-//!   `attach_session(&task.id, &session_id)`.
+//!   Commands to open them: "Agent: Review Changes" (`agent-review`, the active session) and
+//!   "Agent: Skills" (`skills`).
 //! - Settings > AI: mount [`AiSettingsView`] (see `ai_settings`).
 //! - Editor: inline accept/reject lenses from `review::hunks_for_path` / `review::apply`, Cmd-K
 //!   with `inline_edit::InlineEditPrompt` (see those modules).
@@ -49,7 +43,6 @@ pub mod attachment_groups;
 pub mod builtin;
 pub mod chat_link;
 mod chat_preferences;
-pub mod cloud;
 pub mod codex;
 mod compaction;
 pub mod connectivity;
@@ -89,6 +82,7 @@ pub mod provider_key_dialog;
 pub mod pull_request;
 mod quote;
 mod render;
+mod changes_panel;
 pub mod review;
 mod selection;
 pub mod session_commands;
@@ -200,7 +194,7 @@ pub fn init(cx: &mut App) {
 
 /// The centre views this crate opens by `(kind, id)`, as `workspace::TabItem::Resource` names
 /// them.
-pub const RESOURCE_KINDS: &[&str] = &[review::RESOURCE_KIND, skills::RESOURCE_KIND, cloud::RUNS_KIND, cloud::RUN_KIND, acp_inspector::RESOURCE_KIND, tool_diff::RESOURCE_KIND];
+pub const RESOURCE_KINDS: &[&str] = &[review::RESOURCE_KIND, skills::RESOURCE_KIND, acp_inspector::RESOURCE_KIND, tool_diff::RESOURCE_KIND];
 
 /// The view for a resource tab of one of [`RESOURCE_KINDS`], with the handle to focus.
 pub fn open_resource_with_focus(kind: &str, id: &str, window: &mut Window, cx: &mut App) -> Option<(AnyView, gpui::FocusHandle)> {
@@ -224,17 +218,6 @@ pub fn open_resource_with_focus(kind: &str, id: &str, window: &mut Window, cx: &
                 }
                 view
             });
-            let focus = view.focus_handle(cx);
-            Some((view.into(), focus))
-        }
-        cloud::RUNS_KIND => {
-            let project = (!id.is_empty()).then(|| PathBuf::from(id));
-            let view = cx.new(|cx| cloud::CloudAgentsView::new(project, cx));
-            let focus = view.focus_handle(cx);
-            Some((view.into(), focus))
-        }
-        cloud::RUN_KIND => {
-            let view = cx.new(|cx| cloud::CloudRunView::new(id.to_string(), cx));
             let focus = view.focus_handle(cx);
             Some((view.into(), focus))
         }

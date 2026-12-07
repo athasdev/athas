@@ -5,7 +5,7 @@ use ui::TooltipExt as _;
 use std::path::{Path, PathBuf};
 
 use ui::scale::px;
-use gpui::{AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, Render, SharedString, Window, div, list, prelude::*, relative};
+use gpui::{AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, Pixels, Render, SharedString, Window, div, list, prelude::*, relative};
 use theme::{ActiveTheme, ThemeColors};
 use ui::{Avatar, Button, ButtonSize, IconName, typography};
 
@@ -41,6 +41,12 @@ pub struct BlameView {
     /// Which run of commits each line is in, to shade every other run.
     runs: Vec<usize>,
     list: ListState,
+    /// How far the file is scrolled sideways, how wide its widest line is, and the width the
+    /// list last had. The rows are items of a virtual list, which scrolls one way only, so the
+    /// lines slide under their numbers the way the diff viewer's do.
+    scroll_x: Pixels,
+    widest_line: usize,
+    viewport: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// Blame follows the file: it is read again whenever the window comes to the front.
     _subscription: gpui::Subscription,
 }
@@ -66,6 +72,9 @@ impl BlameView {
             focus_handle: cx.focus_handle(),
             state: State::Loading,
             lines: Vec::new(),
+            scroll_x: px(0.),
+            widest_line: 0,
+            viewport: std::rc::Rc::new(std::cell::Cell::new(px(0.))),
             text: Vec::new(),
             syntax: Default::default(),
             runs: Vec::new(),
@@ -108,6 +117,7 @@ impl BlameView {
                                 })
                                 .collect();
                             this.lines = lines;
+                            this.widest_line = text.iter().map(|line| line.chars().count()).max().unwrap_or(0);
                             this.text = text;
                             this.syntax = syntax;
                             this.list.reset(this.lines.len());
@@ -200,9 +210,42 @@ impl BlameView {
                     .overflow_hidden()
                     .font_family(typography::MONO_FONT)
                     .text_color(if line.commit.is_none() { colors.git_modified } else { colors.foreground })
-                    .child(gpui::StyledText::new(if text.is_empty() { " ".to_string() } else { text }).with_highlights(highlights)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .left(-self.scroll_x)
+                            .child(gpui::StyledText::new(if text.is_empty() { " ".to_string() } else { text }).with_highlights(highlights)),
+                    ),
             )
             .into_any_element()
+    }
+}
+
+impl BlameView {
+    /// How far the widest line runs past the text column, which is as far as it can slide.
+    fn overhang(&self, window: &Window) -> Pixels {
+        let Some(viewport) = Some(self.viewport.get()).filter(|width| *width > px(0.)) else { return px(0.) };
+        let text_system = window.text_system();
+        let size = typography::text_sm();
+        let column = text_system.advance(text_system.resolve_font(&gpui::font(typography::MONO_FONT)), size, 'm').map(|advance| advance.width).unwrap_or(size * 0.6);
+        let cell = viewport - gutter_width() - px(49.);
+        (column * self.widest_line as f32 + px(16.) - cell).max(px(0.))
+    }
+
+    fn on_wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.));
+        let sideways = if event.modifiers.shift && delta.x == px(0.) { delta.y } else if delta.x.abs() > delta.y.abs() { delta.x } else { return };
+        let max = self.overhang(window);
+        if sideways == px(0.) || max <= px(0.) {
+            return;
+        }
+        let next = (self.scroll_x - sideways).clamp(px(0.), max);
+        if next != self.scroll_x {
+            self.scroll_x = next;
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 }
 
@@ -250,6 +293,7 @@ impl Render for BlameView {
                         ),
                     );
                 let now = git::now();
+                self.viewport.set(self.list.viewport_bounds().size.width);
                 container.child(header).child(
                     ui::with_scrollbar(
                         list(self.list.clone(), cx.processor(move |this, index: usize, _window, cx| {
@@ -259,7 +303,10 @@ impl Render for BlameView {
                         .flex_1()
                         .size_full(),
                         ui::Scrollbar::list("blame-scrollbar", &self.list),
-                    ),
+                    )
+                    // A swipe or a shift-wheel slides the lines under the gutter: the rows are
+                    // items of a virtual list, so there is no box of their own to scroll.
+                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_wheel(event, window, cx))),
                 )
             }
         }

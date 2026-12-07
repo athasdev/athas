@@ -169,6 +169,7 @@ impl Workbench {
                 let id = view.id.clone();
                 Button::icon(SharedString::from(format!("activity-extension-{}", view.id)), ui_extensions::icon(&view.icon))
                     .size(ButtonSize::Large)
+                    .solid_icon()
                     .plane(Plane::Page)
                     .filled_when_active()
                     .active(shown.as_deref() == Some(view.id.as_str()))

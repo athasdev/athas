@@ -27,8 +27,8 @@ pub(crate) enum Secondary {
     /// One of the GitHub footer's lists: releases or deployments. They opened the Command
     /// surface too, for the same wrong reason.
     GitHub(github_panel::Section),
-    /// Your other machines and every session they sync. The sidebar's Devices section is the
-    /// short version -- five sessions a machine; this is the whole list, beside it.
+    /// Your other machines and every session they sync. It was a section the session list
+    /// unfolded, five sessions a machine; it is a footer row now, and the whole list opens here.
     #[cfg(not(target_family = "wasm"))]
     Devices,
 }
@@ -161,7 +161,8 @@ impl Workbench {
     }
 
     /// Devices: every machine of this account's, each with all the sessions it syncs here. The
-    /// sidebar's section folds; this one is already open, because the column has the room.
+    /// sidebar's footer opens it, as Usage, Accounts and Archived open theirs; the whole list is
+    /// here, already unfolded, because the column has the room the sidebar's section did not.
     #[cfg(not(target_family = "wasm"))]
     fn render_devices_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         use collaboration::device_list;
@@ -169,6 +170,19 @@ impl Workbench {
         let colors = cx.theme().colors.clone();
         let now = workspace::now_ms() as i64;
         let sync_on = device_list::sync_on(cx);
+        // Signed out there is no account to have machines: the panel says so and opens the page
+        // that signs in, rather than a list that is empty for a reason it does not give.
+        if !account::AccountStore::global(cx).is_some_and(|store| store.read(cx).is_signed_in()) {
+            let empty = EmptyState::new("Not signed in")
+                .icon(IconName::Laptop)
+                .message("Sign in to Athas to see your machines and the sessions they sync.")
+                .action(
+                    Button::new("devices-sign-in", "Sign in")
+                        .size(ButtonSize::Small)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx))),
+                );
+            return panel("devices-panel", "Devices", None, Vec::new(), None, list("devices-list", Vec::new(), empty, &self.secondary_scroll, cx), cx);
+        }
         let mut devices = device_list::devices(cx).to_vec();
         if !devices.iter().any(|device| device.here) {
             devices.push(device_list::this_device(now));
@@ -188,6 +202,25 @@ impl Workbench {
                 (false, Some(synced)) => format!("{} · {synced}", device.platform.label()),
                 (false, None) => device.platform.label().to_string(),
             };
+            // Rename turns the row into a field here too, where the menu that starts it is.
+            if let Some((_, input, _, _)) = self.device_rename.as_ref().filter(|(key, ..)| *key == device.key) {
+                rows.push(
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .gap(ui::metrics::chrome_gap())
+                        .min_h(ui::metrics::list_row())
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(ui::metrics::radius_md())
+                        .bg(colors.selected)
+                        .child(Icon::new(device.platform.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
+                        .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
+                        .into_any_element(),
+                );
+                continue;
+            }
             let (menu_key, menu_name) = (device.key.clone(), device.name.clone());
             rows.push(
                 SidebarListItem::new(gpui::SharedString::from(format!("devices-panel-{}", device.id)), device.name.clone())
@@ -235,6 +268,15 @@ impl Workbench {
                     )
                     .into_any_element()
             }));
+        }
+        // Sync off, the list is only ever this machine: the row that turns it on sits under it.
+        if !sync_on {
+            rows.push(
+                SidebarListItem::new("devices-sync-off", "Turn on session sync")
+                    .leading(Icon::new(IconName::CloudSlash).size(IconSize::XSmall).color(colors.subtle_foreground))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx)))
+                    .into_any_element(),
+            );
         }
         let actions = vec![
             Button::icon("devices-sharing-settings", IconName::Settings)

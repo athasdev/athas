@@ -7,7 +7,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use account::{AccountMenu, AccountSettings, FeedbackDialog, MemoryTokenStore, ServiceUrls};
 use anyhow::{Context as _, Result};
-use collaboration::{DeviceSessionView, DevicesView, ShareDialog, SharingSettings, TeamSessionView, TeamView, sharing};
+use collaboration::{DeviceSessionView, ShareDialog, SharingSettings, TeamSessionView, TeamView, sharing};
 use gpui::{
     AnyView, AppContext, Context, HeadlessAppContext, IntoElement, ParentElement, Render, Styled, Window, div, px, size,
 };
@@ -126,7 +126,6 @@ fn main() -> Result<()> {
         ("team-no-plan", true, false),
         ("team-signed-out", false, false),
         ("team-session", true, true),
-        ("devices", true, false),
         ("device-session", true, false),
     ] {
         let server = mock_service(team);
@@ -168,7 +167,6 @@ fn main() -> Result<()> {
                     cx.new(|cx| ShareDialog::new(draft, window, cx)).into()
                 }
                 "team-session" => cx.new(|cx| TeamSessionView::new("sh1".into(), "Fix the login redirect".into(), None, window, cx)).into(),
-                "devices" => cx.new(DevicesView::new).into(),
                 "device-session" => cx.new(|cx| DeviceSessionView::new("sn1".into(), "Port the terminal panel".into(), window, cx)).into(),
                 _ => cx.new(TeamView::new).into(),
             };

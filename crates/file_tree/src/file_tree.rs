@@ -2303,7 +2303,8 @@ impl FileTree {
                 }
             })
             .child(content)
-            .children(guides.into_iter().flatten());
+            .children(guides.into_iter().flatten())
+            .children(ui::inspect::mark(ui::inspect::Role::Row, || row.label.clone().into()));
         if editing.is_none() && !row.draft {
             let clicked = row.clone();
             let hovered = row.clone();
@@ -2384,8 +2385,7 @@ impl Render for FileTree {
                 .child("Loading files…")
                 .into_any_element()
         } else {
-            ui::faded_uniform_scroll(
-                ui::with_scrollbar(
+            ui::with_scrollbar_on(
                     uniform_list("file-tree-rows", self.rows.len(), cx.processor(Self::render_rows))
                         .track_scroll(&self.scroll_handle)
                         .flex_1()
@@ -2394,9 +2394,7 @@ impl Render for FileTree {
                         .px(ui::metrics::sidebar_inset())
                         .pt(ui::metrics::sidebar_list_top()),
                     ui::Scrollbar::uniform("file-tree-scrollbar", &self.scroll_handle).flush(),
-                ),
-                &self.scroll_handle,
-                ui::sidebar_fade_plane(cx),
+                ui::Plane::Page,
             )
             .flex_1()
             .into_any_element()

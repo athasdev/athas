@@ -243,12 +243,12 @@ mod tests {
     #[test]
     fn every_official_manifest_parses() {
         let catalog = Catalog::bundled();
-        assert_eq!(catalog.entries().len(), 88);
+        assert_eq!(catalog.entries().len(), 90);
         let count = |kind| catalog.entries().iter().filter(|entry| entry.kind == kind).count();
         assert_eq!(count(ExtensionKind::Language), 47);
         assert_eq!(count(ExtensionKind::Mcp), 21);
         assert_eq!(count(ExtensionKind::Agent), 7);
-        assert_eq!(count(ExtensionKind::Skill), 3);
+        assert_eq!(count(ExtensionKind::Skill), 5);
         assert_eq!(count(ExtensionKind::IconTheme), 2);
         assert_eq!(count(ExtensionKind::Theme), 1);
         assert_eq!(count(ExtensionKind::Ai), 1);
@@ -296,7 +296,7 @@ mod tests {
             ExtensionManifest::from_json(&json).unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
             count += 1;
         }
-        assert_eq!(count, 94);
+        assert_eq!(count, 96);
     }
 
     #[test]

@@ -144,7 +144,7 @@ impl SessionView {
 
     fn suggestions(&self, cx: &Context<Self>) -> Vec<Suggestion> {
         let root = self.info.cwd.as_deref();
-        let problems = crate::context_refs::current_problems(cx).iter().filter(|problem| matches!(problem.severity, "error" | "warning")).count();
+        let problems = crate::context_refs::current_problems(self.info.cwd.as_slice(), cx).iter().filter(|problem| matches!(problem.severity, "error" | "warning")).count();
         let active = workbench_api::active_file(cx).map(|path: PathBuf| ActiveFile {
             name: path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string()),
             relative_path: root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(&path).display().to_string(),

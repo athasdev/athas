@@ -153,7 +153,6 @@ const LEGACY_PALETTE_IDS: &[(&str, &str)] = &[
     ("ai-new-agent", "workbench.agentLauncher"),
     ("ai-add-selection-to-chat", "editor.addSelectionToChat"),
     ("ai-add-selection-to-new-chat", "editor.addSelectionToNewChat"),
-    ("ai-continuous-agents", "ai.openContinuousAgents"),
     ("ai-manage-allowed-commands", "ai.manageAllowedCommands"),
     ("ai-open-acp-inspector", "ai.openAcpInspector"),
     ("ai-import-agent-session", "ai.importAgentSession"),
@@ -191,7 +190,7 @@ mod tests {
         assert_eq!(migrate_legacy_command_id("git-push"), "git.push");
         assert_eq!(migrate_legacy_command_id("open-settings-tab-keyboard"), "preferences.openSettingsTab.keyboard");
         assert_eq!(migrate_legacy_command_id("extension-command:demo.run"), "extension-command:demo.run");
-        assert_eq!(legacy_command_ids().len(), 163);
+        assert_eq!(legacy_command_ids().len(), 162);
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 mod accessibility;
 pub mod deep_link;
+#[cfg(feature = "dev-bridge")]
+mod dev_bridge;
 mod dispatch;
 pub mod gpu;
 #[cfg(target_os = "macos")]
@@ -91,7 +93,7 @@ pub fn startup(argv: &[String]) -> Startup {
             Ok(Bound::Listening(listener)) => serve(listener, sender.clone()),
             Ok(Bound::AlreadyRunning) => {
                 match protocol::send(&socket, &Message::Open { requests: requests.clone() }) {
-                    Ok(Reply::Ok) => return Startup::HandedOver,
+                    Ok(Reply::Ok | Reply::Dev { .. }) => return Startup::HandedOver,
                     Ok(Reply::Error { message }) => {
                         eprintln!("athas: the running Athas refused the request: {message}");
                         return Startup::HandedOver;
@@ -127,6 +129,10 @@ fn serve(listener: transport::Listener, sender: UnboundedSender<OpenEvent>) {
                     Err(_) => Reply::Error { message: "Athas is quitting".into() },
                 },
                 Message::Ping => Reply::Ok,
+                #[cfg(feature = "dev-bridge")]
+                Message::Dev { window, command } => dev_bridge::request(window, command),
+                #[cfg(not(feature = "dev-bridge"))]
+                Message::Dev { .. } => Reply::Error { message: "this Athas was built without the dev bridge: cargo build -p athas --features dev-bridge".into() },
             })
             .ok();
         }
@@ -192,6 +198,8 @@ impl Primary {
             }
         })
         .detach();
+        #[cfg(feature = "dev-bridge")]
+        dev_bridge::start(cx);
         updater::start_background_checks(cx);
         true
     }

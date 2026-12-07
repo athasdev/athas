@@ -10,7 +10,7 @@ use gpui::{
 };
 use lsp_client::{Severity, lsp};
 use theme::{ActiveTheme, Theme};
-use ui::{Icon, IconName, IconSize, typography};
+use ui::{Icon, IconName, IconSize, WithScrollbar, typography};
 
 use crate::{
     Editor,
@@ -131,7 +131,7 @@ impl Editor {
         Some(Bounds::new(point(x, row.top), size(layout.char_width, layout.line_height)))
     }
 
-    pub(crate) fn render_lsp_popovers(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn render_lsp_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
                 let mut popovers = Vec::new();
         if let Some(rename) = &self.lsp.rename
@@ -143,7 +143,7 @@ impl Editor {
         }
         if let Some(menu) = self.render_completions(&theme, window, cx) {
             popovers.push(menu);
-        } else if let Some(menu) = self.render_code_actions(&theme, cx) {
+        } else if let Some(menu) = self.render_code_actions(&theme, window, cx) {
             popovers.push(menu);
         }
         if let Some(signature) = self.render_signature(&theme, window, cx) {
@@ -155,10 +155,10 @@ impl Editor {
         popovers
     }
 
-    fn render_hover(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_hover(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hover = self.lsp.hover.as_ref()?;
         let bounds = self.offset_bounds(hover.range.start)?;
-        let mut content = card(theme).id("editor-hover").occlude().max_w(popover_max_width(window)).max_h(px(340.)).overflow_y_scroll().on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
+        let mut content = card(theme).id("editor-hover").occlude().max_w(popover_max_width(window)).max_h(px(340.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
             editor.lsp.popover_hovered = *hovered;
             if !*hovered {
                 cx.notify();
@@ -176,7 +176,7 @@ impl Editor {
         Some(deferred(anchored().anchor(Anchor::BottomLeft).attach(bounds, Anchor::TopLeft).snap_to_window_with_margin(px(POPOVER_WINDOW_MARGIN)).child(content)).with_priority(1).into_any_element())
     }
 
-    fn render_completions(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_completions(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = TextStyle::new(cx);
         let menu = self.lsp.completion.as_ref()?;
         let bounds = self.offset_bounds(menu.start)?;
@@ -239,6 +239,7 @@ impl Editor {
                     .w(docs_width)
                     .max_h(px(MENU_ROWS as f32 * 24. + 8.))
                     .overflow_y_scroll()
+                    .scrollbar_on(ui::Plane::Overlay, window, cx)
                     .px(px(10.))
                     .py(px(8.))
                     .gap(px(6.))
@@ -249,7 +250,7 @@ impl Editor {
         Some(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(-30.), px(2.))).snap_to_window_with_margin(px(POPOVER_WINDOW_MARGIN)).child(menu)).with_priority(2).into_any_element())
     }
 
-    fn render_code_actions(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_code_actions(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.lsp.code_actions.as_ref()?;
         let bounds = self.offset_bounds(menu.anchor).or_else(|| self.offset_bounds(self.document.newest_selection().head))?;
         let colors = &theme.colors;
@@ -275,11 +276,12 @@ impl Editor {
                 .child(div().flex_1().min_w_0().truncate().child(title))
                 .children(kind.map(|kind| div().flex_none().text_color(colors.subtle_foreground).text_size(typography::text_caption()).child(kind)))
         });
-        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().p(px(4.)).children(rows);
+        let rows: Vec<_> = rows.collect();
+        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).p(px(4.)).children(rows);
         Some(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(0.), px(2.))).child(list)).with_priority(2).into_any_element())
     }
 
-    fn render_signature(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_signature(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = TextStyle::new(cx);
         let help = self.lsp.signature.as_ref()?;
         let bounds = self.offset_bounds(self.document.newest_selection().head)?;
@@ -332,6 +334,7 @@ impl Editor {
             .max_w(popover_max_width(window))
             .max_h(px(220.))
             .overflow_y_scroll()
+            .scrollbar_on(ui::Plane::Overlay, window, cx)
             .px(px(10.))
             .py(px(6.))
             .gap(px(6.))

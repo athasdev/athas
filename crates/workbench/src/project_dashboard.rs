@@ -1,6 +1,8 @@
-//! A project's home (`project-dashboard-view.tsx`), the project's tab: its name and folder, its
-//! branch and uncommitted lines, how many sessions work or need you, a new session, sessions
-//! worth starting, every session of the project, its open pull requests and other worktrees.
+//! A project's home (`project-dashboard-view.tsx`), the project's tab: its name, branch and
+//! uncommitted lines, what is worth starting a session on, the sessions in progress right now,
+//! and -- beside them -- the pull requests and worktrees the project has open. Not every session
+//! it has ever had: that list is the sidebar's, and the home is for what changed while you were
+//! away.
 
 use ui::TooltipExt as _;
 use ui::WithScrollbar;
@@ -33,8 +35,13 @@ struct DashboardIssues(HashMap<String, (u64, Vec<(u64, String, String, String)>)
 
 impl Global for DashboardIssues {}
 
-/// Pull requests listed before the rest are left out.
-const SHOWN_PULL_REQUESTS: usize = 5;
+/// Sessions in progress listed before the rest are left out.
+const DASHBOARD_SESSIONS: usize = 8;
+
+/// Pull requests listed before the rest are left out. The heading counts every one that is
+/// open, not the rows under it: a heading that counted its own rows said "5" to a project with
+/// seven pull requests open, which is the one thing a count must never do.
+const SHOWN_PULL_REQUESTS: usize = 8;
 
 /// Each project's open pull requests as last fetched (`None` when the request failed), by folder,
 /// with when they were asked for.
@@ -42,6 +49,36 @@ const SHOWN_PULL_REQUESTS: usize = 5;
 struct DashboardPullRequests(HashMap<String, (u64, Option<Vec<github_panel::quick_open::ProjectPullRequest>>)>);
 
 impl Global for DashboardPullRequests {}
+
+/// Commits listed under Recent, and how long they are kept before being read again.
+const SHOWN_COMMITS: usize = 6;
+const COMMITS_TTL_MS: u64 = 30_000;
+
+/// Each project's newest commits as last read, by folder, with when they were read.
+#[derive(Default)]
+struct DashboardCommits(HashMap<String, (u64, Vec<DashboardCommit>)>);
+
+impl Global for DashboardCommits {}
+
+/// One commit on the project's branch, as the home lists it.
+#[derive(Clone, Debug, PartialEq)]
+struct DashboardCommit {
+    hash: String,
+    summary: String,
+    author: String,
+    date: String,
+}
+
+/// The newest commits of `path`, for [`DashboardCommits`].
+fn read_commits(path: PathBuf) -> Vec<DashboardCommit> {
+    let Some(repository) = git_panel::discover_repository(&path) else { return Vec::new() };
+    repository
+        .log(0, SHOWN_COMMITS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|commit| DashboardCommit { hash: commit.hash, summary: commit.summary, author: commit.author, date: commit.date })
+        .collect()
+}
 
 /// One of the project's other worktrees: its folder, branch and size on disk once measured.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,8 +119,6 @@ fn state_of(status: &git_panel::WorkingTree) -> ProjectState {
     ProjectState { branch: status.branch.clone(), ahead: status.ahead, behind: status.behind, changed_files: status.files.len(), additions, deletions, issues: Vec::new() }
 }
 
-/// Sessions the project overview lists before "Show all".
-const DASHBOARD_SESSIONS: usize = 8;
 
 impl Workbench {
     pub(crate) fn render_project_dashboard(&self, id: &ProjectId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -107,44 +142,21 @@ impl Workbench {
         let issues = self.project_issues(&project.path, cx);
         let state = self.project_state(&project.path, cx).map(|state| ProjectState { issues, ..state });
         let now = now_ms();
-        // The project's sessions, the conversations its agents keep outside Athas and its cloud
-        // runs with no session yet, newest first, as the sidebar lists them.
-        let outside = agent_ui::outside_sessions::sidebar_sessions(std::path::Path::new(&project.path), cx);
-        let cloud_runs = self.cloud_sidebar_groups(cx).runs_by_project.remove(&project.id.0).unwrap_or_default();
-        // Sorted before any row is built: a project can have hundreds of sessions (the agents'
-        // own history included), and building every row made the page slow to open.
-        enum Entry<'a> {
-            Session(&'a workspace::Session),
-            Outside(&'a agent_ui::outside_sessions::OutsideSession),
-            Cloud(&'a agent_ui::cloud::CloudRun),
-        }
-        let mut entries: Vec<(u64, Entry)> = sessions.iter().filter(|session| !session.pinned).map(|session| (session.last_activity_at, Entry::Session(session))).collect();
-        entries.extend(outside.iter().map(|session| (session.updated_ms(), Entry::Outside(session))));
-        entries.extend(cloud_runs.iter().map(|run| (agent_ui::cloud::sidebar::created_ms(run), Entry::Cloud(run))));
-        entries.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let total = entries.len();
-        let shown = if self.dashboard_all_sessions { total } else { total.min(DASHBOARD_SESSIONS) };
+        // Only the sessions that are doing something. The whole list lives two inches to the
+        // left, in the sidebar, where it is browsed and searched; repeating it here (with its
+        // own "Show all (275)") made the project's home a second, worse copy of it. What the
+        // home is for is what changed while you were away: an agent still running, and one
+        // waiting on an answer.
         let row_context = self.session_row_context(now, cx);
-        let mut rows: Vec<AnyElement> = entries
+        let in_progress: Vec<&workspace::Session> =
+            sessions.iter().filter(|session| matches!(session.status, SessionStatus::Running | SessionStatus::NeedsInput)).collect();
+        let active_count = in_progress.len();
+        let active: Vec<AnyElement> = in_progress
             .into_iter()
-            .take(shown)
-            .map(|(_, entry)| match entry {
-                Entry::Session(session) => self.render_session_row_in(session, false, false, false, &row_context, cx),
-                Entry::Outside(session) => self.render_outside_session_row(session, now, cx),
-                Entry::Cloud(run) => self.render_cloud_run_row(run, now, cx),
-            })
+            .take(DASHBOARD_SESSIONS)
+            .map(|session| self.render_session_row_in(session, false, false, false, &row_context, cx))
             .collect();
-        if total > DASHBOARD_SESSIONS {
-            let label = if self.dashboard_all_sessions { "Show fewer".to_string() } else { format!("Show all ({total})") };
-            rows.push(
-                SidebarListItem::new("dashboard-sessions-toggle", label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.dashboard_all_sessions = !this.dashboard_all_sessions;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
+
         let suggestions: Vec<AnyElement> = state
             .as_ref()
             .map(project_suggestions::suggestions)
@@ -165,7 +177,17 @@ impl Workbench {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(crate::project_icon::project_glyph(Some(&project.path), project.custom_icon.as_deref(), typography::text_base(), colors.foreground))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(36.))
+                    .rounded(ui::metrics::radius_lg())
+                    .bg(colors.accent)
+                    .child(crate::project_icon::project_glyph(Some(&project.path), project.custom_icon.as_deref(), typography::text_lg(), colors.foreground)),
+            )
             .child(
                 div()
                     .flex()
@@ -180,7 +202,7 @@ impl Workbench {
                             .items_center()
                             .gap(px(8.))
                             .min_w_0()
-                            .child(div().min_w_0().text_size(typography::text_lg()).font_weight(typography::MEDIUM).truncate().child(project.name.clone()))
+                            .child(div().min_w_0().text_size(px(f32::from(typography::text_lg()) + 3.)).font_weight(typography::MEDIUM).truncate().child(project.name.clone()))
                             .when_some(state.clone().filter(|state| !state.branch.is_empty()), |row, state| {
                         let changes = (state.changed_files > 0).then(|| {
                             let files = format!("{} changed file{}", state.changed_files, if state.changed_files == 1 { "" } else { "s" });
@@ -229,29 +251,26 @@ impl Workbench {
                         .on_click(cx.listener(move |this, _, _, cx| this.start_session(Some(project_id.clone()), cx))),
                 )
             });
-        let suggestions_section = (!suggestions.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(section_title("Start With"))
-                .child(div().flex().flex_col().gap(px(1.)).px(px(4.)).children(suggestions))
-        });
-        let sessions_section = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(section_title("Sessions"))
-            .child(div().flex().flex_col().gap(px(1.)).px(px(4.)).map(|list| {
-                if rows.is_empty() {
-                    list.child(div().px(px(8.)).py(px(6.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No sessions yet"))
-                } else {
-                    list.children(rows)
-                }
-            }));
-        let pull_requests: Vec<AnyElement> = self
-            .project_pull_requests(&project.path, cx)
+        let section = |title: &'static str, count: usize, rows: Vec<AnyElement>, colors: &theme::ThemeColors| {
+            (!rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .child(section_title(title, count, colors))
+                    .child(div().flex().flex_col().gap(px(1.)).children(rows))
+                    .into_any_element()
+            })
+        };
+        let suggestions_count = suggestions.len();
+        let suggestions_section = section("Start with", suggestions_count, suggestions, &colors);
+        let sessions_section = section("In progress", active_count, active, &colors);
+        let open_pull_requests = self.project_pull_requests(&project.path, cx);
+        let pull_request_total = open_pull_requests.len();
+        let pull_requests: Vec<AnyElement> = open_pull_requests
             .into_iter()
+            .take(SHOWN_PULL_REQUESTS)
             .map(|pr| {
                 let (number, title) = (pr.number, pr.title.clone());
                 let trailing = format!("{}#{} · {}", if pr.draft { "Draft · " } else { "" }, pr.number, project_suggestions::compact_relative_date(&pr.updated_at, now));
@@ -291,11 +310,42 @@ impl Workbench {
                     .into_any_element()
             })
             .collect();
-        let list_section = |title: &'static str, rows: Vec<AnyElement>| {
-            (!rows.is_empty()).then(|| div().flex().flex_col().gap(px(6.)).child(section_title(title)).child(div().flex().flex_col().gap(px(1.)).px(px(4.)).children(rows)))
-        };
-        let pull_requests_section = list_section("Pull Requests", pull_requests);
-        let worktrees_section = list_section("Worktrees", worktrees);
+        let commits: Vec<AnyElement> = self
+            .project_commits(&project.path, cx)
+            .into_iter()
+            .map(|commit| {
+                let repo = PathBuf::from(&project.path);
+                let (hash, summary) = (commit.hash.clone(), commit.summary.clone());
+                let short = commit.hash.chars().take(7).collect::<String>();
+                div()
+                    .id(gpui::ElementId::Name(format!("dashboard-commit-tip-{}", commit.hash).into()))
+                    .anchored_tooltip({
+                        let text: gpui::SharedString = format!("{} · {} · {}", commit.summary, commit.author, commit.date).into();
+                        move || ui::Tooltip::new(text.clone())
+                    })
+                    .child(
+                        SidebarListItem::new(gpui::ElementId::Name(format!("dashboard-commit-{}", commit.hash).into()), commit.summary.clone())
+                            .leading(ui::Icon::new(IconName::GitCommit).size(ui::IconSize::XSmall))
+                            .trailing(
+                                div()
+                                    .font_family(typography::MONO_FONT)
+                                    .text_size(typography::text_sm())
+                                    .text_color(colors.subtle_foreground)
+                                    .child(short),
+                            )
+                            .on_click(move |_, _, cx| git_diff::open_commit(cx, Some(&repo), &hash, Some(&summary))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let (worktree_count, commit_count) = (worktrees.len(), commits.len());
+        // Two columns only when there is something to put in the second one; one column is read
+        // at the width of one column, not stretched across the page with its times at the far
+        // edge.
+        let two_columns = pull_request_total + worktree_count + commit_count > 0;
+        let pull_requests_section = section("Pull requests", pull_request_total, pull_requests, &colors);
+        let worktrees_section = section("Worktrees", worktree_count, worktrees, &colors);
+        let commits_section = section("Recent", commit_count, commits, &colors);
         div()
             .id("project-dashboard")
             .flex()
@@ -303,6 +353,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .scrollbar(window, cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)
@@ -310,19 +361,48 @@ impl Workbench {
                 div().w_full().flex().justify_center().px(px(24.)).py(px(20.)).child(
                     div()
                         .w_full()
-                        .max_w(px(720.))
+                        .max_w(px(if two_columns { 1040. } else { 520. }))
                         .flex()
                         .flex_col()
-                        .gap(px(24.))
+                        .gap(px(18.))
                         .child(header)
+                        .child(div().h(px(1.)).w_full().flex_none().bg(colors.divider))
+                        // What to do next on one side, what the project has open on the other.
+                        // Stacked, the four lists were one column of forty rows that all looked
+                        // alike; side by side each is short enough to be read whole, and the
+                        // page ends where the longer of the two does. Narrow (a sidebar and the
+                        // Inbox open) they fall back into one column.
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap(px(32.))
-                                .when(ai_enabled, |column| column.children(suggestions_section).child(sessions_section))
-                                .children(pull_requests_section)
-                                .children(worktrees_section),
+                                .flex_wrap()
+                                .items_start()
+                                .gap_x(px(32.))
+                                .gap_y(px(24.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w(px(360.))
+                                        .max_w(px(520.))
+                                        .gap(px(24.))
+                                        .when(ai_enabled, |column| column.children(suggestions_section).children(sessions_section)),
+                                )
+                                .when(two_columns, |row| {
+                                    row.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(360.))
+                                            .max_w(px(520.))
+                                            .gap(px(24.))
+                                            .children(pull_requests_section)
+                                            .children(commits_section)
+                                            .children(worktrees_section),
+                                    )
+                                }),
                         ),
                 ),
             )
@@ -412,7 +492,6 @@ impl Workbench {
         }
         let mut list = list.unwrap_or_default();
         list.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-        list.truncate(SHOWN_PULL_REQUESTS);
         list
     }
 
@@ -440,6 +519,31 @@ impl Workbench {
         list
     }
 
+    /// The project's newest commits, read again in the background every half minute. The home
+    /// says what has happened in the project, and what has happened is mostly what was committed.
+    fn project_commits(&self, path: &str, cx: &mut Context<Self>) -> Vec<DashboardCommit> {
+        let (at, list) = cx.default_global::<DashboardCommits>().0.get(path).cloned().unwrap_or_default();
+        if at == 0 || now_ms().saturating_sub(at) > COMMITS_TTL_MS {
+            let key = path.to_string();
+            cx.default_global::<DashboardCommits>().0.insert(key.clone(), (now_ms(), list.clone()));
+            let folder = PathBuf::from(path);
+            cx.spawn(async move |this, cx| {
+                let read = cx.background_spawn(async move { read_commits(folder) }).await;
+                this.update(cx, |_, cx| {
+                    let lists = &mut cx.default_global::<DashboardCommits>().0;
+                    let at = lists.get(&key).map_or(0, |(at, _)| *at);
+                    if lists.get(&key).is_none_or(|(_, previous)| *previous != read) {
+                        lists.insert(key, (at, read));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        list
+    }
+
     /// Starts a session in the project with `prompt` (`startAgentWithPrompt`).
     fn start_session_with_prompt(&mut self, project: ProjectId, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
         self.start_session(Some(project), cx);
@@ -450,7 +554,16 @@ impl Workbench {
     }
 }
 
-/// A dashboard section's heading (`GroupedSection` with the `flat` variant).
-fn section_title(title: &'static str) -> impl IntoElement {
-    div().flex().items_center().min_h(px(24.)).px(px(12.)).text_size(typography::text_base()).font_weight(typography::MEDIUM).child(title)
+/// A dashboard section's heading: the name, then how many rows are under it. Quiet and small --
+/// four headings at the weight of the page title was most of why the page read as a wall.
+fn section_title(title: &'static str, count: usize, colors: &theme::ThemeColors) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(24.))
+        .px(px(8.))
+        .text_size(typography::text_caption())
+        .child(div().font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(title))
+        .child(div().text_color(colors.muted_foreground).child(count.to_string()))
 }

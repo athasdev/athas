@@ -78,6 +78,32 @@ pub fn white() -> Rgba {
     Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
 }
 
+/// WCAG relative luminance.
+fn luminance(color: Rgba) -> f32 {
+    let channel = |c: f32| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// The WCAG contrast ratio between two opaque colours: 1 for a pair that matches, 21 for black
+/// on white.
+pub fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The label for a fill of `base`, drawn from the theme's own pair `a` and `b`: an accent may
+/// be bright enough to want the dark ink or dark enough to want the light, and only the pair's
+/// contrast says which. An accent in the middle of its own ramp clears neither, and the label
+/// falls back to plain black or white rather than staying unreadable.
+pub fn readable_on(base: Rgba, a: Rgba, b: Rgba) -> Rgba {
+    let own = if contrast(a, base) >= contrast(b, base) { a } else { b };
+    if contrast(own, base) >= 4.5 {
+        return own;
+    }
+    let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    if contrast(white(), base) >= contrast(black, base) { white() } else { black }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

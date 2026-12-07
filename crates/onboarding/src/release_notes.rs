@@ -224,7 +224,9 @@ pub fn render(markdown: &str, cx: &App) -> AnyElement {
                     .into_any_element(),
                 Block::Code(text) => div()
                     .id(id)
+                    .flex()
                     .overflow_x_scroll()
+                    .whitespace_nowrap()
                     .px(px(12.))
                     .py(px(10.))
                     .rounded(ui::metrics::radius_md())

@@ -229,6 +229,12 @@ impl SessionView {
         run_at(&self.transcript.entries, index).filter(|run| run.start == index && self.group_open(run))
     }
 
+    /// The run a group header stands for, open or not: the steps are still drawn while the box
+    /// is folding away.
+    pub(crate) fn run_for_header(&self, index: usize) -> Option<Range<usize>> {
+        run_at(&self.transcript.entries, index).filter(|run| run.start == index)
+    }
+
     fn group_open(&self, run: &Range<usize>) -> bool {
         let key = group_key(&self.transcript.entries, run);
         let entries = &self.transcript.entries[run.clone()];

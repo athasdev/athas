@@ -704,11 +704,11 @@ impl FileViewer {
                 .child(EmptyState::new("No rows").icon(IconName::Table).message("This file has no data rows."))
                 .into_any_element()
         } else {
-            uniform_list("viewer-csv-rows", rows, cx.processor(Self::render_csv_rows))
-                .track_scroll(&state.scroll)
-                .flex_1()
-                .min_h_0()
-                .into_any_element()
+            ui::with_scrollbar(
+                uniform_list("viewer-csv-rows", rows, cx.processor(Self::render_csv_rows)).track_scroll(&state.scroll).flex_1().min_h_0(),
+                ui::Scrollbar::uniform("viewer-csv-scrollbar", &state.scroll),
+            )
+            .into_any_element()
         };
         div()
             .flex()
@@ -894,7 +894,7 @@ impl FileViewer {
                 .into_any_element()
         } else {
             let entity = cx.entity().downgrade();
-            list(state.list.clone(), move |index, window, cx| {
+            let body = list(state.list.clone(), move |index, window, cx| {
                 let Some(entity) = entity.upgrade() else { return div().into_any_element() };
                 let scale_factor = window.scale_factor();
                 let (size, zoom, image, fallback, links) = {
@@ -951,8 +951,8 @@ impl FileViewer {
                     .into_any_element()
             })
             .flex_1()
-            .min_h_0()
-            .into_any_element()
+            .min_h_0();
+            ui::with_scrollbar(body, ui::Scrollbar::list("viewer-pdf-scrollbar", &state.list)).into_any_element()
         };
         div()
             .flex()

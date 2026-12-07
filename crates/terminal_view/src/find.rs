@@ -5,7 +5,7 @@ use alacritty_terminal::{index::Line, term::search::Match};
 use ui::scale::px;
 use gpui::{App, Context, Entity, Focusable, IntoElement, KeyDownEvent, SharedString, Subscription, Window, div, prelude::*,};
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, IconName, TextInput, TextInputEvent, typography};
+use ui::{Button, ButtonSize, IconName, InputAppearance, TextInput, TextInputEvent, typography};
 
 use crate::{terminal::SearchOptions, view::TerminalView};
 
@@ -39,7 +39,7 @@ impl TerminalView {
     /// Opens the find popover, or focuses it and selects its text when it is open.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
-            let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Find in terminal...").leading_icon(IconName::Search));
+            let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Find in terminal...").appearance(InputAppearance::Search).leading_icon(IconName::Search));
             let subscription = cx.subscribe_in(&input, window, |view, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Changed(_) => view.run_search(true, cx),
                 TextInputEvent::Confirmed => view.find_step(1, cx),

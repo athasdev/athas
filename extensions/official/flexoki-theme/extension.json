@@ -17,7 +17,6 @@
     {
       "id": "flexoki-dark",
       "name": "Flexoki Dark",
-      "description": "Ink on black paper.",
       "appearance": "dark",
       "colors": {
         "background": "#100f0f",
@@ -82,7 +81,6 @@
     {
       "id": "flexoki-light",
       "name": "Flexoki Light",
-      "description": "Ink on paper.",
       "appearance": "light",
       "colors": {
         "background": "#fffcf0",

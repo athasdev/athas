@@ -104,7 +104,7 @@ impl ConnectionsView {
             let placeholder = placeholder.to_string();
             cx.new(|cx| TextInput::new(window, cx).placeholder(placeholder))
         };
-        let filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Search connections").leading_icon(IconName::Search));
+        let filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Search connections").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let form = Form {
             name: input("Production server", window, cx),
             host: input("server.example.com", window, cx),
@@ -708,7 +708,7 @@ impl ConnectionsView {
             };
             list = list.child(div().py(px(16.)).flex().justify_center().text_color(colors.subtle_foreground).child(message));
         }
-        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.filter.clone())).child(list.scrollbar(window, cx))
+        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.filter.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx))
     }
 
     fn render_form(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -862,7 +862,7 @@ impl ConnectionsView {
                 }
             }
         }
-        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.folder_input.clone())).child(list.scrollbar(window, cx)).into_any_element()
+        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.folder_input.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx)).into_any_element()
     }
 }
 

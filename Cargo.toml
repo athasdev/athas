@@ -59,6 +59,13 @@ tree-sitter = { opt-level = 3 }
 unicode-segmentation = { opt-level = 3 }
 png = { opt-level = 3 }
 image = { opt-level = 3 }
+# What the dev bridge (`athas-cli dev`) runs once per pixel of a frame it reads back: the Metal
+# renderer's BGRA-to-RGBA pass, and the palette search and LZW of a GIF recording. Unoptimized, a
+# screenshot of a 4K window holds the main thread for half a second.
+gpui-pre-apple = { opt-level = 3 }
+gif = { opt-level = 3 }
+color_quant = { opt-level = 3 }
+weezl = { opt-level = 3 }
 
 # Shipping desktop builds (`scripts/bundle-mac.sh --release`, the release workflow).
 # opt-level 3: the editor's text layout and rendering want speed more than a few MB.

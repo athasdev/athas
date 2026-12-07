@@ -15,6 +15,9 @@ const PREVIEW: &[(&str, bool)] = &[("src", true), ("main.rs", false), ("index.ts
 
 pub struct IconThemePickerDelegate {
     themes: Vec<Arc<IconTheme>>,
+    /// For a theme the catalog offers but nothing has installed, the extension to fetch when it
+    /// is picked, by the theme's index.
+    installs: std::collections::HashMap<usize, String>,
     original: String,
     matches: Vec<(usize, FuzzyMatch)>,
     selected: usize,
@@ -22,17 +25,25 @@ pub struct IconThemePickerDelegate {
 
 impl IconThemePickerDelegate {
     pub fn new(cx: &App) -> Self {
-        Self {
-            themes: extensions::get(cx).icon_themes().to_vec(),
-            original: settings::get(cx).icon_theme.clone(),
-            matches: Vec::new(),
-            selected: 0,
+        let mut themes = extensions::get(cx).icon_themes().to_vec();
+        // Then the catalog's, which install when they are chosen. Icon themes are picked here
+        // and nowhere else now, so the ones that are not installed have to be here to be found.
+        let mut installs = std::collections::HashMap::new();
+        for (extension, theme) in extensions::get(cx).catalog_icon_themes(settings::get(cx), cx) {
+            installs.insert(themes.len(), extension);
+            themes.push(theme);
         }
+        Self { themes, installs, original: settings::get(cx).icon_theme.clone(), matches: Vec::new(), selected: 0 }
     }
 
     fn preview(&self, cx: &mut App) {
-        if let Some((index, _)) = self.matches.get(self.selected) {
-            extensions::preview_icon_theme(Some(&self.themes[*index].id), cx);
+        let Some((index, _)) = self.matches.get(self.selected) else { return };
+        // A theme that is not installed is not in the registry the file tree reads, so there is
+        // nothing to preview it with: the tree keeps the theme in use, and the row's own icons
+        // are what the reader judges it by.
+        match self.installs.contains_key(index) {
+            true => extensions::preview_icon_theme(None, cx),
+            false => extensions::preview_icon_theme(Some(&self.themes[*index].id), cx),
         }
     }
 }
@@ -71,11 +82,16 @@ impl PickerDelegate for IconThemePickerDelegate {
     }
 
     fn section_label(&self, index: usize) -> Option<SharedString> {
-        let bundled = self.themes[self.matches.get(index)?.0].bundled;
+        let theme = self.matches.get(index)?.0;
+        let section = |index: usize| match (self.installs.contains_key(&index), self.themes[index].bundled) {
+            (true, _) => "Available",
+            (false, true) => "Built in",
+            (false, false) => "Installed",
+        };
         let previous = index.checked_sub(1).and_then(|previous| self.matches.get(previous));
         match previous {
-            Some((previous, _)) if self.themes[*previous].bundled == bundled => None,
-            _ => Some(if bundled { "Built in" } else { "Installed" }.into()),
+            Some((previous, _)) if section(*previous) == section(theme) => None,
+            _ => Some(section(theme).into()),
         }
     }
 
@@ -101,19 +117,23 @@ impl PickerDelegate for IconThemePickerDelegate {
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .when(selected, |this| this.bg(colors.primary))
-            .child(
+            .child({
+                let icons: Vec<_> = PREVIEW.iter().filter_map(|(name, is_dir)| Some(img(theme.icon(name, *is_dir, false, dark)?).size(px(16.)))).collect();
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
+                    .justify_center()
                     .gap(px(4.))
                     .p(px(4.))
                     .rounded(metrics::radius())
                     .bg(colors.background)
-                    .children(PREVIEW.iter().filter_map(|(name, is_dir)| {
-                        Some(img(theme.icon(name, *is_dir, false, dark)?).size(px(16.)))
-                    })),
-            )
+                    // The catalog carries an icon theme's names but not its icons -- those come
+                    // with the download -- so a theme that is not installed shows the one glyph
+                    // rather than an empty tile the width of four.
+                    .when(icons.is_empty(), |this| this.w(px(84.)).child(ui::Icon::new(IconName::Files).size(ui::IconSize::Small).color(subtle)))
+                    .children(icons)
+            })
             .child(
                 div()
                     .flex()
@@ -125,6 +145,10 @@ impl PickerDelegate for IconThemePickerDelegate {
                         div().truncate().text_size(typography::text_caption()).text_color(subtle).child(description)
                     })),
             )
+            // Not here yet: picking it fetches it first.
+            .when(self.installs.contains_key(theme_index), |this| {
+                this.child(ui::Icon::new(IconName::Download).size(ui::IconSize::Small).color(subtle))
+            })
             .when(theme.id == self.original, |this| {
                 this.child(
                     div()
@@ -144,7 +168,18 @@ impl PickerDelegate for IconThemePickerDelegate {
         let Some((theme_index, _)) = self.matches.get(index) else { return false };
         let id = self.themes[*theme_index].id.clone();
         extensions::preview_icon_theme(None, cx);
-        extensions::set_icon_theme(&id, cx);
+        // The theme only reaches the registry with its extension, so it is asked for after.
+        let Some(extension) = self.installs.get(theme_index).cloned() else {
+            extensions::set_icon_theme(&id, cx);
+            return true;
+        };
+        let task = extensions::install(&extension, cx);
+        cx.spawn(async move |_, cx| {
+            if task.await.is_ok() {
+                cx.update(|cx| extensions::set_icon_theme(&id, cx));
+            }
+        })
+        .detach();
         true
     }
 

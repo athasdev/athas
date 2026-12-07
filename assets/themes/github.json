@@ -1,12 +1,10 @@
 {
   "name": "GitHub",
   "author": "GitHub",
-  "description": "GitHub's color scheme",
   "themes": [
     {
       "id": "github-light",
       "name": "GitHub Light",
-      "description": "Clean light theme inspired by GitHub",
       "appearance": "light",
       "colors": {
         "background": "#ffffff",
@@ -63,7 +61,6 @@
     {
       "id": "github-dark",
       "name": "GitHub Dark",
-      "description": "Dark theme inspired by GitHub Dark",
       "appearance": "dark",
       "colors": {
         "background": "#0d1117",
@@ -120,7 +117,6 @@
     {
       "id": "github-dark-dimmed",
       "name": "GitHub Dark Dimmed",
-      "description": "Dimmed variant for reduced eye strain",
       "appearance": "dark",
       "colors": {
         "background": "#22272e",

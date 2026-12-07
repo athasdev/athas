@@ -236,11 +236,11 @@ pub fn severity_rank(severity: Severity) -> u8 {
     }
 }
 
-/// Every published problem and the counts by severity before narrowing.
-pub fn all_problems(store: &DiagnosticsStore) -> (Vec<Problem>, SeverityCounts) {
+/// Every problem published in the project's `roots` and the counts by severity before narrowing.
+pub fn all_problems(store: &DiagnosticsStore, roots: &[PathBuf]) -> (Vec<Problem>, SeverityCounts) {
     let mut counts = SeverityCounts::default();
     let problems = store
-        .files()
+        .files_within(roots)
         .flat_map(|(path, diagnostics)| diagnostics.into_iter().map(move |diagnostic| Problem { path: path.to_path_buf(), diagnostic: diagnostic.clone() }))
         .inspect(|problem| counts.add(problem.diagnostic.severity))
         .collect();
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn sorts_by_severity_then_file_then_position() {
-        let (all, total) = all_problems(&store());
+        let (all, total) = all_problems(&store(), &[]);
         assert_eq!(total, SeverityCounts { errors: 1, warnings: 1, infos: 1 });
         let preferences = Preferences::default();
         let narrowed = narrow(&all, &Narrowing::default(), &preferences, 100);
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn narrows_by_search_source_severity_and_current_file() {
-        let (all, _) = all_problems(&store());
+        let (all, _) = all_problems(&store(), &[]);
         let preferences = Preferences::default();
         let search = |query: &str| messages(&narrow(&all, &Narrowing { query: query.into(), ..Default::default() }, &preferences, 100)).len();
         assert_eq!(search("MISMATCHED"), 1);
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn groups_by_file_severity_or_not_at_all() {
-        let (all, _) = all_problems(&store());
+        let (all, _) = all_problems(&store(), &[]);
         let narrowed = narrow(&all, &Narrowing::default(), &Preferences::default(), 100);
         let by_file = group(&narrowed, GroupBy::File);
         assert_eq!(by_file.iter().map(|group| (group.label.as_str(), group.items.len())).collect::<Vec<_>>(), [("/p/src/a.rs", 1), ("/p/src/b.rs", 2)]);
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn copies_and_paths_read_like_athas() {
-        let (all, _) = all_problems(&store());
+        let (all, _) = all_problems(&store(), &[]);
         let error = all.iter().find(|problem| problem.diagnostic.severity == Severity::Error).unwrap();
         assert_eq!(error.location(), "/p/src/b.rs:3:5");
         assert_eq!(error.details(), "/p/src/b.rs:3:5 | ERROR | mismatched types | source: rustc | code: E0308");

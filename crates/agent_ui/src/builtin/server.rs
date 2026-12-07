@@ -274,6 +274,8 @@ impl Agent {
                 catalog::ATHAS => true,
                 catalog::CUSTOM => !provider.custom_base_url.trim().is_empty(),
                 catalog::OLLAMA => selected,
+                // A proxy without a master key has no key to save.
+                catalog::LITELLM => selected || secrets::api_key(self.secrets.as_ref(), candidate).is_some(),
                 _ => secrets::api_key(self.secrets.as_ref(), candidate).is_some(),
             };
             if !usable && !selected {
@@ -313,7 +315,15 @@ impl Agent {
             lock(&self.state).cancel = None;
             return Err(RpcError::internal(problem.to_string()));
         }
-        let connection = Connection::resolve(&provider, self.secrets.as_ref()).map_err(|error| RpcError::internal(error.to_string()))?;
+        let mut connection = Connection::resolve(&provider, self.secrets.as_ref()).map_err(|error| RpcError::internal(error.to_string()))?;
+        // A LiteLLM proxy says what its model is: the context window and output budget the turn
+        // works within, and whether it reads images.
+        if connection.provider.id == ai_providers::catalog::LITELLM {
+            let key = ai_providers::secrets::api_key(self.secrets.as_ref(), connection.provider);
+            if let Some(info) = ai_providers::litellm::model_info(&provider.litellm_base_url, key.as_deref(), &connection.model).await {
+                connection = connection.with_meta(info.meta());
+            }
+        }
         let policy = ai_tools::context_policy(self.root.as_deref()).map_err(RpcError::internal)?;
         let accepts_images = connection.supports_images();
         let message = self.user_message(&request.prompt, &policy);

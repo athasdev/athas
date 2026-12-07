@@ -9,7 +9,7 @@ use gpui::{
     SharedString, Subscription, Window, anchored, deferred, div, prelude::*,
 };
 use theme::{ActiveTheme, ThemeColors};
-use ui::{AlertDialog, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent, metrics, typography};
+use ui::{AlertDialog, Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent, WithScrollbar, metrics, typography};
 
 use crate::{menus, mutation, widgets};
 
@@ -159,7 +159,7 @@ impl LabelPicker {
 }
 
 impl Render for LabelPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let colors = &theme.colors;
         let matching: Vec<Label> = self.matching(cx).into_iter().cloned().collect();
@@ -174,6 +174,7 @@ impl Render for LabelPicker {
                     .flex_col()
                     .max_h(px(280.))
                     .overflow_y_scroll()
+                    .scrollbar_on(ui::Plane::Overlay, window, cx)
                     .p(px(4.))
                     .when(matching.is_empty(), |this| this.child(div().px(px(8.)).py(px(6.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(empty)))
                     .children(matching.into_iter().enumerate().map(|(index, label)| {

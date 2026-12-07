@@ -303,7 +303,7 @@ impl SessionView {
                 view.update(cx, |this, cx| this.load_codex_skills(true, cx));
             })));
         }
-        MenuItem::new("Codex skills").icon(IconName::MagicWand).submenu(rows)
+        MenuItem::new("Codex skills").submenu(rows)
     }
 
     /// Puts `$name` at the composer's cursor, as Codex reads a skill.
@@ -367,14 +367,14 @@ impl SessionView {
 
         if crate::builtin::is_builtin(&self.info.agent) {
             let providers = self.provider_entries(cx);
-            entries.push(MenuEntry::Item(MenuItem::new("Provider").icon(IconName::PlugsConnected).submenu(providers)));
+            entries.push(MenuEntry::Item(MenuItem::new("Provider").submenu(providers)));
         }
         let models: Vec<(String, String)> =
             self.transcript.config_options.iter().filter(|option| classify(option) == OptionCategory::Model && !option.choices.is_empty()).map(|option| (option.id.clone(), option.current_name().to_string())).collect();
         let mut has_model = false;
         for (id, current) in models {
             let Some((rows, searchable)) = self.config_option_entries(&id, cx) else { continue };
-            let mut item = MenuItem::new("Model").icon(IconName::Sparkle).trailing_text(current);
+            let mut item = MenuItem::new("Model").trailing_text(current);
             if searchable {
                 item = item.searchable_submenu("Search models…", "No matching models");
             }
@@ -384,7 +384,7 @@ impl SessionView {
         // The agent `open_preferences_menu` just started has not reported its models yet; the row
         // holds their place so the menu does not read as an agent without a choice of model.
         if !has_model && !crate::builtin::is_builtin(&self.info.agent) && !matches!(self.agent, AgentState::NotInstalled { .. }) && self.auth_choices.is_none() {
-            entries.push(MenuEntry::Item(MenuItem::new("Model").icon(IconName::Sparkle).trailing_text("Loading…").disabled(true)));
+            entries.push(MenuEntry::Item(MenuItem::new("Model").trailing_text("Loading…").disabled(true)));
         }
 
         let (modes, target) = composer_modes::mode_options(&self.transcript);
@@ -408,7 +408,7 @@ impl SessionView {
                     }))
                 })
                 .collect();
-            entries.push(MenuEntry::Item(MenuItem::new("Mode").icon(IconName::ChatBubbleText).trailing_text(label).submenu(rows)));
+            entries.push(MenuEntry::Item(MenuItem::new("Mode").trailing_text(label).submenu(rows)));
         }
 
         for option in self.transcript.config_options.iter().filter(|option| classify(option) == OptionCategory::ThoughtLevel && !option.choices.is_empty()) {
@@ -425,7 +425,7 @@ impl SessionView {
                     }))
                 })
                 .collect();
-            entries.push(MenuEntry::Item(MenuItem::new("Effort").icon(IconName::Brain).trailing_text(current).submenu(rows)));
+            entries.push(MenuEntry::Item(MenuItem::new("Effort").trailing_text(current).submenu(rows)));
         }
 
         for option in self.transcript.config_options.iter().filter(|option| matches!(classify(option), OptionCategory::Other | OptionCategory::ModelConfig) && !option.choices.is_empty()) {
@@ -440,7 +440,7 @@ impl SessionView {
                     }))
                 })
                 .collect();
-            entries.push(MenuEntry::Item(MenuItem::new(option.name.clone()).icon(IconName::Sliders).trailing_text(option.current_name().to_string()).submenu(rows)));
+            entries.push(MenuEntry::Item(MenuItem::new(option.name.clone()).trailing_text(option.current_name().to_string()).submenu(rows)));
         }
 
         if crate::codex::is_codex(&self.info.agent) {
@@ -462,23 +462,11 @@ impl SessionView {
                 })
                 .collect(),
         };
-        let mut skills_item = MenuItem::new("Skills").icon(IconName::MagicWand).submenu(skill_rows);
+        let mut skills_item = MenuItem::new("Skills").submenu(skill_rows);
         if let Some(skills) = skills.as_ref().filter(|skills| !skills.is_empty()) {
             skills_item = skills_item.trailing_text(skills.len().to_string());
         }
         entries.push(MenuEntry::Item(skills_item));
-        entries.push(MenuEntry::Separator);
-        {
-            let view = view.clone();
-            entries.push(MenuEntry::Item(
-                MenuItem::new("Follow the agent")
-                    .icon(IconName::Crosshair)
-                    .keywords("Follow the agent's edits in the editor".to_string())
-                    .checked(self.following)
-                    .keep_open()
-                    .on_select(move |_, cx| view.update(cx, |this, cx| this.toggle_follow(cx))),
-            ));
-        }
         entries.push(MenuEntry::Separator);
 
         if matches!(&self.agent, AgentState::Ready(agent) if agent.connection.supports_logout()) {
@@ -502,7 +490,8 @@ impl SessionView {
                     self.open_effort(id, position, cx);
                 }
             }
-            "environment" => self.open_environment_menu_at(position, window, cx),
+            #[cfg(not(target_family = "wasm"))]
+            "environment" => self.deploy_environment_menu(position, window, cx),
             _ => self.open_preferences_menu(position, window, cx),
         }
     }

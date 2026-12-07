@@ -12,7 +12,6 @@
     {
       "id": "vercel-light",
       "name": "Vercel Light",
-      "description": "A minimal light theme with Vercel-inspired accent and syntax colors.",
       "appearance": "light",
       "colors": {
         "background": "#ffffff",
@@ -59,7 +58,6 @@
     {
       "id": "vercel-dark",
       "name": "Vercel Dark",
-      "description": "A minimal black theme with Vercel-inspired accent and syntax colors.",
       "appearance": "dark",
       "colors": {
         "background": "#000000",

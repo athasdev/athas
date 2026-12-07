@@ -11,7 +11,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*,
 };
 use theme::ActiveTheme;
-use ui::{AlertDialog, WithScrollbar, ConfirmOptions, EmptyState, IconName, SidebarListItem, TextInput, TextInputEvent, metrics, pane_header, typography};
+use ui::{AlertDialog, ConfirmOptions, EmptyState, IconName, InputAppearance, pane_header, SidebarListItem, TextInput, TextInputEvent, WithScrollbar, metrics, typography};
 
 use crate::history::{self, SearchHit};
 
@@ -62,7 +62,7 @@ impl HistoryView {
     }
 
     pub fn with_dir(dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Search sessions").leading_icon(IconName::Search));
+        let input = cx.new(|cx| TextInput::new(window, cx).placeholder("Search sessions").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let subscription = cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| {
             if let TextInputEvent::Changed(query) = event {
                 this.query = query.to_string();

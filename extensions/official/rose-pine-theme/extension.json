@@ -18,7 +18,6 @@
     {
       "id": "rose-pine",
       "name": "Rosé Pine",
-      "description": "The original, deepest variant.",
       "appearance": "dark",
       "colors": {
         "background": "#191724",
@@ -83,7 +82,6 @@
     {
       "id": "rose-pine-moon",
       "name": "Rosé Pine Moon",
-      "description": "A softer, warmer dark variant.",
       "appearance": "dark",
       "colors": {
         "background": "#232136",
@@ -148,7 +146,6 @@
     {
       "id": "rose-pine-dawn",
       "name": "Rosé Pine Dawn",
-      "description": "The light variant, for daytime.",
       "appearance": "light",
       "colors": {
         "background": "#faf4ed",

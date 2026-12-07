@@ -16,7 +16,6 @@
     {
       "id": "kanagawa-wave",
       "name": "Kanagawa Wave",
-      "description": "The original dark variant, ink and wave blue.",
       "appearance": "dark",
       "colors": {
         "background": "#1f1f28",

@@ -15,6 +15,9 @@ use crate::scale::px;
 /// that it hints at the edge without hiding a row: at a row's depth it read as padding.
 const DEPTH: f32 = 8.;
 
+/// How far a sideways fade reaches in, the depth the centre's tab strip fades at.
+const SIDE_DEPTH: f32 = 24.;
+
 /// A pixel of slack: a list scrolled to its very end lands a hair short often enough that an
 /// exact comparison leaves the fade on over nothing.
 const SLACK: f32 = 1.;
@@ -38,23 +41,100 @@ pub fn faded_list_scroll(content: impl IntoElement, state: &gpui::ListState, pla
 }
 
 fn faded_vertical(content: impl IntoElement, scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla) -> Div {
-    let above = scrolled > px(SLACK);
-    let below = scrolled < furthest - px(SLACK);
-    let clear = Hsla { a: 0., ..plane };
     // No `flex_1` and no height of its own: the wrapper takes whatever shape the caller gives
     // it, so a panel that fills and a popup that grows to a maximum both keep theirs.
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .min_h_0()
-        .min_w_0()
-        .child(content)
-        .when(above, |this| this.child(fade(plane, clear, true)))
-        .when(below, |this| this.child(fade(plane, clear, false)))
+    div().relative().flex().flex_col().min_h_0().min_w_0().child(content).children(edge_fades(scrolled, furthest, plane))
 }
 
-/// The same for an area that scrolls sideways, fading its left and right edges.
+/// The fades themselves, for a `relative` parent that already holds the scrolling element -- an
+/// element that builds its own wrapper (`ScrollArea`) adds these rather than wrapping again.
+/// Empty while everything fits, so the fade stays the sign that there is more.
+pub fn edge_fades(scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla) -> Vec<Div> {
+    let clear = Hsla { a: 0., ..plane };
+    let mut fades = Vec::new();
+    if scrolled > px(SLACK) {
+        fades.push(fade(plane, clear, true));
+    }
+    if scrolled < furthest - px(SLACK) {
+        fades.push(fade(plane, clear, false));
+    }
+    fades
+}
+
+/// Where the fades go for a painted area, and which way each one points: the box of what is on
+/// screen, how far it has scrolled and how far it can. Empty while everything fits.
+pub(crate) fn edge_bounds(
+    viewport: gpui::Bounds<gpui::Pixels>,
+    scrolled: gpui::Pixels,
+    furthest: gpui::Pixels,
+) -> Vec<(gpui::Bounds<gpui::Pixels>, f32)> {
+    let depth = px(DEPTH).min(viewport.size.height);
+    let mut edges = Vec::new();
+    if scrolled > px(SLACK) {
+        edges.push((gpui::Bounds::new(viewport.origin, gpui::size(viewport.size.width, depth)), 180.));
+    }
+    if scrolled < furthest - px(SLACK) {
+        let origin = gpui::point(viewport.origin.x, viewport.origin.y + viewport.size.height - depth);
+        edges.push((gpui::Bounds::new(origin, gpui::size(viewport.size.width, depth)), 0.));
+    }
+    edges
+}
+
+/// What a scrolling area fades into. Nearly always a [`crate::Plane`] -- the workbench's
+/// surfaces are those three -- so a caller names its plane and the fade follows the theme; a box
+/// with a fill of its own (a field) names the colour, and a surface a fade would spoil (a code
+/// block, an image) says `None`. Both `Plane` and `Hsla` convert into it, so the usual call
+/// reads `.scrollbar_on(Plane::Overlay, window, cx)`.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum FadePlane {
+    #[default]
+    Content,
+    Plane(crate::Plane),
+    Color(Hsla),
+    None,
+}
+
+impl From<crate::Plane> for FadePlane {
+    fn from(plane: crate::Plane) -> Self {
+        Self::Plane(plane)
+    }
+}
+
+impl From<Hsla> for FadePlane {
+    fn from(color: Hsla) -> Self {
+        Self::Color(color)
+    }
+}
+
+impl FadePlane {
+    /// The colour to fade into, or nothing where the surface asked for no fade.
+    pub fn color(self, cx: &gpui::App) -> Option<Hsla> {
+        match self {
+            Self::None => None,
+            Self::Content => Some(plane_color(crate::Plane::Content, cx)),
+            Self::Plane(plane) => Some(plane_color(plane, cx)),
+            Self::Color(color) => Some(color),
+        }
+    }
+}
+
+/// The colour a scrolling area fades into, by the plane it sits on.
+///
+/// `Page` is the chrome the sidebar and its panels sit on, which is not always the same colour:
+/// the workbench publishes it ([`crate::sidebar_fade_plane`]), because a sidebar sliding over
+/// the content in a narrow window is over a different grey than one docked beside it.
+pub fn plane_color(plane: crate::Plane, cx: &gpui::App) -> Hsla {
+    let colors = &theme::ActiveTheme::theme(cx).colors;
+    match plane {
+        crate::Plane::Content => colors.background,
+        crate::Plane::Page => crate::sidebar_fade_plane(cx),
+        crate::Plane::Overlay => colors.overlay,
+    }
+}
+
+/// The same for an area that scrolls sideways, fading its left and right edges. A strip of tabs
+/// is the thing that scrolls this way, and a tab is wider than a row is tall, so the fade here
+/// reaches further in than the vertical one.
 pub fn faded_scroll_x(content: impl IntoElement, handle: &ScrollHandle, plane: Hsla) -> Div {
     let scrolled = -handle.offset().x;
     let furthest = handle.max_offset().x;
@@ -67,7 +147,6 @@ pub fn faded_scroll_x(content: impl IntoElement, handle: &ScrollHandle, plane: H
         .min_h_0()
         .min_w_0()
         .overflow_hidden()
-        .rounded_b(crate::metrics::island_radius())
         .child(content)
         .when(before, |this| this.child(side_fade(plane, clear, true)))
         .when(after, |this| this.child(side_fade(plane, clear, false)))
@@ -92,9 +171,8 @@ fn side_fade(plane: Hsla, clear: Hsla, left: bool) -> Div {
         .absolute()
         .top_0()
         .bottom_0()
-        .w(px(DEPTH))
+        .w(px(SIDE_DEPTH))
         .map(|this| if left { this.left_0() } else { this.right_0() })
-        .rounded_b(crate::metrics::island_radius())
         .bg(linear_gradient(angle, linear_color_stop(plane, 0.), linear_color_stop(clear, 1.)))
 }
 

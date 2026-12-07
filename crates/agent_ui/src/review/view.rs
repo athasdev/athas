@@ -193,7 +193,7 @@ impl ReviewView {
             .whitespace_nowrap()
             .child(div().w(px(40.)).flex_none().pr(px(8.)).text_right().text_color(colors.subtle_foreground).child(number))
             .child(div().w(px(14.)).flex_none().text_color(colors.subtle_foreground).child(sign))
-            .child(line.text.replace('\t', "    "))
+            .child(div().flex_none().child(line.text.replace('\t', "    ")))
             .into_any_element()
     }
 

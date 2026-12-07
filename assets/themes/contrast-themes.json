@@ -1,12 +1,10 @@
 {
   "name": "Contrast Themes",
   "author": "Athas",
-  "description": "High contrast themes for accessibility",
   "themes": [
     {
       "id": "high-contrast-light",
       "name": "High Contrast Light",
-      "description": "Maximum contrast light theme for accessibility",
       "appearance": "light",
       "colors": {
         "background": "#ffffff",
@@ -59,7 +57,6 @@
     {
       "id": "high-contrast-dark",
       "name": "High Contrast Dark",
-      "description": "Maximum contrast dark theme for accessibility",
       "appearance": "dark",
       "colors": {
         "background": "#000000",
@@ -112,7 +109,6 @@
     {
       "id": "monochrome",
       "name": "Monochrome",
-      "description": "Pure black and white theme for minimal distraction",
       "appearance": "dark",
       "colors": {
         "background": "#000000",

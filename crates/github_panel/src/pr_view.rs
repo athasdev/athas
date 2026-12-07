@@ -3,13 +3,13 @@
 //! and Checks.
 
 use ui::TooltipExt as _;
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use crate::gh::{Label, PullRequestComment, PullRequestDetails, PullRequestFile};
 use chrono::Utc;
 use ui::scale::px;
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString,
     Subscription, Window, div, list, prelude::*, relative,
 };
 use multibuffer::{Entry, Header, Multibuffer, OpenHandler, Section};
@@ -27,7 +27,7 @@ use crate::{
     model::{self, Commit, PrStatus, ReviewerState, TimelineEvent, Tone},
     mutation::{self, MergeMethod, Mutation, Outcome, ReviewEvent},
     store::{self, Metadata},
-    widgets::{self, Summary, badge, event_row, fill_message, label_chip, meta_chip, rail, section, timeline, timeline_marker, tone_color, user_chip},
+    widgets::{self, Summary, avatar, badge, event_row, field, field_popover_position, field_trigger, fill_message, label_chip, meta_chip, rail, section, timeline, timeline_marker, tone_color, user_chip},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +130,14 @@ pub struct PullRequestView {
     notice: Option<(SharedString, Tone)>,
     open_menu: Option<OpenMenu>,
     files: Multibuffer<Self>,
+    /// How far the diff is scrolled sideways, and the widest line it holds. The rows are items
+    /// of a virtual list, which scrolls one way only, so the lines slide under their numbers the
+    /// way the diff viewer's do.
+    diff_scroll_x: Pixels,
+    widest_line: usize,
+    /// The diff's width, read in `render` before the list lays out: reading a `ListState` from
+    /// inside a handler of its own is what the re-entrancy rule forbids.
+    diff_viewport: Rc<Cell<Pixels>>,
     current_user: Option<String>,
     metadata: Option<Arc<Metadata>>,
     metadata_error: Option<SharedString>,
@@ -142,6 +150,9 @@ pub struct PullRequestView {
     composer_error: Option<SharedString>,
     inline_action: Option<InlineAction>,
     popover: Option<Popover>,
+    /// Where the Assignees and Labels rows were last drawn, so their pickers hang under them.
+    assignee_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    label_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     confirmation: Option<Confirmation>,
     _subscriptions: Vec<Subscription>,
 }
@@ -241,6 +252,9 @@ impl PullRequestView {
             notice: None,
             open_menu: None,
             files: Multibuffer::new("pr-files", true, |this: &mut Self| &mut this.files, window, cx),
+            diff_scroll_x: px(0.),
+            widest_line: 0,
+            diff_viewport: Rc::new(Cell::new(px(0.))),
             current_user: None,
             metadata: None,
             metadata_error: None,
@@ -252,6 +266,8 @@ impl PullRequestView {
             composer_error: None,
             inline_action: None,
             popover: None,
+            assignee_bounds: Rc::default(),
+            label_bounds: Rc::default(),
             confirmation: None,
             _subscriptions: subscriptions,
         };
@@ -542,6 +558,9 @@ impl PullRequestView {
     }
 
     fn open_label_picker(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation.is_some() {
+            return;
+        }
         let Some(page) = self.page.clone() else { return };
         if self.popover.take().is_some_and(|popover| popover.key == "labels") {
             cx.notify();
@@ -559,11 +578,14 @@ impl PullRequestView {
                 cx.notify();
             }),
         ];
-        self.popover = Some(Popover::new("labels", picker.into(), editor::popover_position(event), subscriptions));
+        self.popover = Some(Popover::new("labels", picker.into(), field_popover_position(&self.label_bounds).unwrap_or_else(|| editor::popover_position(event)), subscriptions));
         cx.notify();
     }
 
     fn open_assignee_picker(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation.is_some() {
+            return;
+        }
         let Some(page) = self.page.clone() else { return };
         if self.popover.take().is_some_and(|popover| popover.key == "assignees") {
             cx.notify();
@@ -580,7 +602,7 @@ impl PullRequestView {
                 cx.notify();
             }),
         ];
-        self.popover = Some(Popover::new("assignees", picker.into(), editor::popover_position(event), subscriptions));
+        self.popover = Some(Popover::new("assignees", picker.into(), field_popover_position(&self.assignee_bounds).unwrap_or_else(|| editor::popover_position(event)), subscriptions));
         cx.notify();
     }
 
@@ -657,6 +679,7 @@ impl PullRequestView {
                     Ok(changes) => {
                         let changes = Arc::new(changes);
                         store::put(changes_key(&this.root, this.number), changes.clone(), cx);
+                        this.widest_line = changes.diffs.iter().flat_map(|file| file.lines.iter()).map(|line| line.text.chars().count()).max().unwrap_or(0);
                         this.changes = Some(changes);
                         this.changes_error = None;
                         this.highlight(cx);
@@ -1207,49 +1230,44 @@ impl PullRequestView {
         };
         let checks = self.render_checks_list(page, true, colors, cx);
         let busy = self.mutation.is_some();
-        let assignee_action = (!pr.assignees.is_empty()).then(|| {
-            Button::icon("pr-assignees-edit", IconName::User)
-                .size(ButtonSize::XSmall)
-                .tooltip("Edit assignees")
-                .disabled(busy)
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)))
-                .into_any_element()
-        });
-        let label_action = (!pr.labels.is_empty()).then(|| {
-            Button::icon("pr-labels-edit", IconName::Tag)
-                .size(ButtonSize::XSmall)
-                .tooltip("Edit labels")
-                .disabled(busy)
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)))
-                .into_any_element()
-        });
-        let assignees = if pr.assignees.is_empty() {
-            div().flex().ml(px(-8.)).child(add_button("pr-assignees-add", "Add assignees", busy).on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)))).into_any_element()
-        } else {
-            div()
+        let assignees = field_trigger("pr-assignees", busy, &self.assignee_bounds, colors, match pr.assignees.is_empty() {
+            true => div().child("No assignees").into_any_element(),
+            false => div()
                 .flex()
-                .flex_col()
-                .gap(px(8.))
+                .flex_wrap()
+                .items_center()
+                .gap(metrics::space::base())
+                .min_w_0()
                 .text_color(colors.foreground)
-                .children(pr.assignees.iter().enumerate().map(|(index, user)| user_chip(SharedString::from(format!("pr-assignee-{index}")), &user.login, colors)))
-                .into_any_element()
-        };
-        let labels = if pr.labels.is_empty() {
-            div().flex().ml(px(-8.)).child(add_button("pr-labels-add", "Add labels", busy).on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)))).into_any_element()
-        } else {
-            div().flex().flex_wrap().gap(px(4.)).children(pr.labels.iter().map(|label| label_chip(&label.name, &label.color, colors))).into_any_element()
-        };
+                .children(pr.assignees.iter().map(|user| {
+                    div().flex().items_center().gap(metrics::space::snug()).min_w_0().child(avatar(&user.login, 18.)).child(div().min_w_0().truncate().child(user.login.clone()))
+                }))
+                .into_any_element(),
+        })
+        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_assignee_picker(event, window, cx)));
+        let labels = field_trigger("pr-labels", busy, &self.label_bounds, colors, match pr.labels.is_empty() {
+            true => div().child("No labels").into_any_element(),
+            false => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(metrics::space::snug())
+                .min_w_0()
+                .children(pr.labels.iter().map(|label| label_chip(&label.name, &label.color, colors)))
+                .into_any_element(),
+        })
+        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx)));
         let mut sidebar = div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(metrics::space::group())
             .w(px(240.))
             .flex_none()
             .children(self.metadata_error.clone().map(|error| metadata_error("pr-metadata-retry", error, colors).on_click(cx.listener(|this, _, _, cx| this.load_metadata(cx)))))
             .child(section("Review", review_badge, review_body, colors))
             .child(section("Checks", None, checks, colors))
-            .child(section("Assignees", assignee_action, assignees, colors))
-            .child(section("Labels", label_action, labels, colors));
+            .child(field("Assignees", None, assignees, colors))
+            .child(field("Labels", None, labels, colors));
         if !pr.linked_issues.is_empty() {
             let primary = colors.primary;
             sidebar = sidebar.child(section(
@@ -1362,11 +1380,15 @@ impl PullRequestView {
         }
         let count = changes.diffs.len();
         let state = self.files.list().clone();
+        self.diff_viewport.set(state.viewport_bounds().size.width);
         let body = ui::with_scrollbar(
             list(state.clone(), cx.processor(|this, index: usize, _window, cx| this.render_file_entry(index, cx))).flex_1().size_full(),
             ui::Scrollbar::list("pr-files-scrollbar", &state),
         )
         .size_full()
+        // A trackpad swipe or shift-wheel slides the lines under their numbers: the rows are
+        // items of a virtual list, so there is no box of their own to scroll.
+        .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_diff_wheel(event, window, cx)))
         .into_any_element();
         let sticky = self.files.sticky_section().map(|file| self.render_file_header(file, cx));
         let header = Header {
@@ -1475,8 +1497,43 @@ impl PullRequestView {
             .child(number(line.old))
             .child(number(line.new))
             .child(div().w(px(16.)).flex_none().text_color(sign_color).child(sign))
-            .child(div().pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().flex_none().relative().left(-self.diff_scroll_x).pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx))),
+            )
             .into_any_element()
+    }
+
+    /// How far the widest line runs past the text column, which is as far as it can slide.
+    fn diff_overhang(&self, window: &Window) -> Pixels {
+        let Some(viewport) = Some(self.diff_viewport.get()).filter(|width| *width > px(0.)) else { return px(0.) };
+        let text_system = window.text_system();
+        let size = typography::text_sm();
+        let column = text_system.advance(text_system.resolve_font(&gpui::font(typography::MONO_FONT)), size, 'm').map(|advance| advance.width).unwrap_or(size * 0.6);
+        // The two numbers, the sign and the row's own padding stand before the text.
+        let cell = viewport - px(120.);
+        (column * self.widest_line as f32 + px(16.) - cell).max(px(0.))
+    }
+
+    fn on_diff_wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.));
+        let sideways = if event.modifiers.shift && delta.x == px(0.) { delta.y } else if delta.x.abs() > delta.y.abs() { delta.x } else { return };
+        if sideways == px(0.) {
+            return;
+        }
+        let max = self.diff_overhang(window);
+        if max <= px(0.) {
+            return;
+        }
+        let next = (self.diff_scroll_x - sideways).clamp(px(0.), max);
+        if next != self.diff_scroll_x {
+            self.diff_scroll_x = next;
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     /// A diff line's text, in its language's colours. Tabs are drawn as four spaces, so the
@@ -1672,11 +1729,6 @@ pub(crate) fn editable_title(id: &'static str, title: &str, colors: &ThemeColors
         .hover(move |style| style.bg(accent))
         .anchored_tooltip({ let tip: SharedString = ("Edit title").into(); move || ui::Tooltip::new(tip.clone()) })
         .child(title.to_string())
-}
-
-/// "Add labels" and "Add assignees" in an empty sidebar section.
-pub(crate) fn add_button(id: &'static str, label: &'static str, disabled: bool) -> Button {
-    Button::new(id, label).leading_icon(IconName::Plus).variant(ButtonVariant::Ghost).size(ButtonSize::Small).disabled(disabled)
 }
 
 /// Why the labels and milestones could not be read, with Retry (`GitHubMetadataError`).

@@ -275,6 +275,9 @@ pub struct Settings {
     pub active_v0_design_system_id: String,
     #[serde(rename = "ollamaBaseUrl")]
     pub ollama_base_url: String,
+    /// The LiteLLM proxy the `litellm` provider talks to.
+    #[serde(rename = "litellmBaseUrl")]
+    pub litellm_base_url: String,
     #[serde(rename = "sidebarWidth")]
     pub sidebar_width: f64,
     #[serde(rename = "sidebarHoverStyle")]
@@ -526,6 +529,7 @@ impl Default for Settings {
             v0_design_systems: Vec::new(),
             active_v0_design_system_id: "".into(),
             ollama_base_url: "http://localhost:11434".into(),
+            litellm_base_url: "http://localhost:4000".into(),
             sidebar_width: 220.0,
             sidebar_hover_style: "fill".into(),
             show_github_pull_requests: true,

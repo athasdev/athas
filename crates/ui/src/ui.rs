@@ -15,6 +15,7 @@ mod dropdown;
 mod empty_state;
 mod field;
 mod icon;
+pub mod inspect;
 mod item;
 mod kbd;
 mod link;
@@ -43,6 +44,7 @@ pub mod text_area;
 pub mod text_input;
 pub mod text_selection;
 mod tooltip;
+mod transition;
 pub mod typography;
 
 pub use assets::{Assets, load_fonts};
@@ -56,7 +58,7 @@ pub use controls::{
     ButtonGroup, ButtonGroupSeparator, ButtonGroupVariant, ChoiceCard, ChoiceCardSize, ChoiceCards, Menubar, Tabs, TabsTrigger, TabsVariant, Toggle, ToggleSize,
     ToggleTone, ToggleVariant,
 };
-pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible};
+pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible, DISCLOSURE_MOTION, disclosure, disclosure_body, disclosure_frame};
 pub use dialog::{AlertAction, AlertDialog, ConfirmOptions, Dialog, DialogLayout, DialogSize, PromptDialog, focus_ring};
 pub use dropdown::{DropdownAlign, DropdownMenu};
 pub use empty_state::EmptyState;
@@ -76,8 +78,8 @@ pub use popover::{Popover, PopoverHeader, anchored_overlay};
 pub use progress::{Progress, ProgressCircle, ProgressTone, ToggleGroup, ToggleOption};
 pub use questionnaire::{Questionnaire, QuestionnaireChoice, QuestionnaireEvent, QuestionnaireQuestion};
 pub use resource_drag::{DraggedResource, DraggedResourcePreview, WORKTREE_KIND};
-pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar};
-pub use scroll_fade::{faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll};
+pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar, with_scrollbar_on};
+pub use scroll_fade::{FadePlane, edge_fades, faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll, plane_color};
 pub use select::{Select, SelectEvent, SelectOption, SelectSearch, SelectVariant, SelectWidth, trigger_inset};
 pub use step_slider::{StepSlider, StepSliderStep};
 pub use surfaces::{
@@ -88,6 +90,7 @@ pub use tab::Tab;
 pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaVariant};
 pub use text_input::{InputAppearance, TextInput, TextInputEvent};
 pub use text_selection::{EditMenu, Granularity, UnitDrag};
+pub use transition::{PANE_MOTION, Transition};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipAnchor, TooltipExt, TooltipSide, tooltip_origin};
 
 /// Binds the keys the shared controls use.

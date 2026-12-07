@@ -18,7 +18,7 @@
 //!   float it like `ui::OpenMenu::render` does (`anchored()` at the button's top-right corner,
 //!   `Anchor::BottomLeft`). Drop it on `DismissEvent`; on `AccountMenuEvent::OpenSettings(page)`
 //!   call `open_settings_page(page, ..)`, on `AccountMenuEvent::OpenTeam` dispatch
-//!   `collaboration::OpenTeam`. Observe `AccountStore::global(cx)` so the avatar follows sign-in.
+//!   `collaboration::OpenTeam`, on `AccountMenuEvent::SendFeedback` open the feedback dialog. Observe `AccountStore::global(cx)` so the avatar follows sign-in.
 //! - Settings (`settings_ui`, page `account`): keep one `cx.new(AccountSettings::new)` and one
 //!   `cx.new(collaboration::SharingSettings::new)` and push both after the page's rows, as the
 //!   `keyboard` page pushes its shortcut list.

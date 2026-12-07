@@ -592,7 +592,7 @@ pub enum AccountRow {
 
 /// The account menu for `account` while the cloud workspace is in `phase`: Open GitHub
 /// Repository (and Stop Cloud Workspace while one is in use), the website's account pages when
-/// signed in, Settings and Documentation, then Sign In or Sign Out.
+/// signed in, Settings and the help rows, then Sign In or Sign Out.
 pub fn account_menu_rows(account: Option<&WebsiteAccount>, phase: Phase) -> Vec<AccountRow> {
     let item = |id, label: &str| AccountRow::Item { id, label: label.to_string(), trailing: None, disabled: false };
     let mut groups: Vec<Vec<AccountRow>> = Vec::new();
@@ -616,7 +616,7 @@ pub fn account_menu_rows(account: Option<&WebsiteAccount>, phase: Phase) -> Vec<
         }
         _ => false,
     };
-    groups.push(vec![item("settings", "Settings"), item("docs", "Documentation")]);
+    groups.push(vec![item("settings", "Settings"), item("docs", "Documentation"), item("community", "Community"), item("shortcuts", "Keyboard Shortcuts")]);
     groups.push(vec![if signed_in { item("sign-out", "Sign Out") } else { item("sign-in", "Sign In") }]);
     for (index, group) in groups.into_iter().enumerate() {
         if index > 0 || signed_in {
@@ -670,14 +670,14 @@ mod tests {
 
     #[test]
     fn account_menu_follows_the_account_and_workspace() {
-        assert_eq!(labels(&account_menu_rows(Some(&WebsiteAccount::SignedOut), Phase::Idle)), ["Open GitHub Repository", "--", "Settings", "Documentation", "--", "Sign In"]);
+        assert_eq!(labels(&account_menu_rows(Some(&WebsiteAccount::SignedOut), Phase::Idle)), ["Open GitHub Repository", "--", "Settings", "Documentation", "Community", "Keyboard Shortcuts", "--", "Sign In"]);
         let user = WebsiteUser { id: 1, email: "me@x.dev".into(), name: Some("Me".into()), avatar_url: None };
         let account = WebsiteAccount::SignedIn { user, plan: Plan::Pro, cloud_editor: true, github_connected: false };
         assert_eq!(
             labels(&account_menu_rows(Some(&account), Phase::Stopping)),
             [
                 "[Me Pro]", "--", "Open GitHub Repository", "Stop Cloud Workspace -", "--", "Dashboard", "Account", "Plan & Billing (Pro)", "Connect GitHub", "--", "Settings",
-                "Documentation", "--", "Sign Out"
+                "Documentation", "Community", "Keyboard Shortcuts", "--", "Sign Out"
             ]
         );
         assert_eq!(repository_gate(Some(&account)).map(|gate| gate.2), Some("Connect GitHub"));

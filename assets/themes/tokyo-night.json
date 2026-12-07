@@ -1,12 +1,10 @@
 {
   "name": "Tokyo Night",
   "author": "enkia",
-  "description": "A clean theme that celebrates the lights of Downtown Tokyo at night",
   "themes": [
     {
       "id": "tokyo-night",
       "name": "Tokyo Night",
-      "description": "Original Tokyo Night theme with deep blues and vibrant accents",
       "appearance": "dark",
       "colors": {
         "background": "#1a1b26",
@@ -65,7 +63,6 @@
     {
       "id": "tokyo-night-storm",
       "name": "Tokyo Night Storm",
-      "description": "Darker variant with stormy atmosphere",
       "appearance": "dark",
       "colors": {
         "background": "#24283b",
@@ -124,7 +121,6 @@
     {
       "id": "tokyo-night-moon",
       "name": "Tokyo Night Moon",
-      "description": "Cooler variant with moonlit tones",
       "appearance": "dark",
       "colors": {
         "background": "#222436",

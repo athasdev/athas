@@ -908,6 +908,8 @@ impl DockerView {
         let Some(Detail::Logs(logs)) = &self.detail else { return div().into_any_element() };
         let follow = logs.follow;
         let count = logs.lines.len();
+        // The widest line sets the list's width, as the Actions log does it.
+        let widest = logs.lines.iter().enumerate().max_by_key(|(_, line)| line.text.len()).map(|(index, _)| index);
         let bar = self
             .render_detail_bar(logs.title.clone(), "Logs", colors, cx)
             .children(logs.ended.clone().map(|ended| {
@@ -970,7 +972,11 @@ impl DockerView {
                     }
                 }))
                 .child(
+                    // Unconstrained, so a line longer than the pane widens the list and scrolls
+                    // sideways rather than being cut off at the edge with nothing to reach it.
                     uniform_list("docker-log-lines", count, cx.processor(Self::render_log_lines))
+                        .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+                        .with_width_from_item(widest)
                         .track_scroll(&scroll)
                         .flex_1()
                         .py(px(6.)),
@@ -998,9 +1004,7 @@ impl DockerView {
                     .children(line.stamp.clone().map(|stamp| div().flex_none().w(px(92.)).text_color(colors.subtle_foreground).child(stamp)))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
+                            .flex_none()
                             .text_color(if line.stderr { colors.destructive } else { colors.foreground })
                             .child(line.text.clone()),
                     )
