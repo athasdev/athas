@@ -116,6 +116,20 @@ async fn run(window: Option<u64>, command: DevCommand, cx: &mut AsyncApp) -> Res
             Ok(json!({ "path": path, "width": width, "height": height, "scale": scale }))
         }
         DevCommand::Describe { name, role } => cx.update_window(handle?, |_, window, cx| describe(window, cx, name.as_deref(), role.as_deref()))?,
+        DevCommand::Accessibility => {
+            let handle = handle?;
+            cx.update_window(handle, |_, window, _| wake_accessibility(window))??;
+            // GPUI takes the wake-up in on its own turn of the event loop.
+            cx.background_executor().timer(SETTLE).await;
+            let tree = cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let tree = window.debug_a11y_tree_json();
+                window.refresh();
+                tree
+            })?;
+            let tree = tree.context("the window builds no accessibility tree: nothing has asked for one")?;
+            Ok(serde_json::from_str(&tree)?)
+        }
         DevCommand::Hover { target } => {
             input(handle?, cx, move |window, cx| {
                 let position = resolve(&target, window, cx)?;
@@ -227,6 +241,30 @@ fn windows(cx: &mut App) -> Value {
         "recording": record::is_running(cx),
         "windows": windows,
     })
+}
+
+/// AccessKit builds a window's tree once something asks its content view for its accessibility
+/// children, as a screen reader does. Asking from inside the app needs no permission.
+#[cfg(target_os = "macos")]
+fn wake_accessibility(window: &Window) -> Result<()> {
+    use objc2::{msg_send, runtime::AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window)?.as_raw() else { bail!("the window has no AppKit view") };
+    let view = handle.ns_view.as_ptr() as *mut AnyObject;
+    // SAFETY: on the main thread, with the view of a window that is open; a nil window or
+    // content view answers nil, which the next message ignores.
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![view, window];
+        let content: *mut AnyObject = msg_send![ns_window, contentView];
+        let _children: *mut AnyObject = msg_send![content, accessibilityChildren];
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wake_accessibility(_: &Window) -> Result<()> {
+    Ok(())
 }
 
 const ROLES: [&str; 7] = ["button", "menu_item", "tab", "row", "input", "checkbox", "switch"];

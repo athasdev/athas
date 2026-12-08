@@ -755,6 +755,12 @@ impl Render for Menu {
                     let disabled = item.disabled;
                     div()
                         .id(index)
+                        .role(if item.checked.is_some() { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
+                        .aria_label(item.label.clone())
+                        .when_some(item.checked, |this, checked| this.aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False }))
+                        .when(is_submenu, |this| this.aria_expanded(submenu.is_some()))
+                        // Focus stays on the menu while the arrow keys move the highlight.
+                        .when(highlighted, |this| this.aria_active_descendant())
                         .relative()
                         .flex()
                         .items_center()
@@ -866,6 +872,7 @@ impl Render for Menu {
 
         div()
             .id("menu")
+            .role(gpui::Role::Menu)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))

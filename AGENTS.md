@@ -81,6 +81,7 @@ target/debug/athas-cli dev screenshot out.png --clip 0,0,520,420
 target/debug/athas-cli dev describe --role button         # the controls: name, place, reachable
 target/debug/athas-cli dev click --name "Open project…"   # or click 171,20; also hover, scroll, key, type
 target/debug/athas-cli dev command workbench.toggleDiagnostics
+target/debug/athas-cli dev a11y                           # the accessibility tree a screen reader gets
 target/debug/athas-cli dev wait --stable                  # until the window stops changing
 target/debug/athas-cli dev run steps.json --record flow.gif
 ```
@@ -203,6 +204,26 @@ An entity can't be read or updated while it is being updated. These all panic
 
 When the app crashes, read the backtrace from the run log (or
 `~/Library/Logs/dev.athas.gpui/Athas.log`); find the first `panicked at` and its `crates/` frames.
+
+## Accessibility
+
+GPUI gives a screen reader a tree of the window, built only while an assistive technology is
+attached. An element is in it when it has an id and a role; nothing else is.
+
+- Build a control from `ui` where one fits: `Button`, the menu and its items, `Tab`,
+  `SidebarListItem`, `FolderRow`, `Checkbox`, `Switch` and `TextInput` carry their role, name
+  and state.
+- A control drawn by hand needs `.id(…)`, `.role(gpui::Role::…)` and `.aria_label(…)` for its
+  name: text children are not read out. Give it its state too (`aria_selected`, `aria_expanded`,
+  `aria_toggled`). The name is what a person would call it; an element id is not a name, so a
+  control with no label and no tooltip goes without one.
+- Two elements with a role and the same id under the same parents panic a debug build while the
+  tree is built ("Duplicate a11y node id"), and one of them is dropped without a word in a
+  release build. Rows built in a loop take their index or key in the id.
+- `athas-cli dev a11y` prints the tree of the running window, starting it as a screen reader
+  would. Look at a new screen with it once: the controls are there under their names, and a
+  duplicate id shows itself as the panic above. It does not tell how the screen sounds; that
+  takes VoiceOver.
 
 ## Safety
 

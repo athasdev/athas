@@ -188,6 +188,9 @@ impl RenderOnce for Tab {
         let close_group = group.clone();
         div()
             .id(self.id)
+            .role(gpui::Role::Tab)
+            .aria_label(self.label.clone())
+            .aria_selected(self.active)
             .group(group.clone())
             .relative()
             .flex()
