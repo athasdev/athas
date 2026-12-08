@@ -7,6 +7,8 @@
 //! replace that app with this one, and keep their data in `dev.athas.app`, next to the Tauri app's
 //! `com.code.athas` folder, which is only read (see `docs/release-migration.md`).
 
+pub mod safe_start;
+
 use std::path::PathBuf;
 
 const fn same(a: &str, b: &str) -> bool {

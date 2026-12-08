@@ -6827,6 +6827,7 @@ name = "paths"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
+ "tempfile",
 ]
 
 [[package]]
@@ -11863,6 +11864,7 @@ dependencies = [
  "onboarding",
  "outline_panel",
  "palette",
+ "paths",
  "previews",
  "remote",
  "run_actions",

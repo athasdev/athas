@@ -3,8 +3,12 @@
 //! style as two segmented controls, and the themes as a tight grid of swatches, each drawn in the
 //! theme's own editor colors.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use ui::scale::px;
-use gpui::{AnyElement, App, HighlightStyle, SharedString, StyledText, div, prelude::*,};
+use gpui::{AnyElement, App, HighlightStyle, ScrollHandle, SharedString, StyledText, div, prelude::*,};
 use theme::{ActiveTheme, Theme};
 use ui::{Icon, IconName, IconSize, Tabs, TabsTrigger, metrics, typography};
 
@@ -174,29 +178,64 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
         .into_any_element()
 }
 
+thread_local! {
+    /// Where each strip is scrolled to, kept between frames and between openings of the page.
+    /// `theme_choices` is a free function -- the welcome step reaches it through a global -- so
+    /// there is no view to hang a handle on, and a strip that forgot its offset would jump back
+    /// to its first theme on every redraw. The flag is whether the chosen theme has been
+    /// scrolled into view yet, which only wants doing once.
+    static STRIPS: RefCell<HashMap<&'static str, (ScrollHandle, bool)>> = RefCell::new(HashMap::new());
+}
+
 /// The swatches of one appearance, under a caption when both are shown.
+///
+/// One row, scrolled sideways: there are more themes than fit, and dumping them all as a grid
+/// pushed everything else on the page off the screen.
 fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark: bool, cx: &App) -> AnyElement {
     let value = settings::saved(cx).get(key).and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default();
     let muted = cx.theme().colors.muted_foreground;
-    let mut swatches: Vec<AnyElement> = theme::registry(cx)
-        .themes()
-        .iter()
-        .filter(|theme| theme.appearance.is_dark() == dark)
-        .map(|theme| theme_swatch(theme, key, theme.id == value, None, cx))
-        .collect();
+    let mut entries: Vec<(Arc<Theme>, Option<String>)> =
+        theme::registry(cx).themes().iter().filter(|theme| theme.appearance.is_dark() == dark).map(|theme| (theme.clone(), None)).collect();
     // Then the ones the catalog offers. Colour themes are picked here and nowhere else now, so
     // the ones that are not installed have to be here to be found at all.
-    swatches.extend(
+    entries.extend(
         extensions::get(cx)
             .catalog_themes(settings::get(cx), cx)
             .into_iter()
             .filter(|(_, theme)| theme.appearance.is_dark() == dark)
-            .map(|(extension, theme)| theme_swatch(&theme, key, theme.id == value, Some(extension), cx)),
+            .map(|(extension, theme)| (theme, Some(extension))),
     );
+    let active = entries.iter().position(|(theme, _)| theme.id == value);
+    let swatches: Vec<AnyElement> = entries.iter().map(|(theme, install)| theme_swatch(theme, key, theme.id == value, install.clone(), cx)).collect();
+
+    let (scroll, reveal) = STRIPS.with(|strips| {
+        let mut strips = strips.borrow_mut();
+        let entry = strips.entry(key).or_insert_with(|| (ScrollHandle::new(), false));
+        let reveal = !entry.1;
+        entry.1 = true;
+        (entry.0.clone(), reveal)
+    });
+    // The theme in use is the one you came to look at: bring it into view the first time, then
+    // leave the strip wherever the user puts it.
+    if reveal && let Some(index) = active {
+        scroll.scroll_to_item(index);
+    }
+
+    let strip = div()
+        .id(SharedString::from(format!("theme-strip-{key}")))
+        .flex()
+        .min_w_0()
+        .w_full()
+        .items_center()
+        .gap(px(4.))
+        .overflow_x_scroll()
+        .track_scroll(&scroll)
+        .children(swatches);
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
+        .min_w_0()
         .children(caption.map(|(icon, label)| {
             div()
                 .flex()
@@ -208,7 +247,7 @@ fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark
                 .child(Icon::new(icon).size(IconSize::Custom(px(13.))).color(muted))
                 .child(label)
         }))
-        .child(div().flex().flex_wrap().gap(px(4.)).children(swatches))
+        .child(ui::faded_scroll_x(strip, &scroll, ui::plane_color(ui::Plane::Content, cx)).w_full())
         .into_any_element()
 }
 

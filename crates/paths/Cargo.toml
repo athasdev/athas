@@ -11,5 +11,8 @@ path = "src/paths.rs"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

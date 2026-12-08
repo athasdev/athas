@@ -361,8 +361,17 @@ pub fn apply_theme(appearance: Appearance, cx: &mut App) {
 pub fn sync_glass(cx: &mut App) -> bool {
     let requested = cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).window_transparency);
     let platform = matches!(Platform::current(), Platform::Mac | Platform::Windows);
-    let on = requested && platform && !theme::accessibility(cx).reduce_transparency;
+    // A launch that follows one which never quit opens opaque, whatever the setting says: a
+    // blurred window is drawn through the compositor, and that is what the crash reports from
+    // older integrated graphics name (#854). The setting is left alone, so the next clean start
+    // has glass back.
+    let on = requested && platform && !theme::accessibility(cx).reduce_transparency && !glass_withheld();
     theme::set_glass(cx, on)
+}
+
+/// Whether glass is being held back after a launch that did not finish.
+pub fn glass_withheld() -> bool {
+    paths::safe_start::recovering()
 }
 
 /// The window's material: the desktop blurred through it with glass on, else opaque.
