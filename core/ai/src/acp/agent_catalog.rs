@@ -14,6 +14,7 @@ const NON_ACP_AGENT_IDS: &[&str] = &["claude-code", "codex-cli", "codex"];
 const BUNDLED_AGENT_MANIFESTS: &[&str] = &[
    include_str!("../../../../extensions/official/antigravity/extension.json"),
    include_str!("../../../../extensions/official/claude-code/extension.json"),
+   include_str!("../../../../extensions/official/cursor-agent/extension.json"),
    include_str!("../../../../extensions/official/gemini-cli/extension.json"),
    include_str!("../../../../extensions/official/github-copilot/extension.json"),
    include_str!("../../../../extensions/official/kimi-cli/extension.json"),
