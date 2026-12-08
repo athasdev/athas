@@ -675,6 +675,10 @@ impl SyntaxState {
     pub fn matching_bracket(&self, _: usize) -> Option<(usize, usize)> {
         None
     }
+
+    pub fn language_at(&self, _: &Rope, _: usize) -> Arc<LanguageConfig> {
+        self.language.clone()
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -688,18 +692,32 @@ impl SyntaxState {
         if !embeds_languages(self.language.name) {
             return spans;
         }
-        let injections = {
-            let mut cached = self.injections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match cached.as_ref() {
-                Some(injections) if injections.generation == self.generation => injections.clone(),
-                _ => {
-                    let fresh = Arc::new(collect_injections(self.language.name, self.generation, tree, rope));
-                    *cached = Some(fresh.clone());
-                    fresh
-                }
+        self.injections(tree, rope).overlay(spans, range)
+    }
+
+    /// The embedded languages of the current tree, collected once per generation.
+    fn injections(&self, tree: &Tree, rope: &Rope) -> Arc<Injections> {
+        let mut cached = self.injections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match cached.as_ref() {
+            Some(injections) if injections.generation == self.generation => injections.clone(),
+            _ => {
+                let fresh = Arc::new(collect_injections(self.language.name, self.generation, tree, rope));
+                *cached = Some(fresh.clone());
+                fresh
             }
-        };
-        injections.overlay(spans, range)
+        }
+    }
+
+    /// The language at `offset`: the embedded one there (a Vue or HTML `<script>` or `<style>`,
+    /// Astro frontmatter), else the file's.
+    pub fn language_at(&self, rope: &Rope, offset: usize) -> Arc<LanguageConfig> {
+        if let Some(tree) = &self.tree
+            && embeds_languages(self.language.name)
+            && let Some(injection) = self.injections(tree, rope).list.iter().find(|injection| injection.range.contains(&offset))
+        {
+            return injection.language.clone();
+        }
+        self.language.clone()
     }
 
     /// Nesting depth of each bracket in `range`, for bracket pair colours.
