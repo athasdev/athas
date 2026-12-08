@@ -316,6 +316,7 @@ pub(crate) enum Drag {
     Word(Range<usize>),
     Line(Range<usize>),
     Scrollbar { grab: Pixels },
+    HorizontalScrollbar { grab: Pixels },
     Minimap { grab: Pixels },
 }
 

@@ -108,6 +108,10 @@ impl Editor {
             self.scrollbar_drag(position, grab, cx);
             return;
         }
+        if let Drag::HorizontalScrollbar { grab } = drag {
+            self.h_scrollbar_drag(position, grab, cx);
+            return;
+        }
         if let Drag::Minimap { grab } = drag {
             self.minimap_drag(position, grab, cx);
             return;
@@ -133,7 +137,7 @@ impl Editor {
                     newest.set_range(origin.start..line.end.max(origin.end), false);
                 }
             }
-            Drag::Scrollbar { .. } | Drag::Minimap { .. } => {}
+            Drag::Scrollbar { .. } | Drag::HorizontalScrollbar { .. } | Drag::Minimap { .. } => {}
         }
         let mut selections: Vec<Selection> = self.document.selections.iter().filter(|selection| selection.id != newest.id).cloned().collect();
         selections.push(newest);
@@ -158,6 +162,33 @@ impl Editor {
             grab
         };
         self.drag = Some(Drag::Scrollbar { grab });
+        cx.notify();
+    }
+
+    /// A press on the sideways bar: on the thumb it is picked up where it was grabbed, beside it
+    /// the thumb jumps to the pointer first, as the upright bar does.
+    pub(crate) fn h_scrollbar_down(&mut self, position: Point<Pixels>, scrollbar: ScrollbarLayout, cx: &mut Context<Self>) {
+        let grab = if scrollbar.thumb.contains(&position) {
+            position.x - scrollbar.thumb.left()
+        } else {
+            let grab = scrollbar.thumb.size.width / 2.;
+            self.drag = Some(Drag::HorizontalScrollbar { grab });
+            self.h_scrollbar_drag(position, grab, cx);
+            grab
+        };
+        self.drag = Some(Drag::HorizontalScrollbar { grab });
+        cx.notify();
+    }
+
+    fn h_scrollbar_drag(&mut self, position: Point<Pixels>, grab: Pixels, cx: &mut Context<Self>) {
+        let Some(layout) = &self.layout else { return };
+        let Some(scrollbar) = layout.h_scrollbar else { return };
+        let travel = scrollbar.track.size.width - scrollbar.thumb.size.width;
+        if travel <= px(0.) {
+            return;
+        }
+        let fraction = ((position.x - grab - scrollbar.track.left()) / travel).clamp(0., 1.);
+        self.scroll.x = layout.max_scroll.x * fraction;
         cx.notify();
     }
 

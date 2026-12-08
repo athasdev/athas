@@ -154,6 +154,8 @@ pub(crate) struct HitLayout {
     pub viewport_rows: usize,
     pub rows: Vec<RowHit>,
     pub scrollbar: Option<ScrollbarLayout>,
+    /// The sideways bar, drawn only while word wrap is off and a line runs past the box.
+    pub h_scrollbar: Option<ScrollbarLayout>,
     pub max_scroll: Point<Pixels>,
 }
 
@@ -224,6 +226,8 @@ pub struct PaintState {
     gutter_paths: Vec<(Vec<Point<Pixels>>, Hsla)>,
     scrollbar: Vec<PaintQuad>,
     scrollbar_layout: Option<ScrollbarLayout>,
+    h_scrollbar_layout: Option<ScrollbarLayout>,
+    h_scrollbar_hitbox: Option<Hitbox>,
     minimap: Vec<PaintQuad>,
     minimap_hitbox: Option<Hitbox>,
     sticky: Option<StickyPaint>,
@@ -315,6 +319,9 @@ impl Element for EditorElement {
         window.handle_input(&focus_handle, ElementInputHandler::new(state.text_bounds, self.editor.clone()), cx);
         window.set_cursor_style(if state.link { CursorStyle::PointingHand } else { CursorStyle::IBeam }, &state.text_hitbox);
         window.set_cursor_style(CursorStyle::Arrow, &state.gutter_hitbox);
+        if let Some(hitbox) = &state.h_scrollbar_hitbox {
+            window.set_cursor_style(CursorStyle::Arrow, hitbox);
+        }
         if let Some(hitbox) = &state.scrollbar_hitbox {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
         }
@@ -386,12 +393,20 @@ impl Element for EditorElement {
         if let Some(hitbox) = &state.minimap_hitbox {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
         }
-        self.register_mouse(bounds, &state.text_hitbox, &state.gutter_hitbox, state.scrollbar_layout, window);
+        self.register_mouse(bounds, &state.text_hitbox, &state.gutter_hitbox, state.scrollbar_layout, state.h_scrollbar_layout, window);
     }
 }
 
 impl EditorElement {
-    fn register_mouse(&self, bounds: Bounds<Pixels>, text: &Hitbox, gutter: &Hitbox, scrollbar: Option<ScrollbarLayout>, window: &mut Window) {
+    fn register_mouse(
+        &self,
+        bounds: Bounds<Pixels>,
+        text: &Hitbox,
+        gutter: &Hitbox,
+        scrollbar: Option<ScrollbarLayout>,
+        h_scrollbar: Option<ScrollbarLayout>,
+        window: &mut Window,
+    ) {
         window.on_mouse_event({
             let editor = self.editor.clone();
             let text = text.clone();
@@ -422,6 +437,11 @@ impl EditorElement {
                     && scrollbar.track.contains(&event.position)
                 {
                     editor.update(cx, |editor, cx| editor.scrollbar_down(event.position, scrollbar, cx));
+                    cx.stop_propagation();
+                } else if let Some(h_scrollbar) = h_scrollbar
+                    && h_scrollbar.track.contains(&event.position)
+                {
+                    editor.update(cx, |editor, cx| editor.h_scrollbar_down(event.position, h_scrollbar, cx));
                     cx.stop_propagation();
                 } else if lightbulb {
                     editor.update(cx, |editor, cx| editor.open_lightbulb(window, cx));
@@ -1728,9 +1748,29 @@ impl Editor {
             scrollbar_layout = Some(ScrollbarLayout { track, thumb });
         }
 
+        // The sideways bar. With word wrap on there is nothing to scroll to, so it is not drawn;
+        // with it off a long line runs past the box and nothing else says so.
+        let mut h_scrollbar_layout = None;
+        if max_scroll_x > px(0.) {
+            let thumb_height = scrollbar_width() - px(4.);
+            let thumb_radius = thumb_height / 2.;
+            // It stops short of the vertical bar, so the two never meet in the corner.
+            let gap = if scrollbar_layout.is_some() { scrollbar_width() } else { ui::metrics::island_radius() - thumb_radius };
+            let track_width = (text_bounds.size.width - gap).max(px(0.));
+            let track = Bounds::new(point(text_bounds.left(), bounds.bottom() - scrollbar_width()), size(track_width, scrollbar_width()));
+            let content_width = text_bounds.size.width + max_scroll_x;
+            let thumb_width = (track_width * (text_bounds.size.width / content_width)).max(px(24.)).min(track_width);
+            let thumb_left = track.left() + (track_width - thumb_width) * (self.scroll.x / max_scroll_x);
+            let dragging = matches!(self.drag, Some(Drag::HorizontalScrollbar { .. }));
+            let thumb = Bounds::new(point(thumb_left, track.bottom() - thumb_height), size(thumb_width, thumb_height));
+            scrollbar.push(fill(thumb, colors.foreground.opacity(if dragging { 0.28 } else { 0.14 })).corner_radii(thumb_radius));
+            h_scrollbar_layout = Some(ScrollbarLayout { track, thumb });
+        }
+
         let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
         let gutter_hitbox = window.insert_hitbox(gutter_bounds, HitboxBehavior::Normal);
         let scrollbar_hitbox = scrollbar_layout.map(|layout| window.insert_hitbox(layout.track, HitboxBehavior::Normal));
+        let h_scrollbar_hitbox = h_scrollbar_layout.map(|layout| window.insert_hitbox(layout.track, HitboxBehavior::Normal));
         let minimap_hitbox = minimap_layout.map(|layout| window.insert_hitbox(layout.bounds, HitboxBehavior::Normal));
 
         self.layout = Some(HitLayout {
@@ -1749,6 +1789,7 @@ impl Editor {
             viewport_rows,
             rows,
             scrollbar: scrollbar_layout,
+            h_scrollbar: h_scrollbar_layout,
             max_scroll: point(max_scroll_x, max_scroll_y),
         });
 
@@ -1773,6 +1814,8 @@ impl Editor {
             gutter_paths,
             scrollbar,
             scrollbar_layout,
+            h_scrollbar_layout,
+            h_scrollbar_hitbox,
             minimap,
             minimap_hitbox,
             sticky,
