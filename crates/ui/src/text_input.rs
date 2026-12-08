@@ -205,7 +205,8 @@ impl TextInput {
     /// typed in and only blinks once it rests.
     fn restart_blink(&mut self, cx: &mut Context<Self>) {
         self.caret_visible = true;
-        if !self.focused || self.disabled {
+        // `editorCursorBlinking: solid` keeps the caret still, here as in the editor.
+        if !self.focused || self.disabled || !crate::caret::blinks(cx) {
             self.blink = None;
             return;
         }
@@ -915,8 +916,18 @@ impl Element for TextElement {
             (
                 None,
                 input.caret_visible.then(|| {
-                    fill(
-                        Bounds::new(point(bounds.left() + cursor_x, bounds.top()), size(px(1.5), bounds.bottom() - bounds.top())),
+                    // A block or underline caret covers the character it sits on.
+                    let shape = crate::caret::shape(cx);
+                    let advance = if shape.covers_character() && !empty {
+                        line.x_for_index(input.next_boundary(cursor)) - cursor_x
+                    } else {
+                        px(0.)
+                    };
+                    crate::caret::quad(
+                        shape,
+                        point(bounds.left() + cursor_x, bounds.top()),
+                        bounds.bottom() - bounds.top(),
+                        advance,
                         colors.cursor,
                     )
                 }),

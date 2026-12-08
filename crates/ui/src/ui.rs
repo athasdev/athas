@@ -6,6 +6,7 @@ pub mod avatar;
 mod badge;
 mod breadcrumb;
 mod button;
+pub mod caret;
 mod card;
 mod checkbox;
 mod controls;

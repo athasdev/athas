@@ -1007,6 +1007,16 @@ pub fn sidebar_fills_on_hover(cx: &App) -> bool {
     cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.sidebar_hover_style == "fill")
 }
 
+/// `editorCursorStyle` and `editorCursorBlinking` for the caret `ui` draws, read the same
+/// forgiving way as [`sidebar_fills_on_hover`]: a field can be drawn before the store exists.
+pub fn cursor_style(cx: &App) -> &str {
+    cx.try_global::<SettingsStore>().map_or("line", |store| store.effective.editor_cursor_style.as_str())
+}
+
+pub fn cursor_blinks(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.editor_cursor_blinking != "solid")
+}
+
 /// The user's settings as saved, without this session's editor overrides.
 pub fn saved(cx: &App) -> &Settings {
     &cx.global::<SettingsStore>().settings

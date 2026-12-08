@@ -97,6 +97,9 @@ pub struct TextArea {
     manual_scroll: Option<(Range<usize>, usize)>,
     /// Part of a wheel scroll smaller than a line, kept for the next event.
     scroll_remainder: Pixels,
+    /// The caret's half of the blink; `false` is the beat it is away.
+    caret_visible: bool,
+    blink: Option<gpui::Task<()>>,
     /// Rows of text in all and rows the box shows, as last painted.
     rows: (usize, usize),
     min_rows: usize,
@@ -195,6 +198,8 @@ impl TextArea {
             scroll_lines: 0,
             manual_scroll: None,
             scroll_remainder: px(0.),
+            caret_visible: true,
+            blink: None,
             rows: (0, 0),
             min_rows: 2,
             max_rows: 2,
@@ -379,7 +384,48 @@ impl TextArea {
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
+        self.restart_blink(cx);
         cx.notify();
+    }
+
+    /// Shows the caret and starts its blink over, so it stays solid while the field is being
+    /// typed in and only blinks once it rests. The caret is the editor's: `editorCursorBlinking`
+    /// says whether it blinks at all.
+    fn restart_blink(&mut self, cx: &mut Context<Self>) {
+        self.caret_visible = true;
+        if self.blink.is_none() {
+            return;
+        }
+        self.blink = Some(Self::blink_task(cx));
+    }
+
+    fn blink_task(cx: &mut Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(crate::caret::BLINK_INTERVAL).await;
+                let beat = this.update(cx, |area, cx| {
+                    area.caret_visible = !area.caret_visible;
+                    cx.notify();
+                });
+                if beat.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Starts or stops the blink with the field's focus. Called as the text is laid out, which is
+    /// where the window's focus is known: a `TextArea` is built without one.
+    fn follow_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if focused && crate::caret::blinks(cx) {
+            if self.blink.is_none() {
+                self.caret_visible = true;
+                self.blink = Some(Self::blink_task(cx));
+            }
+        } else if self.blink.is_some() || !self.caret_visible {
+            self.blink = None;
+            self.caret_visible = true;
+        }
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -1087,7 +1133,11 @@ impl Element for TextAreaText {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let colors = cx.theme().colors.clone();
+        let caret_shape = crate::caret::shape(cx);
         let composer = self.composer.read(cx);
+        let focused = composer.focus_handle.is_focused(window) && window.is_window_active();
+        let caret_visible = composer.caret_visible;
+        let next_offset = composer.next_boundary(composer.cursor_offset());
         let line_height = composer.line_height;
         let empty = composer.content.is_empty();
         let (drawn, folds) = composer.drawn();
@@ -1151,20 +1201,28 @@ impl Element for TextAreaText {
                 }
                 y += row;
             }
-        } else {
+        } else if caret_visible {
             let position = layout.position_for_offset(cursor_offset);
             if let Some(position) = position {
                 let row = layout.lines.iter().rev().find(|line| line.top <= position.y).map_or(line_height, |line| line.row_height);
-                cursor = Some(fill(Bounds::new(origin + position + point(px(0.), px(2.)), size(px(1.5), row - px(4.))), colors.cursor));
+                // A block or underline caret covers the character it sits on, so it needs that
+                // character's width: the gap to where the next one starts, on the same row.
+                let advance = caret_shape
+                    .covers_character()
+                    .then(|| layout.position_for_offset(next_offset).filter(|next| next.y == position.y).map(|next| next.x - position.x))
+                    .flatten()
+                    .unwrap_or_default();
+                cursor = Some(crate::caret::quad(caret_shape, origin + position, row, advance, colors.cursor));
             }
         }
-        self.composer.update(cx, |composer, _| {
+        self.composer.update(cx, |composer, cx| {
             composer.layout = Some(layout);
             composer.scroll_lines = scroll;
             composer.rows = (total_rows, visible_rows);
             if !manual {
                 composer.manual_scroll = None;
             }
+            composer.follow_focus(focused, cx);
         });
         PrepaintState { selections, cursor }
     }
