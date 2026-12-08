@@ -1,5 +1,5 @@
 //! Every change the views make on GitHub, as data: the view builds a [`Mutation`] from what the
-//! user did, and [`Mutation::perform`] makes the one `athas-github` call it names. Keeping the
+//! user did, and [`Mutation::perform`] makes the one `github` call it names. Keeping the
 //! request apart from the call lets the tests check what would be sent without sending it.
 
 use crate::gh::{IssueComment, IssueDetails, IssueListItem, PullRequest, PullRequestDetails, Release, ReleaseInput};
@@ -137,7 +137,7 @@ pub enum Outcome {
 }
 
 impl Mutation {
-    /// Blocking: calls the API once (twice for a pull request edit, as `athas-github` does).
+    /// Blocking: calls the API once (twice for a pull request edit, as `github` does).
     pub fn perform(self, path: String, token: String) -> Result<Outcome, String> {
         let token = Some(token);
         Ok(match self {

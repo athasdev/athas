@@ -9,6 +9,9 @@ publish.workspace = true
 path = "src/exec_path.rs"
 
 [dependencies]
-libc = "0.2"
-tempfile = "3"
-which = "7.0"
+libc.workspace = true
+tempfile.workspace = true
+which.workspace = true
+
+[lints]
+workspace = true

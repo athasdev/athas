@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, bail};
-use athas_project::shell_file_mutations::TextExpectation;
+use project::shell_file_mutations::TextExpectation;
 use ssh2::{ErrorCode, FileStat, FileType, OpenFlags, OpenType, RenameFlags, Session, Sftp};
 
 use crate::{

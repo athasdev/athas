@@ -2,7 +2,7 @@
 //! use, the scopes worth a warning, the personal access token kept in the keychain and the `gh`
 //! CLI's token.
 
-use athas_github::{GitHubTokenStatus, TokenSourcePreference};
+use github::{GitHubTokenStatus, TokenSourcePreference};
 use ui::scale::px;
 use gpui::{AnyElement, Context, Entity, Subscription, Window, div, prelude::*,};
 use notifications::NotificationKind;
@@ -176,7 +176,7 @@ impl GitHubCredentials {
             "GitHub CLI" if self.status().is_some_and(|status| status.gh_cli_installed) => Button::new("github-gh-refresh", "Re-read token")
                 .variant(ButtonVariant::Outline)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    athas_github::invalidate_gh_cli_token_cache();
+                    github::invalidate_gh_cli_token_cache();
                     this.load(cx);
                 }))
                 .into_any_element(),

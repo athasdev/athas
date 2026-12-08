@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use athas_browser::BrowserKeyBinding;
+use browser::BrowserKeyBinding;
 use keymap::{Keybinding, when::ContextValue};
 
 /// Commands that move around the workbench or drive a browser tab. A focused page hands their

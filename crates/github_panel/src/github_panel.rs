@@ -1,7 +1,7 @@
 //! GitHub (`features/github`): pull requests, issues, workflow runs, releases and deployments in the sidebar,
 //! and their pages in the centre.
 //!
-//! The REST client is the old app's `athas-github` crate. Every call blocks, so each runs on the
+//! The REST client is the old app's `github` crate. Every call blocks, so each runs on the
 //! background executor and comes back with `this.update`. Results are kept in [`store`], so a list
 //! or page reopens at once and refreshes behind the scenes.
 
@@ -20,9 +20,6 @@ mod markdown;
 mod editor;
 mod inbox;
 mod menus;
-#[cfg(target_family = "wasm")]
-#[path = "../../../core/github/src/models.rs"]
-mod models;
 mod mutation;
 mod model;
 mod panel_view;
@@ -31,9 +28,6 @@ pub mod quick_open;
 pub mod relay;
 mod repo;
 mod run_view;
-#[cfg(target_family = "wasm")]
-#[path = "../../../core/github/src/serde_helpers.rs"]
-mod serde_helpers;
 #[cfg(feature = "snapshot")]
 #[doc(hidden)]
 pub mod snapshot;

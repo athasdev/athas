@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-pub use athas_wsl::{WslDistribution, home_dir, list_distributions};
+pub use wsl_core::{WslDistribution, home_dir, list_distributions};
 pub use backend::{WslFiles, WslFs, WslGitRunner, discover_git, run, terminal_command};
 pub use path::{display, is_wsl, linux_to_unc, parse, unc_to_wsl};
 
@@ -44,7 +44,7 @@ pub fn git_for(path: &Path) -> Option<remote::RemoteGit> {
 /// `None` for any other path.
 pub fn windows_path(path: &Path) -> Option<Result<std::path::PathBuf, String>> {
     let parsed = path::parse_path(path)?;
-    Some(athas_wsl::resolve_windows_path(&path::format(&parsed)).map(std::path::PathBuf::from))
+    Some(wsl_core::resolve_windows_path(&path::format(&parsed)).map(std::path::PathBuf::from))
 }
 
 /// Lets the file tree's and the tabs' Reveal open WSL paths through their share path.

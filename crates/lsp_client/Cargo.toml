@@ -9,23 +9,26 @@ publish.workspace = true
 path = "src/lsp_client.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-futures = "0.3"
+futures.workspace = true
 parking_lot = "0.12"
-ropey = { version = "1.6", default-features = false, features = ["simd"] }
+ropey = { workspace = true, features = ["simd"] }
 lsp-types = "0.95"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-athas_project = { package = "athas-project", path = "../../core/project" }
+project.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 percent-encoding = "2"
-wasm-bindgen-futures = "0.4"
+wasm-bindgen-futures.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -9,16 +9,19 @@ publish.workspace = true
 path = "src/run_actions.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-regex = "1"
-palette = { path = "../palette" }
-ui = { path = "../ui" }
-theme = { path = "../theme" }
-workspace = { path = "../workspace" }
+regex.workspace = true
+palette.workspace = true
+ui.workspace = true
+theme.workspace = true
+workspace.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
+
+[lints]
+workspace = true

@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use athas_runtime::notebook::NotebookKernel;
+use ::runtime::notebook::NotebookKernel;
 
 pub fn run_python_cell(code: String, cwd: Option<String>, setup_code: Option<String>) -> impl Future<Output = Result<serde_json::Value, String>> + Send + 'static {
     crate::spawn(async move {

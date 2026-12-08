@@ -1,5 +1,5 @@
 use crate::{ToolConfig, ToolError, ToolRuntime, platform};
-use athas_runtime::{NodeRuntime, RuntimeManager, RuntimeType, process::configure_background_command};
+use ::runtime::{NodeRuntime, RuntimeManager, RuntimeType, process::configure_background_command};
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -81,7 +81,7 @@ impl InstallEnv {
                     RuntimeType::Rust => "cargo",
                 };
                 ToolInstaller::find_binary_in_dirs(name, [dir.clone()])
-                    .ok_or_else(|| ToolError::RuntimeNotAvailable(athas_runtime::RuntimeError::NotFound(name.to_string()).to_string()))
+                    .ok_or_else(|| ToolError::RuntimeNotAvailable(::runtime::RuntimeError::NotFound(name.to_string()).to_string()))
             }
         }
     }

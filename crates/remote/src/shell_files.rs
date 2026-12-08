@@ -3,7 +3,7 @@
 //! with `cat`, and writes through the locked text mutation script with the content on stdin.
 
 use anyhow::{Result, anyhow, bail};
-use athas_project::shell_file_mutations::{ShellTextMutation, TEXT_MUTATION_SCRIPT, TextExpectation};
+use project::shell_file_mutations::{ShellTextMutation, TEXT_MUTATION_SCRIPT, TextExpectation};
 
 use crate::{path::shell_quote, session::ExecOutput};
 

@@ -13,20 +13,23 @@ path = "src/telemetry.rs"
 test-support = []
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-settings = { path = "../settings" }
-regex = "1"
-uuid = { version = "1", features = ["v4"] }
+settings.workspace = true
+regex.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "6"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The same rustls-only reqwest build the GitHub client uses.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots"] }
+reqwest = { workspace = true, features = ["blocking", "json"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

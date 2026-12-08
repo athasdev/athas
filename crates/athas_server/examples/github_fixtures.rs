@@ -23,15 +23,15 @@ fn answer(call: GitHubCall) -> Result<Value, String> {
         GitHubCall::Auth => Ok(serde_json::to_value(AuthState::Authenticated { source: "ghCli".into() }).unwrap_or_default()),
         GitHubCall::CurrentUser => Ok(json!("mehmet")),
         GitHubCall::ListNotifications => Ok(json!([])),
-        GitHubCall::ListPrs { .. } => Ok(crate_shape::<Vec<athas_github::PullRequest>>(json!([
+        GitHubCall::ListPrs { .. } => Ok(crate_shape::<Vec<::github::PullRequest>>(json!([
             pr(42, "Relay GitHub through the workspace server", "mehmet", false, json!("APPROVED"), "2026-11-12T09:00:00Z"),
             pr(41, "Docker networks as rows", "ana", false, json!("REVIEW_REQUIRED"), "2026-11-11T15:00:00Z"),
             pr(40, "WIP: open a file at a commit", "lee", true, Value::Null, "2026-11-10T12:00:00Z"),
         ]))),
-        GitHubCall::ListIssues { .. } => Ok(crate_shape::<Vec<athas_github::IssueListItem>>(json!([
+        GitHubCall::ListIssues { .. } => Ok(crate_shape::<Vec<::github::IssueListItem>>(json!([
             { "number": 17, "title": "GitHub views on the web", "state": "OPEN", "author": { "login": "ana" }, "updatedAt": "2026-11-12T08:00:00Z", "url": "https://github.com/acme/web/issues/17", "labels": [] }
         ]))),
-        GitHubCall::ListWorkflowRuns { .. } => Ok(crate_shape::<Vec<athas_github::WorkflowRunListItem>>(json!([
+        GitHubCall::ListWorkflowRuns { .. } => Ok(crate_shape::<Vec<::github::WorkflowRunListItem>>(json!([
             { "databaseId": 70, "displayTitle": "Relay GitHub", "name": "CI", "workflowName": "CI", "event": "push", "status": "completed", "conclusion": "success",
               "headBranch": "main", "createdAt": "2026-11-12T08:00:00Z", "updatedAt": "2026-11-12T08:10:00Z", "url": "https://github.com/acme/web/actions/runs/70" }
         ]))),

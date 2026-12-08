@@ -12,15 +12,18 @@ path = "src/debugger_ui.rs"
 gpui.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-dap = { path = "../dap" }
-keymap = { path = "../keymap" }
-lsp_client = { path = "../lsp_client" }
-palette = { path = "../palette" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
+dap.workspace = true
+keymap.workspace = true
+lsp_client.workspace = true
+palette.workspace = true
+theme.workspace = true
+ui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
-dap = { path = "../dap", features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+dap = { workspace = true, features = ["test-support"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

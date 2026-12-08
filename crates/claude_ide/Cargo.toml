@@ -11,21 +11,31 @@ path = "src/claude_ide.rs"
 [dependencies]
 gpui.workspace = true
 serde_json.workspace = true
-agent_ui = { path = "../agent_ui" }
-lsp_client = { path = "../lsp_client" }
-settings = { path = "../settings" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
-workbench_api = { path = "../workbench_api" }
-futures = "0.3"
+agent_ui.workspace = true
+lsp_client.workspace = true
+settings.workspace = true
+theme.workspace = true
+ui.workspace = true
+workbench_api.workspace = true
+futures.workspace = true
 
-# The old app's IDE server (MCP over a localhost WebSocket, the lock file, auth); it runs on tokio.
+# The IDE server (`src/ide`: MCP over a localhost WebSocket, the lock file, auth); it runs on tokio.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-athas-claude-ide = { path = "../../core/claude-ide" }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+async-trait = "0.1"
+dirs = "5.0"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom.workspace = true
+log.workspace = true
+serde.workspace = true
+specta = { workspace = true, features = ["derive", "serde_json"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tempfile.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[lints]
+workspace = true

@@ -9,7 +9,7 @@ publish.workspace = true
 path = "src/settings.rs"
 
 [dependencies]
-paths = { path = "../paths" }
+paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -20,3 +20,6 @@ dirs = "6"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

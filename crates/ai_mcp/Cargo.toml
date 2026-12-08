@@ -11,11 +11,14 @@ path = "src/ai_mcp.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-futures = "0.3"
-agent-client-protocol-schema = { version = "=1.9.1", default-features = false }
+futures.workspace = true
+agent-client-protocol-schema.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+ureq = { workspace = true, features = ["rustls"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
+
+[lints]
+workspace = true

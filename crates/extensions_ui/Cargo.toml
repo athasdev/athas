@@ -9,29 +9,32 @@ publish.workspace = true
 path = "src/extensions_ui.rs"
 
 [dependencies]
-sandbox = { path = "../sandbox" }
-log = "0.4"
+sandbox.workspace = true
+log.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui.workspace = true
-extensions = { path = "../extensions" }
-account = { path = "../account" }
-extension_host = { path = "../extension_host" }
-futures = "0.3"
+extensions.workspace = true
+account.workspace = true
+extension_host.workspace = true
+futures.workspace = true
 serde_json.workspace = true
-lsp_client = { path = "../lsp_client" }
-notifications = { path = "../notifications" }
-palette = { path = "../palette" }
-settings = { path = "../settings" }
-telemetry = { path = "../telemetry" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
+lsp_client.workspace = true
+notifications.workspace = true
+palette.workspace = true
+settings.workspace = true
+telemetry.workspace = true
+theme.workspace = true
+ui.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-ai_providers = { path = "../ai_providers" }
+ai_providers.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
-tempfile = "3"
+image = { workspace = true, features = ["png"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

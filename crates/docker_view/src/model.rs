@@ -7,8 +7,8 @@ use std::{
 };
 
 #[cfg(target_family = "wasm")]
-use crate::athas_docker;
-use athas_docker::{DockerComposeService, DockerContainer, DockerImage, DockerNetwork, DockerVolume};
+use crate::docker;
+use docker::{DockerComposeService, DockerContainer, DockerImage, DockerNetwork, DockerVolume};
 
 /// How a state reads: the colour of its dot and label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

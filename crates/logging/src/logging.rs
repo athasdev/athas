@@ -133,10 +133,19 @@ impl FileLogger {
     }
 }
 
-/// Records from this workspace's crates (built from relative paths) and from Athas's own crates
-/// it links by path.
+/// Records from this workspace's crates: the file rustc gives is relative to the workspace for a
+/// crate built in it, and absolute for one built elsewhere (a `cargo install`, a test run from
+/// another directory), so both spellings count. A package out of the cargo home never does,
+/// whatever its own folders are called.
 fn is_athas_record(target: &str, file: Option<&str>) -> bool {
-    target.starts_with("athas") || file.is_some_and(|file| file.starts_with("crates/") || file.starts_with("crates\\"))
+    target.starts_with("athas") || file.is_some_and(in_workspace)
+}
+
+fn in_workspace(file: &str) -> bool {
+    if file.contains("/.cargo/") || file.contains("\\.cargo\\") {
+        return false;
+    }
+    file.starts_with("crates/") || file.starts_with("crates\\") || file.contains("/crates/") || file.contains("\\crates\\")
 }
 
 impl Log for FileLogger {
@@ -313,8 +322,10 @@ mod tests {
     #[test]
     fn athas_records_are_told_apart_from_dependencies() {
         assert!(is_athas_record("editor::lsp", Some("crates/editor/src/lsp.rs")));
-        assert!(is_athas_record("athas_project::watcher", Some("/Users/x/athas/crates/project/src/watcher/mod.rs")));
+        assert!(is_athas_record("project::watcher", Some("/Users/x/athas/crates/project/src/watcher/mod.rs")));
         assert!(!is_athas_record("wgpu_core", Some("/Users/x/.cargo/registry/src/wgpu-core/src/lib.rs")));
+        // A dependency whose own folders are called `crates` is still not ours.
+        assert!(!is_athas_record("gpui", Some("/Users/x/.cargo/git/checkouts/zed/crates/gpui/src/app.rs")));
         assert!(!is_athas_record("notify", None));
 
         let line = format_line(

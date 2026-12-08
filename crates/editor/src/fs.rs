@@ -60,12 +60,12 @@ impl FileBackend for LocalFs {
         Ok(decode(bytes, metadata.modified().ok()))
     }
 
-    /// Replaces the text atomically through `athas_project`'s writer (`write_local_file`): a
+    /// Replaces the text atomically through `project`'s writer (`write_local_file`): a
     /// symlink is written through, a byte order mark and the file's permissions are kept, and a
     /// read-only file is refused.
     fn save(&self, path: &Path, text: &str) -> Result<Option<SystemTime>> {
         #[cfg(not(target_family = "wasm"))]
-        athas_project::local_fs::write_text(path, text.to_string()).map_err(|error| anyhow::anyhow!("saving {}: {error}", path.display()))?;
+        project::local_fs::write_text(path, text.to_string()).map_err(|error| anyhow::anyhow!("saving {}: {error}", path.display()))?;
         #[cfg(target_family = "wasm")]
         std::fs::write(path, text).with_context(|| format!("saving {}", path.display()))?;
         Ok(self.modified(path))
@@ -73,8 +73,8 @@ impl FileBackend for LocalFs {
 
     #[cfg(not(target_family = "wasm"))]
     fn save_checked(&self, path: &Path, text: &str, expected: &str) -> Result<Option<SystemTime>> {
-        let digest = athas_project::local_fs::ExpectedFileDigest::of(expected);
-        athas_project::local_fs::write_text_checked(path, Some(digest), text.to_string())
+        let digest = project::local_fs::ExpectedFileDigest::of(expected);
+        project::local_fs::write_text_checked(path, Some(digest), text.to_string())
             .map_err(|error| anyhow::anyhow!("saving {}: {error}", path.display()))?;
         Ok(self.modified(path))
     }

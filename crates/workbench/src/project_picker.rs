@@ -833,7 +833,7 @@ fn create_project(source: NewProjectSource, repository: &str, location: &str, na
     }
     if source == NewProjectSource::Clone {
         #[cfg(not(target_family = "wasm"))]
-        return athas_version_control::git_clone(repository.to_string(), destination.to_string());
+        return version_control::git_clone(repository.to_string(), destination.to_string());
         #[cfg(target_family = "wasm")]
         return Err(format!("Cloning {repository} needs the desktop app"));
     }

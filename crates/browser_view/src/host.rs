@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
-use athas_browser::BrowserEvent;
+use browser::BrowserEvent;
 use futures::channel::mpsc::UnboundedSender;
 
 use crate::{
@@ -57,7 +57,7 @@ pub struct CreateOptions {
     pub bounds: Rect,
     pub zoom: f64,
     pub corner_radius: f64,
-    pub key_bindings: Vec<athas_browser::BrowserKeyBinding>,
+    pub key_bindings: Vec<browser::BrowserKeyBinding>,
     pub events: UnboundedSender<NativeEvent>,
 }
 
@@ -68,7 +68,7 @@ pub struct Host {
     /// What to load once the slot shows; pages are made the first time they show.
     pub pending: Option<Content>,
     pub zoom: f64,
-    pub key_bindings: Vec<athas_browser::BrowserKeyBinding>,
+    pub key_bindings: Vec<browser::BrowserKeyBinding>,
     pub occlusion: Occlusion,
     /// The picture under workbench UI over the page.
     pub snapshot: Option<Arc<gpui::Image>>,

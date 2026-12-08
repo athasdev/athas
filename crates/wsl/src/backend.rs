@@ -33,7 +33,7 @@ pub fn run(distro: &str, arguments: &[&str], stdin: Option<&[u8]>) -> Result<Vec
     if !cfg!(windows) {
         bail!("WSL is only available on Windows");
     }
-    let mut command = athas_wsl::exec_command(distro);
+    let mut command = wsl_core::exec_command(distro);
     command
         .args(arguments)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -71,11 +71,11 @@ impl WslFs {
     }
 }
 
-fn list(path: &WslPath) -> Result<Vec<athas_wsl::WslFileEntry>> {
-    athas_wsl::read_directory(&path.distro, &path.linux_path).map_err(text_error)
+fn list(path: &WslPath) -> Result<Vec<wsl_core::WslFileEntry>> {
+    wsl_core::read_directory(&path.distro, &path.linux_path).map_err(text_error)
 }
 
-fn snapshot(entries: &[athas_wsl::WslFileEntry]) -> Snapshot {
+fn snapshot(entries: &[wsl_core::WslFileEntry]) -> Snapshot {
     entries.iter().map(|entry| (entry.name.clone(), (entry.is_dir, entry.size))).collect()
 }
 
@@ -104,13 +104,13 @@ impl Fs for WslFs {
 
     fn read_to_string(&self, path: &Path) -> Result<String> {
         let file = wsl_path(path)?;
-        athas_wsl::read_file(&file.distro, &file.linux_path).map_err(text_error)
+        wsl_core::read_file(&file.distro, &file.linux_path).map_err(text_error)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
         wsl_path(path)
             .ok()
-            .and_then(|path| athas_wsl::symlink_info(&path.distro, &path.linux_path).ok())
+            .and_then(|path| wsl_core::symlink_info(&path.distro, &path.linux_path).ok())
             .is_some_and(|info| info.is_dir)
     }
 
@@ -120,7 +120,7 @@ impl Fs for WslFs {
 
     fn create_file(&self, path: &Path) -> Result<()> {
         let file = wsl_path(path)?;
-        athas_wsl::create_file(&file.distro, &file.linux_path).map_err(text_error)
+        wsl_core::create_file(&file.distro, &file.linux_path).map_err(text_error)
     }
 
     fn create_dir(&self, path: &Path) -> Result<()> {
@@ -128,7 +128,7 @@ impl Fs for WslFs {
         if test_exists(&folder) {
             bail!("{} already exists", folder.linux_path);
         }
-        athas_wsl::create_directory(&folder.distro, &folder.linux_path).map_err(text_error)
+        wsl_core::create_directory(&folder.distro, &folder.linux_path).map_err(text_error)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
@@ -140,7 +140,7 @@ impl Fs for WslFs {
         if !from.distro.eq_ignore_ascii_case(&to.distro) {
             bail!("Moving between WSL distributions is not supported");
         }
-        athas_wsl::rename_path(&from.distro, &from.linux_path, &to.linux_path).map_err(text_error)
+        wsl_core::rename_path(&from.distro, &from.linux_path, &to.linux_path).map_err(text_error)
     }
 
     fn copy(&self, from: &Path, to: &Path) -> Result<()> {
@@ -151,7 +151,7 @@ impl Fs for WslFs {
         if test_exists(&to) {
             bail!("{} already exists", to.linux_path);
         }
-        athas_wsl::copy_path(&from.distro, &from.linux_path, &to.linux_path, true).map_err(text_error)
+        wsl_core::copy_path(&from.distro, &from.linux_path, &to.linux_path, true).map_err(text_error)
     }
 
     fn trash(&self, path: &Path) -> Result<()> {
@@ -163,7 +163,7 @@ impl Fs for WslFs {
         if target.linux_path == "/" {
             bail!("Refusing to delete /");
         }
-        athas_wsl::delete_path(&target.distro, &target.linux_path, true).map_err(text_error)
+        wsl_core::delete_path(&target.distro, &target.linux_path, true).map_err(text_error)
     }
 
     fn watch(&self, root: &Path, on_change: Box<dyn Fn(Changes) + Send + Sync>) -> Result<Box<dyn Any + Send>> {
@@ -242,13 +242,13 @@ impl FileAccess for WslFiles {
         if size > MAX_FILE_SIZE {
             return Ok(Contents::TooLarge(size));
         }
-        let bytes = athas_wsl::read_file_bytes(&file.distro, &file.linux_path).map_err(text_error)?;
+        let bytes = wsl_core::read_file_bytes(&file.distro, &file.linux_path).map_err(text_error)?;
         Ok(remote::files::decode(bytes, Some(modified)))
     }
 
     fn save(&self, path: &Path, text: &str) -> Result<Option<SystemTime>> {
         let file = wsl_path(path)?;
-        athas_wsl::write_file(&file.distro, &file.linux_path, text.as_bytes()).map_err(text_error)?;
+        wsl_core::write_file(&file.distro, &file.linux_path, text.as_bytes()).map_err(text_error)?;
         Ok(stat(&file).ok().map(|(_, modified)| modified))
     }
 
@@ -256,7 +256,7 @@ impl FileAccess for WslFiles {
     /// a change made there between the check and the write is never overwritten.
     fn save_checked(&self, path: &Path, text: &str, expected: &str) -> Result<Option<SystemTime>> {
         let file = wsl_path(path)?;
-        athas_wsl::write_file_checked(&file.distro, &file.linux_path, text, Some(expected)).map_err(text_error)?;
+        wsl_core::write_file_checked(&file.distro, &file.linux_path, text, Some(expected)).map_err(text_error)?;
         Ok(stat(&file).ok().map(|(_, modified)| modified))
     }
 
@@ -281,12 +281,12 @@ impl GitRunner for WslGitRunner {
 /// The repository containing a `wsl://` path, if `git` is installed in the distribution.
 pub fn discover_git(path: &Path) -> Option<RemoteGit> {
     let folder = parse_path(path)?;
-    if !athas_wsl::git_available(&folder.distro) {
+    if !wsl_core::git_available(&folder.distro) {
         return None;
     }
     let runner = Arc::new(WslGitRunner { distro: folder.distro.clone() });
     let top = runner.run(&folder.linux_path, &["rev-parse", "--show-toplevel"], None).ok()?;
-    let root = WslPath { distro: folder.distro, linux_path: athas_wsl::normalize_linux_path(top.trim()) };
+    let root = WslPath { distro: folder.distro, linux_path: wsl_core::normalize_linux_path(top.trim()) };
     Some(RemoteGit::with_runner(PathBuf::from(format(&root)), root.linux_path, runner))
 }
 

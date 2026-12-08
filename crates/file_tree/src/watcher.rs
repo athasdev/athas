@@ -94,7 +94,7 @@ impl ProjectWatcher {
         }
         #[cfg(not(target_family = "wasm"))]
         {
-            self.guards.keys().any(|root| athas_project::reports_changes(root, path))
+            self.guards.keys().any(|root| project::reports_changes(root, path))
         }
         #[cfg(target_family = "wasm")]
         {

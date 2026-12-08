@@ -9,26 +9,29 @@ publish.workspace = true
 path = "src/extensions.rs"
 
 [dependencies]
-paths = { path = "../paths" }
-web-time = "1"
+paths.workspace = true
+web-time.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-futures = "0.3"
-settings = { path = "../settings" }
-telemetry = { path = "../telemetry" }
-theme = { path = "../theme" }
+futures.workspace = true
+settings.workspace = true
+telemetry.workspace = true
+theme.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
-flate2 = "1"
+flate2.workspace = true
 hex = "0.4"
-sha2 = "0.10"
-tar = "0.4"
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-tooling = { path = "../tooling" }
+sha2.workspace = true
+tar.workspace = true
+ureq = { workspace = true, features = ["rustls"] }
+tooling.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

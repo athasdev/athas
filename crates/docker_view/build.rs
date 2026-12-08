@@ -5,7 +5,7 @@ use std::{env, fs, path::Path};
 
 fn main() {
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    let source = Path::new(&manifest).join("../../core/docker/src/types.rs");
+    let source = Path::new(&manifest).join("../docker/src/types.rs");
     println!("cargo:rerun-if-changed={}", source.display());
     let wasm = env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|families| families.split(',').any(|family| family == "wasm"));
     if !wasm {

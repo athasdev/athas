@@ -1,10 +1,9 @@
-//! The GitHub client the panel calls. On the desktop these are the old app's `athas-github`
+//! The GitHub client the panel calls. On the desktop these are the `github` crate's
 //! functions themselves; on the web they are [`crate::relay`]'s, which ask the workspace server to
-//! make the same calls with its token, and the types are the same definitions compiled from the
-//! crate's sources.
+//! make the same calls with its token, and the types are the `github` crate's models (built
+//! without its `native` feature).
 
-#[cfg(not(target_family = "wasm"))]
-pub use athas_github::*;
+pub use github::*;
 
 #[cfg(target_family = "wasm")]
-pub use crate::{models::*, relay::*, wire::*};
+pub use crate::{relay::*, wire::*};

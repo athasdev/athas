@@ -9,16 +9,19 @@ publish.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true
-account = { path = "../account" }
-agent_ui = { path = "../agent_ui" }
-ai_mcp = { path = "../ai_mcp" }
-claude_ide = { path = "../claude_ide" }
+account.workspace = true
+agent_ui.workspace = true
+ai_mcp.workspace = true
+claude_ide.workspace = true
 # The session reads the installed extensions for the sandboxes it could run in.
-extensions = { path = "../extensions" }
+extensions.workspace = true
 # The mock model and cloud service the scenes talk to.
-ai_providers = { path = "../ai_providers", features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+ai_providers = { workspace = true, features = ["test-support"] }
+image = { workspace = true, features = ["png"] }
 serde_json.workspace = true
-settings = { path = "../settings" }
-theme = { path = "../theme" }
-ui = { path = "../ui" }
+settings.workspace = true
+theme.workspace = true
+ui.workspace = true
+
+[lints]
+workspace = true

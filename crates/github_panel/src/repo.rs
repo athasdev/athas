@@ -1,5 +1,5 @@
 //! Which GitHub repository a project folder belongs to, read from its git remotes the way
-//! `athas-github` resolves it: the current branch's upstream remote first, then `origin`, then the
+//! `github` resolves it: the current branch's upstream remote first, then `origin`, then the
 //! rest.
 
 use std::path::{Path, PathBuf};

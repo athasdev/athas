@@ -6,7 +6,7 @@ use std::{
 };
 
 #[cfg(not(target_family = "wasm"))]
-use athas_fff_search::{FffGrepMatch, FffGrepOptions, FffSearch, FffSearchHit, GrepMode};
+use file_search::{FffGrepMatch, FffGrepOptions, FffSearch, FffSearchHit, GrepMode};
 #[cfg(target_family = "wasm")]
 pub use web_index::set_file_lister;
 #[cfg(target_family = "wasm")]
@@ -294,14 +294,14 @@ pub fn index_files_changed(root: &Path, paths: &[PathBuf], rescan: bool, cx: &mu
 
 /// Watcher paths as the index takes them, and whether any lies inside `.git`.
 #[cfg(not(target_family = "wasm"))]
-pub fn fff_changes(paths: &[PathBuf]) -> (Vec<athas_fff_search::FffFsChange>, bool) {
+pub fn fff_changes(paths: &[PathBuf]) -> (Vec<file_search::FffFsChange>, bool) {
     let git_changed = paths.iter().any(|path| path.components().any(|part| part.as_os_str() == ".git"));
     let changes = paths
         .iter()
         .filter(|path| !path.components().any(|part| part.as_os_str() == ".git"))
         .map(|path| {
             let metadata = std::fs::symlink_metadata(path).ok();
-            athas_fff_search::FffFsChange { path: path.clone(), removed: metadata.is_none(), is_dir: metadata.is_some_and(|metadata| metadata.is_dir()) }
+            file_search::FffFsChange { path: path.clone(), removed: metadata.is_none(), is_dir: metadata.is_some_and(|metadata| metadata.is_dir()) }
         })
         .collect();
     (changes, git_changed)

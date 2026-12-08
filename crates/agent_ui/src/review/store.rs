@@ -624,8 +624,8 @@ impl Store {
 #[cfg(not(target_family = "wasm"))]
 fn write_checked(path: &Path, expected: Option<Option<&str>>, text: &str) -> std::io::Result<()> {
     let written = match expected {
-        Some(expected) => athas_project::local_fs::write_text_checked(path, expected.map(athas_project::local_fs::ExpectedFileDigest::of), text.to_string()),
-        None => athas_project::local_fs::write_text(path, text.to_string()),
+        Some(expected) => project::local_fs::write_text_checked(path, expected.map(project::local_fs::ExpectedFileDigest::of), text.to_string()),
+        None => project::local_fs::write_text(path, text.to_string()),
     };
     written.map_err(std::io::Error::other)
 }

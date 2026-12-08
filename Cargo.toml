@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The original Rust crates are a workspace of their own (core/Cargo.toml).
-exclude = ["core"]
 
 [workspace.package]
 edition = "2024"
@@ -22,6 +20,115 @@ http_client = { package = "gpui-pre-http-client", version = "=0.3.14" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# libgit2 is built without its HTTPS/SSH transports: every remote operation shells out to the
+# git CLI, so neither native-tls nor OpenSSL comes in.
+git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+rusqlite = { version = "0.29", features = ["bundled"] }
+# rustls only (bundled webpki roots plus the OS trust store), no native-tls/OpenSSL.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots"] }
+# Outside dependencies more than one crate uses: one version for all of them.
+agent-client-protocol-schema = { version = "=1.9.1", default-features = false }
+block2 = "0.6"
+dunce = "1"
+flate2 = "1.0"
+futures = "0.3"
+getrandom = "0.2"
+ignore = "0.4"
+image = { version = "0.25", default-features = false }
+js-sys = "0.3"
+libc = "0.2"
+log = "0.4"
+objc2 = "0.6"
+portable-pty = "0.9"
+pulldown-cmark = { version = "0.13", default-features = false }
+raw-window-handle = "0.6"
+regex = "1.10"
+ropey = { version = "1.6", default-features = false }
+sha2 = "0.10"
+specta = "=2.0.0-rc.25"
+tar = "0.4"
+tempfile = "3.20.0"
+tungstenite = "0.27"
+unicode-segmentation = "1"
+ureq = { version = "3.5", default-features = false }
+url = "2.5"
+uuid = "1.0"
+walkdir = "2.5.0"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-time = "1"
+which = "7.0"
+zip = "9"
+# The workspace's own crates, so a crate names another with `<name>.workspace = true`.
+# `github` is only its models without the `native` feature (the web build).
+account = { path = "crates/account" }
+agent_ui = { path = "crates/agent_ui" }
+ai_mcp = { path = "crates/ai_mcp" }
+ai_providers = { path = "crates/ai_providers" }
+ai_tools = { path = "crates/ai_tools" }
+athas_server = { path = "crates/athas_server" }
+browser = { path = "crates/browser" }
+browser_view = { path = "crates/browser_view" }
+claude_ide = { path = "crates/claude_ide" }
+cli = { path = "crates/cli" }
+collaboration = { path = "crates/collaboration" }
+dap = { path = "crates/dap" }
+debugger_ui = { path = "crates/debugger_ui" }
+diagnostics_panel = { path = "crates/diagnostics_panel" }
+docker = { path = "crates/docker" }
+docker_view = { path = "crates/docker_view" }
+editor = { path = "crates/editor" }
+exec_path = { path = "crates/exec_path" }
+extension_host = { path = "crates/extension_host" }
+extensions = { path = "crates/extensions" }
+extensions_ui = { path = "crates/extensions_ui" }
+file_search = { path = "crates/file_search" }
+file_tree = { path = "crates/file_tree" }
+git_diff = { path = "crates/git_diff" }
+git_panel = { path = "crates/git_panel" }
+github = { path = "crates/github", default-features = false }
+github_panel = { path = "crates/github_panel" }
+keymap = { path = "crates/keymap" }
+local_history = { path = "crates/local_history" }
+logging = { path = "crates/logging" }
+lsp_client = { path = "crates/lsp_client" }
+markdown = { path = "crates/markdown" }
+multibuffer = { path = "crates/multibuffer" }
+notifications = { path = "crates/notifications" }
+onboarding = { path = "crates/onboarding" }
+outline_panel = { path = "crates/outline_panel" }
+palette = { path = "crates/palette" }
+paths = { path = "crates/paths" }
+platform = { path = "crates/platform" }
+previews = { path = "crates/previews" }
+project = { path = "crates/project" }
+remote = { path = "crates/remote" }
+run_actions = { path = "crates/run_actions" }
+runtime = { path = "crates/runtime" }
+sandbox = { path = "crates/sandbox" }
+search_panel = { path = "crates/search_panel" }
+secure_storage = { path = "crates/secure_storage" }
+settings = { path = "crates/settings" }
+settings_ui = { path = "crates/settings_ui" }
+telemetry = { path = "crates/telemetry" }
+terminal_view = { path = "crates/terminal_view" }
+test_support = { path = "crates/test_support" }
+theme = { path = "crates/theme" }
+tooling = { path = "crates/tooling" }
+ui = { path = "crates/ui" }
+util = { path = "crates/util" }
+version_control = { path = "crates/version_control" }
+viewer = { path = "crates/viewer" }
+web_protocol = { path = "crates/web_protocol" }
+workbench = { path = "crates/workbench" }
+workbench_api = { path = "crates/workbench_api" }
+workspace = { path = "crates/workspace" }
+wsl = { path = "crates/wsl" }
+wsl_core = { path = "crates/wsl_core" }
+
+[workspace.lints.clippy]
+uninlined_format_args = "allow"
+new_without_default = "allow"
 
 [patch.crates-io]
 # Builds for wasm without its PTY; see the crate's manifest.

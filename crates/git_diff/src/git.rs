@@ -26,7 +26,7 @@ const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// `path` (relative to the root) as it was at `commit`, as text (`git_file_at_commit`).
 #[cfg(not(target_family = "wasm"))]
 pub fn file_at_commit(root: &Path, commit: &str, path: &str) -> Result<String> {
-    athas_version_control::git_file_at_commit(root.to_string_lossy().into_owned(), commit.to_string(), path.to_string()).map_err(|error| anyhow!(error))
+    version_control::git_file_at_commit(root.to_string_lossy().into_owned(), commit.to_string(), path.to_string()).map_err(|error| anyhow!(error))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -339,7 +339,7 @@ fn disk_mode(path: &Path) -> u32 {
 /// Writes `text` as the index's version of `path`. Through git rather than libgit2, so the
 /// path's clean filters (autocrlf, eol, LFS) apply as they do to `git add`.
 fn write_index(root: &Path, path: &str, text: &[u8], mode: u32) -> Result<()> {
-    let host = athas_version_control::RepositoryHost::detect(&root.to_string_lossy());
+    let host = version_control::RepositoryHost::detect(&root.to_string_lossy());
     let output = host.git().args(["hash-object", "-w", "--stdin", "--path", path]).stdin(text.to_vec()).run("hash-object")?;
     let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
     host.git().args(["update-index", "--add", "--cacheinfo", &format!("{mode:o},{id},{path}")]).run("update-index")?;

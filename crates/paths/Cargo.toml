@@ -10,3 +10,6 @@ path = "src/paths.rs"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
+
+[lints]
+workspace = true

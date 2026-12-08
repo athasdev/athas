@@ -25,8 +25,6 @@ build rather than work on it, pass `--release`.
 - `crates/`: the app, one crate per part (`workbench` is the window's shell, `editor`, `agent_ui`,
   `git_panel`, `terminal_view`, `settings_ui`, ...; `ui` and `theme` hold the shared controls and
   design tokens).
-- `core/`: the Rust crates the app is built on (git, LSP, terminal, database, ACP, ...), a
-  workspace of their own that the app uses by path.
 - `extensions/official/`: the official extension manifests.
 
 ## Checking the UI without a window
