@@ -370,10 +370,13 @@ impl Editor {
                 || index.tab_size != tab_size
                 || index.fold_generation != self.folds.generation
                 || index.blocks != blocks
+                || index.indent_mode != self.wrapping_indent_mode()
         });
         if stale {
             let hidden = self.folds.hidden();
-            self.wrap_index = Some(Arc::new(WrapIndex::build_with_blocks(buffer, columns, tab_size, &hidden, self.folds.generation, blocks)));
+            let mode = self.wrapping_indent_mode().to_string();
+            let buffer = &self.document.buffer;
+            self.wrap_index = Some(Arc::new(WrapIndex::build_with_blocks(buffer, columns, tab_size, &hidden, self.folds.generation, blocks, &mode)));
         }
         self.wrap_index.clone()
     }

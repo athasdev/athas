@@ -57,6 +57,7 @@ pub static SETTING_DEFS: &[SettingDef] = &[
     SettingDef { tab: "editor", section: Some("Display"), label: "Line Numbers", description: None, key: Some("lineNumbers"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Relative Line Numbers", description: Some("In Vim mode"), key: Some("vimRelativeLineNumbers"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Word Wrap", description: None, key: Some("wordWrap"), kind: SettingKind::Toggle },
+    SettingDef { tab: "editor", section: Some("Display"), label: "Wrapping Indent", description: Some("Where a wrapped line's later rows start"), key: Some("wrappingIndent"), kind: SettingKind::Select(&[("none", "None"), ("indent", "Indent"), ("deep-indent", "Deep Indent")]) },
     SettingDef { tab: "editor", section: Some("Display"), label: "Render Whitespace", description: None, key: Some("renderWhitespace"), kind: SettingKind::Select(&[("none", "None"), ("boundary", "Boundary"), ("trailing", "Trailing"), ("all", "All")]) },
     SettingDef { tab: "editor", section: Some("Display"), label: "Indent Guides", description: None, key: Some("renderIndentGuides"), kind: SettingKind::Toggle },
     SettingDef { tab: "editor", section: Some("Display"), label: "Rulers", description: Some("Comma-separated columns"), key: Some("editorRulers"), kind: SettingKind::Columns },

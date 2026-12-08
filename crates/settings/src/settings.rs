@@ -86,6 +86,10 @@ pub struct Settings {
     pub tab_size: f64,
     #[serde(rename = "wordWrap")]
     pub word_wrap: bool,
+    /// Where a wrapped line's later rows start: `none` at the left edge, `indent` under the
+    /// line's own indentation, `deep-indent` one level in from it.
+    #[serde(rename = "wrappingIndent")]
+    pub wrapping_indent: String,
     #[serde(rename = "lineNumbers")]
     pub line_numbers: bool,
     #[serde(rename = "renderWhitespace")]
@@ -444,6 +448,7 @@ impl Default for Settings {
             editor_line_height: 1.4,
             tab_size: 2.0,
             word_wrap: false,
+            wrapping_indent: "none".into(),
             line_numbers: true,
             render_whitespace: "none".into(),
             render_indent_guides: true,

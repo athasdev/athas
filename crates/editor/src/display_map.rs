@@ -57,15 +57,26 @@ pub struct WrapIndex {
     /// Hidden line ranges (inclusive), sorted and disjoint; the line before each is its header.
     hidden: Vec<(usize, usize)>,
     pub blocks: Blocks,
+    /// Where a wrapped line's later rows start (`wrappingIndent`), so the index counts the rows
+    /// the element will draw.
+    pub indent_mode: String,
 }
 
 impl WrapIndex {
     #[cfg(test)]
     pub fn build(buffer: &Buffer, columns: Option<usize>, tab_size: usize, hidden: &[(usize, usize)], fold_generation: usize) -> Self {
-        Self::build_with_blocks(buffer, columns, tab_size, hidden, fold_generation, Blocks::default())
+        Self::build_with_blocks(buffer, columns, tab_size, hidden, fold_generation, Blocks::default(), "none")
     }
 
-    pub fn build_with_blocks(buffer: &Buffer, columns: Option<usize>, tab_size: usize, hidden: &[(usize, usize)], fold_generation: usize, blocks: Blocks) -> Self {
+    pub fn build_with_blocks(
+        buffer: &Buffer,
+        columns: Option<usize>,
+        tab_size: usize,
+        hidden: &[(usize, usize)],
+        fold_generation: usize,
+        blocks: Blocks,
+        indent_mode: &str,
+    ) -> Self {
         let mut row_starts = Vec::with_capacity(buffer.line_count() + 1);
         let mut row = 0u32;
         let mut folds = hidden.iter().peekable();
@@ -85,14 +96,24 @@ impl WrapIndex {
                         1
                     } else {
                         let text: String = text.chars().filter(|ch| *ch != '\n').collect();
-                        wrap_boundaries(&text, columns, tab_size).len()
+                        let indent = wrapping_indent(&text, indent_mode, tab_size);
+                        wrap_boundaries_indented(&text, columns, tab_size, indent).len()
                     }
                 }
             };
             row += (rows + Blocks::rows(&blocks.above, line) + Blocks::rows(&blocks.below, line)) as u32;
         }
         row_starts.push(row);
-        Self { version: buffer.version(), columns, tab_size, fold_generation, row_starts, hidden: hidden.to_vec(), blocks }
+        Self {
+            version: buffer.version(),
+            columns,
+            tab_size,
+            fold_generation,
+            row_starts,
+            hidden: hidden.to_vec(),
+            blocks,
+            indent_mode: indent_mode.to_string(),
+        }
     }
 
     /// The hidden range `line` is in.
@@ -213,10 +234,19 @@ impl<'a> DisplayMap<'a> {
     }
 
     /// The byte ranges, within the line's text, of the rows `line` is drawn on.
+    /// How far `text`'s later rows are pushed in, which is what the index counted with.
+    pub fn wrapping_indent(&self, text: &str) -> usize {
+        match self.wrap {
+            Some(wrap) => wrapping_indent(text, &wrap.indent_mode, self.tab_size),
+            None => 0,
+        }
+    }
+
     pub fn line_segments(&self, text: &str) -> Vec<Range<usize>> {
         match self.wrap.and_then(|wrap| wrap.columns) {
             Some(columns) => {
-                let starts = wrap_boundaries(text, columns, self.tab_size);
+                let indent = self.wrapping_indent(text);
+                let starts = wrap_boundaries_indented(text, columns, self.tab_size, indent);
                 let mut segments = Vec::with_capacity(starts.len());
                 for (index, start) in starts.iter().enumerate() {
                     let end = starts.get(index + 1).copied().unwrap_or(text.len());
@@ -316,8 +346,24 @@ pub fn expand_tabs(text: &str, tab_size: usize) -> (String, Option<Vec<usize>>) 
 
 /// Where each row of a wrapped line starts (the first is always 0). Breaks after whitespace when
 /// the row has some, otherwise mid-word.
-pub fn wrap_boundaries(text: &str, columns: usize, tab_size: usize) -> Vec<usize> {
+/// How far a wrapped line's later rows are pushed in, in columns. `none` keeps them at the left
+/// edge; `indent` puts them under the line's own indentation; `deep-indent` adds one level to
+/// that, so they sit in from the content rather than level with it.
+pub fn wrapping_indent(text: &str, mode: &str, tab_size: usize) -> usize {
+    if mode == "none" {
+        return 0;
+    }
+    let indent = display_column(text, text.find(|ch: char| !ch.is_whitespace()).unwrap_or(0), tab_size);
+    let indent = if mode == "deep-indent" { indent + tab_size.max(1) } else { indent };
+    // A row needs room to hold something; a deeply indented line keeps most of the box.
+    indent.min(32)
+}
+
+/// Where each row of `text` starts, wrapping at `columns`. Rows after the first are pushed in by
+/// `indent` columns and have that much less room, so a wrapped line keeps its shape.
+pub fn wrap_boundaries_indented(text: &str, columns: usize, tab_size: usize, indent: usize) -> Vec<usize> {
     let columns = columns.max(8);
+    let later = columns.saturating_sub(indent).max(8);
     let mut starts = vec![0];
     let mut column = 0;
     let mut row_start = 0;
@@ -325,7 +371,8 @@ pub fn wrap_boundaries(text: &str, columns: usize, tab_size: usize) -> Vec<usize
     let mut chars = text.char_indices().peekable();
     while let Some((byte, ch)) = chars.next() {
         let next = advance_column(column, ch, tab_size);
-        if next > columns && byte > row_start {
+        let room = if starts.len() == 1 { columns } else { later };
+        if next > room && byte > row_start {
             let start = match last_break {
                 Some(after_space) if after_space > row_start => after_space,
                 _ => byte,
@@ -343,6 +390,10 @@ pub fn wrap_boundaries(text: &str, columns: usize, tab_size: usize) -> Vec<usize
         }
     }
     starts
+}
+
+pub fn wrap_boundaries(text: &str, columns: usize, tab_size: usize) -> Vec<usize> {
+    wrap_boundaries_indented(text, columns, tab_size, 0)
 }
 
 #[cfg(test)]
@@ -389,7 +440,7 @@ mod tests {
     fn blocks_take_rows_between_lines() {
         let buffer = Buffer::new("zero\none\ntwo\nthree");
         let blocks = Blocks { above: vec![(1, 1)], below: vec![(2, 3)] };
-        let index = WrapIndex::build_with_blocks(&buffer, None, 4, &[], 0, blocks);
+        let index = WrapIndex::build_with_blocks(&buffer, None, 4, &[], 0, blocks, "none");
         let map = DisplayMap::new(&buffer, 4, Some(&index));
         assert_eq!(map.row_count(), 8);
         assert_eq!(map.row_kind(0), RowKind::Text { line: 0, sub_row: 0 });
@@ -425,5 +476,36 @@ mod tests {
         let map = DisplayMap::new(&buffer, 4, Some(&index));
         assert_eq!(map.row_count(), 1);
         assert_eq!(map.row_to_line(0), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod wrapping_indent_tests {
+    use super::*;
+
+    #[test]
+    fn later_rows_keep_the_lines_shape() {
+        // Four spaces of indent, then words that have to wrap at 20 columns.
+        let line = "    alpha bravo charlie delta echo";
+        assert_eq!(wrapping_indent(line, "none", 4), 0);
+        assert_eq!(wrapping_indent(line, "indent", 4), 4, "under the line's own indentation");
+        assert_eq!(wrapping_indent(line, "deep-indent", 4), 8, "one level in from it");
+        assert_eq!(wrapping_indent("alpha", "deep-indent", 4), 4, "a line with no indent still gets the level");
+        assert_eq!(wrapping_indent("\tx", "indent", 4), 4, "a tab counts as its stop");
+
+        let flat = wrap_boundaries_indented(line, 20, 4, 0);
+        let pushed = wrap_boundaries_indented(line, 20, 4, 8);
+        assert!(pushed.len() >= flat.len(), "less room per row cannot mean fewer rows: {flat:?} then {pushed:?}");
+        assert_eq!(flat[0], 0);
+        assert_eq!(pushed[0], 0, "the first row starts where the line does either way");
+        assert_eq!(wrap_boundaries(line, 20, 4), flat, "no indent is the old behaviour");
+    }
+
+    #[test]
+    fn a_row_always_has_room_for_something() {
+        // An indent wider than the box would leave nothing: each row still takes characters.
+        let starts = wrap_boundaries_indented("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 12, 4, 100);
+        assert!(starts.len() > 1);
+        assert!(starts.windows(2).all(|pair| pair[1] > pair[0]), "rows move forward: {starts:?}");
     }
 }

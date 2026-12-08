@@ -85,6 +85,9 @@ pub(crate) struct RowHit {
     /// Buffer byte (relative to `start`) to display byte, when the row has tabs.
     pub tab_map: Option<Vec<usize>>,
     pub top: Pixels,
+    /// How far in the row starts: 0 for a line's first row, and `wrappingIndent` for the rows a
+    /// soft wrap put after it. Every x this row reports already has it in.
+    pub indent: Pixels,
 }
 
 impl RowHit {
@@ -107,15 +110,17 @@ impl RowHit {
         let relative = offset.saturating_sub(self.start);
         let shaped_len = self.shaped.len();
         let display = self.display_index(relative.min(self.len));
-        if display <= shaped_len {
+        let x = if display <= shaped_len {
             self.shaped.x_for_index(display)
         } else {
             self.shaped.width + char_width * (display - shaped_len) as f32
-        }
+        };
+        self.indent + x
     }
 
     pub fn offset_for_x(&self, x: Pixels) -> usize {
-        let display = self.shaped.closest_index_for_x(x.max(px(0.)));
+        // The row's own x: a wrapped row is drawn in from the left edge.
+        let display = self.shaped.closest_index_for_x((x - self.indent).max(px(0.)));
         let mut relative = self.buffer_index(display).min(self.len);
         // The end of a wrapped row is drawn at the start of the next row.
         if !self.last_in_line && relative >= self.len && self.len > 0 {
@@ -653,6 +658,8 @@ struct RowPlan {
     last_in_line: bool,
     start: usize,
     text: String,
+    /// The line's wrapping indent in columns; it applies to every row but the first.
+    indent: usize,
 }
 
 impl Editor {
@@ -794,6 +801,7 @@ impl Editor {
                 let text = buffer.line(line);
                 let line_start = buffer.line_start(line);
                 let segments = map.line_segments(&text);
+                let line_indent = map.wrapping_indent(&text);
                 for (index, segment) in segments.iter().enumerate() {
                     if row >= last_row {
                         break 'lines;
@@ -816,6 +824,7 @@ impl Editor {
                         last_in_line: index + 1 == segments.len(),
                         start: line_start + segment.start,
                         text: text[segment.start..end].to_string(),
+                        indent: line_indent,
                     });
                     row += 1;
                 }
@@ -1004,6 +1013,7 @@ impl Editor {
                 shaped,
                 tab_map,
                 top: text_bounds.top() + line_height * plan.row as f32 - self.scroll.y,
+                indent: if plan.first_in_line { px(0.) } else { char_width * plan.indent as f32 },
             });
         }
         // Soft-wrapped rows end where the next one starts, not at the cut.
@@ -1034,7 +1044,7 @@ impl Editor {
         }
         self.scroll.x = self.scroll.x.clamp(px(0.), max_scroll_x.max(self.scroll.x.min(px(0.))));
         let origin = point(text_bounds.left() - self.scroll.x, text_bounds.top() - self.scroll.y);
-        let row_origin = |row: &RowHit| point(origin.x, row.top);
+        let row_origin = |row: &RowHit| point(origin.x + row.indent, row.top);
 
         let mut hint_dots: Vec<PaintQuad> = Vec::new();
         let dot = px(2.);
@@ -1113,7 +1123,7 @@ impl Editor {
                 if !plan.last_in_line || !self.folds.is_folded(plan.line) {
                     continue;
                 }
-                let left = origin.x + row.shaped.width + char_width;
+                let left = origin.x + row.indent + row.shaped.width + char_width;
                 let pill = Bounds::new(point(left, row.top + px(2.)), size(char_width * 3., line_height - px(4.)));
                 underlays.push(fill(pill, colors.field).corner_radii(px(3.)).border_widths(px(1.)).border_color(colors.border));
                 placeholder_glyphs.push((dots.clone(), point(pill.left() + (pill.size.width - dots.width) / 2., row.top)));
@@ -1542,7 +1552,7 @@ impl Editor {
                 }],
                 None,
             );
-            let at = point(origin.x + row.shaped.width + char_width * 4., row.top);
+            let at = point(origin.x + row.indent + row.shaped.width + char_width * 4., row.top);
             blame_hit = Some((Bounds::new(at, size(shaped.width, line_height)), relative_from));
             glyphs.push((shaped, at));
         }

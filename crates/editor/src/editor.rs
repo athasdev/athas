@@ -523,6 +523,8 @@ pub struct Editor {
     pub(crate) wrap_index: Option<Arc<WrapIndex>>,
     /// Cmd-Alt-Z flips soft wrap for this editor, over the setting.
     wrap_override: Option<bool>,
+    /// `wrappingIndent`, kept here so the row index can be built without a `cx`.
+    wrapping_indent: String,
     pub(crate) autoscroll: Option<Autoscroll>,
     /// Smooth Scrolling (`editorSmoothScrolling`): a jump the next frame eases into, from the
     /// offset it starts at, and the glide under way.
@@ -678,6 +680,7 @@ impl Editor {
             scroll: point(px(0.), px(0.)),
             wrap_index: None,
             wrap_override: None,
+            wrapping_indent: "none".into(),
             autoscroll: None,
             smooth_from: None,
             scroll_animation: None,
@@ -946,6 +949,11 @@ impl Editor {
             document.auto_close = auto_close;
         });
         let settings = settings::get(cx);
+        if self.wrapping_indent != settings.wrapping_indent {
+            self.wrapping_indent = settings.wrapping_indent.clone();
+            // The rows a line takes change with it, so the index must be built again.
+            self.wrap_index = None;
+        }
         let vim = settings.vim_mode || demo("vim");
         let large_file_limit = large_file_limit(settings.large_file_threshold_mb);
         let auto_save = settings.auto_save;
@@ -1008,6 +1016,12 @@ impl Editor {
 
     pub(crate) fn soft_wrap(&self, cx: &App) -> bool {
         self.wrap_override.unwrap_or(settings::get(cx).word_wrap)
+    }
+
+    /// Where a wrapped line's later rows start (`wrappingIndent`). Kept on the view because the
+    /// row index is built without a `cx`.
+    pub(crate) fn wrapping_indent_mode(&self) -> &str {
+        &self.wrapping_indent
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
