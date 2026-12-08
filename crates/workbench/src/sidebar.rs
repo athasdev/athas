@@ -1,6 +1,6 @@
 use ui::scale::px;
 use gpui::{
-    Anchor, App, Context, Focusable as _, IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, div,
+    Anchor, App, Context, Div, Focusable as _, IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, div,
     point,
     prelude::*,
 };
@@ -12,6 +12,40 @@ use ui::{
 use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_time};
 
 use crate::{Drag, Workbench};
+
+/// A tool that floats over the centre in a narrow window: the sidebar, or the Inbox. It lies
+/// inside the shell, flush with its edges, so the title row and its sidebar toggle stay above it
+/// and take their own clicks (#817), and a press on the backdrop behind it puts it away.
+///
+/// Solid even with glass on, and with a shadow: it floats over the centre, not the desktop, and a
+/// see-through surface showed the editor's text under the tool.
+pub(crate) fn narrow_overlay(
+    id: &'static str,
+    width: Pixels,
+    dismiss: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    content: impl IntoElement,
+    cx: &App,
+) -> Div {
+    island(cx)
+        .absolute()
+        .inset_0()
+        .child(div().id(id).absolute().inset_0().occlude().on_click(dismiss))
+        .child(
+            island(cx)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(width)
+                .rounded(metrics::island_radius())
+                .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
+                .border_r_1()
+                .border_color(cx.theme().colors.border)
+                .shadow(cx.theme().shadows.popover.clone())
+                .occlude()
+                .child(content),
+        )
+}
 
 /// What every session row reads, gathered once for the whole list.
 pub(crate) struct SessionRowContext {
@@ -257,44 +291,15 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !narrow || !self.sidebar_overlay_open {
+        if !narrow || !self.sidebar_overlay_open || self.secondary.is_some() {
             return None;
         }
-        // It lies inside the shell, flush with its edges, so the title row and its sidebar
-        // toggle stay above it and take their own clicks (#817).
-        Some(
-            island(cx)
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .id("sidebar-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sidebar_overlay_open = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    island(cx)
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .w(px(self.state.layout.sidebar_width))
-                        .rounded(metrics::island_radius())
-                        // Solid even with glass on: it floats over the centre, not the desktop,
-                        // and a see-through surface showed the editor's text under the tool.
-                        .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
-                        .border_r_1()
-                        .border_color(cx.theme().colors.border)
-                        .shadow(cx.theme().shadows.popover.clone())
-                        .occlude()
-                        .child(self.render_sidebar(false, window, cx)),
-                ),
-        )
+        let content = self.render_sidebar(false, window, cx).into_any_element();
+        let dismiss = cx.listener(|this: &mut Workbench, _, _, cx| {
+            this.sidebar_overlay_open = false;
+            cx.notify();
+        });
+        Some(narrow_overlay("sidebar-backdrop", px(self.state.layout.sidebar_width), dismiss, content, cx))
     }
 
     /// The view the activity bar picked: the agents, or a project tool.
