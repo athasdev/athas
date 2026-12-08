@@ -33,7 +33,7 @@ pub enum FieldEvent {
 }
 
 /// The blocks the slash menu of Athas's rich editor inserts, as Markdown.
-const BLOCKS: [(&str, IconName, &str); 10] = [
+const BLOCKS: [(&str, IconName, &str); 12] = [
     ("Heading 1", IconName::Text, "# "),
     ("Heading 2", IconName::Text, "## "),
     ("Heading 3", IconName::Text, "### "),
@@ -44,7 +44,14 @@ const BLOCKS: [(&str, IconName, &str); 10] = [
     ("Code block", IconName::CodeBlock, "```\n\n```"),
     ("Divider", IconName::Minus, "\n---\n"),
     ("Table", IconName::Table, "| Column | Column |\n| --- | --- |\n|  |  |\n"),
+    ("Callout", IconName::Info, "> [!NOTE]\n> "),
+    ("Image", IconName::Image, "![](  )"),
 ];
+
+/// Whether what was pasted is an address rather than words: one scheme, no whitespace.
+fn is_address(text: &str) -> bool {
+    !text.contains(char::is_whitespace) && (text.contains("://") || text.starts_with("mailto:"))
+}
 
 /// Where a block's Markdown goes: on a line of its own.
 pub(crate) fn block_insertion(text: &str, cursor: usize, snippet: &str) -> String {
@@ -88,7 +95,7 @@ impl MarkdownField {
                 .auto_size(min_rows, 18)
                 .variant(TextAreaVariant::Ghost)
                 .placeholder(placeholder.to_string())
-                .highlighter(|text, cx| rich::highlights(text, &cx.theme().colors))
+                .highlighter(|text, caret, cx| rich::highlights(text, caret, &cx.theme().colors))
                 .line_scale(rich::line_scale)
         });
         let subscriptions = vec![
@@ -111,6 +118,36 @@ impl MarkdownField {
             cx.observe(&area, |_, _, cx| cx.notify()),
         ];
         Self { id: id.into(), area, repository_url, open_menu: None, disabled: false, slash: None, slash_scroll: gpui::ScrollHandle::new(), _subscriptions: subscriptions }
+    }
+
+    /// Draws nothing for the markers away from the caret: they take up no room until the line
+    /// they are on is the line being written on. For a field standing in for drawn text -- the
+    /// Markdown preview's blocks -- rather than one that is plainly a box to type Markdown in.
+    pub fn folding(self, cx: &mut Context<Self>) -> Self {
+        self.area.update(cx, |area, _| area.set_folding(rich::folds));
+        self
+    }
+
+    /// The family a run of code in the field is drawn in: the one the page draws code in.
+    pub fn code_font(self, font: SharedString, cx: &mut Context<Self>) -> Self {
+        self.area.update(cx, |area, _| area.set_code_font(Some(font)));
+        self
+    }
+
+    /// Draws the field in the type the text it stands in for is drawn in, so opening a block
+    /// for writing does not change how that block looks.
+    pub fn typography(self, text_size: Pixels, line_height: Pixels, font: Option<SharedString>, cx: &mut Context<Self>) -> Self {
+        self.set_typography(text_size, line_height, font, cx);
+        self
+    }
+
+    /// The same, after the field is built: a markdown field whose text has become a heading is
+    /// drawn as one from that keystroke on.
+    pub fn set_typography(&self, text_size: Pixels, line_height: Pixels, font: Option<SharedString>, cx: &mut Context<Self>) {
+        self.area.update(cx, |area, cx| {
+            area.set_typography(text_size, line_height, font);
+            cx.notify();
+        });
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -214,6 +251,24 @@ impl MarkdownField {
             }
         }
         if !command || keys.modifiers.alt {
+            return;
+        }
+        // An address pasted over words is the link those words become, as it is everywhere else
+        // worth writing in.
+        if keys.key == "v"
+            && !keys.modifiers.shift
+            && !self.area.read(cx).selected_range().is_empty()
+            && let Some(url) = cx.read_from_clipboard().and_then(|item| item.text()).map(|text| text.trim().to_string()).filter(|text| is_address(text))
+        {
+            cx.stop_propagation();
+            self.area.update(cx, |area, cx| {
+                let selection = area.selected_range();
+                let label = area.text()[selection.clone()].to_string();
+                let written = format!("[{label}]({url})");
+                let at = selection.start + written.len();
+                area.replace_range(selection, &written, cx);
+                area.select_range(at..at, cx);
+            });
             return;
         }
         let marker = match (keys.key.as_str(), keys.modifiers.shift) {
@@ -435,8 +490,37 @@ impl MarkdownField {
         self.area.update(cx, |area, cx| area.select_range(range, cx));
     }
 
+    /// Focuses the field with the caret at `at`, for a surface that puts it where it was asked
+    /// for rather than at the end.
+    pub fn focus_at(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.area.update(cx, |area, cx| {
+            let at = at.min(area.text().len());
+            area.select_range(at..at, cx);
+            area.focus(window, cx);
+        });
+    }
+
+    /// Whether the slash menu is up, so a surface that handles Enter or Tab around the field
+    /// leaves them to the menu while it is open.
+    pub fn slash_open(&self) -> bool {
+        self.slash.as_ref().is_some_and(|slash| !slash.commands.is_empty())
+    }
+
     /// The field underneath, for a caller that styles it.
     pub fn area(&self) -> &Entity<TextArea> {
         &self.area
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::is_address;
+
+    #[test]
+    fn an_address_is_one_scheme_and_no_spaces() {
+        assert!(is_address("https://athas.dev/docs"));
+        assert!(is_address("mailto:me@athas.dev"));
+        assert!(!is_address("see https://athas.dev"));
+        assert!(!is_address("a plain sentence"));
     }
 }

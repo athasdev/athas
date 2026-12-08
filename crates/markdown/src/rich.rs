@@ -5,9 +5,9 @@
 use std::ops::Range;
 
 use ui::scale::px;
-use gpui::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle,};
+use gpui::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, UnderlineStyle};
 use theme::ThemeColors;
-use ui::IconName;
+use ui::{IconName, TextAreaSpan};
 
 /// A styled piece of Markdown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,15 +33,20 @@ fn style(span: Span, colors: &ThemeColors) -> HighlightStyle {
         Span::Strong => style.font_weight = Some(FontWeight::SEMIBOLD),
         Span::Emphasis => style.font_style = Some(FontStyle::Italic),
         Span::Strikethrough => style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None }),
+        // The same fill the renderer draws a run of code on, so a block opened for writing keeps
+        // the code in it looking like code.
         Span::Code => {
             style.color = Some(colors.foreground);
-            style.background_color = Some(colors.accent);
+            style.background_color = Some(colors.field);
         }
         Span::Quote => {
             style.color = Some(colors.muted_foreground);
             style.font_style = Some(FontStyle::Italic);
         }
-        Span::LinkText => style.color = Some(colors.primary),
+        Span::LinkText => {
+            style.color = Some(colors.primary);
+            style.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(colors.primary.opacity(0.5)), wavy: false });
+        }
         Span::LinkUrl => style.color = Some(colors.subtle_foreground),
         Span::ListMarker => style.color = Some(colors.primary),
     }
@@ -62,9 +67,55 @@ pub fn line_scale(line: &str) -> f32 {
     }
 }
 
-/// The styles of `text` for the field, never overlapping.
-pub fn highlights(text: &str, colors: &ThemeColors) -> Vec<(Range<usize>, HighlightStyle)> {
-    spans(text).into_iter().map(|(range, span)| (range, style(span, colors))).collect()
+/// The styles of `text` for the field, never overlapping. A marker away from `caret` is drawn
+/// almost out of sight: the line reads as what it says, and the markers come back the moment
+/// the caret is on them -- the live preview an editor of Markdown is written in.
+pub fn highlights(text: &str, caret: Range<usize>, colors: &ThemeColors) -> Vec<TextAreaSpan> {
+    let written = written_lines(text, caret);
+    spans(text)
+        .into_iter()
+        .map(|(range, span)| {
+            let mut style = style(span, colors);
+            if span == Span::Marker && !(range.start >= written.start && range.end <= written.end) {
+                style.color = Some(colors.subtle_foreground.opacity(0.18));
+            }
+            TextAreaSpan::new(range, style).code(span == Span::Code)
+        })
+        .collect()
+}
+
+/// The pieces of `text` the field draws nothing for: the markers and link targets away from
+/// `caret`, so a line reads as what it says and comes back whole the moment the caret is on it.
+/// A marker that is a line of its own (a `---` rule) is left alone -- folding it would leave a
+/// blank line where a rule was written.
+pub fn folds(text: &str, caret: Range<usize>) -> Vec<Range<usize>> {
+    let written = written_lines(text, caret);
+    spans(text)
+        .into_iter()
+        .filter(|(range, span)| {
+            matches!(span, Span::Marker | Span::LinkUrl)
+                && !(range.start >= written.start && range.end <= written.end)
+                && line_of(text, range.start) != *range
+        })
+        .map(|(range, _)| range)
+        .collect()
+}
+
+/// The line `at` falls on, without its newline.
+fn line_of(text: &str, at: usize) -> Range<usize> {
+    let at = at.min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |end| at + end);
+    start..end
+}
+
+/// The lines `caret` touches, from the start of the first to the end of the last.
+fn written_lines(text: &str, caret: Range<usize>) -> Range<usize> {
+    let start = caret.start.min(text.len());
+    let end = caret.end.min(text.len());
+    let from = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    let to = text[end..].find('\n').map_or(text.len(), |at| end + at);
+    from..to
 }
 
 /// The Markdown spans of `text`, sorted and never overlapping.
@@ -138,7 +189,13 @@ fn inline_spans(line: &str, base: usize, out: &mut Vec<(Range<usize>, Span)>) {
         if rest.starts_with('`')
             && let Some(close) = rest[1..].find('`')
         {
-            out.push((at..at + close + 2, Span::Code));
+            // The ticks are markers of their own, so a field that folds markers draws the code
+            // without them -- as the page draws it.
+            out.push((at..at + 1, Span::Marker));
+            if close > 0 {
+                out.push((at + 1..at + close + 1, Span::Code));
+            }
+            out.push((at + close + 1..at + close + 2, Span::Marker));
             index += close + 2;
             continue;
         }
@@ -331,6 +388,40 @@ mod tests {
     }
 
     #[test]
+    fn markers_take_no_room_off_the_line_being_written_on() {
+        let text = "## Title\nA **word** and [a link](https://athas.dev)";
+        // On the heading, the second line's markers and the link's target are folded away.
+        let away = folds(text, 3..3);
+        let drawn: Vec<&str> = away.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(drawn, vec!["**", "**", "[", "](", "https://athas.dev", ")"]);
+        // With the caret on that line, nothing of it is folded -- only the heading's `## `.
+        let away = folds(text, text.len()..text.len());
+        let drawn: Vec<&str> = away.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(drawn, vec!["## "]);
+    }
+
+    #[test]
+    fn a_rule_is_a_marker_that_is_a_line_and_is_left_alone() {
+        let text = "Before\n\n---\n\nAfter";
+        assert!(folds(text, 0..0).is_empty());
+    }
+
+    #[test]
+    fn markers_fade_off_the_line_being_written_on() {
+        let colors = theme::ThemeRegistry::builtin(theme::ThemeOptions::default()).themes()[0].colors.clone();
+        let text = "## Title\nA **word** here";
+        let quiet = colors.subtle_foreground.opacity(0.18);
+        // The caret is on the heading, so its `## ` is drawn as a marker and the `**` below is not.
+        let on_heading = highlights(text, 3..3, &colors);
+        assert_eq!(on_heading[0].style.color, Some(colors.subtle_foreground));
+        assert!(on_heading.iter().any(|span| span.style.color == Some(quiet)));
+        // Move to the second line and the two swap over.
+        let on_body = highlights(text, text.len()..text.len(), &colors);
+        assert_eq!(on_body[0].style.color, Some(quiet));
+        assert!(!on_body.iter().skip(2).any(|span| span.style.color == Some(quiet)));
+    }
+
+    #[test]
     fn styles_markdown() {
         assert_eq!(kinds("## Title"), vec![("## ", Span::Marker), ("Title", Span::Heading)]);
         assert_eq!(kinds("> said"), vec![("> ", Span::Marker), ("said", Span::Quote)]);
@@ -344,7 +435,7 @@ mod tests {
                 ("_", Span::Marker),
                 ("c", Span::Emphasis),
                 ("_", Span::Marker),
-                ("`d`", Span::Code),
+                ("`", Span::Marker), ("d", Span::Code), ("`", Span::Marker),
                 ("~~", Span::Marker),
                 ("e", Span::Strikethrough),
                 ("~~", Span::Marker),

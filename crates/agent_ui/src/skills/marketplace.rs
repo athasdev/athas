@@ -8,6 +8,49 @@ use serde_json::{Map, Value};
 
 use super::SettingSkill;
 
+/// Where a catalog skill is read from, so every row can say so at a glance. Skills will come
+/// from more than one place -- our own catalog, a repository, a registry we sync -- and a row
+/// that does not name its source is a row you cannot judge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkillOrigin {
+    /// Athas's own catalog.
+    #[default]
+    Athas,
+    /// A GitHub repository the skill is read from directly.
+    GitHub,
+    /// Anywhere else a URL points.
+    Registry,
+}
+
+impl SkillOrigin {
+    /// The origin a skill's read URL implies.
+    fn of(detail_url: Option<&str>, base_url: &str) -> Self {
+        let base = base_url.trim_end_matches('/');
+        match detail_url {
+            Some(url) if !base.is_empty() && url.starts_with(base) => SkillOrigin::Athas,
+            Some(url) if url.contains("github.com") || url.contains("githubusercontent.com") => SkillOrigin::GitHub,
+            Some(url) if url.contains("://") => SkillOrigin::Registry,
+            _ => SkillOrigin::Athas,
+        }
+    }
+
+    pub fn icon(self) -> ui::IconName {
+        match self {
+            SkillOrigin::Athas => ui::IconName::Sparkle,
+            SkillOrigin::GitHub => ui::IconName::BrandGithub,
+            SkillOrigin::Registry => ui::IconName::Globe,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SkillOrigin::Athas => "From the Athas catalog",
+            SkillOrigin::GitHub => "Read from GitHub",
+            SkillOrigin::Registry => "Read from a registry",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MarketplaceSkill {
     pub id: String,
@@ -20,6 +63,7 @@ pub struct MarketplaceSkill {
     pub version: Option<String>,
     pub tags: Vec<String>,
     pub detail_url: Option<String>,
+    pub origin: SkillOrigin,
     pub source_url: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -64,6 +108,8 @@ pub fn normalize(entry: &Map<String, Value>) -> Option<MarketplaceSkill> {
         license: text(entry, &["license"]),
         version: text(entry, &["version"]),
         tags,
+        // A registry entry names where it was read from; without a URL it is the catalog's.
+        origin: SkillOrigin::of(detail_url.as_deref(), ""),
         detail_url,
         source_url: text(entry, &["sourceUrl", "url"]),
         updated_at: text(entry, &["updatedAt", "updated_at"]),
@@ -94,6 +140,7 @@ pub fn from_catalog(entries: &[extensions::CatalogEntry], base_url: &str) -> Vec
                     license: manifest.license.clone(),
                     version: Some(manifest.version.clone()).filter(|version| !version.is_empty()),
                     tags: skill.tags.clone(),
+                    origin: SkillOrigin::of(Some(detail_url.as_str()), base_url),
                     detail_url: Some(detail_url),
                     source_url: manifest.repository.as_ref().map(|repository| repository.url.clone()),
                     updated_at: None,
@@ -262,6 +309,13 @@ pub fn install(skill: MarketplaceSkill, cx: &mut gpui::App) -> gpui::Task<Result
             Ok(id)
         })
     })
+}
+
+/// A catalog skill with its instructions fetched, for reading it without installing it. The
+/// catalog carries only the summary; the body lives at the skill's own `detail_url`.
+pub fn preview(skill: MarketplaceSkill, cx: &mut gpui::App) -> gpui::Task<Result<String, String>> {
+    use gpui::AppContext as _;
+    cx.background_spawn(async move { resolve(&skill, fetch_text).map(|resolved| resolved.content.unwrap_or_default()) })
 }
 
 pub fn create(marketplace: &MarketplaceSkill) -> SettingSkill {

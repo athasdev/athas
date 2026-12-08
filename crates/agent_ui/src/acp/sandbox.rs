@@ -252,37 +252,21 @@ impl SandboxRuntime {
         Ok(count)
     }
 
-    /// A tar of what changed, and how many files went in. Walks the workspace the way the agent's
-    /// own tools read it -- `.gitignore` and the rest -- so build output and `node_modules` stay
-    /// where they are.
+    /// A tar of what changed, and how many files went in.
     fn changed_files_archive(&self) -> Result<(Vec<u8>, usize), String> {
         let mut pushed = self.pushed.lock().unwrap_or_else(|poison| poison.into_inner());
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
         let mut count = 0;
-        for entry in ignore::WalkBuilder::new(&self.root)
-            .hidden(false)
-            .git_ignore(true)
-            // Without this the walker only honours `.gitignore` inside a git repository, and a
-            // workspace that is not one would send its `target` and `node_modules` over the wire.
-            .require_git(false)
-            .build().flatten() {
-            let path = entry.path();
-            if entry.file_type().is_none_or(|kind| !kind.is_file()) || path.components().any(|part| part.as_os_str() == ".git") {
-                continue;
-            }
-            let Ok(metadata) = std::fs::metadata(path) else { continue };
-            if metadata.len() > MAX_SYNC_BYTES {
-                continue;
-            }
+        for (path, metadata) in workspace_files(&self.root) {
             let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if pushed.get(path).is_some_and(|last| *last >= modified) {
+            if pushed.get(&path).is_some_and(|last| *last >= modified) {
                 continue;
             }
             let Ok(relative) = path.strip_prefix(&self.root) else { continue };
-            if builder.append_path_with_name(path, relative).is_err() {
+            if builder.append_path_with_name(&path, relative).is_err() {
                 continue;
             }
-            pushed.insert(path.to_path_buf(), modified);
+            pushed.insert(path, modified);
             count += 1;
         }
         let encoder = builder.into_inner().map_err(|error| error.to_string())?;
@@ -353,6 +337,33 @@ impl SandboxRuntime {
 // abandoned one stops costing money on its own and a working one is never cut off. Stopping it
 // is a choice, on the provider's page in Integrations.
 
+/// Every file a copy into a sandbox would carry. Walks the workspace the way the agent's own
+/// tools read it -- `.gitignore` and the rest -- so build output and `node_modules` stay where
+/// they are, and leaves out `.git` and anything too big to be worth sending.
+fn workspace_files(root: &Path) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> {
+    ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        // Without this the walker only honours `.gitignore` inside a git repository, and a
+        // workspace that is not one would send its `target` and `node_modules` over the wire.
+        .require_git(false)
+        .build()
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .filter(|entry| !entry.path().components().any(|part| part.as_os_str() == ".git"))
+        .filter_map(|entry| {
+            let metadata = std::fs::metadata(entry.path()).ok()?;
+            (metadata.len() <= MAX_SYNC_BYTES).then(|| (entry.into_path(), metadata))
+        })
+}
+
+/// How much of this workspace would go over: how many files, and how many bytes. What the
+/// question asked before anything leaves the machine is worth asking with. Blocking: it walks
+/// the whole workspace, so the caller runs it on a background thread.
+pub fn workspace_summary(root: &Path) -> (usize, u64) {
+    workspace_files(root).fold((0, 0), |(count, bytes), (_, metadata)| (count + 1, bytes + metadata.len()))
+}
+
 /// A folder name a shell will not read as anything but a folder name.
 fn sanitize(name: &str) -> String {
     let cleaned: String = name.chars().map(|letter| if letter.is_ascii_alphanumeric() || letter == '-' || letter == '_' { letter } else { '-' }).collect();
@@ -405,6 +416,21 @@ mod tests {
 
         // `.gitignore` and `src.rs`, and nothing from `target`.
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn what_the_question_before_a_copy_counts_is_what_would_go() {
+        let dir = tempfile::tempdir().expect("a temporary workspace");
+        std::fs::write(dir.path().join(".gitignore"), "target\n").expect("an ignore file");
+        std::fs::create_dir(dir.path().join("target")).expect("a build folder");
+        std::fs::write(dir.path().join("target/huge.bin"), "xxxxxxxx").expect("build output");
+        std::fs::write(dir.path().join("src.rs"), "fn main() {}").expect("a source file");
+
+        let (files, bytes) = workspace_summary(dir.path());
+
+        // `.gitignore` and `src.rs`, and not a byte of `target`.
+        assert_eq!(files, 2);
+        assert_eq!(bytes, "target\n".len() as u64 + "fn main() {}".len() as u64);
     }
 
     #[test]

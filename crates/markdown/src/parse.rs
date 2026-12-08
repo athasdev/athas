@@ -27,26 +27,54 @@ impl SpanStyle {
 }
 
 /// A run of text with its styled ranges, as byte ranges into `text`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Inline {
     pub text: String,
     pub spans: Vec<(Range<usize>, SpanStyle)>,
+    /// Where the drawn text came from: `(offset into `text`, offset into the document)` at the
+    /// start of every run the parser handed over. The drawn text has had its markers taken out,
+    /// so this is how a click on it is read back as a place in the source.
+    origin: Vec<(usize, usize)>,
+}
+
+/// Two inlines are the same when they draw the same: where their text was written is not part of
+/// what they are, and the tests compare against inlines built by hand, which have no source.
+impl PartialEq for Inline {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.spans == other.spans
+    }
 }
 
 impl Inline {
     pub fn plain(text: impl Into<String>) -> Self {
-        Self { text: text.into(), spans: Vec::new() }
+        Self { text: text.into(), spans: Vec::new(), origin: Vec::new() }
     }
 
     pub fn is_blank(&self) -> bool {
         self.text.trim().is_empty()
     }
 
-    fn push(&mut self, text: &str, style: &SpanStyle) {
+    /// Where in the document the drawn character at `at` was written. Inside a run the two walk
+    /// together, so a caret put at a word lands on that word however the run was marked up.
+    pub fn source_at(&self, at: usize) -> Option<usize> {
+        source_at(&self.origin, at)
+    }
+
+    /// The map `source_at` reads, for a caller holding one without the text beside it.
+    pub fn origin(&self) -> &[(usize, usize)] {
+        &self.origin
+    }
+
+    fn push(&mut self, text: &str, style: &SpanStyle, source: Option<usize>) {
         if text.is_empty() {
             return;
         }
         let start = self.text.len();
+        if let Some(source) = source
+            && self.origin.last().is_none_or(|(_, last)| *last != source)
+        {
+            self.origin.push((start, source));
+        }
         self.text.push_str(text);
         if style.is_plain() {
             return;
@@ -66,6 +94,17 @@ impl Inline {
             self.text.drain(..start);
         }
         let len = self.text.len();
+        // The run the trim ate into still starts the text, at the character it left standing.
+        let mut origin: Vec<(usize, usize)> = Vec::new();
+        for (drawn, source) in std::mem::take(&mut self.origin) {
+            if drawn <= start {
+                origin.clear();
+                origin.push((0, source + (start - drawn)));
+            } else if drawn - start <= len {
+                origin.push((drawn - start, source));
+            }
+        }
+        self.origin = origin;
         self.spans = self
             .spans
             .into_iter()
@@ -78,6 +117,18 @@ impl Inline {
     /// The ranges that are links, with their targets.
     pub fn links(&self) -> Vec<(Range<usize>, String)> {
         self.spans.iter().filter_map(|(range, style)| Some((range.clone(), style.link.clone()?))).collect()
+    }
+}
+
+/// Where in the document the drawn character at `at` was written, from a run's source map.
+pub fn source_at(origin: &[(usize, usize)], at: usize) -> Option<usize> {
+    let index = origin.partition_point(|(drawn, _)| *drawn <= at).checked_sub(1)?;
+    let (drawn, source) = origin[index];
+    let within = at - drawn;
+    match origin.get(index + 1) {
+        // Never past the run: the markers between two runs are not in the drawn text.
+        Some((next_drawn, next_source)) => Some((source + within).min(*next_source).min(source + (next_drawn - drawn))),
+        None => Some(source + within),
     }
 }
 
@@ -252,7 +303,7 @@ impl Builder<'_> {
         }
     }
 
-    fn text(&mut self, text: &str) {
+    fn text(&mut self, text: &str, at: usize) {
         if let Some((_, code, _)) = &mut self.code {
             code.push_str(text);
             return;
@@ -264,12 +315,14 @@ impl Builder<'_> {
         let style = self.style();
         // Inside a link the whole run is that link already; autolinking would nest one.
         if style.link.is_some() {
-            self.inline().push(text, &style);
+            self.inline().push(text, &style, Some(at));
             return;
         }
+        let start = text.as_ptr() as usize;
         for (piece, link) in autolink(text, self.options) {
             let style = SpanStyle { link, ..style.clone() };
-            self.inline().push(piece, &style);
+            let within = piece.as_ptr() as usize - start;
+            self.inline().push(piece, &style, Some(at + within));
         }
     }
 
@@ -279,10 +332,10 @@ impl Builder<'_> {
         self.html_style = style;
         for piece in pieces {
             match piece {
-                HtmlPiece::Text(text) => self.text(&text),
+                HtmlPiece::Text(text) => self.text(&text, range.start),
                 HtmlPiece::Break => {
                     let style = self.style();
-                    self.inline().push("\n", &SpanStyle { link: style.link, ..SpanStyle::default() });
+                    self.inline().push("\n", &SpanStyle { link: style.link, ..SpanStyle::default() }, None);
                 }
                 HtmlPiece::Heading(level, text) => {
                     self.flush();
@@ -467,23 +520,23 @@ pub fn parse_with(source: &str, options: &ParseOptions) -> Vec<Block> {
                         } else {
                             let style = builder.style();
                             let label = if alt.is_empty() { "image".to_string() } else { alt };
-                            builder.inline().push(&format!("[{label}]"), &style);
+                            builder.inline().push(&format!("[{label}]"), &style, Some(range.start));
                         }
                     }
                 }
                 _ => {}
             },
-            Event::Text(text) => builder.text(&text),
+            Event::Text(text) => builder.text(&text, range.start),
             Event::Code(code) | Event::InlineMath(code) | Event::DisplayMath(code) => {
                 let style = SpanStyle { code: true, ..builder.style() };
-                builder.inline().push(&code, &style);
+                builder.inline().push(&code, &style, Some(range.start + 1));
             }
             Event::Html(html) | Event::InlineHtml(html) => builder.html(&html, range),
-            Event::FootnoteReference(label) => builder.text(&format!("[{label}]")),
-            Event::SoftBreak => builder.text(" "),
+            Event::FootnoteReference(label) => builder.text(&format!("[{label}]"), range.start),
+            Event::SoftBreak => builder.text(" ", range.start),
             Event::HardBreak => {
                 let style = builder.style();
-                builder.inline().push("\n", &SpanStyle { link: style.link, ..SpanStyle::default() });
+                builder.inline().push("\n", &SpanStyle { link: style.link, ..SpanStyle::default() }, Some(range.start));
             }
             Event::Rule => {
                 builder.flush();

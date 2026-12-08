@@ -208,10 +208,28 @@ impl Render for SessionView {
             .children(self.render_effort_popover(cx))
             .children(self.render_quote_card(window, cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
+            .children(self.render_sandbox_confirm(cx))
     }
 }
 
 impl SessionView {
+    /// The question asked before this session's workspace is copied anywhere but this computer.
+    #[cfg(not(target_family = "wasm"))]
+    fn render_sandbox_confirm(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let colors = colors(cx);
+        self.sandbox_confirm.as_ref().map(|(dialog, _)| {
+            gpui::deferred(
+                div().id("sandbox-confirm-layer").absolute().inset_0().bg(colors.scrim).flex().items_center().justify_center().occlude().child(dialog.clone()),
+            )
+            .into_any_element()
+        })
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn render_sandbox_confirm(&self, _cx: &Context<Self>) -> Option<AnyElement> {
+        None
+    }
+
     /// The sheet that says the chat takes what is being dragged, over the whole view. It never
     /// takes the mouse itself: the composer's own drop target stays in front of it.
     fn render_session_drop_hint(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -2946,13 +2964,22 @@ impl SessionView {
                 (Some(choice), 1) => format!("1 command has run in {}.", choice.name),
                 (Some(choice), count) => format!("{count} commands have run in {}.", choice.name),
             };
-            let icon = match chosen {
-                Some(choice) if choice.machine => IconName::Remote,
-                Some(_) => IconName::Cube,
-                None => IconName::Laptop,
+            // The provider's own mark where the cube would be, so the chip looks like the place
+            // it names; the cube is for a provider that ships no icon.
+            let leading: AnyElement = match chosen.and_then(|choice| choice.icon.clone()) {
+                Some(path) => gpui::img(path).size(px(14.)).into_any_element(),
+                None => Icon::new(match chosen {
+                    Some(choice) if choice.machine => IconName::Remote,
+                    Some(_) => IconName::Cube,
+                    None => IconName::Laptop,
+                })
+                .size(IconSize::Custom(px(14.)))
+                .color(colors(cx).muted_foreground)
+                .into_any_element(),
             };
             pickers.push(
-                picker_button("sandbox-picker", label, Some(icon), true)
+                picker_button("sandbox-picker", label, None, true)
+                    .leading(leading)
                     .tooltip(tooltip)
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.deploy_environment_menu(event.position(), window, cx)

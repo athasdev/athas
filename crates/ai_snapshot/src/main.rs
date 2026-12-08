@@ -8,7 +8,8 @@
 //!
 //! `ATHAS_AGENT_FIXTURE` sets the session's transcript (see `agent_ui::SessionView`),
 //! `ATHAS_SNAPSHOT_COMPOSER_MENU` (`effort` or `preferences`) opens a composer menu,
-//! `ATHAS_SNAPSHOT_CHANGES` opens the Changes sidebar in the session's side column,
+//! `ATHAS_SNAPSHOT_CHANGES` opens the Changes sidebar in the session's side column (`all` for
+//! every change at once, as the Changes totals open it),
 //! `ATHAS_SNAPSHOT_SCROLL=x,y:dy[:times]` turns the wheel over a point (negative `dy` scrolls
 //! down);
 //! `ATHAS_SNAPSHOT_DROP=x,y:/path[:/path]` drops files on the window at that point, as the
@@ -90,7 +91,12 @@ fn skill_folders(root: &std::path::Path) -> Result<SkillRoots> {
     let project = root.join("project");
     let release = project.join(".athas/skills/release-notes");
     std::fs::create_dir_all(&release)?;
-    std::fs::write(release.join("SKILL.md"), "---\nname: Release notes\ndescription: Summarize merged pull requests for a release\n---\nRead the merged pull requests since the last tag and write release notes grouped by Features, Fixes and Internal.\n")?;
+    // Headings and a list, so a snapshot shows whether the pane rendered the document or its
+    // source.
+    std::fs::write(
+        release.join("SKILL.md"),
+        "---\nname: Release notes\ndescription: Summarize merged pull requests for a release\n---\n\n# Release notes\n\nRead the merged pull requests since the last tag.\n\n## Grouping\n\n1. Features\n2. Fixes\n3. Internal\n",
+    )?;
     let home = root.join("home");
     let tests = home.join(".claude/skills/tdd");
     std::fs::create_dir_all(&tests)?;
@@ -326,8 +332,8 @@ fn main() -> Result<()> {
             "skills" => {
                 let view = cx.new(|cx| SkillsView::with_roots(skill_roots.clone().unwrap_or_default(), window, cx));
                 // `ATHAS_SNAPSHOT_MARKETPLACE` opens the catalog tab instead of the library.
-                if std::env::var_os("ATHAS_SNAPSHOT_MARKETPLACE").is_some() {
-                    view.update(cx, |view, cx| view.show_marketplace(cx));
+                if let Ok(mode) = std::env::var("ATHAS_SNAPSHOT_MARKETPLACE") {
+                    view.update(cx, |view, cx| view.show_marketplace(mode == "open", cx));
                 }
                 Root { centre: view.into(), dock: None, page: false }
             }
@@ -338,8 +344,10 @@ fn main() -> Result<()> {
                     session.update(cx, |session, cx| session.show_composer_menu(&menu, window, cx));
                 }
                 // The Changes sidebar in the side column's place, as clicking a Changes row opens it.
-                if std::env::var_os("ATHAS_SNAPSHOT_CHANGES").is_some() {
-                    session.update(cx, |session, cx| session.show_changes_panel(cx));
+                match std::env::var("ATHAS_SNAPSHOT_CHANGES").as_deref() {
+                    Ok("all") => session.update(cx, |session, cx| session.show_all_changes(cx)),
+                    Ok(_) => session.update(cx, |session, cx| session.show_changes_panel(cx)),
+                    Err(_) => {}
                 }
                 // The side column is part of the session view; `dock` adds connectors to it.
                 Root { centre: session.into(), dock: None, page: false }

@@ -171,7 +171,7 @@ pub fn summarize_live<'a>(calls: impl IntoIterator<Item = &'a ToolCall>, streami
     summary
 }
 
-fn plural(count: usize, one: &str) -> String {
+pub(crate) fn plural(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
 }
 

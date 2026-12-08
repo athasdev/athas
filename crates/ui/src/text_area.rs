@@ -44,7 +44,36 @@ pub fn line_height() -> Pixels { px(18.) }
 /// How much larger than the body a line's text is drawn, such as a Markdown heading.
 pub type TextAreaLineScale = Rc<dyn Fn(&str) -> f32>;
 
-pub type TextAreaHighlighter = Rc<dyn Fn(&str, &App) -> Vec<(Range<usize>, HighlightStyle)>>;
+/// Styles spans of the text as it is typed. The selection comes with it, so a field can
+/// draw the line being written on differently from the rest -- Markdown's markers all but
+/// disappear off the caret's line.
+pub type TextAreaHighlighter = Rc<dyn Fn(&str, Range<usize>, &App) -> Vec<TextAreaSpan>>;
+
+/// A styled piece of a field's text. `code` draws it in the field's code font, which a
+/// `HighlightStyle` has no way of saying: Markdown's `\`code\`` is drawn in the same family the
+/// page draws it in, not in the body's.
+#[derive(Clone, Debug)]
+pub struct TextAreaSpan {
+    pub range: Range<usize>,
+    pub style: HighlightStyle,
+    pub code: bool,
+}
+
+impl TextAreaSpan {
+    pub fn new(range: Range<usize>, style: HighlightStyle) -> Self {
+        Self { range, style, code: false }
+    }
+
+    pub fn code(mut self, code: bool) -> Self {
+        self.code = code;
+        self
+    }
+}
+
+/// Pieces of the text the field draws nothing for, given the text and where the selection is.
+/// The content is untouched -- only the drawing skips them -- so what is folded can follow the
+/// caret: Markdown's markers lose their width everywhere but the line being written on.
+pub type TextAreaFolds = Rc<dyn Fn(&str, Range<usize>) -> Vec<Range<usize>>>;
 
 pub struct TextArea {
     focus_handle: FocusHandle,
@@ -73,9 +102,19 @@ pub struct TextArea {
     min_rows: usize,
     max_rows: usize,
     variant: TextAreaVariant,
+    /// The size and leading the text is drawn at; a field standing in for text already on the
+    /// page takes the page's.
+    text_size: Pixels,
+    line_height: Pixels,
+    /// The family the text is drawn in, when it is neither the UI font nor `mono`'s: the
+    /// markdown preview writes a fence in the font that fence is drawn in.
+    font: Option<SharedString>,
+    /// The family a span the highlighter marked as code is drawn in.
+    code_font: Option<SharedString>,
     mono: bool,
     disabled: bool,
     highlighter: Option<TextAreaHighlighter>,
+    folds: Option<TextAreaFolds>,
     line_scale: Option<TextAreaLineScale>,
 }
 
@@ -84,6 +123,10 @@ struct TextLayout {
     lines: Vec<LaidOutLine>,
     bounds: Bounds<Pixels>,
     line_height: Pixels,
+    /// What was taken out of the text before it was shaped, in the content's own coordinates.
+    /// The lines are measured without it, so this layout translates at its two edges and
+    /// everything outside goes on counting in whole content offsets.
+    folds: Vec<Range<usize>>,
 }
 
 struct LaidOutLine {
@@ -99,6 +142,7 @@ struct LaidOutLine {
 impl TextLayout {
     /// Where `offset` is drawn, relative to the box's top-left.
     fn position_for_offset(&self, offset: usize) -> Option<Point<Pixels>> {
+        let offset = fold::reduce(&self.folds, offset);
         let line = self.lines.iter().rev().find(|line| line.start <= offset)?;
         let position = line.wrapped.position_for_index(offset - line.start, line.row_height)?;
         Some(point(position.x, line.top + position.y))
@@ -111,9 +155,10 @@ impl TextLayout {
         }
         let Some(line) = self.lines.iter().rev().find(|line| line.top <= position.y) else { return 0 };
         let local = point(position.x.max(px(0.)), position.y - line.top);
-        match line.wrapped.closest_index_for_position(local, line.row_height) {
+        let drawn = match line.wrapped.closest_index_for_position(local, line.row_height) {
             Ok(index) | Err(index) => line.start + index,
-        }
+        };
+        fold::expand(&self.folds, drawn)
     }
 
     fn top(&self) -> Pixels {
@@ -154,9 +199,14 @@ impl TextArea {
             min_rows: 2,
             max_rows: 2,
             variant: TextAreaVariant::Default,
+            text_size: typography::text_sm(),
+            line_height: line_height(),
+            font: None,
+            code_font: None,
             mono: false,
             disabled: false,
             highlighter: None,
+            folds: None,
             line_scale: None,
         }
     }
@@ -168,7 +218,33 @@ impl TextArea {
     }
 
     /// Styles the text as it is typed, such as Markdown shown live.
-    pub fn highlighter(mut self, highlighter: impl Fn(&str, &App) -> Vec<(Range<usize>, HighlightStyle)> + 'static) -> Self {
+    /// Draws nothing for the pieces the function names, leaving the content as it is. Folding
+    /// is for a field that stands in for drawn text: a Markdown block whose `**` should take up
+    /// no room until the caret is on that line.
+    pub fn folding(mut self, folds: impl Fn(&str, Range<usize>) -> Vec<Range<usize>> + 'static) -> Self {
+        self.set_folding(folds);
+        self
+    }
+
+    /// The same, after the field is built.
+    pub fn set_folding(&mut self, folds: impl Fn(&str, Range<usize>) -> Vec<Range<usize>> + 'static) {
+        self.folds = Some(Rc::new(folds));
+    }
+
+    /// What the field is drawing, with the folds taken out, and the folds themselves.
+    fn drawn(&self) -> (String, Vec<Range<usize>>) {
+        // Nothing is folded under a placeholder or mid-composition: there is no content to fold,
+        // and an input method counts in the content's own offsets.
+        let Some(folds) = self.folds.as_ref().filter(|_| self.marked_range.is_none() && !self.content.is_empty()) else {
+            return (self.content.clone(), Vec::new());
+        };
+        let mut folds = folds(&self.content, self.selected_range.clone());
+        folds.sort_by_key(|fold| fold.start);
+        folds.retain(|fold| fold.start < fold.end && fold.end <= self.content.len());
+        (fold::text(&self.content, &folds), folds)
+    }
+
+    pub fn highlighter(mut self, highlighter: impl Fn(&str, Range<usize>, &App) -> Vec<TextAreaSpan> + 'static) -> Self {
         self.highlighter = Some(Rc::new(highlighter));
         self
     }
@@ -206,6 +282,29 @@ impl TextArea {
     }
 
     /// The editor font, as code and commit messages take.
+    /// Draws the text at a size and leading of the caller's choosing, for a field that stands
+    /// in for text already on the page: the markdown preview writes a block in the type that
+    /// block is drawn in, so opening one does not change how it looks.
+    pub fn typography(mut self, text_size: Pixels, line_height: Pixels, font: Option<SharedString>) -> Self {
+        self.set_typography(text_size, line_height, font);
+        self
+    }
+
+    /// The same, after the field is built. Giving the type away takes `line_scale` off with it:
+    /// the two are the same knob, and a field drawing a heading at the heading's size would
+    /// scale it a second time.
+    pub fn set_typography(&mut self, text_size: Pixels, line_height: Pixels, font: Option<SharedString>) {
+        self.text_size = text_size;
+        self.line_height = line_height;
+        self.font = font;
+        self.line_scale = None;
+    }
+
+    /// The family a span the highlighter marked as code is drawn in; the mono font without one.
+    pub fn set_code_font(&mut self, font: Option<SharedString>) {
+        self.code_font = font;
+    }
+
     pub fn mono(mut self) -> Self {
         self.mono = true;
         self
@@ -344,7 +443,7 @@ impl TextArea {
     fn vertical_move(&mut self, rows: f32, select: bool, cx: &mut Context<Self>) {
         let cursor = self.cursor_offset();
         let Some(position) = self.position_for_offset(cursor) else { return };
-        let line_height = self.layout.as_ref().map_or(line_height(), |layout| layout.line_height);
+        let line_height = self.layout.as_ref().map_or(self.line_height, |layout| layout.line_height);
         let goal_x = self.goal_x.unwrap_or(position.x);
         let target_y = position.y + line_height * rows + line_height / 2.;
         let bottom = self.layout.as_ref().map_or(px(0.), TextLayout::bottom);
@@ -569,13 +668,13 @@ impl TextArea {
         if max == 0 {
             return;
         }
-        self.scroll_remainder -= event.delta.pixel_delta(line_height()).y;
-        let lines = (self.scroll_remainder / line_height()).trunc();
+        self.scroll_remainder -= event.delta.pixel_delta(self.line_height).y;
+        let lines = (self.scroll_remainder / self.line_height).trunc();
         if lines == 0. {
             cx.stop_propagation();
             return;
         }
-        self.scroll_remainder -= line_height() * lines;
+        self.scroll_remainder -= self.line_height * lines;
         let scroll = (self.scroll_lines as isize + lines as isize).clamp(0, max as isize) as usize;
         if scroll == self.scroll_lines && self.manual_scroll.is_some() {
             return;
@@ -726,11 +825,15 @@ struct PrepaintState {
     cursor: Option<PaintQuad>,
 }
 
-fn text_runs(composer: &TextArea, text: &str, window: &Window, color: gpui::Hsla, cx: &App) -> Vec<TextRun> {
+fn text_runs(composer: &TextArea, text: &str, folds: &[Range<usize>], window: &Window, color: gpui::Hsla, cx: &App) -> Vec<TextRun> {
     let style = window.text_style();
     let run = TextRun { len: text.len(), font: style.font(), color, background_color: None, underline: None, strikethrough: None };
     if let Some(highlighter) = composer.highlighter.as_ref().filter(|_| composer.marked_range.is_none() && !composer.content.is_empty()) {
-        return highlighted_runs(&run, text.len(), highlighter(text, cx));
+        // The highlighter reads the content, which still has its markers; the runs are drawn
+        // over the text without them.
+        let styled = highlighter(&composer.content, composer.selected_range.clone(), cx);
+        let code_font = composer.code_font.clone().unwrap_or_else(|| typography::MONO_FONT.into());
+        return highlighted_runs(&run, text.len(), fold::spans(folds, styled), &code_font);
     }
     match &composer.marked_range {
         Some(marked) if !composer.content.is_empty() => vec![
@@ -750,12 +853,12 @@ fn text_runs(composer: &TextArea, text: &str, window: &Window, color: gpui::Hsla
 }
 
 /// `base` cut at the highlights, each piece styled by the one over it.
-fn highlighted_runs(base: &TextRun, len: usize, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> Vec<TextRun> {
-    highlights.retain(|(range, _)| range.start < range.end && range.end <= len);
-    highlights.sort_by_key(|(range, _)| range.start);
+fn highlighted_runs(base: &TextRun, len: usize, mut highlights: Vec<TextAreaSpan>, code_font: &SharedString) -> Vec<TextRun> {
+    highlights.retain(|span| span.range.start < span.range.end && span.range.end <= len);
+    highlights.sort_by_key(|span| span.range.start);
     let mut runs = Vec::new();
     let mut offset = 0;
-    for (range, style) in highlights {
+    for TextAreaSpan { range, style, code } in highlights {
         if range.start < offset {
             continue;
         }
@@ -763,6 +866,9 @@ fn highlighted_runs(base: &TextRun, len: usize, mut highlights: Vec<(Range<usize
             runs.push(TextRun { len: range.start - offset, ..base.clone() });
         }
         let mut run = TextRun { len: range.end - range.start, ..base.clone() };
+        if code {
+            run.font.family = code_font.clone();
+        }
         if let Some(weight) = style.font_weight {
             run.font.weight = weight;
         }
@@ -785,8 +891,11 @@ fn highlighted_runs(base: &TextRun, len: usize, mut highlights: Vec<(Range<usize
 }
 
 /// Shapes each hard line of `text` wrapped at `width`.
-fn shape(text: &str, runs: &[TextRun], width: Option<Pixels>, scale: Option<&TextAreaLineScale>, window: &Window) -> Vec<(usize, WrappedLine, f32)> {
-    let base_size = window.text_style().font_size.to_pixels(window.rem_size());
+/// Lays the text out line by line at `base_size`. The size is the field's own rather than the
+/// ambient text style's: `request_layout` measures inside a callback taffy runs later, where
+/// that style is no longer the field's, and a line measured at one size and drawn at another
+/// wraps in one pass and not the other -- which left a blank row under the text.
+fn shape(text: &str, runs: &[TextRun], width: Option<Pixels>, scale: Option<&TextAreaLineScale>, base_size: Pixels, window: &Window) -> Vec<(usize, WrappedLine, f32)> {
     let mut lines = Vec::new();
     let mut start = 0;
     for line in text.split('\n') {
@@ -805,6 +914,78 @@ fn shape(text: &str, runs: &[TextRun], width: Option<Pixels>, scale: Option<&Tex
         start = end + 1;
     }
     lines
+}
+
+/// Taking pieces out of the text before it is shaped, and counting across the hole afterwards.
+/// The ranges are the content's own, sorted and never overlapping.
+mod fold {
+    use std::ops::Range;
+
+    /// The text as it is drawn: the folds taken out.
+    pub fn text(content: &str, folds: &[Range<usize>]) -> String {
+        let mut out = String::with_capacity(content.len());
+        let mut at = 0;
+        for fold in folds {
+            if fold.start < at || fold.end > content.len() {
+                continue;
+            }
+            out.push_str(&content[at..fold.start]);
+            at = fold.end;
+        }
+        out.push_str(&content[at.min(content.len())..]);
+        out
+    }
+
+    /// A content offset where it is drawn. An offset inside a fold is drawn at its start: there
+    /// is nothing between the fold's two ends to stand at.
+    pub fn reduce(folds: &[Range<usize>], at: usize) -> usize {
+        let mut taken = 0;
+        for fold in folds {
+            if fold.end <= at {
+                taken += fold.len();
+            } else if fold.start < at {
+                return fold.start - taken;
+            } else {
+                break;
+            }
+        }
+        at - taken
+    }
+
+    /// A drawn offset back in the content's coordinates. On a fold's edge it comes down in
+    /// front of the fold, as a caret put there reads.
+    pub fn expand(folds: &[Range<usize>], at: usize) -> usize {
+        let mut taken = 0;
+        for fold in folds {
+            if fold.start - taken > at {
+                break;
+            }
+            taken += fold.len();
+        }
+        at + taken
+    }
+
+    /// Content ranges where they are drawn, with the ones that were folded away dropped.
+    pub fn ranges<T>(folds: &[Range<usize>], ranges: Vec<(Range<usize>, T)>) -> Vec<(Range<usize>, T)> {
+        ranges
+            .into_iter()
+            .filter_map(|(range, value)| {
+                let drawn = reduce(folds, range.start)..reduce(folds, range.end);
+                (drawn.start < drawn.end).then_some((drawn, value))
+            })
+            .collect()
+    }
+
+    /// The same for the field's styled spans.
+    pub fn spans(folds: &[Range<usize>], spans: Vec<super::TextAreaSpan>) -> Vec<super::TextAreaSpan> {
+        spans
+            .into_iter()
+            .filter_map(|mut span| {
+                span.range = reduce(folds, span.range.start)..reduce(folds, span.range.end);
+                (span.range.start < span.range.end).then_some(span)
+            })
+            .collect()
+    }
 }
 
 /// The runs covering `range` of the text, trimmed to it.
@@ -832,6 +1013,17 @@ fn rows(lines: &[(usize, WrappedLine, f32)]) -> usize {
     lines.iter().map(|(_, line, multiple)| (line.wrap_boundaries().len() + 1) * *multiple as usize).sum()
 }
 
+/// How tall the shaped lines are, the same sum `prepaint` lays them out with.
+fn height(lines: &[(usize, WrappedLine, f32)], line_height: Pixels) -> Pixels {
+    lines
+        .iter()
+        .map(|(_, line, multiple)| {
+            let row = line_height * *multiple;
+            line.size(row).height.max(row)
+        })
+        .sum()
+}
+
 impl Element for TextAreaText {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -852,11 +1044,14 @@ impl Element for TextAreaText {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let composer = self.composer.read(cx);
-        let text = if composer.content.is_empty() { composer.placeholder.to_string() } else { composer.content.clone() };
+        let (drawn, folds) = composer.drawn();
+        let text = if composer.content.is_empty() { composer.placeholder.to_string() } else { drawn };
         let color = window.text_style().color;
-        let runs = text_runs(composer, &text, window, color, cx);
+        let runs = text_runs(composer, &text, &folds, window, color, cx);
         let (min_rows, max_rows) = (composer.min_rows, composer.max_rows);
+        let line_height = composer.line_height;
         let line_scale = composer.line_scale.clone();
+        let base_size = composer.text_size;
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let layout_id = window.request_measured_layout(style, move |known, available, window, _| {
@@ -864,9 +1059,12 @@ impl Element for TextAreaText {
                 gpui::AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let lines = shape(&text, &runs, width, line_scale.as_ref(), window);
-            let visible = rows(&lines).clamp(min_rows, max_rows);
-            size(width.unwrap_or(px(0.)), line_height() * visible as f32)
+            let lines = shape(&text, &runs, width, line_scale.as_ref(), base_size, window);
+            // Measured the way the text is laid out, line by line, rather than from the wrap
+            // boundaries: a line whose last word sits exactly on the edge is counted as wrapped
+            // but drawn on one row, and the box was left with a blank row under the text.
+            let tall = height(&lines, line_height).clamp(line_height * min_rows as f32, line_height * max_rows as f32);
+            size(width.unwrap_or(px(0.)), tall)
         });
         (layout_id, ())
     }
@@ -882,19 +1080,21 @@ impl Element for TextAreaText {
     ) -> Self::PrepaintState {
         let colors = cx.theme().colors.clone();
         let composer = self.composer.read(cx);
+        let line_height = composer.line_height;
         let empty = composer.content.is_empty();
+        let (drawn, folds) = composer.drawn();
         let (text, color) = if empty {
             (composer.placeholder.to_string(), colors.subtle_foreground)
         } else {
-            (composer.content.clone(), window.text_style().color)
+            (drawn, window.text_style().color)
         };
-        let runs = text_runs(composer, &text, window, color, cx);
-        let shaped = shape(&text, &runs, Some(bounds.size.width), composer.line_scale.as_ref(), window);
+        let runs = text_runs(composer, &text, &folds, window, color, cx);
+        let shaped = shape(&text, &runs, Some(bounds.size.width), composer.line_scale.as_ref(), composer.text_size, window);
         let mut top = px(0.);
         let lines: Vec<LaidOutLine> = shaped
             .into_iter()
             .map(|(start, wrapped, multiple)| {
-                let row_height = line_height() * multiple;
+                let row_height = line_height * multiple;
                 let line = LaidOutLine { start, top, row_height, wrapped };
                 top += line.wrapped.size(row_height).height.max(row_height);
                 line
@@ -902,12 +1102,12 @@ impl Element for TextAreaText {
             .collect();
         let selected = composer.selected_range.clone();
         let cursor_offset = if empty { 0 } else { composer.cursor_offset() };
-        let mut layout = TextLayout { lines, bounds, line_height: line_height() };
+        let mut layout = TextLayout { lines, bounds, line_height, folds };
 
         // Keep the cursor's row in view when the text is taller than the box.
-        let visible_rows = (bounds.size.height / line_height()).floor().max(1.) as usize;
-        let cursor_row = layout.position_for_offset(cursor_offset).map_or(0, |position| (position.y / line_height()) as usize);
-        let total_rows = (top / line_height()).round().max(1.) as usize;
+        let visible_rows = (bounds.size.height / line_height).floor().max(1.) as usize;
+        let cursor_row = layout.position_for_offset(cursor_offset).map_or(0, |position| (position.y / line_height) as usize);
+        let total_rows = (top / line_height).round().max(1.) as usize;
         let manual = composer.manual_scroll.as_ref().is_some_and(|(range, len)| *range == composer.selected_range && *len == composer.content.len());
         let scroll = if manual {
             composer.scroll_lines.min(total_rows.saturating_sub(visible_rows))
@@ -919,7 +1119,7 @@ impl Element for TextAreaText {
             composer.scroll_lines
         };
         for line in &mut layout.lines {
-            line.top -= line_height() * scroll as f32;
+            line.top -= line_height * scroll as f32;
         }
 
         let origin = bounds.origin;
@@ -929,7 +1129,7 @@ impl Element for TextAreaText {
             // One quad per row the selection crosses.
             let start = layout.position_for_offset(selected.start).unwrap_or_default();
             let end = layout.position_for_offset(selected.end).unwrap_or_default();
-            let row_at = |y: Pixels| layout.lines.iter().rev().find(|line| line.top <= y).map_or(line_height(), |line| line.row_height);
+            let row_at = |y: Pixels| layout.lines.iter().rev().find(|line| line.top <= y).map_or(line_height, |line| line.row_height);
             let mut y = start.y;
             while y <= end.y {
                 let row = row_at(y);
@@ -946,7 +1146,7 @@ impl Element for TextAreaText {
         } else {
             let position = layout.position_for_offset(cursor_offset);
             if let Some(position) = position {
-                let row = layout.lines.iter().rev().find(|line| line.top <= position.y).map_or(line_height(), |line| line.row_height);
+                let row = layout.lines.iter().rev().find(|line| line.top <= position.y).map_or(line_height, |line| line.row_height);
                 cursor = Some(fill(Bounds::new(origin + position + point(px(0.), px(2.)), size(px(1.5), row - px(4.))), colors.cursor));
             }
         }
@@ -971,6 +1171,7 @@ impl Element for TextAreaText {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let line_height = self.composer.read(cx).line_height;
         let focus_handle = self.composer.read(cx).focus_handle.clone();
         window.handle_input(&focus_handle, ElementInputHandler::new(bounds, self.composer.clone()), cx);
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
@@ -980,7 +1181,7 @@ impl Element for TextAreaText {
             let layout = self.composer.update(cx, |composer, _| composer.layout.take());
             if let Some(layout) = &layout {
                 for line in &layout.lines {
-                    if line.top + line_height() < px(0.) || line.top > bounds.size.height {
+                    if line.top + line_height < px(0.) || line.top > bounds.size.height {
                         continue;
                     }
                     let origin = bounds.origin + point(px(0.), line.top);
@@ -1017,15 +1218,19 @@ impl Render for TextArea {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll(cx.listener(Self::on_scroll_wheel))
-            .font_family(if self.mono { typography::MONO_FONT.into() } else { typography::ui_font() })
-            .text_size(typography::text_sm())
-            .line_height(line_height())
+            .font_family(match (&self.font, self.mono) {
+                (Some(font), _) => font.clone(),
+                (None, true) => typography::MONO_FONT.into(),
+                (None, false) => typography::ui_font(),
+            })
+            .text_size(self.text_size)
+            .line_height(self.line_height)
             .text_color(colors.foreground)
             .when(self.disabled, |this| this.opacity(0.5))
             .when(boxed, |this| {
                 // A browser textarea of n rows is n lines, its padding and 2px more (64px for
                 // three rows); the extra sits under the text.
-                this.min_h(line_height() * self.min_rows as f32 + px(10.))
+                this.min_h(self.line_height * self.min_rows as f32 + px(10.))
                     .px(px(8.))
                     .py(px(4.))
                     .rounded(metrics::radius())
@@ -1034,5 +1239,36 @@ impl Render for TextArea {
                     .when(focused, |this| this.border_1().border_color(colors.focus_ring).px(px(6.)).py(px(2.)))
             })
             .child(TextAreaText { composer: cx.entity() })
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::fold;
+
+    #[test]
+    fn folded_text_is_the_content_with_the_holes_taken_out() {
+        let content = "A **bold** word";
+        let folds = vec![2..4, 8..10];
+        assert_eq!(fold::text(content, &folds), "A bold word");
+        // Before the first fold the two coordinates agree.
+        assert_eq!(fold::reduce(&folds, 1), 1);
+        // After it, the drawn text is shorter by what was taken.
+        assert_eq!(fold::reduce(&folds, 4), 2);
+        assert_eq!(fold::reduce(&folds, 10), 6);
+        // Inside a fold there is nowhere to stand but its front.
+        assert_eq!(fold::reduce(&folds, 3), 2);
+        // And back again.
+        assert_eq!(fold::expand(&folds, 1), 1);
+        assert_eq!(fold::expand(&folds, 2), 4);
+        assert_eq!(fold::expand(&folds, 6), 10);
+        assert_eq!(fold::expand(&folds, 11), 15);
+    }
+
+    #[test]
+    fn a_style_folded_away_is_not_drawn() {
+        let folds = vec![2..4];
+        let styled = vec![(2..4, "marker"), (4..8, "bold")];
+        assert_eq!(fold::ranges(&folds, styled), vec![(2..6, "bold")]);
     }
 }

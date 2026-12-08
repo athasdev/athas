@@ -259,6 +259,9 @@ pub struct SessionView {
     /// The last failure in full, for the tooltip: the row has room for a few words.
     #[cfg(not(target_family = "wasm"))]
     sandbox_error: Option<gpui::SharedString>,
+    /// The question asked before the workspace is copied somewhere that is not this machine.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) sandbox_confirm: Option<(Entity<ui::AlertDialog>, gpui::Subscription)>,
     #[cfg(not(target_family = "wasm"))]
     sandbox_task: Option<Task<()>>,
     /// Each provider's own sandboxes, by provider id, as it last listed them. Asked for when the
@@ -781,6 +784,8 @@ impl SessionView {
             sandbox_work: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_error: None,
+            #[cfg(not(target_family = "wasm"))]
+            sandbox_confirm: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_task: None,
             #[cfg(not(target_family = "wasm"))]
@@ -2474,11 +2479,66 @@ impl SessionView {
 
     /// Sends this session's commands to a provider, or back to this machine. Takes effect with
     /// the next command; one already running finishes where it started.
+    ///
+    /// A provider somewhere else is asked about first. Choosing one copies the workspace into
+    /// it, and a workspace leaving this machine is not something to do because a menu row was
+    /// clicked: the question says which files and how many bytes, and nothing is copied until it
+    /// is answered. Docker needs no question -- its container is on this computer.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn set_sandbox_target(&mut self, target: Option<SandboxTarget>, cx: &mut Context<Self>) {
+    pub(crate) fn set_sandbox_target(&mut self, target: Option<SandboxTarget>, window: &mut Window, cx: &mut Context<Self>) {
         if self.transcript.sandbox == target {
             return;
         }
+        match target.as_ref().filter(|target| leaves_this_machine(&target.provider)) {
+            Some(leaving) => self.ask_before_sending(leaving.clone(), window, cx),
+            None => self.apply_chosen_sandbox(target, cx),
+        }
+    }
+
+    /// The question before the first copy, with the size of what would go. Counting the files
+    /// walks the workspace, so it is counted on a background thread and the dialog comes up when
+    /// the count is in.
+    #[cfg(not(target_family = "wasm"))]
+    fn ask_before_sending(&mut self, target: SandboxTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let provider = self.environments().iter().find(|choice| choice.id == target.provider).map(|choice| choice.name.clone()).unwrap_or_else(|| target.provider.clone());
+        let root = session_cwd(&self.info);
+        let project = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
+        self.sandbox_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let counted = root.clone();
+            let (files, bytes) = cx.background_spawn(async move { acp::sandbox::workspace_summary(&counted) }).await;
+            this.update_in(cx, |this, window, cx| {
+                let chosen = target.clone();
+                let view = cx.weak_entity();
+                let dialog = ui::AlertDialog::confirm(
+                    format!("Copy {project} to {provider}?"),
+                    format!(
+                        "Athas copies the workspace there before every command: {} ({}) this time. Files Git ignores are left here.",
+                        crate::tool_groups::plural(files, "file"),
+                        crate::project_suggestions::format_file_size(bytes)
+                    ),
+                    ui::ConfirmOptions { confirm_label: "Copy and run there".into(), cancel_label: "Cancel".into(), destructive: false },
+                    move |_, cx| {
+                        view.update(cx, |this, cx| this.apply_chosen_sandbox(Some(chosen.clone()), cx)).ok();
+                    },
+                    cx,
+                );
+                let subscription = cx.subscribe_in(&dialog, window, |this, _, _: &gpui::DismissEvent, _, cx| {
+                    this.sandbox_confirm = None;
+                    cx.notify();
+                });
+                window.focus(&dialog.focus_handle(cx), cx);
+                this.sandbox_confirm = Some((dialog, subscription));
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Takes the choice: the sandbox is made and the workspace sent now, not at whatever moment
+    /// the agent happens to want a command.
+    #[cfg(not(target_family = "wasm"))]
+    fn apply_chosen_sandbox(&mut self, target: Option<SandboxTarget>, cx: &mut Context<Self>) {
+        self.sandbox_confirm = None;
         let cwd = session_cwd(&self.info);
         // Dropping the old runtime stops the sandbox it made; one the user picked is left alone.
         self.sandbox_runtime = target.as_ref().map(|target| {
@@ -2492,8 +2552,6 @@ impl SessionView {
         self.sandbox_error = None;
         self.schedule_save(cx);
         self.apply_sandbox_target(cx);
-        // Chosen means chosen: the sandbox is made and the workspace sent now, not at whatever
-        // moment the agent happens to want a command.
         if self.sandbox_runtime.is_some() {
             self.send_workspace(cx);
         }
@@ -3517,8 +3575,8 @@ impl SessionView {
             ui::MenuItem::new(local_machine_name())
                 .icon(ui::IconName::Laptop)
                 .checked(current.is_none())
-                .on_select(move |_, cx| {
-                    here.update(cx, |this, cx| this.set_sandbox_target(None, cx));
+                .on_select(move |window, cx| {
+                    here.update(cx, |this, cx| this.set_sandbox_target(None, window, cx));
                 })
                 .into(),
         );
@@ -3539,9 +3597,9 @@ impl SessionView {
                 inside.push(
                     ui::MenuItem::new(label)
                         .checked(picked)
-                        .on_select(move |_, cx| {
+                        .on_select(move |window, cx| {
                             let target = target.clone();
-                            chosen.update(cx, |this, cx| this.set_sandbox_target(Some(target), cx));
+                            chosen.update(cx, |this, cx| this.set_sandbox_target(Some(target), window, cx));
                         })
                         .into(),
                 );
@@ -3553,9 +3611,9 @@ impl SessionView {
                 ui::MenuItem::new("New sandbox")
                     .icon(ui::IconName::Plus)
                     .checked(picked_new)
-                    .on_select(move |_, cx| {
+                    .on_select(move |window, cx| {
                         let target = new_target.clone();
-                        fresh.update(cx, |this, cx| this.set_sandbox_target(Some(target), cx));
+                        fresh.update(cx, |this, cx| this.set_sandbox_target(Some(target), window, cx));
                     })
                     .into(),
             );
@@ -3585,9 +3643,9 @@ impl SessionView {
             let chosen = this.clone();
             let target = SandboxTarget { provider: choice.id.clone(), sandbox: None };
             let picked = Some(&target) == current.as_ref();
-            let mut item = ui::MenuItem::new(choice.name.clone()).icon(ui::IconName::Remote).checked(picked).on_select(move |_, cx| {
+            let mut item = ui::MenuItem::new(choice.name.clone()).icon(ui::IconName::Remote).checked(picked).on_select(move |window, cx| {
                 let target = target.clone();
-                chosen.update(cx, |this, cx| this.set_sandbox_target(Some(target), cx));
+                chosen.update(cx, |this, cx| this.set_sandbox_target(Some(target), window, cx));
             });
             if let Some(detail) = choice.detail.clone() {
                 item = item.trailing_text(detail);
@@ -4030,6 +4088,13 @@ fn has_visible_response(entries: &[Entry]) -> bool {
 #[cfg(not(target_family = "wasm"))]
 fn local_host(cwd: PathBuf, roots: Vec<PathBuf>) -> Arc<acp::host::LocalHost> {
     Arc::new(acp::host::LocalHost::new(cwd, roots))
+}
+
+/// Whether running in `provider` means the workspace leaves this computer. Docker's container
+/// is here, so nothing does; a hosted sandbox and somebody's build box are both somewhere else.
+#[cfg(not(target_family = "wasm"))]
+fn leaves_this_machine(provider: &str) -> bool {
+    !matches!(sandbox::providers::auth(provider), Some(sandbox::providers::Auth::None) | None)
 }
 
 /// What this computer is called in the places a session says where it is running.

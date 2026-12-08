@@ -87,7 +87,7 @@ pub use surfaces::{
 };
 pub use switch::Switch;
 pub use tab::Tab;
-pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaVariant};
+pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaSpan, TextAreaVariant};
 pub use text_input::{InputAppearance, TextInput, TextInputEvent};
 pub use text_selection::{EditMenu, Granularity, UnitDrag};
 pub use transition::{PANE_MOTION, Transition};

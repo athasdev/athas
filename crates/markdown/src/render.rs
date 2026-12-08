@@ -4,23 +4,30 @@
 //! link, ticking a task box, opening a block for editing -- and the drawing is the same
 //! everywhere.
 
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui::{
     AnyElement, App, ElementId, Font, FontStyle, FontWeight, Hsla, ImageSource, InteractiveText, IntoElement, ParentElement as _, SharedString,
-    InteractiveElement as _, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, TextRun, UnderlineStyle, Window, div, font, img,
+    InteractiveElement as _, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, TextLayout, TextRun, UnderlineStyle, Window, div, font, img,
     prelude::FluentBuilder as _, StyledImage as _,
     relative,
 };
 use theme::{ActiveTheme, ThemeColors};
 use ui::scale::px;
-use ui::{Icon, IconName, IconSize, metrics, typography};
+use ui::{Button, ButtonSize, Icon, IconName, IconSize, Tooltip, metrics, typography};
 
 use crate::parse::{Align, Block, BlockKind, Callout, Inline, ListItem, SpanStyle};
 
 /// The Typeset `typeset-preview` preset (`typeset-presets.css`): line height and the space
 /// between blocks, in ems.
 pub const PREVIEW_LEADING: f32 = 1.68;
+
+/// A heading's leading, tighter than the body's; the same number the renderer draws one with.
+pub const HEADING_LEADING: f32 = 1.3;
 pub const PREVIEW_FLOW: f32 = 0.75;
 
 /// The width a document reads at before its lines grow too long.
@@ -89,7 +96,7 @@ impl MarkdownStyle {
         }
     }
 
-    fn heading(&self, level: u8) -> gpui::Pixels {
+    pub fn heading(&self, level: u8) -> gpui::Pixels {
         self.headings[(level.clamp(1, 6) - 1) as usize]
     }
 }
@@ -119,8 +126,10 @@ pub struct Handlers {
     pub image: Option<Rc<dyn Fn(&str) -> Option<ImageSource>>>,
     /// Ticks a task box: the range of its `[ ]` in the source and what it becomes.
     pub on_toggle_task: Option<Rc<dyn Fn(Range<usize>, bool, &mut Window, &mut App)>>,
-    /// Opens the block whose source is this range for editing (the editable preview).
-    pub on_activate_block: Option<Rc<dyn Fn(Range<usize>, &mut Window, &mut App)>>,
+    /// Opens the block whose source is this range for editing (the editable preview). The
+    /// second argument is where in the document the click landed, when it was over the block's
+    /// text: the caret goes where it was put rather than at the end.
+    pub on_activate_block: Option<Rc<dyn Fn(Range<usize>, Option<usize>, &mut Window, &mut App)>>,
 }
 
 /// Draws a parsed document.
@@ -131,11 +140,15 @@ pub struct Renderer {
     pub handlers: Handlers,
     pub find: Option<Find>,
     counter: Cell<usize>,
+    /// The runs of text drawn since the block started, each with the source map of the inline
+    /// it was drawn from, so a click anywhere in a block can be read back as a place in the
+    /// document it was written from.
+    runs: RefCell<Vec<(TextLayout, Vec<(usize, usize)>)>>,
 }
 
 impl Renderer {
     pub fn new(id: impl Into<SharedString>, style: MarkdownStyle) -> Self {
-        Self { id: id.into(), style, handlers: Handlers::default(), find: None, counter: Cell::new(0) }
+        Self { id: id.into(), style, handlers: Handlers::default(), find: None, counter: Cell::new(0), runs: RefCell::default() }
     }
 
     pub fn with(mut self, handlers: Handlers) -> Self {
@@ -181,8 +194,12 @@ impl Renderer {
     /// One block of the document, with whatever is nested inside it. Only a block at this level
     /// opens for editing: a paragraph inside a list item is written as part of the list.
     pub fn block(&self, block: &Block, cx: &App) -> AnyElement {
+        self.runs.borrow_mut().clear();
         let body = self.nested(block, cx);
-        self.editable(block.source.clone(), body, cx)
+        // Every run drawn between those two lines belongs to this block: a paragraph's one, a
+        // list's one per item, a table's one per cell.
+        let runs = std::mem::take(&mut *self.runs.borrow_mut());
+        self.editable(block.source.clone(), runs, body, cx)
     }
 
     /// A block inside a quote or a list item: drawn, but not a block the caller can open.
@@ -196,7 +213,7 @@ impl Renderer {
                     .pb(px(if ruled { 6. } else { 0. }))
                     .when(ruled, |this| this.border_b_1().border_color(colors.border))
                     .text_size(self.style.heading(*level))
-                    .line_height(relative(1.3))
+                    .line_height(relative(HEADING_LEADING))
                     .child(self.inline(text, Some(FontWeight::SEMIBOLD), cx))
                     .into_any_element()
             }
@@ -212,30 +229,40 @@ impl Renderer {
     }
 
     /// Wraps a block so clicking it opens its source for editing, when the surface allows it.
-    fn editable(&self, source: Range<usize>, body: AnyElement, cx: &App) -> AnyElement {
+    fn editable(&self, source: Range<usize>, runs: Vec<(TextLayout, Vec<(usize, usize)>)>, body: AnyElement, _cx: &App) -> AnyElement {
         let Some(activate) = self.handlers.on_activate_block.clone() else { return body };
-        let hover = cx.theme().colors.accent;
+        // No fill behind a block the pointer is only passing over: the page is the document, and
+        // a row that lights up as you read down it is a list, not a page.
         div()
             .id(self.next_id("block"))
             .relative()
-            .rounded(metrics::radius())
-            .mx(px(-4.))
-            .px(px(4.))
-            .hover(|this| this.bg(hover))
-            .on_click(move |_, window, cx| activate(source.clone(), window, cx))
+            .cursor_text()
+            .on_click(move |event, window, cx| {
+                // The run the pointer came down on, read back as the place in the document
+                // that character was written. The drawn text has had its markers taken out, so
+                // this is not the offset the click landed at.
+                let at = runs.iter().find_map(|(run, origin)| {
+                    let index = run.index_for_position(event.position()).ok()?;
+                    crate::parse::source_at(origin, index)
+                });
+                activate(source.clone(), at, window, cx)
+            })
             .child(body)
             .into_any_element()
     }
 
     fn code(&self, language: Option<&str>, code: &str, cx: &App) -> AnyElement {
         let colors = &cx.theme().colors;
+        let group = SharedString::from(format!("{}-fence-{}", self.id, self.counter.get()));
+        let copy = code.to_string();
+        let label = language.map(str::to_string);
         let mono = self.mono();
         let runs = match &self.handlers.code_runs {
             Some(highlight) => highlight(language, code, &mono, colors.foreground),
             None => vec![TextRun { len: code.len(), font: mono, color: colors.foreground, background_color: None, underline: None, strikethrough: None }],
         };
         let runs = self.mark_matches(code, runs, cx);
-        div()
+        let body = div()
             .id(self.next_id("code"))
             .min_w_0()
             // A block parent stretches the text to its own width, leaving nothing to scroll; as a
@@ -247,8 +274,29 @@ impl Renderer {
             .bg(colors.field)
             .text_size(self.style.code_size)
             .line_height(relative(1.5))
-            .child(StyledText::new(code.to_string()).with_runs(runs))
-            .into_any_element()
+            .child(StyledText::new(code.to_string()).with_runs(runs));
+        // The language and a copy, over the fence rather than above it: a header row would make
+        // every fence taller whether or not anyone wants it.
+        let corner = div()
+            .absolute()
+            .top(px(4.))
+            .right(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .invisible()
+            .group_hover(group.clone(), |style| style.visible())
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(label.map(|label| {
+                div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(label)
+            }))
+            .child(
+                Button::icon(ElementId::Name(SharedString::from(format!("{group}-copy"))), IconName::Copy)
+                    .size(ButtonSize::XSmall)
+                    .tooltip("Copy")
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))),
+            );
+        div().relative().min_w_0().group(group).child(body).child(corner).into_any_element()
     }
 
     fn quote(&self, callout: Option<Callout>, blocks: &[Block], cx: &App) -> AnyElement {
@@ -447,12 +495,20 @@ impl Renderer {
             }
         }
         let text = StyledText::new(inline.text.clone()).with_runs(runs);
+        self.runs.borrow_mut().push((text.layout().clone(), inline.origin().to_vec()));
         if links.is_empty() {
             return text.into_any_element();
         }
         let ranges: Vec<Range<usize>> = links.iter().map(|(range, _)| range.clone()).collect();
         let on_link = self.handlers.on_link.clone();
+        // Where a link goes, before following it: the address is the one thing the drawn text
+        // does not say.
+        let targets = links.clone();
         InteractiveText::new(self.next_id("text"), text)
+            .tooltip(move |index, window, cx| {
+                let (_, url) = targets.iter().find(|(range, _)| range.contains(&index))?;
+                Some(Tooltip::new(url.clone()).build(window, cx))
+            })
             .on_click(ranges, move |index, window, cx| {
                 let Some((_, url)) = links.get(index) else { return };
                 // Following a link is not also a click on the block around it, which an editable

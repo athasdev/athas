@@ -548,6 +548,9 @@ pub struct Editor {
     pub(crate) on_type_format: on_type_format::OnTypeFormatState,
     pub(crate) vim: VimState,
     pub(crate) preview: Option<PreviewPane>,
+    /// This view only ever reads its document, so it stays rendered: the `markdownPreview`
+    /// setting, the source toggle and Go to Line do not take it back to the markdown.
+    pub(crate) always_rendered: bool,
     pub(crate) notebook: notebook::NotebookState,
     pub(crate) agent: agent::AgentState,
     pub(crate) ghost: inline_completion::GhostState,
@@ -622,7 +625,9 @@ impl Editor {
                     let wanted = settings::get(cx).markdown_preview;
                     if wanted != markdown_preview {
                         markdown_preview = wanted;
-                        editor.show_markdown_as_preview(wanted, cx);
+                        if !editor.always_rendered {
+                            editor.show_markdown_as_preview(wanted, cx);
+                        }
                     }
                     editor.apply_settings(cx);
                     cx.notify();
@@ -671,6 +676,7 @@ impl Editor {
             on_type_format: Default::default(),
             vim: VimState::default(),
             preview: None,
+            always_rendered: false,
             notebook: Default::default(),
             agent: Default::default(),
             ghost: Default::default(),
@@ -687,6 +693,12 @@ impl Editor {
             _subscriptions: subscriptions,
         };
         editor.apply_settings(cx);
+        // A markdown file that opens as its rendered document opens that way from the first
+        // frame. Waiting for the load to finish meant one frame of the source showing through,
+        // which read as a flash of code before the page settled.
+        if editor.is_markdown() && settings::get(cx).markdown_preview {
+            editor.open_preview_pane(crate::markdown_preview::PreviewMode::Full, cx);
+        }
         editor.load(cx);
         editor._tasks.push(editor.watch_disk(cx));
         editor
@@ -858,7 +870,7 @@ impl Editor {
     pub fn go_to_line(&mut self, line: usize, column: Option<usize>, cx: &mut Context<Self>) {
         // A line of a markdown file is a line of its source: a search hit, a definition, Go to
         // Line. The rendered document has no lines to land on, so it steps aside.
-        if self.previewing() {
+        if self.previewing() && !self.always_rendered {
             self.preview = None;
         }
         let buffer = &self.document.buffer;
@@ -981,7 +993,9 @@ impl Editor {
                 if let Some(line) = demo_line() {
                     self.go_to_line(line, None, cx);
                 }
-                if self.is_markdown() && settings::get(cx).markdown_preview {
+                // The pane is usually already open (the path said markdown before the load did);
+                // this catches a file whose language only the contents reveal.
+                if self.is_markdown() && self.preview.is_none() && settings::get(cx).markdown_preview {
                     self.open_preview_pane(crate::markdown_preview::PreviewMode::Full, cx);
                 }
             }

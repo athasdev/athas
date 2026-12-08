@@ -7,7 +7,7 @@
 //! `components/skills/skills-command.tsx`.
 
 pub mod marketplace;
-mod view;
+pub mod view;
 
 use std::path::{Path, PathBuf};
 

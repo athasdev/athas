@@ -16,6 +16,6 @@ pub use parse::{
 };
 pub use field::{FieldEvent, MarkdownField};
 pub use render::{
-    Find, Handlers, MarkdownStyle, PAGE_WIDTH, PREVIEW_FLOW, PREVIEW_LEADING, Renderer, block_matches, block_texts, find_ranges, highlight_runs, is_web,
+    Find, HEADING_LEADING, Handlers, MarkdownStyle, PAGE_WIDTH, PREVIEW_FLOW, PREVIEW_LEADING, Renderer, block_matches, block_texts, find_ranges, highlight_runs, is_web,
     span_font,
 };
