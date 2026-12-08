@@ -240,7 +240,15 @@ impl TextArea {
         };
         let mut folds = folds(&self.content, self.selected_range.clone());
         folds.sort_by_key(|fold| fold.start);
-        folds.retain(|fold| fold.start < fold.end && fold.end <= self.content.len());
+        folds.retain(|fold| fold.start < fold.end && fold.end <= self.content.len() && self.content.is_char_boundary(fold.start) && self.content.is_char_boundary(fold.end));
+        // Overlapping holes would leave the two coordinate systems disagreeing; the first one
+        // wins and the rest are dropped.
+        let mut reached = 0;
+        folds.retain(|fold| {
+            let keep = fold.start >= reached;
+            reached = reached.max(fold.end);
+            keep
+        });
         (fold::text(&self.content, &folds), folds)
     }
 
@@ -1270,5 +1278,25 @@ mod fold_tests {
         let folds = vec![2..4];
         let styled = vec![(2..4, "marker"), (4..8, "bold")];
         assert_eq!(fold::ranges(&folds, styled), vec![(2..6, "bold")]);
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::fold;
+
+    #[test]
+    fn folds_that_run_into_each_other_are_dropped_after_the_first() {
+        // `drawn` keeps the first of two overlapping holes: two that overlap would leave the
+        // drawn and the content coordinates disagreeing.
+        let mut folds = vec![0..4usize, 2..6, 8..10];
+        let mut reached = 0;
+        folds.retain(|fold| {
+            let keep = fold.start >= reached;
+            reached = reached.max(fold.end);
+            keep
+        });
+        assert_eq!(folds, vec![0..4, 8..10]);
+        assert_eq!(fold::text("0123456789ab", &folds), "4567ab");
     }
 }

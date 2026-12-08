@@ -90,7 +90,7 @@ pub fn highlights(text: &str, caret: Range<usize>, colors: &ThemeColors) -> Vec<
 /// blank line where a rule was written.
 pub fn folds(text: &str, caret: Range<usize>) -> Vec<Range<usize>> {
     let written = written_lines(text, caret);
-    spans(text)
+    let mut out: Vec<Range<usize>> = spans(text)
         .into_iter()
         .filter(|(range, span)| {
             matches!(span, Span::Marker | Span::LinkUrl)
@@ -98,7 +98,27 @@ pub fn folds(text: &str, caret: Range<usize>) -> Vec<Range<usize>> {
                 && line_of(text, range.start) != *range
         })
         .map(|(range, _)| range)
-        .collect()
+        .collect();
+    // A fence's own ``` lines are not code to read: they go, and the line break with them, so
+    // the block reads as the code it holds.
+    let mut at = 0;
+    for line in text.split('\n') {
+        let (start, end) = (at, at + line.len());
+        at = end + 1;
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("```") && !trimmed.starts_with("~~~") {
+            continue;
+        }
+        if start <= written.end && end >= written.start {
+            continue;
+        }
+        out.push(match end < text.len() {
+            true => start..end + 1,
+            false => start.saturating_sub(1)..end,
+        });
+    }
+    out.sort_by_key(|fold| fold.start);
+    out
 }
 
 /// The line `at` falls on, without its newline.
@@ -398,6 +418,21 @@ mod tests {
         let away = folds(text, text.len()..text.len());
         let drawn: Vec<&str> = away.iter().map(|range| &text[range.clone()]).collect();
         assert_eq!(drawn, vec!["## "]);
+    }
+
+    #[test]
+    fn a_fences_own_lines_go_with_the_line_break_after_them() {
+        // What a block's field holds: the fence on its own. Each delimiter goes with a line
+        // break, so no blank line is left where it was.
+        let text = "```rust\nfn main() {}\n```";
+        let at = text.find("fn main").unwrap();
+        let away = folds(text, at..at);
+        let drawn: Vec<&str> = away.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(drawn, vec!["```rust\n", "\n```"]);
+        // The line the caret is on is where it is written: that one stays.
+        let away = folds(text, 0..0);
+        let drawn: Vec<&str> = away.iter().map(|range| &text[range.clone()]).collect();
+        assert_eq!(drawn, vec!["\n```"]);
     }
 
     #[test]

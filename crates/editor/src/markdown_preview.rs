@@ -91,6 +91,9 @@ struct BlockLook {
     boxed: bool,
     /// The bar a quote is drawn down the left of.
     quoted: bool,
+    /// How far in the field sits, so a list's markers fall roughly where the rendered list
+    /// draws its bullets and the text after them keeps the rendered text column.
+    indent: gpui::Pixels,
 }
 
 impl BlockLook {
@@ -121,7 +124,12 @@ impl BlockLook {
         // A rendered list sets its items apart; the field's lines keep the same rhythm, so a
         // list of five does not shrink by twenty pixels when it is opened.
         if list_marker(line).is_some() {
-            return Self { leading: style.text_size * style.leading + px(4.), ..Self::body(style) };
+            let bullet = line.trim_start().starts_with(['-', '*', '+']);
+            return Self {
+                leading: style.text_size * style.leading + px(4.),
+                indent: px(if bullet { 14. } else { 6. }),
+                ..Self::body(style)
+            };
         }
         Self::body(style)
     }
@@ -132,6 +140,7 @@ impl BlockLook {
             && self.weight == other.weight
             && self.leading == other.leading
             && self.mono == other.mono
+            && self.indent == other.indent
             && self.top == other.top
             && self.rule == other.rule
             && self.boxed == other.boxed
@@ -149,6 +158,7 @@ impl BlockLook {
             rule: false,
             boxed: false,
             quoted: false,
+            indent: px(0.),
         }
     }
 }
@@ -1245,6 +1255,7 @@ impl MarkdownPreview {
             .flex_col()
             .gap(px(2.))
             .mt(look.top)
+            .pl(look.indent)
             .text_size(look.size)
             .line_height(look.leading)
             .font_weight(look.weight)
