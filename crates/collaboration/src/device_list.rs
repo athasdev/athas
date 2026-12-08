@@ -418,6 +418,46 @@ mod tests {
     use super::*;
     use crate::sharing::{ShareKind, Visibility};
 
+    #[test]
+    fn a_settled_list_is_asked_about_less_and_less() {
+        // Every step is one request per running copy of Athas, so the walk up matters: half a
+        // minute apart is two and a half thousand a day, ten minutes apart is a hundred and
+        // forty.
+        let mut interval = POLL;
+        let mut waits = vec![interval];
+        for _ in 0..8 {
+            interval = next_interval(interval, false);
+            waits.push(interval);
+        }
+        assert_eq!(
+            waits,
+            vec![
+                Duration::from_secs(30),
+                Duration::from_secs(60),
+                Duration::from_secs(120),
+                Duration::from_secs(240),
+                Duration::from_secs(480),
+                SETTLED_POLL,
+                SETTLED_POLL,
+                SETTLED_POLL,
+                SETTLED_POLL,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_that_moved_is_asked_about_at_once_again() {
+        assert_eq!(next_interval(SETTLED_POLL, true), POLL);
+        assert_eq!(next_interval(Duration::from_secs(240), true), POLL);
+    }
+
+    #[test]
+    fn a_failed_read_does_not_count_as_an_unchanged_answer() {
+        // The watcher passes `true` for an error, so a service that is down for a minute does
+        // not leave the list ten minutes stale once it comes back.
+        assert_eq!(next_interval(Duration::from_secs(480), true), POLL);
+    }
+
     fn item(id: &str, device: &str, name: &str, updated_at: i64) -> SharedItem {
         SharedItem {
             id: id.into(),
