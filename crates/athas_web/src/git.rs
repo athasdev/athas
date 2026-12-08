@@ -55,6 +55,7 @@ fn file_status(status: protocol::FileStatus) -> FileStatus {
         protocol::FileStatus::Deleted => FileStatus::Deleted,
         protocol::FileStatus::Renamed => FileStatus::Renamed,
         protocol::FileStatus::Untracked => FileStatus::Untracked,
+        protocol::FileStatus::Conflicted => FileStatus::Conflicted,
     }
 }
 

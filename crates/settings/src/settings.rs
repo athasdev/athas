@@ -432,7 +432,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            auto_save: false,
+            // As VS Code: off on the desktop, on in the browser, where a closing tab cannot ask
+            // to save.
+            auto_save: cfg!(target_family = "wasm"),
             quick_open_preview: true,
             update_channel: "stable".into(),
             auto_check_for_updates: true,

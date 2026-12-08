@@ -3,8 +3,9 @@
 //! rows open diff and commit tabs (`git_diff`) through `workbench_api`.
 //!
 //! Git work runs on the background executor through [`repository::GitRepository`]; results come
-//! back with `this.update`. The status is polled every few seconds while the window is active and
-//! reloaded whenever the window comes back to the front.
+//! back with `this.update`. The status comes from the repository's [`GitStore`], which the file
+//! tree and the editors share; branches, history and the rest are read here, again whenever the
+//! window comes back to the front.
 
 mod command_surface;
 mod commit_message;
@@ -12,6 +13,7 @@ mod model;
 mod multi_repo;
 mod repository;
 mod section_panel;
+mod store;
 mod view;
 
 use std::{
@@ -28,7 +30,7 @@ use gpui::{
 };
 use ui::{InputAppearance, MenuEntry, MenuItem, OpenMenu, TextArea, TextAreaEvent, TextAreaVariant, TextInput, TextInputEvent};
 
-use model::{ChangeFile, CommitScope, Groups, can_discard, change_files, group, plural, visible_changes};
+use model::{ChangeFile, CommitScope, Groups, can_discard, change_files, group, has_conflict_markers, plural, visible_changes};
 use git_diff::{DiffTarget, Scope};
 use repository::{Remote, Tag, Worktree};
 pub use repository::{
@@ -40,6 +42,7 @@ pub use repository::set_discover;
 #[cfg(not(target_family = "wasm"))]
 pub use repository::{RemoteInit, set_remote_init};
 pub use section_panel::SectionBody;
+pub use store::{GitStore, GitStoreEvent};
 pub use commit_message::{CommitMessageGenerator, CommitMessageRequest, set_commit_message_generator};
 
 gpui::actions!(git, [StageAll, UnstageAll, CommitChanges, Push, Pull, Fetch, DiscardAll, Refresh]);
@@ -47,6 +50,7 @@ gpui::actions!(git, [StageAll, UnstageAll, CommitChanges, Push, Pull, Fetch, Dis
 /// Registers the `git.*` commands. The workbench handles their actions, since the panel is
 /// rarely focused when one runs.
 pub fn init(cx: &mut gpui::App) {
+    store::init(cx);
     keymap::register(cx, "git.stageAll", StageAll);
     keymap::register(cx, "git.unstageAll", UnstageAll);
     keymap::register(cx, "git.commit", CommitChanges);
@@ -57,7 +61,7 @@ pub fn init(cx: &mut gpui::App) {
     keymap::register(cx, "git.refresh", Refresh);
 }
 
-/// How often the status is re-read while the window is active.
+/// How often the status is re-read while the window is active and the watcher could not start.
 const POLL_INTERVAL: Duration = Duration::from_secs(4);
 /// Commits the history loads at a time.
 const COMMIT_PAGE: usize = 50;
@@ -132,6 +136,8 @@ pub enum GitPanelEvent {
     OpenFile(PathBuf),
     /// Show this list in the secondary column, or close the column when it is `None`.
     OpenSection(Option<GitSection>),
+    /// Ask this over the whole window.
+    ShowDialog(Entity<ui::AlertDialog>),
 }
 
 enum RepoState {
@@ -143,7 +149,7 @@ enum RepoState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Reload {
-    /// The working tree only: what polling reads.
+    /// The working tree only: what polling and the watcher's file changes read.
     Status,
     /// Also branches, stashes and history.
     Full,
@@ -224,6 +230,7 @@ impl DraftKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Section {
+    Conflicts,
     Staged,
     Changes,
     Untracked,
@@ -340,6 +347,8 @@ pub struct GitPanel {
     discover: Discover,
     focus_handle: FocusHandle,
     repo: RepoState,
+    /// The selected repository's shared status, while it is ready.
+    store: Option<(Entity<GitStore>, Subscription)>,
     /// Bumped whenever the repository changes, so late results from the old one are dropped.
     generation: usize,
     tree: Option<WorkingTree>,
@@ -415,11 +424,8 @@ pub struct GitPanel {
     self_collapsed: bool,
     /// Sections folded by the user, by repository key; kept between runs.
     collapsed_keys: HashSet<String>,
-    /// The workspace watcher drives refreshes, so polling stays off.
+    /// The project's file watcher drives refreshes (`set_watched`), so polling stays off.
     watching: bool,
-    #[cfg(not(target_family = "wasm"))]
-    _watcher: Option<Box<dyn std::any::Any>>,
-    _watch_task: Option<Task<()>>,
     /// When the last full refresh (branches, stashes, worktrees, history) ran.
     last_full_reload: Option<web_time::Instant>,
     /// When the window last brought a refresh by coming to the front.
@@ -534,6 +540,7 @@ impl GitPanel {
             discover,
             focus_handle: cx.focus_handle(),
             repo: RepoState::Discovering,
+            store: None,
             generation: 0,
             tree: None,
             groups: Groups::default(),
@@ -584,9 +591,6 @@ impl GitPanel {
             self_collapsed: false,
             collapsed_keys: HashSet::new(),
             watching: false,
-            #[cfg(not(target_family = "wasm"))]
-            _watcher: None,
-            _watch_task: None,
             last_full_reload: None,
             last_activation_reload: None,
             multi_scroll: gpui::ScrollHandle::new(),
@@ -595,7 +599,6 @@ impl GitPanel {
         if !embedded {
             panel.restore_remembered_repositories(window, cx);
             panel.scan_repositories(root.clone(), window, cx);
-            panel.start_watching(cx);
         }
         panel.discover(root, cx);
         panel
@@ -664,10 +667,7 @@ impl GitPanel {
         match command {
             GitCommand::Refresh => self.refresh(cx),
             _ if self.repository().is_none() => self.report("No repository open", Tone::Error, None, cx),
-            GitCommand::StageAll => {
-                let files = self.groups.unstaged.clone();
-                self.set_staged(files, true, cx);
-            }
+            GitCommand::StageAll => self.stage_all_resolved(cx),
             GitCommand::UnstageAll => {
                 let files = self.groups.staged.clone();
                 self.set_staged(files, false, cx);
@@ -762,6 +762,7 @@ impl GitPanel {
         self.open_commit = None;
         self.open_commit_totals = None;
         self.repo = RepoState::Discovering;
+        self.store = None;
         self.reloading = false;
         self.queued_reload = None;
         self.busy_keys.clear();
@@ -790,6 +791,9 @@ impl GitPanel {
                 this.tags.clear();
                 match repo {
                     Some(repo) => {
+                        let store = GitStore::for_repository(repo.clone(), cx);
+                        let subscription = cx.subscribe(&store, |this, store, _: &GitStoreEvent, cx| this.store_changed(store, cx));
+                        this.store = Some((store, subscription));
                         this.repo = RepoState::Ready(repo);
                         this.reload(Reload::Full, cx);
                     }
@@ -805,8 +809,11 @@ impl GitPanel {
         .detach();
     }
 
+    /// Reads the status through the repository's store, and with `Full` the branches, stashes,
+    /// history and the rest.
     fn reload(&mut self, kind: Reload, cx: &mut Context<Self>) {
         let Some(repo) = self.repository() else { return };
+        let Some(store) = self.store.as_ref().map(|(store, _)| store.clone()) else { return };
         if self.reloading {
             self.queued_reload = self.queued_reload.max(Some(kind));
             return;
@@ -819,20 +826,25 @@ impl GitPanel {
         let generation = self.generation;
         let commit_count = self.commits.len().max(COMMIT_PAGE);
         let started = web_time::Instant::now();
-        let task = cx.background_spawn(async move {
-            let tree = repo.status();
-            let refs = (kind == Reload::Full && tree.is_ok()).then(|| Refs {
-                branches: repo.branches().unwrap_or_default(),
-                stashes: repo.stashes().unwrap_or_default(),
-                commits: repo.log(0, commit_count).unwrap_or_default(),
-                worktrees: repo.worktrees().unwrap_or_default(),
-                remotes: repo.remotes().unwrap_or_default(),
-                tags: repo.tags().unwrap_or_default(),
-            });
-            (tree, refs, commit_count)
+        let status = store.update(cx, |store, cx| store.read(cx));
+        let refs = (kind == Reload::Full).then(|| {
+            cx.background_spawn(async move {
+                Refs {
+                    branches: repo.branches().unwrap_or_default(),
+                    stashes: repo.stashes().unwrap_or_default(),
+                    commits: repo.log(0, commit_count).unwrap_or_default(),
+                    worktrees: repo.worktrees().unwrap_or_default(),
+                    remotes: repo.remotes().unwrap_or_default(),
+                    tags: repo.tags().unwrap_or_default(),
+                }
+            })
         });
         cx.spawn(async move |this, cx| {
-            let (tree, refs, commit_count) = task.await;
+            let tree = status.await.unwrap_or_else(|_| Err("The status read was dropped".into())).map_err(anyhow::Error::msg);
+            let refs = match refs {
+                Some(task) => Some(task.await).filter(|_| tree.is_ok()),
+                None => None,
+            };
             this.update(cx, |this, cx| {
                 log::debug!("[git] {:?} reload of {} took {} ms", kind, this.root.display(), started.elapsed().as_millis());
                 if this.generation == generation {
@@ -847,8 +859,30 @@ impl GitPanel {
         .detach();
     }
 
+    /// A status someone else's read found (git's own files changed, a save, a hunk action). A reload in
+    /// flight brings one at least as new, so it waits for that.
+    fn store_changed(&mut self, store: Entity<GitStore>, cx: &mut Context<Self>) {
+        if self.reloading {
+            return;
+        }
+        let Some(Ok(tree)) = store.read(cx).status().cloned() else { return };
+        let commit_count = self.commits.len().max(COMMIT_PAGE);
+        self.apply_tree(Ok(tree), None, commit_count, cx);
+        if let Some(kind) = self.queued_reload.take() {
+            self.reload(kind, cx);
+        }
+    }
+
     fn apply_reload(&mut self, tree: Result<WorkingTree>, refs: Option<Refs>, commit_count: usize, cx: &mut Context<Self>) {
         self.reloading = false;
+        self.apply_tree(tree, refs, commit_count, cx);
+        self.run_pending(cx);
+        if let Some(kind) = self.queued_reload.take() {
+            self.reload(kind, cx);
+        }
+    }
+
+    fn apply_tree(&mut self, tree: Result<WorkingTree>, refs: Option<Refs>, commit_count: usize, cx: &mut Context<Self>) {
         match tree {
             Ok(tree) => {
                 let head_moved = self
@@ -876,14 +910,11 @@ impl GitPanel {
             }
             Err(error) => {
                 self.tree = None;
+                self.store = None;
                 self.repo = RepoState::Missing { error: Some(error.to_string().into()) };
             }
         }
         cx.notify();
-        self.run_pending(cx);
-        if let Some(kind) = self.queued_reload.take() {
-            self.reload(kind, cx);
-        }
     }
 
     fn load_more_commits(&mut self, cx: &mut Context<Self>) {
@@ -1009,6 +1040,122 @@ impl GitPanel {
         );
     }
 
+    /// The conflicted files among `files` whose text still has conflict markers.
+    fn unresolved(&self, files: &[ChangeFile]) -> Vec<ChangeFile> {
+        let Some(root) = self.repo_root() else { return Vec::new() };
+        files
+            .iter()
+            .filter(|file| file.status == FileStatus::Conflicted && std::fs::read_to_string(root.join(&file.path)).is_ok_and(|text| has_conflict_markers(&text)))
+            .cloned()
+            .collect()
+    }
+
+    fn files_label(files: &[ChangeFile]) -> Option<String> {
+        match files {
+            [] => None,
+            [file] => Some(file.name.clone()),
+            files => Some(plural(files.len(), "file")),
+        }
+    }
+
+    /// Stages `files`, asking first when a conflicted one still has conflict markers: staging
+    /// marks its conflict resolved, markers and all (`git add` doesn't look).
+    /// Stages every unstaged change but the conflicts that still have markers.
+    fn stage_all_resolved(&mut self, cx: &mut Context<Self>) {
+        let unresolved = self.unresolved(&self.groups.unstaged);
+        let files: Vec<ChangeFile> = self.groups.unstaged.iter().filter(|file| !unresolved.contains(file)).cloned().collect();
+        self.set_staged(files, true, cx);
+        if let Some(what) = Self::files_label(&unresolved) {
+            self.report(format!("Left {what} unstaged: it still has conflict markers"), Tone::Warning, None, cx);
+        }
+    }
+
+    /// The files among `files` an editor has open with unsaved changes, as full paths: staging
+    /// or committing them would take what is on disk, not what is on screen.
+    fn unsaved_paths(&self, files: &[ChangeFile], cx: &gpui::App) -> Vec<PathBuf> {
+        let Some(root) = self.repo_root() else { return Vec::new() };
+        let mut paths: Vec<PathBuf> = files.iter().map(|file| root.join(&file.path)).filter(|path| workbench_api::has_unsaved_changes(path, cx)).collect();
+        paths.dedup();
+        paths
+    }
+
+    /// Asks whether to save `unsaved` before committing, as VS Code does: what is not saved is
+    /// not in the commit. Saving restages `restage`, the staged files among them, so the commit
+    /// takes what was saved.
+    fn ask_to_save_before_commit(&mut self, unsaved: Vec<PathBuf>, restage: Vec<String>, and_push: bool, stage_all: bool, cx: &mut Context<Self>) {
+        let message = match unsaved.as_slice() {
+            [path] => {
+                let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                format!("{name} has unsaved changes, which the commit leaves out unless it is saved.")
+            }
+            paths => format!("{} have unsaved changes, which the commit leaves out unless they are saved.", plural(paths.len(), "file")),
+        };
+        let panel = cx.entity().downgrade();
+        let keep_panel = panel.clone();
+        let dialog = ui::AlertDialog::choice(
+            "Save Before Committing?",
+            message,
+            vec![
+                ui::AlertAction::new("Commit Changes").on_click(move |_, cx| {
+                    keep_panel.update(cx, |this, cx| this.commit_saved(and_push, stage_all, Vec::new(), cx)).ok();
+                }),
+                ui::AlertAction::new("Save All & Commit").variant(ui::ButtonVariant::Accent).on_click(move |_, cx| {
+                    let restage = restage.clone();
+                    let then: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)> = std::rc::Rc::new(move |this, cx| this.commit_saved(and_push, stage_all, restage.clone(), cx));
+                    let unsaved = unsaved.clone();
+                    panel.update(cx, |this, cx| this.save_then(unsaved, then, cx)).ok();
+                }),
+            ],
+            cx,
+        );
+        cx.emit(GitPanelEvent::ShowDialog(dialog));
+    }
+
+    /// Saves `paths` in their editors, then runs `then` once every save is on disk.
+    fn save_then(&mut self, paths: Vec<PathBuf>, then: std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>, cx: &mut Context<Self>) {
+        for path in &paths {
+            workbench_api::save_open_file(path, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            // Saves finish off the UI thread, and a format-on-save asks the language server
+            // first; ten seconds covers both.
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let Ok(saved) = this.update(cx, |_, cx| paths.iter().all(|path| !workbench_api::has_unsaved_changes(path, cx))) else { return };
+                if saved {
+                    this.update(cx, |this, cx| then(this, cx)).ok();
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| this.report("Could not save the files first, so nothing was done", Tone::Error, None, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Stages `files` as they are on disk, asking first when a conflicted one still has
+    /// conflict markers. Like VS Code it does not ask to save first: what is staged is what is
+    /// on disk.
+    pub(crate) fn stage_checked(&mut self, files: Vec<ChangeFile>, cx: &mut Context<Self>) {
+        let unresolved = self.unresolved(&files);
+        let Some(what) = Self::files_label(&unresolved) else {
+            self.set_staged(files, true, cx);
+            return;
+        };
+        let (title, it, verb) = if unresolved.len() == 1 { ("Stage a File With Conflicts?", "it", "has") } else { ("Stage Files With Conflicts?", "them", "have") };
+        let message = format!("{what} still {verb} conflict markers. Are you sure you want to stage {it}? Git will mark the conflict resolved with the markers left in.");
+        let panel = cx.entity().downgrade();
+        let dialog = ui::AlertDialog::confirm(
+            title,
+            message,
+            ui::ConfirmOptions { confirm_label: "Stage".into(), cancel_label: "Cancel".into(), destructive: true },
+            move |_, cx| {
+                panel.update(cx, |this, cx| this.set_staged(files.clone(), true, cx)).ok();
+            },
+            cx,
+        );
+        cx.emit(GitPanelEvent::ShowDialog(dialog));
+    }
+
     /// The Local History hook, when discarded changes in this repository can be kept there (not
     /// for remote repositories).
     fn discard_snapshot(&self, cx: &gpui::App) -> Option<DiscardSnapshot> {
@@ -1071,7 +1218,8 @@ impl GitPanel {
                         .status()?
                         .files
                         .iter()
-                        .filter(|file| file.status != FileStatus::Deleted)
+                        // `reset --hard` leaves untracked files where they are.
+                        .filter(|file| !matches!(file.status, FileStatus::Deleted | FileStatus::Untracked))
                         .filter(|file| snapshot(&repo.root().join(&file.path)).is_err())
                         .map(|file| file.path.clone())
                         .collect();
@@ -1110,6 +1258,24 @@ impl GitPanel {
     /// Commits the staged files, or every change when nothing is staged (`stage_all` forces that),
     /// then pushes with `and_push`.
     fn commit(&mut self, and_push: bool, stage_all: bool, cx: &mut Context<Self>) {
+        let taking: Vec<ChangeFile> = if stage_all || self.groups.staged.is_empty() {
+            self.groups.staged.iter().chain(&self.groups.unstaged).cloned().collect()
+        } else {
+            self.groups.staged.clone()
+        };
+        let unsaved = self.unsaved_paths(&taking, cx);
+        if !self.committing && !unsaved.is_empty() {
+            let root = self.repo_root().unwrap_or_default();
+            let restage: Vec<String> = self.groups.staged.iter().filter(|file| unsaved.contains(&root.join(&file.path))).map(|file| file.path.clone()).collect();
+            self.ask_to_save_before_commit(unsaved, restage, and_push, stage_all, cx);
+            return;
+        }
+        self.commit_saved(and_push, stage_all, Vec::new(), cx);
+    }
+
+    /// Commits, first staging `restage` again: staged files just saved, whose saved text the
+    /// index does not have yet.
+    fn commit_saved(&mut self, and_push: bool, stage_all: bool, restage: Vec<String>, cx: &mut Context<Self>) {
         let message = self.commit_message(cx);
         if self.committing || message.is_empty() || self.file_count() == 0 {
             return;
@@ -1123,11 +1289,22 @@ impl GitPanel {
         let show_untracked = self.settings.show_untracked;
         self.run(
             move |repo| {
+                if !restage.is_empty() {
+                    repo.set_staged(&restage, true)?;
+                }
                 // Decided from the index as it is now, not the panel's last poll: a hunk staged
                 // in the diff view a moment ago means "commit what is staged", not "everything".
                 let files = repo.status()?.files;
                 let anything_staged = files.iter().any(|file| file.staged);
-                if stage_all || !anything_staged {
+                let stages_changes = stage_all || !anything_staged;
+                // A conflict is left to its owner: staged here only once its markers are gone.
+                if let Some(file) = files.iter().find(|file| {
+                    file.status == FileStatus::Conflicted
+                        && (!stages_changes || std::fs::read_to_string(repo.root().join(&file.path)).is_ok_and(|text| has_conflict_markers(&text)))
+                }) {
+                    return Err(anyhow::anyhow!("Resolve the conflict in {} before committing", file.path));
+                }
+                if stages_changes {
                     let to_stage: Vec<String> = files
                         .iter()
                         .filter(|file| !file.staged && (show_untracked || file.status != FileStatus::Untracked))
@@ -2246,7 +2423,7 @@ impl GitPanel {
                 .icon(ui::IconName::Minus)
                 .into()
         } else {
-            self.item("Stage", cx, move |this, _, cx| this.set_staged(vec![target.clone()], true, cx))
+            self.item("Stage", cx, move |this, _, cx| this.stage_checked(vec![target.clone()], cx))
                 .icon(ui::IconName::Plus)
                 .into()
         });
@@ -2418,6 +2595,7 @@ fn status_word(status: FileStatus) -> &'static str {
         FileStatus::Deleted => "deleted",
         FileStatus::Renamed => "renamed",
         FileStatus::Untracked => "untracked",
+        FileStatus::Conflicted => "conflicted",
     }
 }
 
@@ -2480,6 +2658,77 @@ mod tests {
     }
 
     #[gpui::test]
+    fn one_store_per_repository_reads_again_when_a_write_is_touched_and_answers_from_its_last_read(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        cx.update(store::init);
+        let repo = repository::discover(dir.path()).unwrap();
+        let root = repo.root().to_path_buf();
+        let store = cx.update(|cx| GitStore::for_repository(repo.clone(), cx));
+        let again = cx.update(|cx| GitStore::for_repository(repo, cx));
+        assert_eq!(store.entity_id(), again.entity_id(), "one store per working tree");
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = changes.clone();
+        cx.update(|cx| cx.subscribe(&store, move |_, _: &GitStoreEvent, _| counted.set(counted.get() + 1)).detach());
+
+        let paths = |cx: &mut TestAppContext| {
+            store.read_with(cx, |store, _| match store.status() {
+                Some(Ok(tree)) => tree.files.iter().map(|file| file.path.clone()).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+        };
+        let wait = |cx: &mut TestAppContext, done: &dyn Fn(&mut TestAppContext) -> bool| {
+            for _ in 0..300 {
+                cx.executor().advance_clock(Duration::from_millis(200));
+                cx.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("timed out");
+        };
+        wait(cx, &|cx| paths(cx) == ["a.txt"]);
+        let generation = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root.join("a.txt")).map(|(_, state)| state.generation));
+        let first = generation(cx).expect("the read is published");
+        let changed_files = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root).map(|(_, state)| state.changed_files));
+        assert_eq!(changed_files(cx), Some(1));
+        let mut settled = store.update(cx, |store, cx| store.current(cx));
+        assert!(matches!(settled.try_recv(), Ok(Some(Ok(_)))), "a settled store answers with its last read");
+
+        std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
+        cx.update(|cx| workbench_api::touch_repository(&root.join("b.txt"), cx));
+        let mut pending = store.update(cx, |store, cx| store.current(cx));
+        assert!(matches!(pending.try_recv(), Ok(None)), "a store with a read on its way answers with that read");
+        wait(cx, &|cx| paths(cx) == ["a.txt", "b.txt"]);
+        assert!(generation(cx).unwrap() > first, "views hear of the new status");
+        assert!(changes.get() >= 2);
+        assert!(matches!(pending.try_recv(), Ok(Some(Ok(tree))) if tree.files.len() == 2));
+        assert_eq!(changed_files(cx), Some(2));
+    }
+
+    #[gpui::test]
+    fn a_watched_git_change_reloads_the_panel(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        // As the project watcher reports them: under the folder's real path (macOS's /var is
+        // /private/var).
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.unstaged.len() == 1 && !panel.reloading));
+        panel.update(cx, |panel, _| panel.set_watched(true));
+
+        git(dir.path(), &["add", "a.txt"]);
+        let index = root.join(".git/index");
+        panel.update(cx, |panel, cx| panel.watched_changes(&[], &[index.clone()], true, false, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.staged.len() == 1 && !panel.reloading));
+    }
+
+    #[gpui::test]
     fn keeps_a_copy_in_local_history_before_discarding(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let dir = changed_repo();
@@ -2524,6 +2773,69 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].0.ends_with("a.txt"));
         assert_eq!(kept[0].1, "one\ntwo\n");
+    }
+
+    #[gpui::test]
+    fn stages_what_is_on_disk_and_asks_to_save_before_committing(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        let saved = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (unsaved_flag, save_flag) = (saved.clone(), saved.clone());
+        let file = dir.path().join("a.txt");
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+            workbench_api::set_open_files(
+                cx,
+                move |path, _| path.ends_with("a.txt") && !unsaved_flag.get(),
+                move |path, _| {
+                    if path.ends_with("a.txt") {
+                        // What the editor's save writes: the text on screen.
+                        std::fs::write(path, "one\ntwo\nthree\n").unwrap();
+                        save_flag.set(true);
+                    }
+                },
+            );
+        });
+        let root = dir.path().to_path_buf();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.unstaged.len() == 1 && !panel.reloading));
+        let files = panel.read_with(cx, |panel, _| panel.groups.unstaged.clone());
+        let dialogs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = dialogs.clone();
+        let _watch = cx.update(|_, cx| {
+            cx.subscribe(&panel, move |_, event: &GitPanelEvent, _| {
+                if matches!(event, GitPanelEvent::ShowDialog(_)) {
+                    counted.set(counted.get() + 1);
+                }
+            })
+        });
+
+        panel.update(cx, |panel, cx| panel.stage_checked(files, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.groups.staged.len() == 1 && !panel.reloading));
+        assert_eq!(dialogs.get(), 0, "staging takes what is on disk without asking, as VS Code does");
+
+        panel.update(cx, |panel, cx| {
+            panel.commit_input.update(cx, |input, cx| input.set_text("Add three", cx));
+            panel.commit(false, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(dialogs.get(), 1, "committing with unsaved changes asks first");
+
+        let then: std::rc::Rc<dyn Fn(&mut GitPanel, &mut Context<GitPanel>)> =
+            std::rc::Rc::new(move |this, cx| this.commit_saved(false, false, vec!["a.txt".into()], cx));
+        panel.update(cx, |panel, cx| panel.save_then(vec![file.clone()], then, cx));
+        let committed = || String::from_utf8(Command::new("git").args(["show", "HEAD:a.txt"]).current_dir(&root).output().unwrap().stdout).unwrap();
+        for _ in 0..300 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+            if committed().contains("three") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saved.get(), "Save All & Commit saves first");
+        assert_eq!(committed(), "one\ntwo\nthree\n", "the commit takes the saved text, restaged");
     }
 
     #[gpui::test]

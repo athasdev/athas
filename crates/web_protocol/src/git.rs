@@ -11,6 +11,7 @@ pub enum FileStatus {
     Deleted,
     Renamed,
     Untracked,
+    Conflicted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,8 +90,12 @@ pub fn parse_status(output: &str) -> Status {
         let parts: Vec<&str> = field.splitn(path_index + 1, ' ').collect();
         let Some(path) = parts.get(path_index) else { continue };
         let xy: Vec<char> = parts.get(1).map(|xy| xy.chars().collect()).unwrap_or_default();
+        if kind == 'u' {
+            result.files.push(StatusFile { path: path.to_string(), status: FileStatus::Conflicted, staged: false, old_path: None });
+            continue;
+        }
         let old_path = if kind == '2' { fields.next().map(str::to_string) } else { None };
-        let (index, worktree) = if kind == 'u' { ('U', 'U') } else { (xy.first().copied().unwrap_or('.'), xy.get(1).copied().unwrap_or('.')) };
+        let (index, worktree) = (xy.first().copied().unwrap_or('.'), xy.get(1).copied().unwrap_or('.'));
         if index != '.' {
             result.files.push(StatusFile { path: path.to_string(), status: status_of(index), staged: true, old_path: old_path.clone() });
         }
@@ -240,6 +245,7 @@ mod tests {
             "1 .M N... 100644 100644 100644 aaa bbb README.md",
             "2 R. N... 100644 100644 100644 aaa bbb R100 new name.rs",
             "old.rs",
+            "u UU N... 100644 100644 100644 100644 a b c conflict.rs",
             "? notes.txt",
             "",
         ]
@@ -255,6 +261,7 @@ mod tests {
                 StatusFile { path: "src/lib.rs".into(), status: FileStatus::Modified, staged: true, old_path: None },
                 StatusFile { path: "README.md".into(), status: FileStatus::Modified, staged: false, old_path: None },
                 StatusFile { path: "new name.rs".into(), status: FileStatus::Renamed, staged: true, old_path: Some("old.rs".into()) },
+                StatusFile { path: "conflict.rs".into(), status: FileStatus::Conflicted, staged: false, old_path: None },
                 StatusFile { path: "notes.txt".into(), status: FileStatus::Untracked, staged: false, old_path: None },
             ]
         );

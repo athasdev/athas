@@ -16,6 +16,7 @@ pub enum FileStatus {
    Deleted,
    Renamed,
    Untracked,
+   Conflicted,
 }
 
 #[derive(Serialize, specta::Type)]

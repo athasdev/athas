@@ -111,7 +111,17 @@ impl Workbench {
         let open_after: std::collections::HashSet<String> = after.all_group_tabs().map(|(group, item)| crate::centre_views::view_key(group, item)).collect();
         let mut closing: Vec<&String> = self.centre_views.keys().filter(|key| !open_after.contains(*key)).collect();
         closing.sort();
-        let draft = closing.into_iter().find_map(|key| self.blocking_draft(key, &pending.discarded, cx));
+        // A view closing while another view of the same file stays open loses nothing.
+        let kept: std::collections::HashSet<gpui::EntityId> = self
+            .centre_views
+            .iter()
+            .filter(|(key, _)| open_after.contains(*key))
+            .filter_map(|(_, view)| view.editor.as_ref().map(|editor| editor.read(cx).document_id()))
+            .collect();
+        let draft = closing
+            .into_iter()
+            .filter(|key| !self.centre_views.get(*key).and_then(|view| view.editor.as_ref()).is_some_and(|editor| kept.contains(&editor.read(cx).document_id())))
+            .find_map(|key| self.blocking_draft(key, &pending.discarded, cx));
         match draft {
             Some(draft) => {
                 let weak = cx.weak_entity();
@@ -127,11 +137,21 @@ impl Workbench {
         }
     }
 
+    /// Whether the user let `editor`'s file go at its current version, through this view or
+    /// another view of the same file.
+    fn discarded_document(&self, editor: &Entity<editor::Editor>, discarded: &HashMap<String, usize>, cx: &App) -> bool {
+        let read = editor.read(cx);
+        let (document, version) = (read.document_id(), read.buffer_version());
+        discarded.iter().any(|(key, discarded_version)| {
+            *discarded_version == version && self.centre_views.get(key).and_then(|view| view.editor.as_ref()).is_some_and(|other| other.read(cx).document_id() == document)
+        })
+    }
+
     /// The unsaved file behind view `key`, unless it was let go at its current version.
     fn blocking_draft(&self, key: &String, discarded: &HashMap<String, usize>, cx: &App) -> Option<BlockingDraft> {
         let editor = self.centre_views.get(key)?.editor.clone()?;
         let read = editor.read(cx);
-        if !read.is_dirty() || discarded.get(key) == Some(&read.buffer_version()) {
+        if !read.is_dirty() || self.discarded_document(&editor, discarded, cx) {
             return None;
         }
         let path = read.path().to_path_buf();
@@ -169,7 +189,7 @@ impl Workbench {
         keys.into_iter().find_map(|key| {
             let editor = self.centre_views.get(key)?.editor.clone()?;
             let read = editor.read(cx);
-            if !read.is_dirty() || self.close_guard.discarded.get(key) == Some(&read.buffer_version()) {
+            if !read.is_dirty() || self.discarded_document(&editor, &self.close_guard.discarded, cx) {
                 return None;
             }
             let path = read.path().to_path_buf();

@@ -80,6 +80,7 @@ pub mod git_adapter {
             git::FileStatus::Deleted => api::FileStatus::Deleted,
             git::FileStatus::Renamed => api::FileStatus::Renamed,
             git::FileStatus::Untracked => api::FileStatus::Untracked,
+            git::FileStatus::Conflicted => api::FileStatus::Conflicted,
         }
     }
 
@@ -261,6 +262,7 @@ pub mod git_api {
         Deleted,
         Renamed,
         Untracked,
+        Conflicted,
     }
 
     pub struct StatusEntry {

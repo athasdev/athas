@@ -25,6 +25,8 @@ pub(crate) enum LensAction {
     References { position: lsp::Position, locations: Vec<lsp::Location> },
     /// A runnable cell or chunk, by index (python `# %%` cells, R Markdown chunks).
     Cell(usize),
+    /// Keeps a side of the `index`th merge conflict block.
+    Conflict { index: usize, resolution: crate::conflicts::Resolution },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,12 +124,11 @@ impl Editor {
     }
 
     /// The lenses drawn above each line, by line.
+    /// Conflict lenses show with the `codeLens` setting off too: they are how a block is resolved.
     pub(crate) fn code_lens_lines(&self) -> Vec<(usize, Vec<&CodeLens>)> {
-        if !self.code_lens.enabled {
-            return Vec::new();
-        }
         let buffer = &self.document.buffer;
-        let mut lenses: Vec<&CodeLens> = self.code_lens.cells.iter().chain(&self.code_lens.server).filter(|lens| lens.offset <= buffer.len()).collect();
+        let optional = self.code_lens.cells.iter().chain(&self.code_lens.server).filter(|_| self.code_lens.enabled);
+        let mut lenses: Vec<&CodeLens> = self.conflicts.lenses.iter().chain(optional).filter(|lens| lens.offset <= buffer.len()).collect();
         lenses.sort_by_key(|lens| lens.offset);
         let mut lines: Vec<(usize, Vec<&CodeLens>)> = Vec::new();
         for lens in lenses {
@@ -283,6 +284,7 @@ impl Editor {
                 }));
             }
             LensAction::Cell(index) => self.run_script_cell(index, cx),
+            LensAction::Conflict { index, resolution } => self.resolve_conflict(index, resolution, cx),
         }
     }
 }

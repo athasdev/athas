@@ -272,14 +272,30 @@ impl Editor {
         let rope = self.document.buffer.rope().clone();
         let path = self.path.clone();
         let root = self.lsp.project_root.clone();
-        let opened = store.update(cx, |store, cx| store.open_document(&path, &rope, root.as_deref(), cx));
+        // Another view of the file has it open with the server this view would pick: the server
+        // must not hear of the file twice.
+        let shared = {
+            let text = self.text_document.read(cx);
+            text.lsp.clone().filter(|document| document.path == path && document.server().is_running() && text.lsp_root == root)
+        };
+        let reused = shared.is_some();
+        let opened = match shared {
+            Some(document) => Ok(document),
+            None => store.update(cx, |store, cx| store.open_document(&path, &rope, root.as_deref(), cx)),
+        };
         match opened {
             Ok(document) => {
                 let name = document.server().name().to_string();
                 let ready = document.server().capabilities().is_some();
                 self.lsp.status = Some(if ready { LspStatus::Ready(name) } else { LspStatus::Starting(name) });
-                self.lsp.document = Some(document);
-                self.document.buffer.record_changes(true);
+                self.lsp.document = Some(document.clone());
+                if !reused {
+                    self.text_document.update(cx, |text, _| {
+                        text.lsp = Some(document);
+                        text.lsp_root = root;
+                    });
+                }
+                self.edit_document(cx, |document| document.buffer.record_changes(true));
                 self.refresh_diagnostics(cx);
                 if ready {
                     self.server_ready(cx);
@@ -323,6 +339,7 @@ impl Editor {
             LspStoreEvent::Refresh { server, method } if ours(server) && method.contains("inlayHint") => self.schedule_inlay_hints(cx),
             LspStoreEvent::ServerExited { server, name, error } if ours(server) => {
                 self.lsp.document = None;
+                self.text_document.update(cx, |text, _| text.lsp = None);
                 self.lsp.status = Some(match error {
                     Some(error) => {
                         self.notice = Some(error.clone());
@@ -421,6 +438,16 @@ impl Editor {
         }
         if let Some(document) = &self.lsp.document {
             document.change(changes.iter().map(|change| change.lsp.clone()).collect(), self.document.buffer.rope());
+        }
+        self.lsp_view_edited(changes, cx);
+    }
+
+    /// This view's language features after an edit, its own or another view's: what it shows
+    /// moves with the text and is asked for again. The server heard of the edit from the view
+    /// that made it.
+    pub(crate) fn lsp_view_edited(&mut self, changes: &[AppliedEdit], cx: &mut Context<Self>) {
+        if changes.is_empty() {
+            return;
         }
         let shift = |range: &mut Range<usize>, changes: &[AppliedEdit]| {
             range.start = map_through(range.start, changes, Bias::Right);

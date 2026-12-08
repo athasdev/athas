@@ -31,6 +31,7 @@ fn status_color(status: FileStatus, colors: &ThemeColors) -> Hsla {
         FileStatus::Deleted => colors.git_deleted,
         FileStatus::Untracked => colors.git_untracked,
         FileStatus::Renamed => colors.git_renamed,
+        FileStatus::Conflicted => colors.destructive,
     }
 }
 
@@ -562,6 +563,13 @@ impl GitPanel {
     /// The buttons a section header shows on hover.
     fn section_actions(&self, section: Section, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match section {
+            Section::Conflicts => {
+                let all = self.groups.conflicts().to_vec();
+                vec![
+                    row_button("git-resolve-all", IconName::Plus, "Mark all resolved", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
+                        .into_any_element(),
+                ]
+            }
             Section::Staged => {
                 let all = self.groups.staged.clone();
                 vec![
@@ -581,14 +589,14 @@ impl GitPanel {
                         this.confirm_discard(discardable.clone(), below(event), window, cx)
                     })
                     .into_any_element(),
-                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), true, cx))
+                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
                         .into_any_element(),
                 ]
             }
             Section::Untracked => {
                 let all = self.groups.split_unstaged().1.to_vec();
                 vec![
-                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), true, cx))
+                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
                         .into_any_element(),
                 ]
             }
@@ -598,6 +606,7 @@ impl GitPanel {
 
     fn section_title(section: Section) -> &'static str {
         match section {
+            Section::Conflicts => "Conflicts",
             Section::Staged => "Staged",
             Section::Changes => "Changes",
             Section::Untracked => "Untracked",
@@ -607,6 +616,7 @@ impl GitPanel {
 
     fn section_count(&self, section: Section) -> usize {
         match section {
+            Section::Conflicts => self.groups.conflicts().len(),
             Section::Staged => self.groups.staged.len(),
             Section::Changes => self.groups.split_unstaged().0.len(),
             Section::Untracked => self.groups.split_unstaged().1.len(),
@@ -650,6 +660,7 @@ impl GitPanel {
             return rows.children(files.iter().map(|file| self.render_file_row(file, true, colors, cx))).into_any_element();
         }
         let prefix = match section {
+            Section::Conflicts => "conflicts",
             Section::Staged => "staged",
             Section::Untracked => "untracked",
             Section::Changes | Section::History => "changes",
@@ -700,7 +711,13 @@ impl GitPanel {
                 if staged { IconName::Minus } else { IconName::Plus },
                 if staged { "Unstage" } else { "Stage" },
                 cx,
-                move |this, _, _, cx| this.set_staged(vec![target.clone()], !staged, cx),
+                move |this, _, _, cx| {
+                    if staged {
+                        this.set_staged(vec![target.clone()], false, cx)
+                    } else {
+                        this.stage_checked(vec![target.clone()], cx)
+                    }
+                },
             )
             .into_any_element(),
         );
@@ -756,6 +773,7 @@ impl GitPanel {
         let staged = filter_files(&self.groups.staged, &query);
         let (changed, untracked) = self.groups.split_unstaged();
         let (changed, untracked) = (filter_files(changed, &query), filter_files(untracked, &query));
+        let conflicts = filter_files(self.groups.conflicts(), &query);
         let now = now_seconds();
 
         let mut children: Vec<AnyElement> = Vec::new();
@@ -789,6 +807,9 @@ impl GitPanel {
             if !self.groups.staged.is_empty() {
                 file_sections.insert(if self.settings.staged_first { 0 } else { file_sections.len() }, Section::Staged);
             }
+            if !self.groups.conflicts().is_empty() {
+                file_sections.insert(0, Section::Conflicts);
+            }
             sections.extend(file_sections);
         }
 
@@ -811,6 +832,7 @@ impl GitPanel {
                     body = body.child(self.render_history_toolbar());
                 }
                 body = body.child(div().child(match section {
+                    Section::Conflicts => self.render_file_rows(Section::Conflicts, &conflicts, colors, cx),
                     Section::Staged => self.render_file_rows(Section::Staged, &staged, colors, cx),
                     Section::Changes => self.render_file_rows(Section::Changes, &changed, colors, cx),
                     Section::Untracked => self.render_file_rows(Section::Untracked, &untracked, colors, cx),

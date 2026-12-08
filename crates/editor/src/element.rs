@@ -227,7 +227,8 @@ pub struct PaintState {
     minimap: Vec<PaintQuad>,
     minimap_hitbox: Option<Hitbox>,
     sticky: Option<StickyPaint>,
-    /// The go-to-definition modifier is held over a word.
+    /// A pointing hand over the text: the go-to-definition modifier held over a word, or a lens
+    /// under the mouse.
     link: bool,
     /// Where the references peek goes, and its content once laid out.
     peek_bounds: Option<Bounds<Pixels>>,
@@ -1123,6 +1124,25 @@ impl Editor {
                 }
             }
         }
+        for block in &self.conflicts.blocks {
+            for (row, plan) in rows.iter().zip(&plans) {
+                let line = plan.line;
+                let tint = if line == block.start {
+                    colors.git_added.opacity(0.32)
+                } else if block.current().contains(&line) {
+                    colors.git_added.opacity(0.12)
+                } else if line == block.end {
+                    colors.info.opacity(0.32)
+                } else if block.incoming().contains(&line) {
+                    colors.info.opacity(0.12)
+                } else if block.markers().any(|marker| marker == line) || block.base_lines().is_some_and(|base| base.contains(&line)) {
+                    colors.muted_foreground.opacity(0.1)
+                } else {
+                    continue;
+                };
+                underlays.push(fill(Bounds::new(point(text_bounds.left(), row.top), size(text_bounds.size.width, line_height)), tint));
+            }
+        }
 
         // The server's highlights of the symbol at the caret, or else words like it.
         let occurrences = frame.occurrences && self.focused && self.occurrences_armed;
@@ -1756,7 +1776,7 @@ impl Editor {
             minimap,
             minimap_hitbox,
             sticky,
-            link: self.lsp.link.is_some(),
+            link: self.lsp.link.is_some() || self.code_lens.hovered.is_some(),
             peek_bounds,
             peek: None,
             font: frame.font.clone(),

@@ -50,13 +50,20 @@ pub(crate) struct VimState {
 }
 
 impl Editor {
+    /// Runs `step` on the vim engine and the file's document, with this view's selections.
+    fn with_vim<R>(&mut self, cx: &mut Context<Self>, step: impl FnOnce(&mut Vim, &mut crate::document::Document) -> R) -> R {
+        let entity = self.text_document.clone();
+        let (vim, view) = (&mut self.vim.vim, &mut self.document);
+        entity.update(cx, |text, _| view.edit(&mut text.document, |document| step(vim, document)))
+    }
+
     pub(crate) fn set_vim_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.vim.enabled == enabled {
             return;
         }
         self.vim.enabled = enabled;
         self.vim.prompt = None;
-        self.vim.vim.reset(&mut self.document);
+        self.with_vim(cx, |vim, document| vim.reset(document));
         cx.emit(EditorEvent::VimModeChanged(self.vim_mode()));
         cx.notify();
     }
@@ -101,10 +108,10 @@ impl Editor {
             clipboard: cx.read_from_clipboard().and_then(|item| item.text()),
             page_rows: self.layout.as_ref().map(|layout| layout.viewport_rows).unwrap_or(20),
         };
-        self.vim.vim.sync(&mut self.document);
+        self.with_vim(cx, |vim, document| vim.sync(document));
         let version = self.document.buffer.version();
         let head = self.document.newest_selection().head;
-        let effects = self.vim.vim.handle(key, &mut self.document, &context);
+        let effects = self.with_vim(cx, |vim, document| vim.handle(key, document, &context));
         self.after_vim(version, head, cx);
         self.run_vim_effects(effects, window, cx);
         if self.vim.vim.mode != mode {
@@ -165,7 +172,7 @@ impl Editor {
                 let mode = editor.vim.vim.mode;
                 let version = editor.document.buffer.version();
                 let head = editor.document.newest_selection().head;
-                let effects = if kind == ':' { editor.vim.vim.ex(&text, &mut editor.document) } else { editor.vim.vim.search(&text, kind == '/', &mut editor.document) };
+                let effects = editor.with_vim(cx, |vim, document| if kind == ':' { vim.ex(&text, document) } else { vim.search(&text, kind == '/', document) });
                 editor.after_vim(version, head, cx);
                 editor.autoscroll = Some(Autoscroll::Center);
                 editor.run_vim_effects(effects, window, cx);

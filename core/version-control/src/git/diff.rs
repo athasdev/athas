@@ -360,10 +360,15 @@ pub fn git_status_diff_stats(repo_path: String) -> Result<Vec<GitDiffStat>, Stri
    let mut staged_diff = repo
       .diff_tree_to_index(head_tree.as_ref(), Some(&index), None)
       .map_err(|e| format!("Failed to create staged diff: {e}"))?;
+   // Status pairs renames, so the stats must too: unpaired, a rename counts as a whole file
+   // added under the new name and a whole file deleted under the old one.
+   staged_diff
+      .find_similar(Some(git2::DiffFindOptions::new().renames(true)))
+      .map_err(|e| format!("Failed to find renames: {e}"))?;
 
    let mut unstaged_options = git2::DiffOptions::new();
    unstaged_options.include_untracked(true);
-   unstaged_options.recurse_untracked_dirs(false);
+   unstaged_options.recurse_untracked_dirs(true);
    let mut unstaged_diff = repo
       .diff_index_to_workdir(Some(&index), Some(&mut unstaged_options))
       .map_err(|e| format!("Failed to create unstaged diff: {e}"))?;

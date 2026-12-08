@@ -17,6 +17,7 @@ pub enum FileStatus {
     Deleted,
     Renamed,
     Untracked,
+    Conflicted,
 }
 
 /// One line of `git status`: a file with its change in the index or in the working tree. A file
@@ -36,7 +37,7 @@ pub struct DiffStat {
     pub deletions: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkingTree {
     pub branch: String,
     /// The commit HEAD points at; a change means the history needs reloading.
@@ -319,6 +320,7 @@ fn file_status(status: vc::FileStatus) -> FileStatus {
         vc::FileStatus::Deleted => FileStatus::Deleted,
         vc::FileStatus::Renamed => FileStatus::Renamed,
         vc::FileStatus::Untracked => FileStatus::Untracked,
+        vc::FileStatus::Conflicted => FileStatus::Conflicted,
     }
 }
 

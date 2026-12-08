@@ -9,6 +9,16 @@ mod types;
 use anyhow::{Context, Result, bail};
 use batch::{PendingEvents, build_batch, collect_window, touches_root};
 pub use ignore_rules::ALWAYS_IGNORED_DIRS;
+
+/// Whether a watch of `root` reports changes to `path`: not for `.git` internals, nested
+/// repositories, always-ignored directories or anything the ignore files exclude. A view of a
+/// file the watcher stays silent about has to keep checking the file itself.
+pub fn reports_changes(root: &Path, path: &Path) -> bool {
+   let Ok(relative) = path.strip_prefix(root) else {
+      return false;
+   };
+   classify(relative) == PathClass::Worktree && !IgnoreRules::new(root).is_ignored(relative, path.is_dir())
+}
 use ignore_rules::{IgnoreRules, PathClass, classify};
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
@@ -415,6 +425,20 @@ fn worktree_directories(
 mod tests {
    use super::*;
    use std::time::Instant;
+
+   #[test]
+   fn reports_changes_only_where_the_watcher_looks() {
+      let dir = tempfile::tempdir().unwrap();
+      let root = dir.path();
+      std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+      std::fs::create_dir_all(root.join("src")).unwrap();
+      std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+      assert!(reports_changes(root, &root.join("src/main.rs")));
+      assert!(!reports_changes(root, &root.join("server.log")));
+      assert!(!reports_changes(root, &root.join("node_modules/pkg/index.js")));
+      assert!(!reports_changes(root, &root.join(".git/HEAD")));
+      assert!(!reports_changes(root, Path::new("/somewhere/else.rs")));
+   }
 
    #[derive(Default)]
    struct RecordingSink {
