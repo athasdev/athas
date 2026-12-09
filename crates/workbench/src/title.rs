@@ -218,43 +218,48 @@ impl Workbench {
             )
     }
 
-    /// Edges and corners that resize a window drawing its own frame (`window-resize-border.tsx`);
-    /// only Linux leaves that to the app.
     pub(crate) fn render_resize_border(&self, window: &Window) -> Option<impl IntoElement> {
-        if self.platform != Platform::Linux || !matches!(window.window_decorations(), gpui::Decorations::Client { .. }) {
-            return None;
-        }
-        const EDGE: f32 = 8.;
-        const CORNER: f32 = 16.;
-        let zone = |id: &'static str, edge: ResizeEdge| {
-            let base = div().id(id).absolute().occlude();
-            let base = match edge {
-                ResizeEdge::TopLeft => base.top_0().left_0().size(px(CORNER)).cursor_nwse_resize(),
-                ResizeEdge::TopRight => base.top_0().right_0().size(px(CORNER)).cursor_nesw_resize(),
-                ResizeEdge::BottomLeft => base.bottom_0().left_0().size(px(CORNER)).cursor_nesw_resize(),
-                ResizeEdge::BottomRight => base.bottom_0().right_0().size(px(CORNER)).cursor_nwse_resize(),
-                ResizeEdge::Top => base.top_0().left(px(CORNER)).right(px(CORNER)).h(px(EDGE)).cursor_ns_resize(),
-                ResizeEdge::Bottom => base.bottom_0().left(px(CORNER)).right(px(CORNER)).h(px(EDGE)).cursor_ns_resize(),
-                ResizeEdge::Left => base.left_0().top(px(CORNER)).bottom(px(CORNER)).w(px(EDGE)).cursor_ew_resize(),
-                ResizeEdge::Right => base.right_0().top(px(CORNER)).bottom(px(CORNER)).w(px(EDGE)).cursor_ew_resize(),
-            };
-            base.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(edge);
-            })
-        };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(zone("resize-nw", ResizeEdge::TopLeft))
-                .child(zone("resize-ne", ResizeEdge::TopRight))
-                .child(zone("resize-sw", ResizeEdge::BottomLeft))
-                .child(zone("resize-se", ResizeEdge::BottomRight))
-                .child(zone("resize-n", ResizeEdge::Top))
-                .child(zone("resize-s", ResizeEdge::Bottom))
-                .child(zone("resize-w", ResizeEdge::Left))
-                .child(zone("resize-e", ResizeEdge::Right)),
-        )
+        resize_border(self.platform, window)
     }
+}
+
+/// Edges and corners that resize a window drawing its own frame (`window-resize-border.tsx`);
+/// only Linux leaves that to the app. Every window asks for client-side decorations
+/// (`platform::windows`), so every window draws these.
+pub(crate) fn resize_border(platform: Platform, window: &Window) -> Option<impl IntoElement + use<>> {
+    if platform != Platform::Linux || !matches!(window.window_decorations(), gpui::Decorations::Client { .. }) {
+        return None;
+    }
+    const EDGE: f32 = 8.;
+    const CORNER: f32 = 16.;
+    let zone = |id: &'static str, edge: ResizeEdge| {
+        let base = div().id(id).absolute().occlude();
+        let base = match edge {
+            ResizeEdge::TopLeft => base.top_0().left_0().size(px(CORNER)).cursor_nwse_resize(),
+            ResizeEdge::TopRight => base.top_0().right_0().size(px(CORNER)).cursor_nesw_resize(),
+            ResizeEdge::BottomLeft => base.bottom_0().left_0().size(px(CORNER)).cursor_nesw_resize(),
+            ResizeEdge::BottomRight => base.bottom_0().right_0().size(px(CORNER)).cursor_nwse_resize(),
+            ResizeEdge::Top => base.top_0().left(px(CORNER)).right(px(CORNER)).h(px(EDGE)).cursor_ns_resize(),
+            ResizeEdge::Bottom => base.bottom_0().left(px(CORNER)).right(px(CORNER)).h(px(EDGE)).cursor_ns_resize(),
+            ResizeEdge::Left => base.left_0().top(px(CORNER)).bottom(px(CORNER)).w(px(EDGE)).cursor_ew_resize(),
+            ResizeEdge::Right => base.right_0().top(px(CORNER)).bottom(px(CORNER)).w(px(EDGE)).cursor_ew_resize(),
+        };
+        base.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            window.start_window_resize(edge);
+        })
+    };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(zone("resize-nw", ResizeEdge::TopLeft))
+            .child(zone("resize-ne", ResizeEdge::TopRight))
+            .child(zone("resize-sw", ResizeEdge::BottomLeft))
+            .child(zone("resize-se", ResizeEdge::BottomRight))
+            .child(zone("resize-n", ResizeEdge::Top))
+            .child(zone("resize-s", ResizeEdge::Bottom))
+            .child(zone("resize-w", ResizeEdge::Left))
+            .child(zone("resize-e", ResizeEdge::Right)),
+    )
 }
