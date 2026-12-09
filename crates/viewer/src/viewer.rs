@@ -1,25 +1,20 @@
-//! Viewers for files that are not text (`features/viewer`): images, PDFs, CSV tables and binary
-//! files.
+//! Viewers for files that are not text (`features/viewer`): images, CSV tables and binary files.
 
 mod binary;
 mod csv;
-mod pdf;
 
 use std::{
     cell::Cell,
-    collections::{HashSet, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
 };
 
 use ui::scale::px;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, ListAlignment,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render, RenderImage, ScrollEvent,
-    ScrollHandle, SharedString, Subscription, Task, UniformListScrollHandle, Window, canvas, deferred, div, img, list, prelude::*,
-    uniform_list,
+    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Task,
+    UniformListScrollHandle, Window, canvas, div, img, prelude::*, uniform_list,
 };
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, EmptyState, IconName, MenuEntry, MenuItem, OpenMenu, PathBreadcrumb, WithScrollbar, metrics, pane_actions, pane_header, typography};
@@ -31,9 +26,6 @@ const MIN_ZOOM: f32 = 0.05;
 const MAX_ZOOM: f32 = 16.;
 /// The most of a binary file read: its WebAssembly sections, the first bytes for the preview.
 const HEX_LIMIT: usize = 16 * 1024 * 1024;
-/// Rendered PDF pages kept in memory.
-const PDF_CACHE: usize = 12;
-fn pdf_gap() -> Pixels { px(12.) }
 fn table_row() -> Pixels { px(26.) }
 /// Width of one character of the monospace table text at `TEXT_SM`.
 const MONO_CHAR: f32 = 7.3;
@@ -46,7 +38,6 @@ pub fn can_view(path: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Image,
-    Pdf,
     Csv,
     Binary,
 }
@@ -56,8 +47,6 @@ impl Kind {
         let extension = extension(path);
         if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
             Some(Kind::Image)
-        } else if extension == "pdf" {
-            Some(Kind::Pdf)
         } else if extension == "csv" || extension == "tsv" {
             Some(Kind::Csv)
         } else if binary::is_binary(path) {
@@ -97,7 +86,6 @@ fn percent(zoom: f32) -> String {
 enum Loaded {
     Image { size: Option<(u32, u32)>, bytes: u64 },
     Csv { text: String, bytes: u64 },
-    Pdf { document: pdf::Document, bytes: u64 },
     Binary { data: Vec<u8>, bytes: u64 },
 }
 
@@ -129,7 +117,6 @@ fn load(kind: Kind, path: &Path) -> anyhow::Result<Loaded> {
     Ok(match kind {
         Kind::Image => Loaded::Image { size: svg_size(&data).or_else(|| image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format().ok()?.into_dimensions().ok()), bytes },
         Kind::Csv => Loaded::Csv { text: String::from_utf8_lossy(&data).into_owned(), bytes },
-        Kind::Pdf => Loaded::Pdf { document: pdf::open(data)?, bytes },
         Kind::Binary => Loaded::Binary { data: data.into_iter().take(HEX_LIMIT).collect(), bytes },
     })
 }
@@ -147,7 +134,6 @@ fn load(kind: Kind, path: &Path) -> anyhow::Result<Loaded> {
             let data = std::fs::read(path)?;
             Loaded::Csv { text: String::from_utf8_lossy(&data).into_owned(), bytes }
         }
-        Kind::Pdf => Loaded::Pdf { document: pdf::open(std::fs::read(path)?)?, bytes },
         Kind::Binary => {
             use std::io::Read as _;
             let mut data = Vec::new();
@@ -229,43 +215,6 @@ impl CsvState {
     }
 }
 
-struct PdfState {
-    document: Arc<pdf::Document>,
-    bytes: u64,
-    /// `None` fits pages to the view's width.
-    zoom: Option<f32>,
-    list: ListState,
-    /// Rendered pages, most recent last: (page, pixel scale, image).
-    cache: VecDeque<(usize, f32, Arc<RenderImage>)>,
-    rendering: HashSet<usize>,
-    tasks: Vec<Task<()>>,
-    /// The width pages fit to, measured each frame (the list's own bounds can't be read while it lays out).
-    viewport_width: Rc<Cell<Pixels>>,
-    /// The width the list's page heights were measured at.
-    laid_out_width: Pixels,
-}
-
-impl PdfState {
-    fn page_zoom(&self, page: usize) -> f32 {
-        if let Some(zoom) = self.zoom {
-            return zoom;
-        }
-        let width = f32::from(self.viewport_width.get());
-        let available = if width > 0. { width - 48. } else { 760. };
-        let page_width = self.document.pages.get(page).map(|page| page.0).unwrap_or(612.).max(1.);
-        (available / page_width).clamp(MIN_ZOOM, MAX_ZOOM)
-    }
-
-    fn cached(&self, page: usize, scale: f32) -> Option<Arc<RenderImage>> {
-        self.cache.iter().rev().find(|(index, at, _)| *index == page && (at - scale).abs() < 0.01).map(|entry| entry.2.clone())
-    }
-
-    /// The best image of `page` there is, at any scale, while the right one renders.
-    fn any_cached(&self, page: usize) -> Option<Arc<RenderImage>> {
-        self.cache.iter().rev().find(|(index, _, _)| *index == page).map(|entry| entry.2.clone())
-    }
-}
-
 struct BinaryState {
     /// The first bytes, for the hex preview.
     data: Vec<u8>,
@@ -279,7 +228,6 @@ enum Content {
     Failed(String),
     Image(ImageState),
     Csv(CsvState),
-    Pdf(PdfState),
     Binary(BinaryState),
 }
 
@@ -289,7 +237,6 @@ pub struct FileViewer {
     content: Content,
     notice: Option<SharedString>,
     menu: Option<ui::OpenMenu>,
-    link_prompt: Option<(Entity<ui::AlertDialog>, Subscription)>,
     _load: Option<Task<()>>,
     /// Modification time and length when last loaded; a change on disk reloads the view.
     stamp: Option<(std::time::SystemTime, u64)>,
@@ -341,7 +288,6 @@ impl FileViewer {
             content,
             notice: None,
             menu: None,
-            link_prompt: None,
             _load: task,
             stamp,
             _watch: watch,
@@ -419,20 +365,6 @@ impl FileViewer {
                 }));
                 state.delimiter_select = Some(select);
                 Content::Csv(state)
-            }
-            Ok(Loaded::Pdf { document, bytes }) => {
-                let count = document.pages.len();
-                Content::Pdf(PdfState {
-                    document: Arc::new(document),
-                    bytes,
-                    zoom: None,
-                    list: ListState::new(count, ListAlignment::Top, px(800.)),
-                    cache: VecDeque::new(),
-                    rendering: HashSet::new(),
-                    tasks: Vec::new(),
-                    viewport_width: Rc::new(Cell::new(px(0.))),
-                    laid_out_width: px(0.),
-                })
             }
             Ok(Loaded::Binary { mut data, bytes }) => {
                 let wasm = binary::parse_wasm(&data);
@@ -771,223 +703,6 @@ impl FileViewer {
             .collect()
     }
 
-    // PDF
-
-    fn zoom_pdf(&mut self, zoom: Option<f32>, cx: &mut Context<Self>) {
-        if let Content::Pdf(state) = &mut self.content {
-            state.zoom = zoom.map(|zoom| zoom.clamp(MIN_ZOOM, MAX_ZOOM));
-            let count = state.document.pages.len();
-            let top = state.list.logical_scroll_top();
-            state.list.reset(count);
-            state.list.scroll_to(top);
-            cx.notify();
-        }
-    }
-
-    fn step_pdf_zoom(&mut self, up: bool, cx: &mut Context<Self>) {
-        if let Content::Pdf(state) = &self.content {
-            let page = state.list.logical_scroll_top().item_ix;
-            let zoom = step_zoom(state.page_zoom(page), up);
-            self.zoom_pdf(Some(zoom), cx);
-        }
-    }
-
-    /// Starts rendering `page` at `scale` pixels per point unless it is cached or under way.
-    fn request_page(&mut self, page: usize, scale: f32, cx: &mut Context<Self>) {
-        let Content::Pdf(state) = &mut self.content else { return };
-        if state.cached(page, scale).is_some() || !state.rendering.insert(page) {
-            return;
-        }
-        let document = state.document.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let image = cx.background_spawn(async move { pdf::render_page(&document, page, scale) }).await;
-            this.update(cx, |this, cx| {
-                let Content::Pdf(state) = &mut this.content else { return };
-                state.rendering.remove(&page);
-                match image {
-                    Ok(image) => {
-                        state.cache.retain(|(index, _, _)| *index != page);
-                        state.cache.push_back((page, scale, image));
-                        while state.cache.len() > PDF_CACHE {
-                            if let Some((_, _, old)) = state.cache.pop_front() {
-                                cx.drop_image(old, None);
-                            }
-                        }
-                    }
-                    Err(error) => this.notice = Some(format!("Page {} could not be rendered: {error}", page + 1).into()),
-                }
-                cx.notify();
-            })
-            .ok();
-        });
-        state.tasks.retain(|task| !task.is_ready());
-        state.tasks.push(task);
-    }
-
-    /// As `pdf-viewer.tsx`: web links ask before opening, links inside the document scroll to their page.
-    fn follow_pdf_link(&mut self, target: pdf::LinkTarget, window: &mut Window, cx: &mut Context<Self>) {
-        match target {
-            pdf::LinkTarget::Url(url) => {
-                if !url.starts_with("http") {
-                    return;
-                }
-                let dialog = ui::AlertDialog::confirm(
-                    "External Link",
-                    format!("Do you want to open this external link?\n\n{url}"),
-                    ui::ConfirmOptions { confirm_label: "Open".into(), ..Default::default() },
-                    move |_, cx| cx.open_url(&url),
-                    cx,
-                );
-                let subscription = cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
-                    this.link_prompt = None;
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                });
-                window.focus(&dialog.focus_handle(cx), cx);
-                self.link_prompt = Some((dialog, subscription));
-            }
-            pdf::LinkTarget::Page { index, top } => {
-                let Content::Pdf(state) = &mut self.content else { return };
-                let offset = top.map(|top| pdf::destination_top(&state.document, index, top) * state.page_zoom(index)).unwrap_or(0.);
-                let gap = if index == 0 { pdf_gap() * 2. } else { pdf_gap() };
-                state.list.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: gap + px(offset) });
-            }
-        }
-        cx.notify();
-    }
-
-    fn render_pdf(&self, state: &PdfState, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let count = state.document.pages.len();
-        let current = (state.list.logical_scroll_top().item_ix + 1).min(count);
-        let zoom = state.page_zoom(current.saturating_sub(1));
-        let toolbar = self
-            .toolbar(Some("PDF".into()), cx)
-            .child(
-                div()
-                    .px(px(6.))
-                    .text_size(typography::text_sm())
-                    .text_color(colors.muted_foreground)
-                    .child(format!("Page {current} of {count}")),
-            )
-            .child(self.open_button(cx))
-            .child(chrome_separator(&colors))
-            .child(self.zoom_controls("viewer-pdf", zoom, cx, |this, step, cx| match step {
-                Some(up) => this.step_pdf_zoom(up, cx),
-                None => this.zoom_pdf(None, cx),
-            }));
-
-        // `Zoom: 129%  Page: 1/1  Size: 612 × 792pt`, the file size on the right.
-        let mut start = vec![format!("Zoom: {}", percent(zoom)), format!("Page: {current}/{count}")];
-        if let Some((width, height)) = state.document.pages.first() {
-            start.push(format!("Size: {} × {}pt", width.round() as i64, height.round() as i64));
-        }
-        let info = StatusText { start, end: Some(format!("Size: {}", binary::format_size(state.bytes))) };
-
-        let body = if count == 0 {
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(EmptyState::new("No pages").icon(IconName::FileText))
-                .into_any_element()
-        } else {
-            let entity = cx.entity().downgrade();
-            let body = list(state.list.clone(), move |index, window, cx| {
-                let Some(entity) = entity.upgrade() else { return div().into_any_element() };
-                let scale_factor = window.scale_factor();
-                let (size, zoom, image, fallback, links) = {
-                    let viewer = entity.read(cx);
-                    let Content::Pdf(state) = &viewer.content else { return div().into_any_element() };
-                    let size = state.document.pages[index];
-                    let zoom = state.page_zoom(index);
-                    let scale = pdf::render_scale(size, zoom, scale_factor);
-                    let links = state.document.links.get(index).cloned().unwrap_or_default();
-                    (size, zoom, state.cached(index, scale), state.any_cached(index), links)
-                };
-                if image.is_none() {
-                    let scale = pdf::render_scale(size, zoom, scale_factor);
-                    entity.update(cx, |viewer, cx| viewer.request_page(index, scale, cx));
-                }
-                let (width, height) = (px(size.0 * zoom), px(size.1 * zoom));
-                let theme = cx.theme().colors.clone();
-                let page = div()
-                    .flex_none()
-                    .w(width)
-                    .h(height)
-                    .bg(gpui::white())
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_sm()
-                    .relative()
-                    .overflow_hidden();
-                let page = match image.or(fallback) {
-                    Some(image) => page.child(img(image).size_full().object_fit(ObjectFit::Fill)),
-                    None => page,
-                };
-                let page = page.children(links.into_iter().enumerate().map(|(position, link)| {
-                    let weak = entity.downgrade();
-                    let [left, top, right, bottom] = link.rect;
-                    div()
-                        .id(("viewer-pdf-link", index * 10_000 + position))
-                        .absolute()
-                        .left(px(left * zoom))
-                        .top(px(top * zoom))
-                        .w(px((right - left) * zoom))
-                        .h(px((bottom - top) * zoom))
-                        .on_click(move |_, window, cx| {
-                            let target = link.target.clone();
-                            weak.update(cx, |viewer, cx| viewer.follow_pdf_link(target, window, cx)).ok();
-                        })
-                }));
-                div()
-                    .flex()
-                    .justify_center()
-                    .min_w(width + px(48.))
-                    .pt(if index == 0 { pdf_gap() * 2. } else { pdf_gap() })
-                    .when(index + 1 == count, |this| this.pb(pdf_gap() * 2.))
-                    .child(page)
-                    .into_any_element()
-            })
-            .flex_1()
-            .min_h_0();
-            ui::with_scrollbar(body, ui::Scrollbar::list("viewer-pdf-scrollbar", &state.list)).into_any_element()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(toolbar)
-            .child(
-                div()
-                    .id("viewer-pdf-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .bg(colors.background)
-                    .overflow_x_scroll()
-                    .relative()
-                    .child({
-                        let width = state.viewport_width.clone();
-                        canvas(
-                            move |bounds, window, _| {
-                                if width.get() != bounds.size.width {
-                                    width.set(bounds.size.width);
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full()
-                    })
-                    .child(body),
-            )
-            .child(self.status_bar(info, cx))
-            .into_any_element()
-    }
 
     // Binary
 
@@ -1208,23 +923,9 @@ impl From<String> for StatusText {
     }
 }
 
-/// `ChromeSeparator`: a 1px divider between toolbar groups.
-fn chrome_separator(colors: &theme::ThemeColors) -> gpui::Div {
-    div().flex_none().w(px(1.)).h(px(16.)).mx(px(2.)).bg(colors.divider)
-}
-
 impl Render for FileViewer {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().colors.background;
-        if let Content::Pdf(state) = &mut self.content {
-            let width = state.viewport_width.get();
-            if state.zoom.is_none() && width != state.laid_out_width {
-                state.laid_out_width = width;
-                let top = state.list.logical_scroll_top();
-                state.list.reset(state.document.pages.len());
-                state.list.scroll_to(top);
-            }
-        }
         let content = match &self.content {
             Content::Loading => div().flex().flex_1().into_any_element(),
             Content::Failed(error) => div()
@@ -1245,7 +946,6 @@ impl Render for FileViewer {
                 .into_any_element(),
             Content::Image(state) => self.render_image(state, cx),
             Content::Csv(state) => self.render_csv(state, cx),
-            Content::Pdf(state) => self.render_pdf(state, cx),
             Content::Binary(state) => self.render_binary(state, cx),
         };
         div()
@@ -1260,10 +960,6 @@ impl Render for FileViewer {
             .bg(background)
             .child(content)
             .children(self.menu.as_ref().map(|menu| menu.render()))
-            .children(self.link_prompt.as_ref().map(|(dialog, _)| {
-                let scrim = cx.theme().colors.scrim;
-                deferred(div().id("viewer-link-prompt").absolute().inset_0().bg(scrim).flex().items_center().justify_center().occlude().child(dialog.clone())).with_priority(2)
-            }))
     }
 }
 
@@ -1304,8 +1000,9 @@ mod tests {
         let blob = dir.path().join("blob");
         std::fs::write(&blob, [1, 0, 2]).unwrap();
         assert_eq!(Kind::of(Path::new("a/b.PNG")), Some(Kind::Image));
-        assert_eq!(Kind::of(Path::new("doc.pdf")), Some(Kind::Pdf));
         assert_eq!(Kind::of(Path::new("data.tsv")), Some(Kind::Csv));
+        // A PDF no longer has a viewer of its own; it opens as a binary file, never as text.
+        assert_eq!(Kind::of(Path::new("doc.pdf")), Some(Kind::Binary));
         assert_eq!(Kind::of(&blob), Some(Kind::Binary));
         assert!(!can_view(&text));
     }

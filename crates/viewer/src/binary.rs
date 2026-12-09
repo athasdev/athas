@@ -11,7 +11,7 @@ const BINARY_EXTENSIONS: &[&str] = &[
     "wasm", "exe", "dll", "so", "dylib", "bin", "o", "obj", "a", "lib", "class", "pyc", "pyo", "woff", "woff2", "ttf",
     "otf", "eot", "zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "jar", "war", "ear", "iso", "dmg", "msi",
     "dat", "db", "sqlite", "sqlite3", "node", "rlib", "pdb", "wav", "mp3", "mp4", "mov", "ogg", "flac", "avi", "mkv",
-    "webm", "psd", "heic", "avif",
+    "webm", "psd", "heic", "avif", "pdf",
 ];
 
 /// Whether the file reads as binary: a known binary extension, or a NUL byte in its first 8 KiB.
@@ -75,6 +75,7 @@ pub fn file_type(path: &Path) -> &'static str {
         "dmg" => "macOS Disk Image",
         "msi" => "Windows Installer",
         "db" | "sqlite" | "sqlite3" => "Database",
+        "pdf" => "PDF Document",
         _ => "Binary File",
     }
 }
