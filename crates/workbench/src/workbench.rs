@@ -463,6 +463,8 @@ pub struct Workbench {
     sidebar_overlay_open: bool,
     /// Where the floating title controls end, so a header under them makes room.
     title_leading_end: Rc<Cell<Pixels>>,
+    /// Where the title row's update control ends, so its menu hangs from that edge.
+    title_trailing_end: Rc<Cell<Pixels>>,
     centre_maximized: bool,
     /// The sidebar's and the bottom pane's openness while they slide, 0 shut to 1 open. Toggling
     /// one flips the layout flag; these carry the pane there over a few frames.
@@ -769,6 +771,7 @@ impl Workbench {
             should_move_window: false,
             sidebar_overlay_open: false,
             title_leading_end: Rc::new(Cell::new(px(0.))),
+            title_trailing_end: Rc::new(Cell::new(px(0.))),
             centre_maximized: false,
             sidebar_motion: ui::Transition::new(sidebar_visible),
             bottom_motion: ui::Transition::new(bottom_visible),
@@ -2758,6 +2761,7 @@ impl Render for Workbench {
             .pr(metrics::workbench_gap())
             .child(self.render_title_leading(sidebar_column, traffic_lights, window, cx))
             .child(div().flex_1().min_w_0())
+            .children(self.render_title_trailing(cx))
             .children(self.render_window_controls(window, cx));
         let title_row = self.drag_region(title_row, cx);
         // The sidebar and the centre are one panel inside that frame, split by a hairline.

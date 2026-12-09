@@ -1,12 +1,12 @@
 use ui::scale::px;
-use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,};
-use ui::{Avatar, Button, ButtonSize, IconName, TooltipExt, metrics};
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div};
+use ui::{Avatar, Button, ButtonSize, IconName, metrics};
 use workspace::SidebarView;
 
 use crate::{ToggleAccountMenu, ToggleTerminal, Workbench};
 
 /// Runs the command `id` (`app.downloadUpdate`, …) through the command registry.
-fn run_command(id: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
+pub(crate) fn run_command(id: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
     if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action(id)) {
         window.dispatch_action(action, cx);
     }
@@ -60,69 +60,6 @@ impl Workbench {
                 .into_any_element(),
         )
     }
-
-    /// `AppUpdateControl`: an update on offer (a menu to install it, read its notes or put it off),
-    /// its progress, or the What's New notes of an update not read yet.
-    fn render_update_control(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let status = workbench_api::update_status(cx);
-        let busy = status.downloading || status.installing;
-        if let Some(version) = status.available.clone().filter(|_| !status.checking || busy) {
-            let tooltip = match (&status.error, status.downloading, status.installing) {
-                (Some(error), _, _) => error.clone(),
-                (None, true, _) => format!("Updating Athas {}%", status.progress.unwrap_or(0)),
-                (None, false, true) => "Installing update...".to_string(),
-                _ => format!("Update available: {version}"),
-            };
-            if busy {
-                return Some(
-                    div()
-                        .id("update-progress")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(metrics::rail_control())
-                        .child(ui::Spinner::new("update-spinner").label(if status.downloading { "Downloading" } else { "Installing" }).compact())
-                        .anchored_tooltip(move || ui::Tooltip::new(tooltip.clone()).side(ui::TooltipSide::Right))
-                        .into_any_element(),
-                );
-            }
-            let verb = if status.download_only { "Download" } else { "Install" };
-            return Some(
-                Button::icon("app-update", IconName::Download)
-                    .size(ButtonSize::Large)
-                    .solid_icon()
-                    .variant(ui::ButtonVariant::Accent)
-                    .tooltip(tooltip)
-                    .tooltip_side(ui::TooltipSide::Right)
-                    .tooltip_quick()
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        let item = |label: String, icon: IconName, command: &'static str| -> ui::MenuEntry {
-                            ui::MenuItem::new(label).icon(icon).on_select(move |window, cx| run_command(command, window, cx)).into()
-                        };
-                        let entries = vec![
-                            item(format!("{verb} Athas {version}"), IconName::Download, "app.downloadUpdate"),
-                            item("View release notes".into(), IconName::FileText, "app.viewReleaseNotes"),
-                            item("Download later".into(), IconName::Clock, "app.downloadUpdateLater"),
-                        ];
-                        this.show_menu("app-update", entries, event.position(), gpui::Anchor::BottomLeft, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let unread = *self.whats_new_unread.get_or_insert_with(|| onboarding::whats_new::WhatsNewStore::default_location().is_unread(env!("CARGO_PKG_VERSION")));
-        unread.then(|| {
-            Button::icon("whats-new", IconName::FileText)
-                .size(ButtonSize::Large)
-                .solid_icon()
-                .variant(ui::ButtonVariant::Chrome)
-                .quiet_hover()
-                .tooltip("What's new in Athas")
-                .tooltip_side(ui::TooltipSide::Right)
-                .tooltip_quick()
-                .on_click(|_, window, cx| run_command("help.showWhatsNew", window, cx))
-                .into_any_element()
-        })
-    }
 }
 
 /// The rail's icons draw bigger than a Large button's 16px: at 32px of chip, 16 left the glyph
@@ -175,7 +112,6 @@ impl Workbench {
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_sidebar_view(view, window, cx)))
         };
         let extension_items = self.extension_activity_items(shown, cx);
-        let update_control = self.render_update_control(cx);
 
         div()
             .flex()
@@ -207,7 +143,6 @@ impl Workbench {
                     .gap(metrics::chrome_gap_tight())
                     .pt(metrics::chrome_gap_tight())
                     .pb(metrics::workbench_gap())
-                    .children(update_control)
                     .children(self.render_diagnostics_control(cx))
                     .child(
                         Button::icon("integrations", IconName::PuzzlePiece)
