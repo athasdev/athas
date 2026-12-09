@@ -1561,13 +1561,6 @@
   "icon": "Search"
  },
  {
-  "id": "workbench.showNotifications",
-  "title": "Show Notifications",
-  "category": "View",
-  "description": null,
-  "icon": null
- },
- {
   "id": "workbench.showOutline",
   "title": "Show Outline",
   "category": "Navigation",

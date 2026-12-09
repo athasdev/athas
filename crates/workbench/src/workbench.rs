@@ -108,7 +108,6 @@ actions!(
         OpenChangelog,
         ReportBug,
         RequestFeature,
-        ShowNotifications,
         ClearNotifications,
         ShowRunActions,
         ReopenClosedTab,
@@ -229,7 +228,6 @@ const COMMANDS: fn(&mut App) = |cx| {
     keymap::register(cx, "docker.open", OpenDocker);
     keymap::register(cx, "window.quit", Quit);
     detached::register(cx);
-    keymap::register(cx, "workbench.showNotifications", ShowNotifications);
     keymap::register(cx, "run.showActions", ShowRunActions);
     keymap::register(cx, "notifications.clear", ClearNotifications);
     keymap::register(cx, "help.documentation", OpenDocs);
@@ -432,13 +430,15 @@ impl Platform {
 
 /// How long the workspace state waits for the changes to stop before it is written.
 const SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
-const INBOX_MIN_WIDTH: f32 = 260.;
-const INBOX_MAX_WIDTH: f32 = 560.;
+/// How wide the secondary column opens beside the sidebar.
+const SECONDARY_WIDTH: f32 = 320.;
+const SECONDARY_MIN_WIDTH: f32 = 260.;
+const SECONDARY_MAX_WIDTH: f32 = 560.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     Sidebar { start_x: Pixels, start_width: f32 },
-    Inbox { start_x: Pixels, start_width: f32 },
+    Secondary { start_x: Pixels, start_width: f32 },
     BottomPane { start_y: Pixels, start_height: f32 },
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
 }
@@ -450,7 +450,7 @@ pub struct Workbench {
     /// Held by the sidebar while it, or a view in it, has focus: its active row then reads
     /// `selected-emphasized` (`group-focus-within/sidebar-panel`).
     pub(crate) sidebar_focus: FocusHandle,
-    /// Where the keyboard was before an overlay (a modal, the account menu, the Inbox) took it,
+    /// Where the keyboard was before an overlay (a modal, the account menu) took it,
     /// so closing the overlay hands it back there instead of to the workbench itself.
     focus_before_overlay: Option<FocusHandle>,
     /// Puts the keyboard back in a surface when the view holding it stops being drawn.
@@ -547,14 +547,11 @@ pub struct Workbench {
     /// Where and when a press outside closed the account menu: the press on its trigger closes it
     /// first, and the click after it must not open it again.
     account_menu_pressed: Option<(Point<Pixels>, web_time::Instant)>,
-    /// The Inbox beside the sidebar, while it is open (the bell in the activity bar).
     /// The one secondary column beside the sidebar: one of the lists the sidebar's footer opens.
     /// One slot, so opening one puts the last away.
     pub(crate) secondary: Option<crate::secondary::Secondary>,
     /// Where the secondary column's list has scrolled, so its clipped edge can fade.
     pub(crate) secondary_scroll: gpui::ScrollHandle,
-    /// The Inbox, which the bell shows in the sidebar itself.
-    pub(crate) inbox: Option<(Entity<notifications::InboxPanel>, Subscription)>,
     /// What the next team session tab opens to do: a review or a hand-off.
     pending_team_send: Option<collaboration::SendTo>,
     /// The agent History shows when it opens next (AI: Import Agent Session).
@@ -817,7 +814,6 @@ impl Workbench {
             account_menu_pressed: None,
             secondary: None,
             secondary_scroll: gpui::ScrollHandle::new(),
-            inbox: None,
             pending_team_send: None,
             pending_history_agent: None,
             pending_terminals: HashMap::new(),
@@ -1118,9 +1114,6 @@ impl Workbench {
 
         if view == SidebarView::Settings {
             self.ensure_settings_panel(None, window, cx);
-        }
-        if view == SidebarView::Notifications {
-            self.ensure_inbox(window, cx);
         }
 
         self.sync_centre_views(window, cx);
@@ -1783,7 +1776,7 @@ impl Workbench {
     }
 
     /// Whether an overlay over the workbench holds the keyboard: a modal, a menu, the account
-    /// menu or the Inbox. Views built underneath must not take it from them.
+    /// menu or the secondary column. Views built underneath must not take it from them.
     pub(crate) fn overlay_has_focus(&self) -> bool {
         self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some() || self.secondary.is_some()
     }
@@ -1841,24 +1834,6 @@ impl Workbench {
         }
     }
 
-    /// The bell: opens the Inbox beside the sidebar, or closes it.
-    fn show_notifications(&mut self, _: &ShowNotifications, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_sidebar_view(SidebarView::Notifications, window, cx);
-    }
-
-    /// The Inbox the sidebar shows, built on first use and kept afterwards.
-    pub(crate) fn ensure_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inbox.is_some() {
-            return;
-        }
-        let panel = cx.new(notifications::InboxPanel::new);
-        // Escape in the Inbox hands the sidebar back to the tool it took over.
-        let subscription = cx.subscribe_in(&panel, window, |this, _, _: &gpui::DismissEvent, window, cx| {
-            this.close_sidebar_view(SidebarView::Notifications, window, cx);
-        });
-        self.inbox = Some((panel, subscription));
-    }
-
     pub(crate) fn close_secondary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.secondary = None;
         self.clear_git_section(cx);
@@ -1881,10 +1856,10 @@ impl Workbench {
         }
     }
 
-    /// The Inbox as a column beside the sidebar, with a resize edge as the sidebar has.
-    fn render_inbox_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The secondary column beside the sidebar, with a resize edge as the sidebar has.
+    fn render_secondary_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let panel = self.render_secondary_panel(cx)?;
-        let resizing = matches!(self.drag, Some(Drag::Inbox { .. }));
+        let resizing = matches!(self.drag, Some(Drag::Secondary { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
         // The hairline is always there, as the sidebar's is: the column has no surface of its
         // own, so without it there is nothing between it and the centre.
@@ -1895,50 +1870,50 @@ impl Workbench {
                 .flex_row()
                 .flex_none()
                 .h_full()
-                .w(px(self.state.layout.inbox_width.clamp(INBOX_MIN_WIDTH, INBOX_MAX_WIDTH)))
+                .w(px(self.state.layout.secondary_width.clamp(SECONDARY_MIN_WIDTH, SECONDARY_MAX_WIDTH)))
                 .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(panel))
                 .child(resize_edge(
                     true,
                     hairline,
                     div()
-                        .id("inbox-resize")
+                        .id("secondary-resize")
                         .flex()
                         .justify_center()
                         .cursor_col_resize()
-                        .group("inbox-resize")
+                        .group("secondary-resize")
                         .child(
                             div()
                                 .w(px(1.))
                                 .h_full()
                                 .when(resizing, |this| this.bg(line))
-                                .group_hover("inbox-resize", move |style| style.bg(line)),
+                                .group_hover("secondary-resize", move |style| style.bg(line)),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.drag = Some(Drag::Inbox { start_x: event.position.x, start_width: this.state.layout.inbox_width });
+                                this.drag = Some(Drag::Secondary { start_x: event.position.x, start_width: this.state.layout.secondary_width });
                                 cx.stop_propagation();
                                 cx.notify();
                             }),
                         )
                         .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                             if event.click_count() == 2 {
-                                this.update_state(cx, |state| state.layout.inbox_width = f32::from(notifications::inbox_width()));
+                                this.update_state(cx, |state| state.layout.secondary_width = SECONDARY_WIDTH);
                             }
                         })),
                 )),
         )
     }
 
-    /// In a narrow window the Inbox floats over the centre, as the sidebar does. It keeps its own
-    /// width: the two are different tools, not two halves of one.
-    fn render_inbox_overlay(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// In a narrow window the secondary column floats over the centre, as the sidebar does. It
+    /// keeps its own width: the two are different tools, not two halves of one.
+    fn render_secondary_overlay(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if !narrow {
             return None;
         }
         let panel = self.render_secondary_panel(cx)?;
         let dismiss = cx.listener(|this: &mut Self, _, window, cx| this.close_secondary(window, cx));
-        Some(crate::sidebar::narrow_overlay("inbox-backdrop", notifications::inbox_width(), dismiss, panel, cx))
+        Some(crate::sidebar::narrow_overlay("secondary-backdrop", px(SECONDARY_WIDTH), dismiss, panel, cx))
     }
 
     /// "Editor: 110%" at the top right for a moment after a zoom level changes.
@@ -2713,11 +2688,11 @@ impl Workbench {
                     .clamp(f32::from(metrics::sidebar_min_width()), max);
                 self.state.layout.sidebar_width = width;
             }
-            Drag::Inbox { start_x, start_width } => {
+            Drag::Secondary { start_x, start_width } => {
                 let sidebar = if self.state.layout.sidebar_visible { self.state.layout.sidebar_width } else { 0. };
-                let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control() - px(sidebar)).max(INBOX_MIN_WIDTH);
-                let width = (start_width + f32::from(event.position.x - start_x)).clamp(INBOX_MIN_WIDTH, max.min(INBOX_MAX_WIDTH));
-                self.state.layout.inbox_width = width;
+                let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control() - px(sidebar)).max(SECONDARY_MIN_WIDTH);
+                let width = (start_width + f32::from(event.position.x - start_x)).clamp(SECONDARY_MIN_WIDTH, max.min(SECONDARY_MAX_WIDTH));
+                self.state.layout.secondary_width = width;
             }
             Drag::Split { split, horizontal, start, start_ratio } => {
                 let size = self.split_sizes.borrow().get(&split).copied().unwrap_or(px(0.));
@@ -2788,11 +2763,11 @@ impl Render for Workbench {
         // The sidebar and the centre are one panel inside that frame, split by a hairline.
         let shell = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
-            .when(!narrow && !pane_fullscreen, |this| this.children(self.render_inbox_column(cx)))
+            .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
             .relative()
             .child(self.render_centre(window, cx))
             .children(self.render_sidebar_overlay(narrow, window, cx))
-            .children(self.render_inbox_overlay(narrow, cx));
+            .children(self.render_secondary_overlay(narrow, cx));
         let body = div()
             .relative()
             .flex()
@@ -2892,7 +2867,6 @@ impl Render for Workbench {
             .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(Self::show_notifications))
             .on_action(cx.listener(Self::show_run_actions))
             .on_action(cx.listener(Self::show_local_history))
             .on_action(cx.listener(|this, _: &ShowProblems, _, cx| {

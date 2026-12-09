@@ -105,7 +105,7 @@ impl Render for SessionView {
                                 .font_weight(typography::SEMIBOLD)
                                 .child("Where should we begin?"),
                         )
-                        .children(self.render_agent_state(cx))
+                        .children(arriving("agent-state", self.render_agent_state(cx)))
                         .child(self.render_composer(window, cx))
                         .child(self.render_shortcuts(cx)),
                 )
@@ -117,7 +117,7 @@ impl Render for SessionView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .children(self.render_message_search(cx))
+                .children(arriving("message-search", self.render_message_search(cx)))
                 .child(ui::with_scrollbar(
                     list(self.list.clone(), cx.processor(|this, index: usize, window, cx| this.render_entry(index, window, cx)))
                         .flex_1()
@@ -139,11 +139,13 @@ impl Render for SessionView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .children(self.render_agent_state(cx))
-                                .children(self.render_plan(window, cx))
-                                .children(self.render_review_bar(cx))
-                                .children(self.render_permission(window, cx))
-                                .children(self.render_elicitation(window, cx))
+                                // Each of these is put up and taken away between turns, so each
+                                // arrives rather than appearing between two frames.
+                                .children(arriving("agent-state", self.render_agent_state(cx)))
+                                .children(arriving("plan-box", self.render_plan(window, cx)))
+                                .children(arriving("review-bar", self.render_review_bar(cx)))
+                                .children(arriving("permission", self.render_permission(window, cx)))
+                                .children(arriving("elicitation", self.render_elicitation(window, cx)))
                                 .child(self.render_composer(window, cx)),
                         ),
                 )
@@ -992,7 +994,7 @@ impl SessionView {
                     .hover(|style| style.text_color(colors.foreground))
                     .child(Icon::new(IconName::Brain).size(IconSize::Small).color(if thinking { colors.primary } else { colors.subtle_foreground }))
                     .child(label)
-                    .child(disclosure(expanded, colors.subtle_foreground))
+                    .child(disclosure(("thought-body", index), expanded, colors.subtle_foreground, window, cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_expanded(toggle_key.clone(), index, cx))),
             )
             .children({
@@ -1021,7 +1023,7 @@ impl SessionView {
         use crate::tool_summary::Phase;
         let colors = cx.theme().colors.clone();
         let expanded = self.is_expanded(&call.id, index);
-        let body = self.tool_call_body(index, call, cx);
+        let body = self.tool_call_body(index, call, window, cx);
         let has_body = !body.is_empty();
         // A `!` command runs on its own, not with the agent's turn.
         let user_command = call.id.starts_with(crate::session_view::USER_COMMAND_PREFIX);
@@ -1169,7 +1171,7 @@ impl SessionView {
                     )
                     .children(status)
                     .children(duration.map(|duration| div().flex_none().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(duration)))
-                    .when(has_body, |this| this.child(disclosure(expanded, colors.subtle_foreground)))
+                    .when(has_body, |this| this.child(disclosure(("tool-call-fold", index), expanded && has_body, colors.subtle_foreground, window, cx)))
                     .when(command_running || command_output.is_some(), |this| {
                         let call_id = call.id.clone();
                         this.child(
@@ -1254,7 +1256,7 @@ impl SessionView {
         SpanPath::entry(index).child(body.len())
     }
 
-    fn tool_call_body(&self, index: usize, call: &ToolCall, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn tool_call_body(&self, index: usize, call: &ToolCall, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut body = Vec::new();
         // "The prompt above the composer is the request": while a permission asks about this call,
         // its text, diffs, command and files show there, not a second time in the row.
@@ -1316,7 +1318,7 @@ impl SessionView {
                     );
                 }
                 ToolContent::Diff { path, old_text, new_text } => {
-                    body.push(self.render_diff(index, content_index, path, old_text.as_deref(), new_text, diff_count > 1, cx));
+                    body.push(self.render_diff(index, content_index, path, old_text.as_deref(), new_text, diff_count > 1, window, cx));
                 }
                 ToolContent::Terminal { terminal_id } => {
                     if let Some(snapshot) = self.terminal_output(terminal_id) {
@@ -1449,6 +1451,7 @@ impl SessionView {
         old: Option<&str>,
         new: &str,
         caption: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use crate::diff::NumberedRow;
@@ -1502,7 +1505,7 @@ impl SessionView {
                             this.entry_changed(index);
                             cx.notify();
                         }))
-                        .child(disclosure(!folded, colors.subtle_foreground))
+                        .child(disclosure(("diff-hunk-fold", index * 100 + content_index), !folded, colors.subtle_foreground, window, cx))
                         .child(div().flex_1().min_w_0().truncate().font_family(typography::MONO_FONT).text_color(colors.foreground).child(display))
                         .when(added > 0, |this| this.child(div().flex_none().text_color(colors.git_added).child(format!("+{added}"))))
                         .when(removed > 0, |this| this.child(div().flex_none().text_color(colors.git_deleted).child(format!("-{removed}"))))
@@ -1708,7 +1711,7 @@ impl SessionView {
                             this.child(div().min_w_0().flex_1().truncate().text_color(colors.muted_foreground).child(current))
                         })
                         .child(div().flex_1())
-                        .child(disclosure(!collapsed, colors.subtle_foreground)),
+                        .child(disclosure("plan-box", !collapsed, colors.subtle_foreground, window, cx)),
                 )
                 .children({
                     let amount = ui::disclosure_frame("plan-box", !collapsed, window, cx);
@@ -1815,7 +1818,7 @@ impl SessionView {
                     .iter()
                     .enumerate()
                     .filter_map(|(content_index, content)| match content {
-                        ToolContent::Diff { path, old_text, new_text } => Some(self.render_diff(index, content_index, path, old_text.as_deref(), new_text, true, cx)),
+                        ToolContent::Diff { path, old_text, new_text } => Some(self.render_diff(index, content_index, path, old_text.as_deref(), new_text, true, window, cx)),
                         _ => None,
                     })
                     .collect()
@@ -2244,9 +2247,11 @@ impl SessionView {
                                     cx.stop_propagation();
                                     this.remove_attachments(&indices, cx);
                                 })),
-                        )
-                        .into_any_element(),
+                        ),
                 )
+                // A quote arrives as its own card: it is the answer to a selection the user just
+                // made, and it lands rather than blinking into the box.
+                .map(|quote| ui::enter(("quote-attachment", index), quote))
             })
             .collect()
     }
@@ -2504,6 +2509,7 @@ impl SessionView {
             Button::icon("send-prompt", IconName::ArrowUp)
                 .variant(ButtonVariant::Accent)
                 .size(ButtonSize::Small)
+                .pill()
                 .disabled(!has_content)
                 .tooltip(tooltip)
                 .shortcut("↩")
@@ -2516,6 +2522,7 @@ impl SessionView {
                 Button::icon("send-prompt", IconName::Play)
                     .variant(ButtonVariant::Accent)
                     .size(ButtonSize::Small)
+                    .pill()
                     .disabled(!terminal_enabled || terminal_command.as_deref().is_none_or(str::is_empty))
                     .tooltip("Run command")
                     .shortcut("↩")
@@ -2528,6 +2535,7 @@ impl SessionView {
                     Button::icon("interrupt-send", IconName::Bolt)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Small)
+                        .pill()
                         .tooltip("Interrupt and send now")
                         .shortcut("⌘↩")
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit_now(window, cx))),
@@ -2538,6 +2546,7 @@ impl SessionView {
                 Button::icon("stop-turn", IconName::Stop)
                     .variant(ButtonVariant::Default)
                     .size(ButtonSize::Small)
+                    .pill()
                     .tooltip("Stop generation")
                     .shortcut("⎋")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx))),
@@ -2546,9 +2555,41 @@ impl SessionView {
         } else {
             vec![send_button("Send message", cx)]
         };
+        // The controls that live on the typing line: attachments lead it, voice and send close
+        // it. Everything that picks *how* the prompt runs sits under the box instead.
+        let add_context: Option<AnyElement> = (!terminal_mode).then(|| {
+            Button::icon("add-context", IconName::Plus)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .pill()
+                .tooltip("Add context")
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_add_context_menu(event, window, cx)))
+                .into_any_element()
+        });
+        let voice: Option<AnyElement> = (cfg!(target_os = "macos") && !terminal_mode).then(|| {
+            let supported = crate::voice::supported();
+            let listening = self.voice.as_ref().is_some_and(|voice| voice.is_listening());
+            let tooltip = if !supported {
+                "Voice input is unavailable in macOS development builds. Use a packaged build.".to_string()
+            } else if listening {
+                self.voice.as_ref().map(|voice| voice.interim.clone()).filter(|interim| !interim.is_empty()).unwrap_or_else(|| "Stop voice input".into())
+            } else {
+                "Start voice input".into()
+            };
+            Button::icon("voice-input", IconName::Microphone)
+                .variant(ButtonVariant::Ghost)
+                .tone(if listening { ButtonTone::Accent } else { ButtonTone::Default })
+                .size(ButtonSize::Small)
+                .pill()
+                .active(listening)
+                .disabled(!supported)
+                .tooltip(tooltip)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_voice(window, cx)))
+                .into_any_element()
+        });
         let composer = self.composer.clone();
         let quotes = self.render_quote_attachments(window, cx);
-        let attachments = self.render_attachment_groups(window, cx);
+        let attachments = arriving("attachments", self.render_attachment_groups(window, cx));
         let composer_box = div()
             .id("composer-box")
             .group("composer-box")
@@ -2557,8 +2598,8 @@ impl SessionView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .p(px(10.))
-            .rounded(metrics::radius_xl())
+            .p(px(6.))
+            .rounded(metrics::radius_2xl())
             .bg(colors.raised)
             .shadow(cx.theme().shadows.raised.clone())
             .cursor_text()
@@ -2599,16 +2640,29 @@ impl SessionView {
             .when_some(self.input_notice.clone(), |this, notice| {
                 this.child(div().text_size(typography::text_caption()).text_color(colors.warning).child(notice))
             })
-            .child(div().px(px(2.)).min_h(px(40.)).child(self.composer.clone()))
+            // One line to type on: the attachment control, the text, and the controls that send
+            // it. The model and where it runs sit under the box, off the typing line.
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .cursor_default()
-                    .when(terminal_mode, |this| {
-                        // The terminal toolbar: how to run, or that Terminal is off, and Back to chat.
-                        this.child(
+                    .items_end()
+                    .gap(metrics::space_sm())
+                    .child(div().flex().flex_none().items_center().cursor_default().children(add_context))
+                    // The text box starts exactly one control tall and centres its line in it, so
+                    // a one-line prompt sits level with the buttons beside it; past one line it
+                    // grows and `items_end` keeps the buttons on the last line.
+                    .child(div().flex_1().min_w_0().flex().flex_col().justify_center().min_h(ui::metrics::chrome_control()).child(self.composer.clone()))
+                    .child(div().flex().flex_none().items_center().gap(metrics::space_xs()).cursor_default().children(voice).children(send)),
+            )
+            .when(terminal_mode, |this| {
+                // The terminal toolbar: how to run, or that Terminal is off, and Back to chat.
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .cursor_default()
+                        .child(
                             div()
                                 .px(px(6.))
                                 .min_w_0()
@@ -2625,38 +2679,15 @@ impl SessionView {
                                 .tooltip("Back to chat")
                                 .shortcut("⎋")
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.leave_terminal_mode(window, cx))),
-                        )
-                    })
-                    .when(!terminal_mode, |this| this.children(self.render_pickers(cx)).child(div().flex_1()))
-                    .when(cfg!(target_os = "macos") && !terminal_mode, |this| {
-                        let supported = crate::voice::supported();
-                        let listening = self.voice.as_ref().is_some_and(|voice| voice.is_listening());
-                        let tooltip = if !supported {
-                            "Voice input is unavailable in macOS development builds. Use a packaged build.".to_string()
-                        } else if listening {
-                            self.voice.as_ref().map(|voice| voice.interim.clone()).filter(|interim| !interim.is_empty()).unwrap_or_else(|| "Stop voice input".into())
-                        } else {
-                            "Start voice input".into()
-                        };
-                        this.child(
-                            Button::icon("voice-input", IconName::Microphone)
-                                .variant(ButtonVariant::Ghost)
-                                .tone(if listening { ButtonTone::Accent } else { ButtonTone::Default })
-                                .size(ButtonSize::Small)
-                                .active(listening)
-                                .disabled(!supported)
-                                .tooltip(tooltip)
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_voice(window, cx))),
-                        )
-                    })
-                    .children(send),
-            )
+                        ),
+                )
+            })
             .child(
                 // `ComposerDropHint`: covers the box while something droppable is over it.
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(metrics::radius_xl())
+                    .rounded(metrics::radius_2xl())
                     .bg(colors.primary_soft)
                     .flex()
                     .items_center()
@@ -2678,11 +2709,16 @@ impl SessionView {
             .flex_col()
             .gap(px(6.))
             .when(!terminal_mode, |this| {
-                this.children(self.render_completion(cx))
-                    .children(self.render_composer_notice(cx))
-                    .children(self.render_queue(cx))
+                this.children(arriving("completion", self.render_completion(cx)))
+                    .children(arriving("composer-notice", self.render_composer_notice(cx)))
+                    .children(arriving("queue", self.render_queue(cx)))
             })
             .child(composer_box)
+            // Under the box: the model and where its commands run. They say how the next prompt
+            // will be answered, which is not part of typing it.
+            .when(!terminal_mode, |this| {
+                this.child(div().flex().flex_wrap().items_center().gap(px(2.)).px(px(2.)).children(self.render_pickers(cx)))
+            })
             .into_any_element()
     }
 
@@ -2901,14 +2937,7 @@ impl SessionView {
 
     /// The composer toolbar: Add context, the agent menu, and where the session's commands run.
     fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut pickers = vec![
-            Button::icon("add-context", IconName::Plus)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .tooltip("Add context")
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_add_context_menu(event, window, cx)))
-                .into_any_element(),
-        ];
+        let mut pickers: Vec<AnyElement> = Vec::new();
         // Reads as the model and its effort ("Opus 5.5 Medium"); the agent's mark leads it, and
         // before the agent offers a model it shows the agent's name.
         let option_of = |category| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == category && !option.choices.is_empty());
@@ -3289,6 +3318,13 @@ fn attachment_chip(icon: IconName, label: String, cx: &App) -> gpui::Div {
         .child(div().min_w_0().truncate().child(label))
 }
 
+/// A surface the session puts up or takes away: it arrives, rather than being there the next
+/// frame. `id` has to be the surface's own and nothing else's -- the motion plays on the frame
+/// the id is first drawn, so two surfaces under one id would take turns playing it.
+fn arriving(id: &'static str, element: Option<AnyElement>) -> Option<AnyElement> {
+    element.map(|element| ui::enter(id, element))
+}
+
 fn picker_button(id: impl Into<gpui::ElementId>, label: String, icon: Option<IconName>, locked: bool) -> Button {
     let button = Button::new(id, label).variant(ButtonVariant::Ghost).size(ButtonSize::Small).regular_weight().shrinkable();
     let button = match icon {
@@ -3298,8 +3334,11 @@ fn picker_button(id: impl Into<gpui::ElementId>, label: String, icon: Option<Ico
     if locked { button } else { button.trailing_icon(IconName::ChevronDown) }
 }
 
-fn disclosure(expanded: bool, color: Hsla) -> impl IntoElement {
-    Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(color)
+/// A section's chevron, turning instead of being swapped: one glyph that rotates a quarter
+/// clockwise over the same motion the body opens with. `id` is the section's, the same one its
+/// body is kept under, so the two move together.
+fn disclosure(id: impl Into<gpui::ElementId>, expanded: bool, color: Hsla, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    ui::disclosure_chevron(ui::disclosure_frame(id, expanded, window, cx), color)
 }
 
 fn kind_icon(kind: ToolKind) -> IconName {

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use ui::scale::px;
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Window, div, prelude::*,
+    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Window, anchored, canvas, deferred, div, prelude::*,
 };
 use theme::ActiveTheme;
 use ui::{Avatar, Icon, IconName, IconSize, metrics, typography};
@@ -39,6 +39,8 @@ struct Item {
     trailing: Option<SharedString>,
     shortcut: Option<SharedString>,
     external: bool,
+    /// The rows this one opens beside itself, as Help's do.
+    submenu: Option<Vec<Item>>,
     handler: Handler,
 }
 
@@ -51,12 +53,19 @@ fn settings_shortcut(cx: &App) -> Option<SharedString> {
 
 impl Item {
     fn new(id: &'static str, icon: IconName, label: impl Into<SharedString>, handler: impl Fn(&mut AccountMenu, &mut Window, &mut Context<AccountMenu>) + 'static) -> Self {
-        Self { id, icon, label: label.into(), trailing: None, shortcut: None, external: false, handler: Rc::new(handler) }
+        Self { id, icon, label: label.into(), trailing: None, shortcut: None, external: false, submenu: None, handler: Rc::new(handler) }
     }
 
     fn trailing(mut self, trailing: impl Into<SharedString>) -> Self {
         self.trailing = Some(trailing.into());
         self
+    }
+
+    /// A row that opens `items` in a fly-out beside the menu instead of doing anything itself.
+    fn submenu(id: &'static str, icon: IconName, label: &'static str, items: Vec<Item>) -> Self {
+        let mut item = Self::new(id, icon, label, |_, _, _| {});
+        item.submenu = Some(items);
+        item
     }
 
     fn open(id: &'static str, icon: IconName, label: &'static str, url: String) -> Self {
@@ -80,6 +89,11 @@ pub struct AccountMenu {
     focus_handle: FocusHandle,
     /// The item the arrows or the pointer are on, counted over every section.
     highlighted: Option<usize>,
+    /// The fly-out of the row that has one (Help): whether it is open, the row the arrows or the
+    /// pointer are on inside it, and where it ended up, so a press on it is not a press outside.
+    submenu_open: bool,
+    submenu_highlighted: Option<usize>,
+    submenu_bounds: Option<Bounds<Pixels>>,
     dismissed_by_press: bool,
     _observe: Option<Subscription>,
     _linked: Subscription,
@@ -121,7 +135,17 @@ impl AccountMenu {
         // Opening the menu checks the linked GitHub account again.
         let linked = cx.observe_global::<crate::linked_accounts::LinkedGitHub>(|_, cx| cx.notify());
         crate::linked_accounts::refresh_github(cx);
-        Self { store, focus_handle, highlighted: None, dismissed_by_press: false, _observe: observe, _linked: linked }
+        Self {
+            store,
+            focus_handle,
+            highlighted: None,
+            submenu_open: false,
+            submenu_highlighted: None,
+            submenu_bounds: None,
+            dismissed_by_press: false,
+            _observe: observe,
+            _linked: linked,
+        }
     }
 
     /// Arrow keys, Home and End move between items (wrapping, as Base UI menus do); Enter or
@@ -130,6 +154,39 @@ impl AccountMenu {
         let items: Vec<Item> = self.items(&crate::urls(cx), cx).into_iter().flat_map(|(_, items)| items).collect();
         let count = items.len();
         if count == 0 {
+            return;
+        }
+        // While a fly-out is open the keys drive it, and Escape or Left hands them back.
+        if self.submenu_open {
+            let Some(rows) = items.into_iter().find(|item| item.id == self.open_submenu_id()).and_then(|item| item.submenu) else {
+                self.close_submenu(cx);
+                return;
+            };
+            let count = rows.len();
+            if count == 0 {
+                return;
+            }
+            let next = match event.keystroke.key.as_str() {
+                "escape" | "left" => {
+                    self.close_submenu(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" => self.submenu_highlighted.map_or(0, |index| (index + 1) % count),
+                "up" => self.submenu_highlighted.map_or(count - 1, |index| (index + count - 1) % count),
+                "home" => 0,
+                "end" => count - 1,
+                "enter" | "space" => {
+                    let Some(item) = self.submenu_highlighted.and_then(|index| rows.into_iter().nth(index)) else { return };
+                    self.activate(item, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => return,
+            };
+            self.submenu_highlighted = Some(next);
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         let next = match event.keystroke.key.as_str() {
@@ -141,19 +198,49 @@ impl AccountMenu {
             "up" => self.highlighted.map_or(count - 1, |index| (index + count - 1) % count),
             "home" => 0,
             "end" => count - 1,
-            "enter" | "space" => {
+            "right" | "enter" | "space" => {
                 let Some(item) = self.highlighted.and_then(|index| items.into_iter().nth(index)) else { return };
+                if event.keystroke.key == "right" && item.submenu.is_none() {
+                    return;
+                }
                 self.activate(item, window, cx);
+                cx.stop_propagation();
                 return;
             }
             _ => return,
         };
         self.highlighted = Some(next);
+        self.close_submenu(cx);
         cx.stop_propagation();
         cx.notify();
     }
 
+    /// The id of the row whose fly-out is open; only Help has one.
+    fn open_submenu_id(&self) -> &'static str {
+        "help"
+    }
+
+    fn open_submenu(&mut self, cx: &mut Context<Self>) {
+        self.submenu_open = true;
+        self.submenu_highlighted = None;
+        cx.notify();
+    }
+
+    fn close_submenu(&mut self, cx: &mut Context<Self>) {
+        if self.submenu_open {
+            self.submenu_open = false;
+            self.submenu_highlighted = None;
+            self.submenu_bounds = None;
+            cx.notify();
+        }
+    }
+
     fn activate(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        // A row with a fly-out opens it rather than doing anything itself.
+        if item.submenu.is_some() {
+            self.open_submenu(cx);
+            return;
+        }
         // Signing in keeps the menu open, so its state (the page is open, cancel) shows.
         let keep_open = matches!(item.id, "sign-in" | "retry");
         (item.handler)(self, window, cx);
@@ -186,11 +273,12 @@ impl AccountMenu {
             let mut items = vec![
                 Item::open("profile", IconName::User, "Profile", urls.dashboard()),
                 Item::open("billing", IconName::CreditCard, "Plan & Billing", urls.billing()).trailing(store.plan_label()),
-                match github {
-                    Some(login) => Item::open("github-profile", IconName::Github, "GitHub Profile", format!("https://github.com/{login}")).trailing("Connected"),
-                    None => Item::open("github-connect", IconName::Github, "Connect GitHub", urls.integrations()),
-                },
             ];
+            // Linked GitHub only shows while it is still to be linked; a connected account has
+            // nothing to say here.
+            if github.is_none() {
+                items.push(Item::open("github-connect", IconName::Github, "Connect GitHub", urls.integrations()));
+            }
             if store.subscription().and_then(|subscription| subscription.team()).is_some() {
                 items.push(Item::new("team", IconName::Users, "Team", |_, _, cx| cx.emit(AccountMenuEvent::OpenTeam)));
             }
@@ -219,23 +307,25 @@ impl AccountMenu {
         };
 
         // What the rail's Help button used to hold: what's new, the docs, the community, the keys
-        // and feedback.
+        // and feedback — one row now, opening them beside the menu.
         let mut shortcuts = Item::command("shortcuts", IconName::Keyboard, "Keyboard Shortcuts", "help.shortcuts");
         shortcuts.shortcut = Some("\u{21e7}?".into());
-        let help = vec![
+        let help = Item::submenu("help", IconName::Question, "Help", vec![
             Item::command("whats-new", IconName::Megaphone, "What's New", "help.showWhatsNew"),
             Item::open("docs", IconName::BookOpen, "Documentation", urls.docs()),
             Item::open("community", IconName::ChatBubbleText, "Community", crate::service_urls::COMMUNITY_URL.into()),
             shortcuts,
             Item::new("feedback", IconName::Megaphone, "Send Feedback", |_, _, cx| cx.emit(AccountMenuEvent::SendFeedback)),
-        ];
+        ]);
 
-        vec![(if signed_in { None } else { Some("Account") }, account), (Some("Help"), help), (None, session)]
+        let mut account = account;
+        account.push(help);
+        vec![(if signed_in { None } else { Some("Account") }, account), (None, session)]
     }
 
-    fn render_item(&self, index: usize, item: Item, cx: &mut Context<Self>) -> AnyElement {
+    fn render_item(&self, index: usize, item: Item, in_submenu: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let highlighted = self.highlighted == Some(index);
+        let highlighted = if in_submenu { self.submenu_highlighted == Some(index) } else { self.highlighted == Some(index) };
         // The menu's own cursor fill, as `ui::Menu` and `ui::Select` draw it.
         let text = if highlighted { colors.primary_foreground } else { colors.foreground };
         let quiet = if highlighted { colors.primary_foreground } else { colors.subtle_foreground };
@@ -245,9 +335,12 @@ impl AccountMenu {
         let shortcut = item.shortcut.clone();
         let external = item.external;
         let id = item.id;
+        let submenu = item.submenu.is_some();
+        let flyout = (submenu && self.submenu_open).then(|| self.render_submenu(&item, cx));
         let item = std::cell::RefCell::new(Some(item));
         div()
             .id(id)
+            .relative()
             .flex()
             .items_center()
             .gap(px(8.))
@@ -258,9 +351,26 @@ impl AccountMenu {
             .text_color(text)
             .when(highlighted, |this| this.bg(colors.primary))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.highlighted != Some(index) {
-                    this.highlighted = Some(index);
-                    cx.notify();
+                if *hovered {
+                    if in_submenu {
+                        if this.submenu_highlighted != Some(index) {
+                            this.submenu_highlighted = Some(index);
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    if this.highlighted != Some(index) {
+                        this.highlighted = Some(index);
+                        cx.notify();
+                    }
+                    // Moving onto a row opens its fly-out and closes any other.
+                    if submenu {
+                        if !this.submenu_open {
+                            this.open_submenu(cx);
+                        }
+                    } else {
+                        this.close_submenu(cx);
+                    }
                 }
             }))
             .child(Icon::new(icon).size(IconSize::Small).color(quiet))
@@ -268,11 +378,78 @@ impl AccountMenu {
             .children(trailing.map(|trailing| div().text_size(typography::text_caption()).text_color(quiet).child(trailing)))
             .children(shortcut.map(|shortcut| div().text_size(typography::text_caption()).text_color(quiet).child(shortcut)))
             .when(external, |this| this.child(Icon::new(IconName::OpenExternal).size(IconSize::Small).color(quiet)))
+            .when(submenu, |this| this.child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(quiet)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(item) = item.borrow_mut().take() {
                     this.activate(item, window, cx);
                 }
             }))
+            .children(flyout)
+            .into_any_element()
+    }
+
+    /// The rows of a fly-out row, drawn beside the menu on the same plane as it.
+    fn render_submenu(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let colors = &theme.colors;
+        let rows: Vec<AnyElement> = item
+            .submenu
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, row)| {
+                self.render_item(
+                    index,
+                    Item {
+                        id: row.id,
+                        icon: row.icon,
+                        label: row.label.clone(),
+                        trailing: row.trailing.clone(),
+                        shortcut: row.shortcut.clone(),
+                        external: row.external,
+                        submenu: None,
+                        handler: row.handler.clone(),
+                    },
+                    true,
+                    cx,
+                )
+            })
+            .collect();
+        let entity = cx.entity().downgrade();
+        div()
+            .absolute()
+            .top_0()
+            .left_full()
+            .child(
+                deferred(
+                    anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
+                        div()
+                            .occlude()
+                            .ml(px(8.))
+                            .mt(px(-4.))
+                            .flex()
+                            .flex_col()
+                            .min_w(px(176.))
+                            .p(px(4.))
+                            .rounded(metrics::radius_lg())
+                            .bg(colors.overlay)
+                            .shadow(theme.shadows.popover.clone())
+                            .font_family(typography::ui_font())
+                            .children(rows)
+                            .child(
+                                canvas(
+                                    move |bounds, _, cx| {
+                                        entity.update(cx, |menu, _| menu.submenu_bounds = Some(bounds)).ok();
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            ),
+                    ),
+                )
+                .with_priority(2),
+            )
             .into_any_element()
     }
 
@@ -372,7 +549,7 @@ impl Render for AccountMenu {
                 );
             }
             for item in items {
-                rows.push(self.render_item(index_of_item, item, cx));
+                rows.push(self.render_item(index_of_item, item, false, cx));
                 index_of_item += 1;
             }
         }
@@ -381,7 +558,12 @@ impl Render for AccountMenu {
             .id("account-menu")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                // A press on the open fly-out falls outside the menu's own box; it is still a
+                // press on the menu.
+                if this.submenu_bounds.is_some_and(|bounds| bounds.contains(&event.position)) {
+                    return;
+                }
                 this.dismissed_by_press = true;
                 cx.emit(DismissEvent);
             }))

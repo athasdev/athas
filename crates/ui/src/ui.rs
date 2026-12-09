@@ -59,7 +59,7 @@ pub use controls::{
     ButtonGroup, ButtonGroupSeparator, ButtonGroupVariant, ChoiceCard, ChoiceCardSize, ChoiceCards, Menubar, Tabs, TabsTrigger, TabsVariant, Toggle, ToggleSize,
     ToggleTone, ToggleVariant,
 };
-pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible, DISCLOSURE_MOTION, disclosure, disclosure_body, disclosure_frame};
+pub use disclosure::{Accordion, AccordionItem, AccordionTrigger, Collapsible, DISCLOSURE_MOTION, disclosure, disclosure_body, disclosure_chevron, disclosure_frame};
 pub use dialog::{AlertAction, AlertDialog, ConfirmOptions, Dialog, DialogLayout, DialogSize, PromptDialog, focus_ring};
 pub use dropdown::{DropdownAlign, DropdownMenu};
 pub use empty_state::EmptyState;
@@ -91,7 +91,7 @@ pub use tab::Tab;
 pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaSpan, TextAreaVariant};
 pub use text_input::{InputAppearance, TextInput, TextInputEvent};
 pub use text_selection::{EditMenu, Granularity, UnitDrag};
-pub use transition::{PANE_MOTION, Transition};
+pub use transition::{ENTER_MOTION, PANE_MOTION, Transition, enter};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipAnchor, TooltipExt, TooltipSide, tooltip_origin};
 
 /// Binds the keys the shared controls use.

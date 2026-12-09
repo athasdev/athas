@@ -143,7 +143,6 @@ const VSCODE_COMMANDS: &[(&str, &str)] = &[
     ("workbench.action.terminal.toggleTerminal", "workbench.toggleTerminal"),
     ("workbench.actions.view.problems", "workbench.toggleDiagnostics"),
     ("workbench.action.showCommands", "workbench.commandPalette"),
-    ("notifications.showList", "workbench.showNotifications"),
     ("actions.find", "workbench.showFind"),
     ("editor.action.startFindReplaceAction", "workbench.showFindReplace"),
     ("workbench.action.findInFiles", "workbench.showGlobalSearch"),

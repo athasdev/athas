@@ -3,7 +3,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
 use ui::{Avatar, Button, ButtonSize, IconName, TooltipExt, metrics};
 use workspace::SidebarView;
 
-use crate::{ShowNotifications, ToggleAccountMenu, ToggleTerminal, Workbench};
+use crate::{ToggleAccountMenu, ToggleTerminal, Workbench};
 
 /// Runs the command `id` (`app.downloadUpdate`, …) through the command registry.
 fn run_command(id: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
@@ -140,7 +140,6 @@ impl Workbench {
         let active_view = (shown && self.shown_extension_view(cx).is_none()).then_some(self.state.layout.sidebar_view);
         let terminal_open = self.state.layout.bottom_pane_visible && self.state.layout.bottom_tab == workspace::BottomTab::Terminal;
         let platform = self.platform;
-        let unread = cx.try_global::<notifications::Notifications>().map_or(0, |store| store.unread());
         // Signed out shows a plain user icon; the avatar needs a name to take its initial from.
         let signed_in_name = match crate::web_chrome::web_chrome(cx) {
             Some(chrome) => (chrome.account_name)(cx),
@@ -151,8 +150,6 @@ impl Workbench {
             Some(name) => Avatar::new(&name).size(px(18.)).image(ui::avatar::account(cx).and_then(|me| me.picture())).into_any_element(),
             None => gpui::Empty.into_any_element(),
         };
-        let primary = theme::ActiveTheme::theme(&**cx).colors.primary;
-        let surface = theme::ActiveTheme::theme(&**cx).colors.surface;
 
         let tools: Vec<SidebarView> = SidebarView::PROJECT_TOOLS.into_iter().filter(|view| self.tool_available(*view, cx)).collect();
         let item = |view: SidebarView, cx: &mut Context<Self>| {
@@ -162,7 +159,6 @@ impl Workbench {
                 SidebarView::Git => Button::icon("activity-git", IconName::GitBranch),
                 SidebarView::GitHub => Button::new("activity-github", "").icon_path("icons/github.svg").icon_only(),
                 SidebarView::Settings => Button::icon("activity-settings", IconName::Settings),
-                SidebarView::Notifications => Button::icon("activity-notifications", IconName::Bell),
             };
             button
                 .size(ButtonSize::Large)
@@ -242,36 +238,6 @@ impl Workbench {
                             .tooltip_quick()
                             .shortcut(platform.shortcut("⌘J", "Ctrl+J"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTerminal), cx)),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                Button::icon("notifications", IconName::Bell)
-                                    .size(ButtonSize::Large)
-                                    .icon_size(rail_icon())
-                                    .variant(ui::ButtonVariant::Chrome)
-                                    .quiet_hover()
-                                    .tooltip("Inbox")
-                                    .filled_when_active()
-                                    .active(active_view == Some(SidebarView::Notifications))
-                                    .tooltip_side(ui::TooltipSide::Right)
-                                    .tooltip_quick()
-                                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowNotifications), cx)),
-                            )
-                            .when(unread > 0, |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(7.))
-                                        .right(px(7.))
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(primary)
-                                        .border_1()
-                                        .border_color(surface),
-                                )
-                            }),
                     )
                     .child(
                         (if signed_out {

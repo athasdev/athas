@@ -1103,7 +1103,7 @@ impl OpenMenu {
                 .position(self.position)
                 .anchor(self.anchor)
                 .snap_to_window_with_margin(px(8.))
-                .child(div().mt(px(4.)).child(self.menu.clone())),
+                .child(div().mt(px(4.)).child(crate::enter("menu-enter", self.menu.clone()))),
         )
         // Above every anchored overlay (the inline edit prompt and the popovers draw at 3 and
         // below), or a menu opened from inside one falls behind it (#796).

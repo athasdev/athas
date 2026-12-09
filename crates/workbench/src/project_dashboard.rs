@@ -371,7 +371,7 @@ impl Workbench {
                         // Stacked, the four lists were one column of forty rows that all looked
                         // alike; side by side each is short enough to be read whole, and the
                         // page ends where the longer of the two does. Narrow (a sidebar and the
-                        // Inbox open) they fall back into one column.
+                        // secondary column open) they fall back into one column.
                         .child(
                             div()
                                 .flex()

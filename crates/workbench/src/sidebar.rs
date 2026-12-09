@@ -13,7 +13,7 @@ use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_tim
 
 use crate::{Drag, Workbench};
 
-/// A tool that floats over the centre in a narrow window: the sidebar, or the Inbox. It lies
+/// A tool that floats over the centre in a narrow window: the sidebar, or the secondary column. It lies
 /// inside the shell, flush with its edges, so the title row and its sidebar toggle stay above it
 /// and take their own clicks (#817), and a press on the backdrop behind it puts it away.
 ///
@@ -350,13 +350,6 @@ impl Workbench {
             SidebarView::Agents => self.render_agents_view(window, cx).into_any_element(),
             // Settings needs no project: the sidebar lists its pages and the centre tab shows
             // the one picked.
-            SidebarView::Notifications => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .children(self.inbox.as_ref().map(|(panel, _)| panel.clone()))
-                .into_any_element(),
             SidebarView::Settings => div()
                 .flex()
                 .flex_col()

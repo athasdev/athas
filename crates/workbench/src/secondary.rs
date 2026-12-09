@@ -1,11 +1,10 @@
 //! The secondary column beside the sidebar, and the lists that open in it.
 //!
-//! The Inbox had this column to itself; Usage and Accounts were menus, and Archived was a section
-//! the sidebar unfolded. A menu is the wrong shape for a list you read, compare and act on, and
+//! Usage and Accounts were menus, and Archived was a section the sidebar unfolded. A menu is the wrong shape for a list you read, compare and act on, and
 //! three different shapes for three rows of the same footer is three things to learn. They are
 //! one shape now: [`panel`] builds every one of them from the same parts, in the same order —
 //! an island, a `pane_header` with a `PaneTitle` and `pane_actions`, an optional row of filters,
-//! a hairline, then the body. The Inbox is still the exemplar; these follow it.
+//! a hairline, then the body.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 use theme::ActiveTheme;
@@ -106,7 +105,7 @@ pub(crate) fn list(id: &'static str, rows: Vec<AnyElement>, empty: EmptyState, s
     ui::faded_scroll(body, scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
 }
 
-/// A heading between groups of rows, as the Inbox's categories read.
+/// A heading between groups of rows.
 pub(crate) fn group(label: impl Into<gpui::SharedString>, cx: &Context<Workbench>) -> AnyElement {
     heading(label, cx.theme().colors.subtle_foreground)
 }

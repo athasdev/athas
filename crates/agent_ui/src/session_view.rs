@@ -349,6 +349,10 @@ pub struct SessionView {
     pub(crate) side_drag: Option<crate::dock_view::SideDrag>,
     /// Whether the view was wide enough for the side column when last measured.
     pub(crate) side_wide: Option<bool>,
+    /// How far open the side column stands, so showing and putting it away is a movement rather
+    /// than a redraw. Made on the first frame, at rest wherever the column already is: a session
+    /// that opens with the column on must not play it sliding in.
+    pub(crate) side_motion: Option<ui::Transition>,
     /// Re-reads attached open files from their editors while any is attached.
     pub(crate) tab_watch: Option<crate::session_input::TabWatch>,
     /// When the session was last drawn in a focused window, for system notifications.
@@ -735,6 +739,7 @@ impl SessionView {
             detail_width: None,
             side_drag: None,
             side_wide: None,
+            side_motion: None,
             seen_at: None,
             following: cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).ai_follow_agent),
             follow_last: None,

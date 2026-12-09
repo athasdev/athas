@@ -1,7 +1,10 @@
 //! The session's side column: quiet boxes on the right of the conversation (Environment,
 //! Context, Changes, Running, Plan, Connectors, Cost), each folding from its title and shown
 //! only when it has something to say. The column hides when the session view is narrow, and
-//! the session header's toggle puts it away; both choices are kept in the settings.
+//! the session header's toggle puts it away; both choices are kept in the settings. Showing it
+//! and putting it away is a movement: the island slides out of the session's right edge over
+//! `PANE_MOTION`, as the sidebar and the bottom pane do, rather than appearing between two
+//! frames.
 
 use ui::WithScrollbar as _;
 use std::{path::PathBuf, time::Duration};
@@ -29,6 +32,8 @@ const MAX_BOX_CHANGES: usize = 8;
 pub(crate) const SIDE_WIDTH_DEFAULT: f32 = 288.;
 pub(crate) const SIDE_WIDTH_MIN: f32 = 240.;
 pub(crate) const SIDE_WIDTH_MAX: f32 = 420.;
+/// The divider the pointer grabs between the rail and the pane it opens.
+pub(crate) const DIVIDER_WIDTH: f32 = 5.;
 /// The pane the rail opens beside itself: wide enough for a diff, and what the drag does to it.
 pub(crate) const DETAIL_WIDTH_DEFAULT: f32 = 460.;
 pub(crate) const DETAIL_WIDTH_MIN: f32 = 320.;
@@ -128,7 +133,11 @@ impl SessionView {
     /// column is on. The view's width is measured each frame; crossing the threshold redraws.
     pub(crate) fn with_side_column(&mut self, body: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wide = self.side_wide.unwrap_or_else(|| window.viewport_size().width >= side_min_view_width() + px(300.));
-        let show = wide && side_panel_shown(cx);
+        let on = wide && side_panel_shown(cx);
+        // The column slides out of the session's right edge rather than appearing between two
+        // frames. It is still drawn on the way out, so `show` outlives the toggle by the motion.
+        let amount = self.side_motion.get_or_insert_with(|| ui::Transition::new(on)).frame(on, window);
+        let show = on || amount > 0.001;
         let rail_width = self.side_width.unwrap_or_else(|| side_column_width(cx));
         let detail_width = self.detail_width.unwrap_or_else(|| side_detail_width(cx));
         // The rail is the sidebar of what it opens: the detail pane stands beside it in the same
@@ -153,7 +162,7 @@ impl SessionView {
             // as tall as the boxes it holds and no taller; open it takes the height the diff
             // beside it wants.
             let (grab_rail, grab_detail) = (rail_width, detail_width);
-            div()
+            let column = div()
                 .flex()
                 .flex_none()
                 .flex_col()
@@ -210,7 +219,7 @@ impl SessionView {
                                             .flex()
                                             .flex_none()
                                             .justify_center()
-                                            .w(px(5.))
+                                            .w(px(DIVIDER_WIDTH))
                                             .h_full()
                                             .cursor_col_resize()
                                             .group("session-side-divider")
@@ -235,7 +244,14 @@ impl SessionView {
                                 })
                                 .children(detail.map(|detail| div().flex().flex_col().flex_none().w(px(detail_width)).min_h_0().child(detail))),
                         ),
-                )
+                );
+            // The column keeps its full width throughout and a window on it opens from the
+            // session's edge, so nothing inside reflows as it moves: the island slides out from
+            // the right rather than being squeezed into shape.
+            let full = px(rail_width + if open { DIVIDER_WIDTH + detail_width } else { 0. }) + metrics::workbench_gap() * 2.;
+            div().flex().flex_none().flex_row().justify_end().h_full().min_h_0().overflow_hidden().w(full * amount).child(
+                div().flex().flex_none().flex_row().w(full).h_full().min_h_0().child(column),
+            )
         });
         let weak = cx.weak_entity();
         let measured = self.side_wide;

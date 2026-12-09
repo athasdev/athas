@@ -96,6 +96,7 @@ pub struct Button {
     quiet_hover: bool,
     tooltip_wait: Option<std::time::Duration>,
     shrink: bool,
+    pill: bool,
     tooltip: Option<SharedString>,
     tooltip_side: crate::TooltipSide,
     shortcut: Option<SharedString>,
@@ -147,6 +148,7 @@ impl Button {
             quiet_hover: false,
             tooltip_wait: None,
             shrink: false,
+            pill: false,
             tooltip: None,
             tooltip_side: crate::TooltipSide::Top,
             shortcut: None,
@@ -274,6 +276,15 @@ impl Button {
     }
 
     /// Lets the button narrow with its row, truncating its label.
+    /// Round the button to its own half-height, for a control set inside a capsule-shaped
+    /// surface: the composer's field rounds at `radius_2xl` over `space` of padding, and a
+    /// 24px control inside it is concentric with that corner only when it is a circle. Do not
+    /// reach for this on a control that stands on a flat surface -- there it is `radius_md`.
+    pub fn pill(mut self) -> Self {
+        self.pill = true;
+        self
+    }
+
     pub fn shrinkable(mut self) -> Self {
         self.shrink = true;
         self
@@ -484,7 +495,10 @@ impl RenderOnce for Button {
             // to key off the fill -- quiet buttons took the row's corner, filled ones were pills --
             // which put a capsule over a list wherever a filled button led one, the very thing the
             // rule was written to avoid. A button is a control; `radius_md` is what a control is.
-            .rounded(metrics::radius_md())
+            // `pill` is the one exception, and it is asked for by name, never inferred from the
+            // fill: a control set *inside* a capsule field rounds with the capsule it sits in.
+            .when(!self.pill, |this| this.rounded(metrics::radius_md()))
+            .when(self.pill, |this| this.rounded_full())
             .when_some(shadow, |this, shadow| this.shadow(shadow))
             .when(self.icon_only, |this| this.w(px(spec.height)))
             .when(!self.icon_only, |this| this.px(px(spec.padding)))

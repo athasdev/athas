@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, Pixels, SharedString, Window, div, prelude::*, relative,
+    AnimationExt as _, AnyElement, App, ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, SharedString, Window, div, prelude::*, relative,
 };
 use theme::ActiveTheme;
 
@@ -246,6 +246,12 @@ impl RenderOnce for Dialog {
                 )
             })
             .when(hide_header, |this| this.child(div().absolute().top(px(10.)).right(px(10.)).child(corner_close)))
+            // A dialog arrives, like every other surface that floats over the window. The
+            // animation is on the card itself rather than on a wrapper: the wrapper would sit
+            // between the card and the layer that centres it and take its own width.
+            .with_animation("dialog-enter", gpui::Animation::new(crate::ENTER_MOTION), |this, delta| {
+                this.opacity(delta).top(px(6. * (1. - delta)))
+            })
     }
 }
 

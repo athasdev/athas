@@ -258,7 +258,8 @@ impl Render for Tooltip {
             // No control bounds: treat a 20px band around the pointer as the control.
             Bounds::new(point(self.pointer.x, self.pointer.y - px(10.)), size(px(0.), px(20.)))
         });
-        let bubble = Tooltip::bubble(self.text.clone(), self.shortcut.clone(), cx);
+        // The bubble fades up once the wait is over, rather than snapping in under the pointer.
+        let bubble = crate::enter("tooltip-enter", Tooltip::bubble(self.text.clone(), self.shortcut.clone(), cx));
         TooltipPlacement { child: Some(bubble), target, side: self.side }.into_any_element()
     }
 }

@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use crate::scale::px;
-use gpui::{App, Hsla, IntoElement, Pixels, RenderOnce, Styled, Window, svg};
+use gpui::{App, Hsla, IntoElement, Pixels, RenderOnce, Styled, Transformation, Window, radians, svg};
 use theme::ActiveTheme;
 
 #[path = "icon_names.rs"]
@@ -39,16 +39,27 @@ pub struct Icon {
     color: Option<Hsla>,
     hover_color: Option<(gpui::SharedString, Hsla)>,
     filled: bool,
+    /// Turns clockwise about the icon's own centre, in whole turns: 0.25 is a quarter turn. A
+    /// chevron that turns down instead of being swapped for a different glyph.
+    rotation: f32,
 }
 
 impl Icon {
     pub fn new(name: IconName) -> Self {
-        Self { name, path: None, size: IconSize::default(), color: None, hover_color: None, filled: false }
+        Self { name, path: None, size: IconSize::default(), color: None, hover_color: None, filled: false, rotation: 0. }
     }
 
     /// An icon outside the Nucleo set, such as the mark an extension ships.
     pub fn from_path(path: impl Into<gpui::SharedString>) -> Self {
         Self { path: Some(path.into()), ..Self::new(IconName::Square) }
+    }
+
+    /// Turn the icon clockwise about its centre, in whole turns: `0.25` is a quarter turn.
+    /// A chevron that points down when a section is open turns there rather than being swapped
+    /// for a second glyph, so the two states are one movement.
+    pub fn rotation(mut self, turns: f32) -> Self {
+        self.rotation = turns;
+        self
     }
 
     pub fn size(mut self, size: IconSize) -> Self {
@@ -86,6 +97,7 @@ impl RenderOnce for Icon {
             .size(size)
             .flex_none()
             .text_color(self.color.unwrap_or(cx.theme().colors.foreground))
+            .when(self.rotation != 0., |this| this.with_transformation(Transformation::rotate(radians(self.rotation * std::f32::consts::TAU))))
             .when_some(self.hover_color, |this, (group, color)| this.group_hover(group, move |style| style.text_color(color)))
     }
 }

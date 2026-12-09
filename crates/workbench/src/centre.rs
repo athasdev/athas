@@ -512,10 +512,16 @@ impl Workbench {
             .when_some(vim_editor, |this, editor| this.child(editor::VimModeIndicator::new(editor)))
             .when_some(front_session, |this, id| {
                 let side_shown = agent_ui::session_side_panel_shown(cx);
+                // The key is on the button as well as in the palette: it is the one way to the
+                // rail that is in front of the user.
+                let side_shortcut = cx.try_global::<keymap::ActiveKeymap>().and_then(|active| {
+                    keymap::shortcuts_by_command(&active.bindings).get("ai.toggleSessionDetails").map(|key| SharedString::from(keymap::display_key(key)))
+                });
                 this.child(
                     Button::icon(gpui::ElementId::Name(format!("session-side-{}", id.0).into()), IconName::SidebarRight)
                         .size(ButtonSize::Small)
                         .tooltip(if side_shown { "Hide session details" } else { "Show session details" })
+                        .when_some(side_shortcut, |button, shortcut| button.shortcut(shortcut))
                         .active(side_shown)
                         .on_click(|_, _, cx| agent_ui::toggle_session_side_panel(cx)),
                 )

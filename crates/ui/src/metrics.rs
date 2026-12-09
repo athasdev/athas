@@ -154,6 +154,10 @@ pub fn radius_md() -> Pixels { scale::px(6.) }
 pub fn radius_lg() -> Pixels { scale::px(8.) }
 /// A block of content rather than a control: a message bubble, a grouped panel.
 pub fn radius_xl() -> Pixels { scale::px(12.) }
+/// A field that is a surface of its own and holds its controls inside it: the chat composer.
+/// It rounds nearly to its own half-height, the way the system rounds a single-line field, so
+/// the buttons sitting in it read as set into a capsule rather than into a box.
+pub fn radius_2xl() -> Pixels { scale::px(18.) }
 /// What floats clear of the window: the command palette and the surfaces like it.
 pub fn overlay_radius() -> Pixels { scale::px(16.) }
 

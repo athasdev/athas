@@ -79,6 +79,43 @@ fn ease_out(delta: f32) -> f32 {
     1. - (1. - delta).powi(5)
 }
 
+/// How long something arriving takes to settle. Shorter than a section's motion again: this is
+/// the smallest move the app makes, and it is usually answering a keystroke.
+pub const ENTER_MOTION: Duration = Duration::from_millis(140);
+
+/// How far something rises over the last of its arrival. Enough to read as a direction, not far
+/// enough to be a slide.
+const ENTER_RISE: f32 = 4.;
+
+/// Something that arrives: it fades in and rises the last few pixels into place, once, the frame
+/// it is first drawn.
+///
+/// This is the counterpart to [`Transition`], which is for a thing that is there the whole time
+/// and moves between two states. Use this for a surface that is simply *not there* until it is —
+/// a menu, a popover, a card the agent put up, the completion list. Appearing between two frames
+/// reads as a redraw; this reads as the thing arriving, and it is one movement everywhere.
+///
+/// `id` has to be stable for as long as the thing is on screen and gone when it is: the
+/// animation plays on the frame the id is first drawn. Something that leaves and comes back under
+/// the same id plays again, which is what you want. Do not put this on a row of a virtualised
+/// list — scrolling it off and back is a first draw, and every row would replay.
+///
+/// The motion respects the system's reduce-motion setting, which `with_animation` reads for us:
+/// the element is drawn at its end state and no frames are scheduled.
+pub fn enter(id: impl Into<gpui::ElementId>, element: impl gpui::IntoElement) -> gpui::AnyElement {
+    use gpui::{AnimationExt as _, prelude::*};
+    gpui::div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(element)
+        .with_animation(id.into(), gpui::Animation::new(ENTER_MOTION).with_easing(ease_out), |this, delta| {
+            this.opacity(delta).top(crate::scale::px(ENTER_RISE * (1. - delta)))
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

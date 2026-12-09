@@ -1,20 +1,16 @@
 //! Notifications (`features/notifications`): what the app reports — a save that failed, an agent
-//! that finished — kept in a short history behind the bell, and shown as a toast when it arrives.
+//! that finished — kept in a short history, and shown as a toast when it arrives.
 
 use std::rc::Rc;
 
 #[cfg(target_os = "macos")]
 mod native;
-mod inbox;
-
-pub use inbox::{InboxPanel, inbox_width};
 
 use ui::scale::px;
-use gpui::{AnyElement, App, ClipboardItem, Context, Global, SharedString, Window, div, prelude::*,};
-use palette::{Picker, PickerDelegate, PaletteRow};
+use gpui::{AnyElement, App, Global, SharedString, Window, div, prelude::*};
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, WithScrollbar, typography};
-use workspace::{now_ms, relative_time};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, typography};
+use workspace::now_ms;
 
 /// The history keeps this many of each category, newest first, so a busy source (GitHub's
 /// inbox) cannot push the others out.
@@ -30,18 +26,7 @@ pub enum NotificationKind {
     Info,
 }
 
-impl NotificationKind {
-    fn icon(self) -> IconName {
-        match self {
-            NotificationKind::Success => IconName::Check,
-            NotificationKind::Warning => IconName::WarningCircle,
-            NotificationKind::Error => IconName::Xcircle,
-            NotificationKind::Info => IconName::Info,
-        }
-    }
-}
-
-/// Who a notification comes from, for the tabs of the list.
+/// Who a notification comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotificationCategory {
     Athas,
@@ -530,352 +515,6 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
         .into_any_element()
 }
 
-/// The notifications list (`notifications-command.tsx`): search, category tabs, the Athas, Agent
-/// and GitHub sections with counts, a delete button on each row, Clear in the header, and a
-/// notification's details (message, category, age, the full description, Copy and Delete).
-pub struct NotificationsDelegate {
-    items: Vec<Notification>,
-    category: Option<NotificationCategory>,
-    matches: Vec<usize>,
-    selected: usize,
-    query: String,
-    /// The notification whose details are open.
-    details: Option<SharedString>,
-    copied: bool,
-}
-
-const CATEGORIES: [(&str, Option<NotificationCategory>); 4] = [
-    ("All", None),
-    ("Athas", Some(NotificationCategory::Athas)),
-    ("Agent", Some(NotificationCategory::Agent)),
-    ("GitHub", Some(NotificationCategory::GitHub)),
-];
-
-fn category_label(category: NotificationCategory) -> &'static str {
-    match category {
-        NotificationCategory::Athas => "Athas",
-        NotificationCategory::Agent => "Agent",
-        NotificationCategory::GitHub => "GitHub",
-    }
-}
-
-fn kind_label(kind: NotificationKind) -> &'static str {
-    match kind {
-        NotificationKind::Success => "success",
-        NotificationKind::Warning => "warning",
-        NotificationKind::Error => "error",
-        NotificationKind::Info => "info",
-    }
-}
-
-/// Removes one notification from the list (and its toast).
-pub fn remove(cx: &mut App, id: &SharedString) {
-    let store = cx.default_global::<Notifications>();
-    store.items.retain(|item| item.id != *id);
-    store.toasts.retain(|toast| toast != id);
-}
-
-/// The text Copy puts on the clipboard (`formatNotificationText`).
-fn notification_text(item: &Notification) -> String {
-    match &item.description {
-        Some(description) => format!("{}\n{description}", item.message),
-        None => item.message.to_string(),
-    }
-}
-
-/// Indices of `items` in `category` matching every word of `query`, in section order (Athas,
-/// Agent, GitHub), newest first within each.
-fn visible(items: &[Notification], category: Option<NotificationCategory>, query: &str, now: u64) -> Vec<usize> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut matches: Vec<usize> = items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| category.is_none_or(|category| item.category == category))
-        .filter(|(_, item)| {
-            let text = format!(
-                "{} {} {} {} {}",
-                item.message,
-                item.description.clone().unwrap_or_default(),
-                kind_label(item.kind),
-                category_label(item.category),
-                relative_time(item.created_at, now)
-            )
-            .to_lowercase();
-            words.iter().all(|word| text.contains(word))
-        })
-        .map(|(index, _)| index)
-        .collect();
-    let order = |category: NotificationCategory| match category {
-        NotificationCategory::Athas => 0,
-        NotificationCategory::Agent => 1,
-        NotificationCategory::GitHub => 2,
-    };
-    matches.sort_by_key(|index| order(items[*index].category));
-    matches
-}
-
-impl NotificationsDelegate {
-    pub fn new(cx: &mut App) -> Self {
-        let items = cx.default_global::<Notifications>().items.clone();
-        Self { items, category: None, matches: Vec::new(), selected: 0, query: String::new(), details: None, copied: false }
-    }
-
-    fn detail_item(&self) -> Option<&Notification> {
-        let id = self.details.as_ref()?;
-        self.items.iter().find(|item| item.id == *id)
-    }
-
-    fn reload(&mut self, cx: &mut Context<Picker<Self>>) {
-        self.items = cx.default_global::<Notifications>().items.clone();
-        if self.detail_item().is_none() {
-            self.details = None;
-        }
-        self.matches = visible(&self.items, self.category, &self.query, now_ms());
-        self.selected = self.selected.min(self.matches.len().saturating_sub(1));
-        cx.notify();
-    }
-
-    fn remove(&mut self, id: SharedString, cx: &mut Context<Picker<Self>>) {
-        remove(cx, &id);
-        if self.details.as_ref() == Some(&id) {
-            self.details = None;
-        }
-        self.reload(cx);
-    }
-
-    fn section_header(&self, category: NotificationCategory, cx: &App) -> AnyElement {
-        let colors = &cx.theme().colors;
-        let count = self.matches.iter().filter(|index| self.items[**index].category == category).count();
-        div()
-            .id(SharedString::from(format!("notification-section-{}", category_label(category))))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(28.))
-            .px(px(8.))
-            .text_size(typography::text_sm())
-            .text_color(colors.subtle_foreground)
-            .child(div().flex_1().min_w_0().child(category_label(category)))
-            .child(
-                div()
-                    .px(px(6.))
-                    .rounded_full()
-                    .bg(colors.accent)
-                    .text_size(typography::text_caption())
-                    .text_color(colors.muted_foreground)
-                    .child(count.to_string()),
-            )
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .into_any_element()
-    }
-
-    fn render_details(&self, item: &Notification, window: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let id = item.id.clone();
-        let text = notification_text(item);
-        div()
-            .id("notification-details")
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(8.))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(Icon::new(item.kind.icon()).size(IconSize::Small).color(colors.muted_foreground))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().text_size(typography::text_sm()).font_weight(typography::MEDIUM).child(item.message.clone()))
-                            .child(
-                                div()
-                                    .mt(px(2.))
-                                    .text_size(typography::text_sm())
-                                    .text_color(colors.subtle_foreground)
-                                    .child(format!("{} · {}", category_label(item.category), relative_time(item.created_at, now_ms()))),
-                            ),
-                    ),
-            )
-            .children(item.description.clone().map(|description| {
-                div()
-                    .id("notification-description")
-                    .max_h(px(160.))
-                    .overflow_y_scroll()
-                    .p(px(8.))
-                    .rounded(ui::metrics::radius_lg())
-                    .bg(colors.surface)
-                    .text_size(typography::text_sm())
-                    .text_color(colors.muted_foreground)
-                    .child(description)
-                    .scrollbar(window, cx)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("notification-copy", if self.copied { "Copied" } else { "Copy" })
-                            .leading_icon(IconName::Copy)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(move |picker, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                picker.delegate.copied = true;
-                                cx.notify();
-                                cx.spawn(async move |picker, cx| {
-                                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-                                    picker
-                                        .update(cx, |picker, cx| {
-                                            picker.delegate.copied = false;
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                })
-                                .detach();
-                            })),
-                    )
-                    .child(
-                        Button::new("notification-delete", "Delete")
-                            .leading_icon(IconName::Trash)
-                            .variant(ButtonVariant::Ghost)
-                            .tone(ui::ButtonTone::Danger)
-                            .on_click(cx.listener(move |picker, _, _, cx| picker.delegate.remove(id.clone(), cx))),
-                    ),
-            )
-            .into_any_element()
-    }
-}
-
-impl PickerDelegate for NotificationsDelegate {
-    fn placeholder(&self) -> SharedString {
-        "Search notifications".into()
-    }
-
-    fn match_count(&self) -> usize {
-        if self.detail_item().is_some() { 1 } else { self.matches.len() }
-    }
-
-    fn selected_index(&self) -> usize {
-        self.selected
-    }
-
-    fn set_selected_index(&mut self, index: usize, _: &mut Context<Picker<Self>>) {
-        self.selected = index;
-    }
-
-    fn update_matches(&mut self, query: &str, _: &mut Window, _: &mut Context<Picker<Self>>) {
-        self.query = query.to_string();
-        self.details = None;
-        self.matches = visible(&self.items, self.category, query, now_ms());
-        self.selected = 0;
-    }
-
-    fn render_match(&self, index: usize, selected: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement {
-        if let Some(item) = self.detail_item() {
-            return self.render_details(item, window, cx);
-        }
-        let item = &self.items[self.matches[index]];
-        let previous = index.checked_sub(1).map(|previous| self.items[self.matches[previous]].category);
-        let header = (previous != Some(item.category)).then(|| self.section_header(item.category, cx));
-        let description = item.description.clone().unwrap_or_else(|| relative_time(item.created_at, now_ms()).into());
-        let id = item.id.clone();
-        let mut row = PaletteRow::new(item.message.clone()).icon(item.kind.icon()).description(description).selected(selected);
-        if item.category != NotificationCategory::GitHub {
-            row = row.accessory(
-                Button::icon(SharedString::from(format!("notification-delete-{index}")), IconName::Trash)
-                    .size(ButtonSize::Small)
-                    .tooltip(format!("Delete {}", item.message))
-                    .on_click(cx.listener(move |picker, _, _, cx| {
-                        cx.stop_propagation();
-                        picker.delegate.remove(id.clone(), cx);
-                    })),
-            );
-        }
-        div().flex().flex_col().children(header).child(row).into_any_element()
-    }
-
-    /// A notification with an action (a GitHub item, an agent's session) runs it; any other
-    /// opens its details.
-    fn confirm(&mut self, index: usize, window: &mut Window, cx: &mut Context<Picker<Self>>) -> bool {
-        if self.detail_item().is_some() {
-            return false;
-        }
-        let Some(item) = self.matches.get(index).map(|index| self.items[*index].clone()) else { return false };
-        mark_read(cx, &item.id);
-        if let Some(action) = item.action.clone() {
-            (action.handler)(window, cx);
-            return true;
-        }
-        self.details = Some(item.id.clone());
-        self.copied = false;
-        cx.notify();
-        false
-    }
-
-    fn empty_message(&self) -> SharedString {
-        if self.query.trim().is_empty() { "No notifications yet.".into() } else { "No matching notifications.".into() }
-    }
-
-    fn leading_element(&self, _: &mut Window, cx: &mut Context<Picker<Self>>) -> Option<AnyElement> {
-        self.detail_item()?;
-        Some(
-            Button::icon("notification-details-back", IconName::ArrowLeft)
-                .size(ButtonSize::Small)
-                .tooltip("Back")
-                .on_click(cx.listener(|picker, _, _, cx| {
-                    picker.delegate.details = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        )
-    }
-
-    fn header_actions(&self, _: &mut Window, cx: &mut Context<Picker<Self>>) -> Vec<AnyElement> {
-        if self.items.is_empty() || self.detail_item().is_some() {
-            return Vec::new();
-        }
-        vec![
-            Button::icon("notifications-clear", IconName::Trash)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .tooltip("Clear local notifications")
-                .on_click(cx.listener(|picker, _, _, cx| {
-                    clear(cx);
-                    picker.delegate.reload(cx);
-                }))
-                .into_any_element(),
-        ]
-    }
-
-    fn tabs(&self) -> Vec<(SharedString, bool)> {
-        CATEGORIES.iter().map(|(label, category)| ((*label).into(), *category == self.category)).collect()
-    }
-
-    fn select_tab(&mut self, index: usize, _: &mut Window, _: &mut Context<Picker<Self>>) {
-        self.category = CATEGORIES.get(index).and_then(|(_, category)| *category);
-    }
-
-    fn tab_icon(&self, index: usize) -> Option<IconName> {
-        match CATEGORIES.get(index)?.1? {
-            NotificationCategory::Athas => Some(IconName::Bell),
-            NotificationCategory::Agent => Some(IconName::Sparkle),
-            NotificationCategory::GitHub => Some(IconName::Github),
-        }
-    }
-
-    fn shows_return_hint(&self) -> bool {
-        false
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,10 +557,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn opening_the_inbox_leaves_notifications_unread_until_each_is_read(cx: &mut gpui::TestAppContext) {
+    fn a_notification_stays_unread_until_it_is_read(cx: &mut gpui::TestAppContext) {
         let first = cx.update(|cx| error(cx, "before", None));
-        let _inbox = cx.new(InboxPanel::new);
-        cx.update(|cx| error(cx, "while open", None));
+        cx.update(|cx| error(cx, "after", None));
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(cx.global::<Notifications>().unread(), 2);
@@ -976,25 +614,6 @@ mod tests {
             );
             assert_eq!(cx.global::<Notifications>().items().len(), 3, "failures, explained warnings and actionable ones are kept");
             assert_eq!(cx.global::<Notifications>().passing.len(), 0, "passing toasts leave with the stack's oldest");
-        });
-    }
-
-    #[gpui::test]
-    fn the_list_groups_sections_and_searches_every_field(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            notify(cx, NotificationKind::Info, NotificationCategory::Agent, "Agent finished", None, None);
-            let saved = error(cx, "Save failed", Some("disk full".into()));
-            notify(cx, NotificationKind::Error, NotificationCategory::Athas, "Push rejected", None, None);
-            let items = cx.global::<Notifications>().items().to_vec();
-            let now = now_ms();
-            let order: Vec<&str> = visible(&items, None, "", now).into_iter().map(|index| items[index].message.as_ref()).collect();
-            assert_eq!(order, ["Push rejected", "Save failed", "Agent finished"], "Athas first, then Agent, newest first");
-            let found: Vec<&str> = visible(&items, None, "disk error", now).into_iter().map(|index| items[index].message.as_ref()).collect();
-            assert_eq!(found, ["Save failed"], "description and kind are searched");
-            assert!(visible(&items, Some(NotificationCategory::GitHub), "", now).is_empty());
-            remove(cx, &saved);
-            assert_eq!(cx.global::<Notifications>().items().len(), 2);
-            assert_eq!(notification_text(&items[1]), "Save failed\ndisk full");
         });
     }
 }

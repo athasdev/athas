@@ -18,6 +18,12 @@
   "when": "agentSessionFocus"
  },
  {
+  "key": "cmd+shift+i",
+  "command": "ai.toggleSessionDetails",
+  "source": "default",
+  "when": "agentSessionFocus"
+ },
+ {
   "key": "cmd+alt+c",
   "command": "ai.showSessionChanges",
   "source": "default",

@@ -105,5 +105,10 @@ pub fn anchored_overlay(position: Point<Pixels>, anchor: Anchor, offset: Pixels,
     // The arrow is the overlay's own: a cursor is read off the topmost element that asks for
     // one, not the topmost element, so without it a card over the transcript or the editor
     // wears their I-beam.
-    deferred(anchored().position(position).anchor(anchor).snap_to_window_with_margin(px(8.)).child(spaced.relative().cursor(CursorStyle::Arrow).child(content).child(crate::occluder()))).with_priority(1)
+    // It arrives rather than simply being there: one fade and a few pixels of rise, the same as
+    // every other surface that floats over the window.
+    deferred(anchored().position(position).anchor(anchor).snap_to_window_with_margin(px(8.)).child(
+        spaced.relative().cursor(CursorStyle::Arrow).child(crate::enter("overlay-enter", content)).child(crate::occluder()),
+    ))
+    .with_priority(1)
 }

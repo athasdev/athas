@@ -80,6 +80,13 @@ pub fn disclosure_body(id: impl Into<ElementId>, amount: f32, body: impl IntoEle
         .into()
 }
 
+/// The mark on a section's trigger: one chevron that turns a quarter clockwise as the section
+/// opens, at the openness [`disclosure_frame`] gave. Two glyphs swapped at the halfway point
+/// read as a flicker; one that turns is the same movement the body is making.
+pub fn disclosure_chevron(amount: f32, color: gpui::Hsla) -> Icon {
+    Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(color).rotation(0.25 * amount.clamp(0., 1.))
+}
+
 /// Both halves at once, for a section whose body is already built.
 pub fn disclosure(id: impl Into<ElementId>, open: bool, body: impl IntoElement, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = id.into();

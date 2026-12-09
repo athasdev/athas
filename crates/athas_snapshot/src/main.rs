@@ -342,7 +342,7 @@ fn main() -> Result<()> {
     }
     // Scenes that float something over the workbench.
     let overlay = args.get(5).cloned().or_else(|| match scene.as_str() {
-        "palette" | "quick-open" | "settings" | "themes" | "keybindings" | "appearance" | "ai-settings" | "notifications" | "run" | "account" | "remote"
+        "palette" | "quick-open" | "settings" | "themes" | "keybindings" | "appearance" | "ai-settings" | "run" | "account" | "remote"
         | "project-picker" | "new-project" | "new-project-details" | "icon-picker" | "close-guard" | "menu-bar" | "folder-picker" | "session-rename"
         | "docker-palette" => Some(scene.clone()),
         _ => None,
@@ -383,11 +383,6 @@ fn main() -> Result<()> {
                         });
                     }
                     "themes" => workbench.select_theme(&workbench::SelectTheme, window, cx),
-                    "notifications" => {
-                        notifications::notify(cx, notifications::NotificationKind::Success, notifications::NotificationCategory::Athas, "Committed 3 files", Some("main · 9f2c1ab".into()), None);
-                        notifications::notify(cx, notifications::NotificationKind::Error, notifications::NotificationCategory::Agent, "Agent stopped", Some("claude-code exited with code 1".into()), None);
-                        window.dispatch_action(Box::new(workbench::ShowNotifications), cx);
-                    }
                     "run" => workbench.show_run_actions(&workbench::ShowRunActions, window, cx),
                     "account" => window.dispatch_action(Box::new(workbench::ToggleAccountMenu), cx),
                     "remote" => workbench.show_remote_connections(window, cx),
