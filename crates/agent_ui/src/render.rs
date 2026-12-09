@@ -80,6 +80,10 @@ impl Render for SessionView {
                 )
                 .into_any_element()
         } else if empty {
+            // A session with nothing in it is one question and the box to answer it in. There
+            // were four suggested prompts under the box; each only wrote half a sentence into
+            // the composer, so the press looked like it had done nothing and the screen read as
+            // a list of things that were not on offer. What is left is what the screen is for.
             div()
                 .id("agent-start")
                 .flex_1()
@@ -89,26 +93,31 @@ impl Render for SessionView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .px(px(24.))
+                .px(metrics::space_2xl())
                 .child(
                     div()
                         .w_full()
                         .max_w(px(680.))
                         .flex()
                         .flex_col()
-                        .gap(px(20.))
+                        .gap(metrics::space_lg())
                         .child(
+                            // The line is a prompt, not a banner: it is read once and then the
+                            // box below it is where the eye goes. Semibold made it the loudest
+                            // thing on an otherwise empty screen.
                             div()
                                 .w_full()
                                 .text_center()
                                 .text_size(typography::text_lg())
-                                .font_weight(typography::SEMIBOLD)
+                                .text_color(cx.theme().colors.muted_foreground)
                                 .child("Where should we begin?"),
                         )
                         .children(arriving("agent-state", self.render_agent_state(cx)))
-                        .child(self.render_composer(window, cx))
-                        .child(self.render_shortcuts(cx)),
+                        .child(self.render_composer(window, cx)),
                 )
+                // Short, but a window can be shorter: the box must stay reachable, and whichever
+                // edge is hiding it says so.
+                .scrollbar_on(ui::FadePlane::Content, window, cx)
                 .into_any_element()
         } else {
             self.anchor_room = self.last_drawn_entry().and_then(|last| self.anchor_min_height(last));

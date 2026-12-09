@@ -15,8 +15,8 @@ use gpui::{App, FontWeight, Global, Pixels, SharedString, Styled};
 // The settings' own `uiFontSize` scales with the window too.
 use crate::scale::px;
 
-pub const UI_FONT: &str = "Inter";
-pub const MONO_FONT: &str = "JetBrains Mono";
+pub const UI_FONT: &str = "Geist";
+pub const MONO_FONT: &str = "Geist Mono";
 /// What `uiFontSize` is before anyone changes it; the rungs below are offsets from it.
 pub const UI_FONT_SIZE: f32 = 13.;
 

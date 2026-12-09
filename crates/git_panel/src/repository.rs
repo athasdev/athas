@@ -146,6 +146,15 @@ pub trait GitRepository: Send + Sync {
     /// The working tree's root; status paths are relative to it.
     fn root(&self) -> &Path;
     fn status(&self) -> Result<WorkingTree>;
+    /// The lines each changed file adds and removes, when the backend reads them separately
+    /// from the status. `None` means the status already carries them.
+    ///
+    /// They are decoration, and they cost far more than the status does: on a tree with
+    /// thousands of changed files the status takes tens of milliseconds and the diff behind
+    /// the numbers hundreds, so the store reads them after the file list is already shown.
+    fn diff_stats(&self) -> Option<Result<Vec<DiffStat>>> {
+        None
+    }
     fn branches(&self) -> Result<Vec<String>>;
     fn log(&self, skip: usize, limit: usize) -> Result<Vec<Commit>>;
     fn stashes(&self) -> Result<Vec<Stash>>;
@@ -331,12 +340,7 @@ impl GitRepository for LocalRepository {
     }
 
     fn status(&self) -> Result<WorkingTree> {
-        let (status, stats) = self.locked(|path| {
-            let status = vc::git_status(path.clone())?;
-            // Stats are decoration; a repository without commits or an odd index still shows.
-            let stats = vc::git_status_diff_stats(path).unwrap_or_default();
-            Ok((status, stats))
-        })?;
+        let status = self.locked(vc::git_status)?;
         let head = git2::Repository::open(&self.root)
             .ok()
             .and_then(|repo| repo.head().ok()?.target())
@@ -351,16 +355,20 @@ impl GitRepository for LocalRepository {
                 .into_iter()
                 .map(|file| StatusEntry { path: file.path, status: file_status(file.status), staged: file.staged })
                 .collect(),
-            stats: stats
-                .into_iter()
-                .map(|stat| DiffStat {
-                    path: stat.file_path,
-                    staged: stat.staged,
-                    additions: stat.additions,
-                    deletions: stat.deletions,
-                })
-                .collect(),
+            stats: Vec::new(),
         })
+    }
+
+    /// Outside the lock: the diff reads the index and the working tree without taking
+    /// `index.lock`, so staging a file never waits behind the numbers.
+    fn diff_stats(&self) -> Option<Result<Vec<DiffStat>>> {
+        // A repository without commits or with an odd index still shows; it just shows no
+        // numbers.
+        let stats = vc::git_status_diff_stats(self.path()).unwrap_or_default();
+        Some(Ok(stats
+            .into_iter()
+            .map(|stat| DiffStat { path: stat.file_path, staged: stat.staged, additions: stat.additions, deletions: stat.deletions })
+            .collect()))
     }
 
     fn branches(&self) -> Result<Vec<String>> {
@@ -405,25 +413,16 @@ impl GitRepository for LocalRepository {
     }
 
     fn set_staged(&self, paths: &[String], staged: bool) -> Result<()> {
-        self.locked(|repo| {
-            for path in paths {
-                if staged {
-                    vc::git_add(repo.clone(), path.clone())?;
-                } else {
-                    vc::git_reset(repo.clone(), path.clone())?;
-                }
-            }
-            Ok(())
+        let paths = paths.to_vec();
+        self.locked(|repo| match staged {
+            true => vc::git_add_paths(repo, paths),
+            false => vc::git_reset_paths(repo, paths),
         })
     }
 
     fn discard(&self, paths: &[String]) -> Result<()> {
-        self.locked(|repo| {
-            for path in paths {
-                vc::git_discard_file_changes(repo.clone(), path.clone())?;
-            }
-            Ok(())
-        })
+        let paths = paths.to_vec();
+        self.locked(|repo| vc::git_discard_paths(repo, paths))
     }
 
     fn discard_all(&self) -> Result<()> {

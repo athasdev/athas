@@ -34,7 +34,6 @@ pub mod acp;
 mod add_context;
 pub mod acp_inspector;
 pub mod agent_registry;
-pub mod agent_shortcuts;
 pub mod ai_settings;
 pub mod allowlist;
 pub mod assistant_markdown;

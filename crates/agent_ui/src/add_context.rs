@@ -14,9 +14,7 @@ use crate::{
 };
 
 /// Past chats listed (`pastChats.slice(0, 50)`).
-const CHAT_ROWS: usize = 50;
 const ADD_CONTEXT_MENU: &str = "add-context";
-const SESSIONS: &str = "Sessions";
 const PULL_REQUESTS: &str = "Pull requests";
 const ISSUES: &str = "Issues";
 const OPEN_TABS: &str = "Open tabs";
@@ -143,7 +141,6 @@ impl SessionView {
     }
 
     pub(crate) fn open_add_context_menu(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_saved_sessions(cx);
         self.load_github_lists(cx);
         let (entries, _) = self.add_context_entries(cx);
         self.show_menu(ADD_CONTEXT_MENU, entries, event, window, cx);
@@ -178,106 +175,58 @@ impl SessionView {
     }
 
     /// The menu's rows, and where each submenu sits among them.
+    ///
+    /// The rows are the same every time the menu opens, in the same order, and a row with
+    /// nothing behind it is disabled rather than left out. The lists it draws land after it is
+    /// already open -- GitHub is fetched, the project's files are walked -- and rows that
+    /// appeared as each arrived moved the row under the pointer out from under it.
     fn add_context_entries(&mut self, cx: &mut Context<Self>) -> (Vec<MenuEntry>, Vec<(&'static str, usize)>) {
         let mut submenus = Vec::new();
         let view = cx.entity();
         let root = self.info.cwd.clone();
-        let mut entries = vec![MenuEntry::Item(MenuItem::new("Attach files…").icon(IconName::Paperclip).on_select({
-            let view = view.clone();
-            move |_, cx| {
-                let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+
+        let pick_paths = |directories: bool, prompt: Option<&'static str>, view: gpui::Entity<Self>| {
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let paths = cx.prompt_for_paths(PathPromptOptions {
+                    files: !directories,
+                    directories,
+                    multiple: !directories,
+                    prompt: prompt.map(Into::into),
+                });
                 let view = view.clone();
                 cx.spawn(async move |cx| {
-                    if let Ok(Ok(Some(paths))) = paths.await {
-                        view.update(cx, |view, cx| view.attach_paths(paths, cx));
-                    }
+                    let Ok(Ok(Some(paths))) = paths.await else { return };
+                    view.update(cx, |view, cx| {
+                        if directories {
+                            // A folder goes in as context, not as a file: `attach_paths` keeps
+                            // only files, so a folder picked here would have gone in silently.
+                            for path in paths {
+                                view.toggle_context(ContextRef::Folder(path), cx);
+                            }
+                        } else {
+                            view.attach_paths(paths, cx);
+                        }
+                    });
                 })
                 .detach();
             }
-        }))];
+        };
+        let mut entries = vec![
+            MenuEntry::Item(MenuItem::new("Attach files…").icon(IconName::Paperclip).on_select(pick_paths(false, None, view.clone()))),
+            MenuEntry::Item(MenuItem::new("Add folder…").icon(IconName::FolderPlus).on_select(pick_paths(true, Some("Add"), view.clone()))),
+        ];
 
-        // Sections with nothing in them stay out of the menu.
-        // Errors, warnings and infos; hints are not counted (`diagnosticCounts`).
-        let problems = context_refs::current_problems(root.as_slice(), cx).iter().filter(|problem| problem.severity != "hint").count();
-        if problems > 0 {
-            let mut problems_item = self.reference_item("Problems".into(), IconName::Warning, ContextRef::Problems, None, &view);
-            if let MenuEntry::Item(item) = problems_item {
-                problems_item = MenuEntry::Item(item.trailing_text(problems.to_string()));
+        // A section's rows, as a submenu that is there whether or not it has any: `count` of 0
+        // disables the row and leaves the chevron off.
+        let section = |label: &'static str, icon: IconName, placeholder: &'static str, empty: &'static str, rows: Vec<MenuEntry>, entries: &mut Vec<MenuEntry>, submenus: &mut Vec<(&'static str, usize)>| {
+            let count = rows.len();
+            let mut item = MenuItem::new(label).icon(icon).disabled(count == 0);
+            if count > 0 {
+                submenus.push((label, entries.len()));
+                item = item.trailing_text(count.to_string()).searchable_submenu(placeholder, empty).submenu(rows);
             }
-            entries.push(problems_item);
-        }
-
-        let chats: Vec<MenuEntry> = self
-            .saved_sessions
-            .as_ref()
-            .map(|sessions| sessions.iter().filter(|session| session.id != self.info.id).take(CHAT_ROWS).cloned().collect::<Vec<_>>())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|session| {
-                let attachment = Attachment::Session { id: session.id.clone(), title: session.title.clone() };
-                let checked = self.attachments.contains(&attachment);
-                let view = view.clone();
-                let title = if session.title.is_empty() { "Untitled session".to_string() } else { session.title.clone() };
-                MenuEntry::Item(MenuItem::new(title).icon(IconName::History).checked(checked).keep_open().on_select(move |window, cx| {
-                    let attachment = attachment.clone();
-                    view.update(cx, |view, cx| {
-                        match view.attachments.iter().position(|other| *other == attachment) {
-                            Some(index) => view.remove_attachment(index, cx),
-                            None => {
-                                view.add_attachment(attachment);
-                                cx.notify();
-                            }
-                        }
-                        view.refresh_add_context_menu(Some(SESSIONS), window, cx);
-                    });
-                }))
-            })
-            .collect();
-        if !chats.is_empty() {
-            let count = chats.len();
-            submenus.push((SESSIONS, entries.len()));
-            entries.push(MenuEntry::Item(
-                MenuItem::new(SESSIONS).icon(IconName::History).trailing_text(count.to_string()).searchable_submenu("Search sessions...", "No matching sessions").submenu(chats),
-            ));
-        }
-
-        let github_item = |kind: &str, number: u64, title: &str| ContextRef::Tab { title: title.to_string(), path: None, kind: Some(kind.to_string()), id: Some(number.to_string()) };
-        let pull_rows: Vec<MenuEntry> = self
-            .github_prs
-            .iter()
-            .flatten()
-            .map(|pr| {
-                let number = pr.number.max(0) as u64;
-                let reference = github_item("github-pr", number, &pr.title);
-                match self.reference_item(format!("#{number} {}", pr.title), IconName::GitPullRequest, reference, Some(PULL_REQUESTS), &view) {
-                    MenuEntry::Item(item) => MenuEntry::Item(item.keywords(format!("{} {}", pr.author, pr.head))),
-                    other => other,
-                }
-            })
-            .collect();
-        if !pull_rows.is_empty() {
-            let count = pull_rows.len();
-            submenus.push((PULL_REQUESTS, entries.len()));
-            entries.push(MenuEntry::Item(
-                MenuItem::new(PULL_REQUESTS).icon(IconName::GitPullRequest).trailing_text(count.to_string()).searchable_submenu("Search pull requests...", "No matching pull requests").submenu(pull_rows),
-            ));
-        }
-        let issue_rows: Vec<MenuEntry> = self
-            .github_issues
-            .iter()
-            .flatten()
-            .map(|(number, title, _, _)| {
-                let reference = github_item("github-issue", *number, title);
-                self.reference_item(format!("#{number} {title}"), IconName::CircleDot, reference, Some(ISSUES), &view)
-            })
-            .collect();
-        if !issue_rows.is_empty() {
-            let count = issue_rows.len();
-            submenus.push((ISSUES, entries.len()));
-            entries.push(MenuEntry::Item(
-                MenuItem::new(ISSUES).icon(IconName::CircleDot).trailing_text(count.to_string()).searchable_submenu("Search issues...", "No matching issues").submenu(issue_rows),
-            ));
-        }
+            entries.push(MenuEntry::Item(item));
+        };
 
         let tab_rows: Vec<MenuEntry> = workbench_api::open_tabs(cx)
             .iter()
@@ -300,13 +249,43 @@ impl SessionView {
                 }
             })
             .collect();
-        if !tab_rows.is_empty() {
-            let count = tab_rows.len();
-            submenus.push((OPEN_TABS, entries.len()));
-            entries.push(MenuEntry::Item(
-                MenuItem::new(OPEN_TABS).icon(IconName::Files).trailing_text(count.to_string()).searchable_submenu("Search open tabs...", "No matching open tabs").submenu(tab_rows),
-            ));
-        }
+        section(OPEN_TABS, IconName::Files, "Search open tabs...", "No matching open tabs", tab_rows, &mut entries, &mut submenus);
+
+        // Errors, warnings and infos; hints are not counted (`diagnosticCounts`).
+        let problems = context_refs::current_problems(root.as_slice(), cx).iter().filter(|problem| problem.severity != "hint").count();
+        entries.push(match self.reference_item("Problems".into(), IconName::Warning, ContextRef::Problems, None, &view) {
+            MenuEntry::Item(item) if problems > 0 => MenuEntry::Item(item.trailing_text(problems.to_string())),
+            MenuEntry::Item(item) => MenuEntry::Item(item.disabled(true)),
+            other => other,
+        });
+
+        let github_item = |kind: &str, number: u64, title: &str| ContextRef::Tab { title: title.to_string(), path: None, kind: Some(kind.to_string()), id: Some(number.to_string()) };
+        let pull_rows: Vec<MenuEntry> = self
+            .github_prs
+            .iter()
+            .flatten()
+            .map(|pr| {
+                let number = pr.number.max(0) as u64;
+                let reference = github_item("github-pr", number, &pr.title);
+                match self.reference_item(format!("#{number} {}", pr.title), IconName::GitPullRequest, reference, Some(PULL_REQUESTS), &view) {
+                    MenuEntry::Item(item) => MenuEntry::Item(item.keywords(format!("{} {}", pr.author, pr.head))),
+                    other => other,
+                }
+            })
+            .collect();
+        section(PULL_REQUESTS, IconName::GitPullRequest, "Search pull requests...", "No matching pull requests", pull_rows, &mut entries, &mut submenus);
+
+        let issue_rows: Vec<MenuEntry> = self
+            .github_issues
+            .iter()
+            .flatten()
+            .map(|(number, title, _, _)| {
+                let reference = github_item("github-issue", *number, title);
+                self.reference_item(format!("#{number} {title}"), IconName::CircleDot, reference, Some(ISSUES), &view)
+            })
+            .collect();
+        section(ISSUES, IconName::CircleDot, "Search issues...", "No matching issues", issue_rows, &mut entries, &mut submenus);
+
         (entries, submenus)
     }
 

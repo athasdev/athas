@@ -1289,6 +1289,28 @@ impl WorkspaceState {
         }
     }
 
+    /// Marks a session unread by hand, as Mark as Unread does: the row keeps its dot until the
+    /// session is opened again. Marking the session in front does nothing -- opening it clears
+    /// the dot on the next frame, so the mark would never be seen.
+    pub fn set_session_unread(&mut self, id: &SessionId, unread: bool) {
+        if unread && self.focus == Some(Owner::Session(id.clone())) {
+            return;
+        }
+        if let Some(session) = self.session_mut(id) {
+            session.unread = unread;
+        }
+    }
+
+    /// Moves a session to another project, or out of every project (`None`). The workspace path
+    /// follows, so the session finds the same folder again after it reopens.
+    pub fn set_session_project(&mut self, id: &SessionId, project: Option<ProjectId>) {
+        let path = project.as_ref().and_then(|project| self.project(project)).map(|project| project.path.clone());
+        if let Some(session) = self.session_mut(id) {
+            session.project = project;
+            session.workspace_path = path;
+        }
+    }
+
     pub fn set_session_pinned(&mut self, id: &SessionId, pinned: bool) {
         if let Some(session) = self.session_mut(id) {
             session.pinned = pinned;

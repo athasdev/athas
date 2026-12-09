@@ -50,7 +50,7 @@ pub fn app_menus(cx: &App) -> Vec<Menu> {
             MenuItem::action("New Window Tab", NewWindowTab),
             MenuItem::action("New Chat", NewChat),
             MenuItem::action("New Athas Agent Session", NewAthasAgentSession),
-            MenuItem::action("Session History", ShowSessionHistory),
+            MenuItem::action("All Sessions", ShowSessionHistory),
             MenuItem::separator(),
             MenuItem::action("Open Folder…", OpenProject),
             MenuItem::action("Open Remote…", OpenRemote),

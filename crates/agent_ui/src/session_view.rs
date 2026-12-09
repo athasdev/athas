@@ -298,7 +298,6 @@ pub struct SessionView {
     pub(crate) file_search: Option<(String, Option<Arc<Vec<String>>>)>,
     pub(crate) searching_files: Option<Task<()>>,
     pub(crate) saved_sessions: Option<Arc<Vec<history::SavedSession>>>,
-    pub(crate) shortcuts: crate::agent_shortcuts::ShortcutState,
     pub(crate) voice: Option<crate::voice::VoiceInput>,
     /// Skills for `/` completion, loaded the first time `/` is typed.
     pub(crate) skills: Option<Arc<Vec<crate::skills::Skill>>>,
@@ -814,7 +813,6 @@ impl SessionView {
             file_search: None,
             searching_files: None,
             saved_sessions: None,
-            shortcuts: Default::default(),
             voice: None,
             loading_sessions: None,
             github_issues: None,

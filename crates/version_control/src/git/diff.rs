@@ -306,41 +306,44 @@ fn delta_is_binary(repo: &Repository, delta: &DiffDelta<'_>) -> bool {
 }
 
 fn collect_diff_stats(
-   diff: &mut Diff,
+   diff: &Diff,
    staged: bool,
 ) -> Result<HashMap<String, GitDiffStat>, String> {
    let mut stats_by_path: HashMap<String, GitDiffStat> = HashMap::new();
 
-   diff
-      .print(DiffFormat::Patch, |delta, _hunk, line| {
-         let origin = line.origin();
-         if origin != '+' && origin != '-' {
-            return true;
-         }
+   // Per delta, not per line: `Patch::line_stats` counts inside libgit2 and hands back the
+   // totals, where printing the patch called back into Rust once a line and allocated the
+   // file's path again every time. A tree with thousands of changed files made that millions
+   // of allocations for two numbers a row.
+   for index in 0..diff.deltas().len() {
+      let Ok(Some(patch)) = Patch::from_diff(diff, index) else {
+         continue;
+      };
+      let Ok((_, additions, deletions)) = patch.line_stats() else {
+         continue;
+      };
+      if additions == 0 && deletions == 0 {
+         continue;
+      }
+      let Some(delta) = diff.get_delta(index) else {
+         continue;
+      };
+      let file_path = diff_delta_file_path(&delta);
+      if file_path.is_empty() {
+         continue;
+      }
 
-         let file_path = diff_delta_file_path(&delta);
-         if file_path.is_empty() {
-            return true;
-         }
-
-         let entry = stats_by_path
-            .entry(file_path.clone())
-            .or_insert_with(|| GitDiffStat {
-               file_path,
-               staged,
-               additions: 0,
-               deletions: 0,
-            });
-
-         if origin == '+' {
-            entry.additions += 1;
-         } else {
-            entry.deletions += 1;
-         }
-
-         true
-      })
-      .map_err(|error| error.to_string())?;
+      let entry = stats_by_path
+         .entry(file_path.clone())
+         .or_insert_with(|| GitDiffStat {
+            file_path,
+            staged,
+            additions: 0,
+            deletions: 0,
+         });
+      entry.additions += additions;
+      entry.deletions += deletions;
+   }
 
    Ok(stats_by_path)
 }
@@ -369,14 +372,14 @@ pub fn git_status_diff_stats(repo_path: String) -> Result<Vec<GitDiffStat>, Stri
    let mut unstaged_options = git2::DiffOptions::new();
    unstaged_options.include_untracked(true);
    unstaged_options.recurse_untracked_dirs(true);
-   let mut unstaged_diff = repo
+   let unstaged_diff = repo
       .diff_index_to_workdir(Some(&index), Some(&mut unstaged_options))
       .map_err(|e| format!("Failed to create unstaged diff: {e}"))?;
 
-   let mut stats: Vec<GitDiffStat> = collect_diff_stats(&mut staged_diff, true)?
+   let mut stats: Vec<GitDiffStat> = collect_diff_stats(&staged_diff, true)?
       .into_values()
       .collect();
-   stats.extend(collect_diff_stats(&mut unstaged_diff, false)?.into_values());
+   stats.extend(collect_diff_stats(&unstaged_diff, false)?.into_values());
 
    Ok(stats)
 }

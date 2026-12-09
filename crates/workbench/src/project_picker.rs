@@ -817,7 +817,7 @@ impl Render for ProjectPicker {
     }
 }
 
-fn home_directory() -> String {
+pub(crate) fn home_directory() -> String {
     #[cfg(not(target_family = "wasm"))]
     {
         dirs::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default()

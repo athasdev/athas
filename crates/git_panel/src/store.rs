@@ -35,6 +35,11 @@ pub struct GitStore {
     /// A read without anyone waiting, asked for while one ran.
     again: bool,
     scheduled: Option<Task<()>>,
+    /// The diff numbers of the last read, still being counted.
+    stats: Option<Task<()>>,
+    /// Bumped by every read, so numbers that arrive for a status that has been replaced are
+    /// dropped instead of put on the new one.
+    reads: u64,
 }
 
 impl EventEmitter<GitStoreEvent> for GitStore {}
@@ -83,6 +88,8 @@ impl GitStore {
             waiting: Vec::new(),
             again: false,
             scheduled: None,
+            stats: None,
+            reads: 0,
         };
         store.start_or_queue(cx);
         store
@@ -154,18 +161,65 @@ impl GitStore {
 
     fn finish(&mut self, status: StatusResult, waiting: Vec<oneshot::Sender<StatusResult>>, cx: &mut Context<Self>) {
         self.reading = false;
+        self.reads += 1;
+        self.stats = None;
+        // The numbers come after the status, so a read of the same files starts from the ones
+        // it had: without them every read would blank the counts for as long as the diff
+        // takes, and a save would make them flicker.
+        let status = match (&self.status, status) {
+            (Some(Ok(old)), Ok(tree)) if tree.stats.is_empty() && tree.files == old.files => {
+                Ok(WorkingTree { stats: old.stats.clone(), ..tree })
+            }
+            (_, status) => status,
+        };
         for sender in waiting {
             sender.send(status.clone()).ok();
         }
         if self.status.as_ref() != Some(&status) {
-            let head = status.as_ref().ok().and_then(|tree| tree.head.clone());
-            let changed_files = status.as_ref().map_or(0, |tree| tree.files.iter().map(|file| &file.path).collect::<std::collections::HashSet<_>>().len());
-            self.status = Some(status);
-            workbench_api::publish_repository(cx, self.repo.root().to_path_buf(), head, changed_files);
-            cx.emit(GitStoreEvent::Changed);
+            self.publish(status, cx);
         }
         if !self.waiting.is_empty() || self.again {
             self.start(cx);
+            return;
         }
+        self.count_lines(cx);
+    }
+
+    /// Puts the status in and tells everyone watching.
+    fn publish(&mut self, status: StatusResult, cx: &mut Context<Self>) {
+        let head = status.as_ref().ok().and_then(|tree| tree.head.clone());
+        let changed_files = status.as_ref().map_or(0, |tree| tree.files.iter().map(|file| &file.path).collect::<std::collections::HashSet<_>>().len());
+        self.status = Some(status);
+        workbench_api::publish_repository(cx, self.repo.root().to_path_buf(), head, changed_files);
+        cx.emit(GitStoreEvent::Changed);
+    }
+
+    /// The lines each file adds and removes, read after the status it belongs to: the diff
+    /// behind them costs an order of magnitude more than the status on a large working tree,
+    /// and the file list should not wait on decoration.
+    fn count_lines(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok(tree)) = self.status.as_ref() else { return };
+        if tree.files.is_empty() {
+            return;
+        }
+        let repo = self.repo.clone();
+        let read = self.reads;
+        self.stats = Some(cx.spawn(async move |this, cx| {
+            let Some(stats) = cx.background_spawn(async move { repo.diff_stats() }).await else { return };
+            let Ok(stats) = stats else { return };
+            this.update(cx, |store, cx| {
+                store.stats = None;
+                // Another read has been and gone: its own numbers are on the way.
+                if store.reads != read {
+                    return;
+                }
+                let Some(Ok(tree)) = store.status.clone() else { return };
+                if tree.stats == stats {
+                    return;
+                }
+                store.publish(Ok(WorkingTree { stats, ..tree }), cx);
+            })
+            .ok();
+        }));
     }
 }

@@ -27,7 +27,8 @@ impl AssetSource for Assets {
     }
 }
 
-/// Registers the UI font (Inter) and the editor font (JetBrains Mono).
+/// Registers the UI font (Geist) and the editor font (Geist Mono), along with the other
+/// families the app ships (Inter, JetBrains Mono and the Nerd Font symbols).
 pub fn load_fonts(cx: &mut App) -> Result<()> {
     let fonts = ASSETS
         .get_dir("fonts")

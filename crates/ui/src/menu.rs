@@ -102,6 +102,8 @@ pub struct MenuItem {
     pub(crate) checked: Option<bool>,
     pub(crate) selected: bool,
     pub(crate) shortcut: Option<SharedString>,
+    /// The letter that picks the row while the menu is open, shown at the end of it.
+    pub(crate) press_key: Option<char>,
     pub(crate) trailing: Option<Trailing>,
     /// Buttons at the end of the row, each with its own handler (`MenuAction`).
     pub(crate) actions: Vec<MenuAction>,
@@ -138,6 +140,7 @@ impl MenuItem {
             checked: None,
             selected: false,
             shortcut: None,
+            press_key: None,
             trailing: None,
             actions: Vec::new(),
             tone: MenuItemTone::Default,
@@ -223,6 +226,16 @@ impl MenuItem {
 
     pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
         self.shortcut = Some(shortcut.into());
+        self
+    }
+
+    /// One letter that picks the row while the menu is open, drawn where a shortcut is drawn.
+    /// It is not a key binding: it works only here, and only until the menu closes, which is why
+    /// it is a bare letter rather than a chord. A letter two rows of one menu both claim picks
+    /// the first of them, so give each row its own.
+    pub fn key(mut self, key: char) -> Self {
+        self.press_key = Some(key.to_ascii_lowercase());
+        self.shortcut = Some(SharedString::from(key.to_ascii_uppercase().to_string()));
         self
     }
 
@@ -622,6 +635,20 @@ impl Menu {
                 self.type_query(|query| query.push_str(&typed), window, cx);
                 cx.stop_propagation();
                 return;
+            }
+        }
+        // A bare letter picks the row that claims it (`MenuItem::key`). Only without modifiers,
+        // and never while the menu is searched -- there the letter is being typed into the query,
+        // which the block above has already taken.
+        let modifiers = &event.keystroke.modifiers;
+        if !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function {
+            if let Some(pressed) = event.keystroke.key.chars().next().filter(|_| event.keystroke.key.chars().count() == 1) {
+                let pressed = pressed.to_ascii_lowercase();
+                if let Some(index) = rows.iter().copied().find(|index| self.item(*index).is_some_and(|item| item.press_key == Some(pressed))) {
+                    self.activate(index, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
             }
         }
         match event.keystroke.key.as_str() {

@@ -9,13 +9,18 @@ use gpui::{
     SharedString, Window, div, point, prelude::*,
 };
 use theme::{ActiveTheme, ThemeColors};
-use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, Plane, WithScrollbar as _, metrics, typography};
+use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, Plane, metrics, typography};
 
 use crate::{
     DraftKind, GitPanel, GitSection, RepoState, Section,
     model::{self, ChangeFile, can_discard, filter_files, matches_query, plural, short_hash, status_letter},
     repository::{Commit, FileStatus, RemoteOp},
 };
+
+/// How many rows one repository shows in the multi-repository panel, where it has no scroll of
+/// its own: enough to work in, few enough that a tree with thousands of changes does not take
+/// the window down with it.
+const EMBEDDED_ROWS: usize = 200;
 
 /// A sidebar bar: the identity row and the toolbars.
 fn bar_height() -> gpui::Pixels { px(32.) }
@@ -106,6 +111,20 @@ struct Row {
     context: Option<RowMenu>,
     /// The title and its detail in full, shown over them while they are cut short.
     text_tooltip: Option<SharedString>,
+}
+
+/// One line of the Changes list, flattened out of its sections and folders so the list can be
+/// virtualised: every kind of row is one [`metrics::list_row`] tall, so the panel draws the
+/// handful on screen instead of all of them.
+#[derive(Clone, Debug)]
+pub(crate) enum ChangeRow {
+    /// A section's caption, there only when more than one section shows.
+    Header(Section),
+    /// A folder's caption in `gitChangesFolderView`.
+    Folder { key: String, dir: String, count: usize },
+    File { file: ChangeFile, show_dir: bool, nested: bool },
+    /// What the panel is not showing, at the end of an embedded repository's short list.
+    More(usize),
 }
 
 /// Opens a row's menu at a point of the window.
@@ -221,7 +240,7 @@ impl GitPanel {
     /// Changes, which is the panel: the composer, the toolbar and the list, with nothing to
     /// unfold. It was a row you clicked open above its own contents -- a heading for a section
     /// that had no sibling to be chosen over, so the click only ever cost a click.
-    fn render_changes_section(&self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_changes_section(&mut self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The composer, the toolbar and the footer hold still; only the files move. Scrolling the
         // commit box off the top to reach a file, and losing the Commit button with it, made the
         // panel feel like a document rather than a tool.
@@ -244,10 +263,7 @@ impl GitPanel {
                     // sideways, names and all, off the left of the panel.
                     .min_w_0()
                     .overflow_x_hidden()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.changes_scroll)
-                    .child(self.render_changes(colors, window, cx))
-                    .scrollbar_with_on(ui::Plane::Page, &self.changes_scroll),
+                    .child(self.render_changes(colors, window, cx)),
             )
     }
 
@@ -650,14 +666,59 @@ impl GitPanel {
         div().h(bar_height()).pl(px(16.)).pr(px(8.)).flex().items_center().child(self.history_filter_input.clone())
     }
 
+    /// The Changes list, flattened into rows: the sections that have files, each with its
+    /// folder captions when `gitChangesFolderView` is on. The panel keeps the result and
+    /// rebuilds it only when the files, the folds or a setting behind them change
+    /// ([`GitPanel::changes_rows`]).
+    pub(crate) fn change_rows(&self, query: &str) -> Vec<ChangeRow> {
+        let mut rows: Vec<ChangeRow> = Vec::new();
+        if !self.is_visible("changes") {
+            return rows;
+        }
+        let (all_changed, all_untracked) = self.groups.split_unstaged();
+        let mut sections: Vec<Section> = Vec::new();
+        if !all_changed.is_empty() {
+            sections.push(Section::Changes);
+        }
+        if !all_untracked.is_empty() {
+            sections.push(Section::Untracked);
+        }
+        if !self.groups.staged.is_empty() {
+            sections.insert(if self.settings.staged_first { 0 } else { sections.len() }, Section::Staged);
+        }
+        if !self.groups.conflicts().is_empty() {
+            sections.insert(0, Section::Conflicts);
+        }
+
+        // One group on its own needs no caption: the panel is Changes, and a heading over the
+        // only list there is a label for the obvious.
+        let captioned = sections.len() > 1;
+        for section in sections {
+            let collapsed = captioned && self.collapsed_sections.contains(&section);
+            if captioned {
+                rows.push(ChangeRow::Header(section));
+            }
+            if collapsed {
+                continue;
+            }
+            let files = match section {
+                Section::Conflicts => filter_files(self.groups.conflicts(), query),
+                Section::Staged => filter_files(&self.groups.staged, query),
+                Section::Changes => filter_files(all_changed, query),
+                Section::Untracked => filter_files(all_untracked, query),
+                Section::History => Vec::new(),
+            };
+            self.push_file_rows(&mut rows, section, &files);
+        }
+        rows
+    }
+
     /// A section's rows: flat with each file's folder beside it, or under folder captions with
     /// `gitChangesFolderView`.
-    fn render_file_rows(&self, section: Section, files: &[&ChangeFile], colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
-        // The inset every other row in this panel sits on -- the toolbar, the footer, the folder
-        // captions. Without it the files ran into the panel's left edge and read as overflowing.
-        let mut rows = div().flex().flex_col().px(px(8.)).pb(px(8.));
+    fn push_file_rows(&self, rows: &mut Vec<ChangeRow>, section: Section, files: &[&ChangeFile]) {
         if !self.settings.folder_view {
-            return rows.children(files.iter().map(|file| self.render_file_row(file, true, colors, cx))).into_any_element();
+            rows.extend(files.iter().map(|file| ChangeRow::File { file: (*file).clone(), show_dir: true, nested: false }));
+            return;
         }
         let prefix = match section {
             Section::Conflicts => "conflicts",
@@ -670,24 +731,54 @@ impl GitPanel {
             let key = format!("{prefix}:{dir}");
             let collapsed = nested && self.collapsed_folders.contains(&key);
             if nested {
-                rows = rows.child(
-                    ui::FolderRow::new(SharedString::from(format!("git-folder-{key}")), dir, !collapsed)
-                        .count(files.len())
-                        .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_folder(key.clone(), cx))),
-                );
+                rows.push(ChangeRow::Folder { key: key.clone(), dir, count: files.len() });
             }
             if collapsed {
                 continue;
             }
-            rows = rows.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .when(nested, |this| this.pl(px(12.)))
-                    .children(files.into_iter().map(|file| self.render_file_row(file, false, colors, cx))),
-            );
+            rows.extend(files.into_iter().map(|file| ChangeRow::File { file: file.clone(), show_dir: false, nested }));
         }
-        rows.into_any_element()
+    }
+
+    /// The rows the virtualised list asks for, by their place in [`GitPanel::rows`].
+    fn render_change_rows(&mut self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let colors = cx.theme().colors.clone();
+        range.filter_map(|index| self.rows.get(index).cloned()).map(|row| self.render_change_row(&row, &colors, cx)).collect()
+    }
+
+    fn render_change_row(&self, row: &ChangeRow, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        // The inset every other row in this panel sits on -- the toolbar, the footer, the
+        // folder captions. Without it the files ran into the panel's left edge and read as
+        // overflowing. A section's caption brings its own.
+        let inset = |element: gpui::Div| element.flex().flex_none().w_full().min_w_0().px(metrics::sidebar_inset());
+        match row {
+            ChangeRow::Header(section) => {
+                let collapsed = self.collapsed_sections.contains(section);
+                self.render_section_header(*section, collapsed, cx)
+            }
+            ChangeRow::Folder { key, dir, count } => {
+                let toggle = key.clone();
+                inset(div())
+                    .child(
+                        ui::FolderRow::new(SharedString::from(format!("git-folder-{key}")), dir.clone(), !self.collapsed_folders.contains(key))
+                            .count(*count)
+                            .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_folder(toggle.clone(), cx))),
+                    )
+                    .into_any_element()
+            }
+            ChangeRow::File { file, show_dir, nested } => inset(div())
+                .when(*nested, |this| this.pl(metrics::sidebar_inset() + px(12.)))
+                .child(self.render_file_row(file, *show_dir, colors, cx))
+                .into_any_element(),
+            ChangeRow::More(count) => inset(div())
+                .items_center()
+                .h(metrics::list_row())
+                .px(metrics::sidebar_inset() + px(6.))
+                .text_size(typography::text_caption())
+                .text_color(colors.subtle_foreground)
+                .child(format!("{} more — open this repository to see {}", count, if *count == 1 { "it" } else { "them" }))
+                .into_any_element(),
+        }
     }
 
     fn render_file_row(&self, file: &ChangeFile, show_dir: bool, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -768,82 +859,52 @@ impl GitPanel {
             .into_any_element()
     }
 
-    fn render_changes(&self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.filter_input.read(cx).text().to_string();
-        let staged = filter_files(&self.groups.staged, &query);
-        let (changed, untracked) = self.groups.split_unstaged();
-        let (changed, untracked) = (filter_files(changed, &query), filter_files(untracked, &query));
-        let conflicts = filter_files(self.groups.conflicts(), &query);
-        let now = now_seconds();
-
-        let mut children: Vec<AnyElement> = Vec::new();
-        let mut sections: Vec<Section> = Vec::new();
-
-        let show_changes = self.is_visible("changes");
-        if show_changes && self.file_count() == 0 {
-            children.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(2.))
-                    .px(px(12.))
-                    .py(px(24.))
-                    .text_size(typography::text_sm())
-                    .child(div().text_color(colors.muted_foreground).child("Working tree clean"))
-                    .child(div().text_color(colors.subtle_foreground).child("Edit something and it will show up here."))
-                    .into_any_element(),
-            );
+    /// The list itself: every row on screen and no more. A working tree with thousands of
+    /// changes drew every row of every section on every frame before this, which is what made
+    /// the panel unusable on one.
+    fn render_changes(&mut self, colors: &ThemeColors, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.changes_rows(cx);
+        if self.is_visible("changes") && self.file_count() == 0 {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .px(px(12.))
+                .py(px(24.))
+                .text_size(typography::text_sm())
+                .child(div().text_color(colors.muted_foreground).child("Working tree clean"))
+                .child(div().text_color(colors.subtle_foreground).child("Edit something and it will show up here."))
+                .into_any_element();
         }
-        if show_changes {
-            let (all_changed, all_untracked) = self.groups.split_unstaged();
-            let mut file_sections = Vec::new();
-            if !all_changed.is_empty() {
-                file_sections.push(Section::Changes);
+        // A repository's section of the multi-repository panel has no height of its own to
+        // scroll in -- the workspace panel scrolls every section together -- so it shows the
+        // first rows and says how many it is holding back.
+        if self.embedded {
+            let shown = self.rows.len().min(EMBEDDED_ROWS);
+            let mut rows: Vec<ChangeRow> = self.rows[..shown].to_vec();
+            let held = self.rows[shown..].iter().filter(|row| matches!(row, ChangeRow::File { .. })).count();
+            if held > 0 {
+                rows.push(ChangeRow::More(held));
             }
-            if !all_untracked.is_empty() {
-                file_sections.push(Section::Untracked);
-            }
-            if !self.groups.staged.is_empty() {
-                file_sections.insert(if self.settings.staged_first { 0 } else { file_sections.len() }, Section::Staged);
-            }
-            if !self.groups.conflicts().is_empty() {
-                file_sections.insert(0, Section::Conflicts);
-            }
-            sections.extend(file_sections);
+            return div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .pb(metrics::sidebar_inset())
+                .children(rows.iter().map(|row| self.render_change_row(row, colors, cx)))
+                .into_any_element();
         }
-
-        // One group on its own needs no caption: the panel is Changes, and a heading over the
-        // only list there is a label for the obvious.
-        let captioned = sections.len() > 1;
-        for section in sections {
-            let collapsed = captioned && self.collapsed_sections.contains(&section);
-            let mut block = div().flex().flex_col();
-            if captioned {
-                block = block.child(self.render_section_header(section, collapsed, cx));
-            }
-            // The rows cost a pass over the files, so they are built only while the section is
-            // open or still on its way shut.
-            let id = SharedString::from(format!("git-section-body-{}", Self::section_title(section)));
-            let amount = ui::disclosure_frame(id.clone(), !collapsed, window, cx);
-            if amount > 0. {
-                let mut body = div().flex().flex_col();
-                if self.section_has_toolbar(section) {
-                    body = body.child(self.render_history_toolbar());
-                }
-                body = body.child(div().child(match section {
-                    Section::Conflicts => self.render_file_rows(Section::Conflicts, &conflicts, colors, cx),
-                    Section::Staged => self.render_file_rows(Section::Staged, &staged, colors, cx),
-                    Section::Changes => self.render_file_rows(Section::Changes, &changed, colors, cx),
-                    Section::Untracked => self.render_file_rows(Section::Untracked, &untracked, colors, cx),
-                    Section::History => self.render_history(now, colors, cx).into_any_element(),
-                }));
-                block = block.children(ui::disclosure_body(id, amount, body, window, cx));
-            }
-            children.push(block.into_any_element());
-        }
-
-        div().flex().flex_col().gap(px(2.)).children(children)
+        ui::with_scrollbar_on(
+            gpui::uniform_list("git-changes", self.rows.len(), cx.processor(Self::render_change_rows))
+                .track_scroll(&self.changes_scroll)
+                .flex_1()
+                .pb(metrics::sidebar_inset()),
+            ui::Scrollbar::uniform("git-changes-scrollbar", &self.changes_scroll).flush(),
+            ui::Plane::Page,
+        )
+        .into_any_element()
     }
 
     /// The Changes toolbar's Compare button.

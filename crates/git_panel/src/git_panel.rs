@@ -377,13 +377,19 @@ pub struct GitPanel {
     history_filter_open: bool,
     /// Folder captions closed in the folder view of Changes and Staged (`staged:dir`, `changes:dir`).
     pub(crate) collapsed_folders: HashSet<String>,
+    /// The Changes list, flattened into the rows the virtualised list draws, and what it was
+    /// built from: the rows are rebuilt when that changes, not every frame. A working tree with
+    /// thousands of changes built every one of its rows on every frame before this.
+    pub(crate) rows: Vec<crate::view::ChangeRow>,
+    rows_key: Option<(u64, String)>,
+    rows_epoch: u64,
     /// Groups folded by their caption. A group on its own has no caption, so it always shows.
     collapsed_sections: HashSet<Section>,
     /// Whether the open commit's tab has been in front since it was opened, so leaving it collapses
     /// the commit (`activeCommitDiff`).
     commit_shown: bool,
     /// Where the Changes list has scrolled, for its sticky section headers.
-    pub(crate) changes_scroll: gpui::ScrollHandle,
+    pub(crate) changes_scroll: gpui::UniformListScrollHandle,
     busy_keys: HashSet<String>,
     /// Rows staged or unstaged whose new place is not on screen yet. They stay in `busy_keys`
     /// until a status read begun after the operation lands; freed when git returned, they lit up
@@ -559,9 +565,12 @@ impl GitPanel {
             filter_open: false,
             history_filter_open: false,
             collapsed_folders: HashSet::new(),
+            rows: Vec::new(),
+            rows_key: None,
+            rows_epoch: 0,
             collapsed_sections: HashSet::new(),
             commit_shown: false,
-            changes_scroll: gpui::ScrollHandle::new(),
+            changes_scroll: gpui::UniformListScrollHandle::new(),
             busy_keys: HashSet::new(),
             settling_keys: Vec::new(),
             remote_action: None,
@@ -616,6 +625,7 @@ impl GitPanel {
         if old.show_untracked != self.settings.show_untracked {
             self.regroup();
         }
+        self.invalidate_rows();
         if old.auto_fetch_minutes != self.settings.auto_fetch_minutes {
             self.restart_auto_fetch(cx);
         }
@@ -625,6 +635,22 @@ impl GitPanel {
     fn regroup(&mut self) {
         if let Some(tree) = &self.tree {
             self.groups = group(visible_changes(change_files(&tree.files, &tree.stats), self.settings.show_untracked));
+        }
+        self.invalidate_rows();
+    }
+
+    /// The Changes list has to be flattened again: the files, the folds or a setting behind them
+    /// changed.
+    pub(crate) fn invalidate_rows(&mut self) {
+        self.rows_epoch += 1;
+    }
+
+    /// The flattened rows, rebuilt only when what they are made of changed.
+    pub(crate) fn changes_rows(&mut self, cx: &mut Context<Self>) {
+        let key = (self.rows_epoch, self.filter_input.read(cx).text().to_string());
+        if self.rows_key.as_ref() != Some(&key) {
+            self.rows = self.change_rows(&key.1);
+            self.rows_key = Some(key);
         }
     }
 
@@ -892,6 +918,7 @@ impl GitPanel {
                 let groups = group(visible_changes(change_files(&tree.files, &tree.stats), self.settings.show_untracked));
                 if groups != self.groups {
                     self.groups = groups;
+                    self.invalidate_rows();
                 }
                 self.tree = Some(tree);
                 match refs {
@@ -1981,6 +2008,7 @@ impl GitPanel {
             hidden.push(item.to_string());
         }
         self.settings.hidden_items = hidden.clone();
+        self.invalidate_rows();
         if cx.has_global::<settings::SettingsStore>() {
             settings::update(cx, |settings| settings.hidden_git_sidebar_items = hidden);
         }
@@ -2171,8 +2199,9 @@ impl GitPanel {
 
     /// Scrolls the Changes list down by `distance` (headless snapshots of the sticky headers).
     pub fn scroll_changes_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
-        let offset = self.changes_scroll.offset();
-        self.changes_scroll.set_offset(gpui::point(offset.x, offset.y - distance));
+        let handle = self.changes_scroll.0.borrow().base_handle.clone();
+        let offset = handle.offset();
+        handle.set_offset(gpui::point(offset.x, offset.y - distance));
         cx.notify();
     }
 
@@ -2196,6 +2225,7 @@ impl GitPanel {
         if !self.collapsed_folders.remove(&key) {
             self.collapsed_folders.insert(key);
         }
+        self.invalidate_rows();
         cx.notify();
     }
 
@@ -2203,6 +2233,7 @@ impl GitPanel {
         if !self.collapsed_sections.remove(&section) {
             self.collapsed_sections.insert(section);
         }
+        self.invalidate_rows();
         cx.notify();
     }
 

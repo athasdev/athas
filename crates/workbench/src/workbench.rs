@@ -252,7 +252,7 @@ pub(crate) fn extra_command_info(id: &str) -> Option<(&'static str, &'static str
         "app.checkForUpdates" => Some(("Check for Updates", "Application", "Look for a newer Athas", ui::IconName::Download)),
         "app.downloadUpdate" => Some(("Download Update", "Application", "Download the update a check found", ui::IconName::Download)),
         "app.viewReleaseNotes" => Some(("View Release Notes", "Application", "What changed in the latest release", ui::IconName::Megaphone)),
-        "ai.searchHistory" => Some(("Search Session History", "Agent", "Find a past agent session", ui::IconName::History)),
+        "ai.searchHistory" => Some(("All Sessions", "Agent", "Every session, Athas's own and the agents'", ui::IconName::History)),
         "run.showActions" => Some(("Run Script or Task", "Run", "Run one of the project's scripts in a terminal", ui::IconName::Play)),
         "notifications.clear" => Some(("Clear Notifications", "View", "Forget every notification", ui::IconName::Trash)),
         "help.documentation" => Some(("Documentation", "Help", "Open the Athas documentation", ui::IconName::BookOpen)),
@@ -430,6 +430,24 @@ impl Platform {
 
 /// How long the workspace state waits for the changes to stop before it is written.
 const SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// What a session's menu says when it has done something quietly: copied, exported. It goes in
+/// the Athas history like any other notice, so a toast that was missed is still somewhere.
+fn session_notice(cx: &mut App, message: &'static str, description: Option<SharedString>) {
+    notifications::notify(cx, notifications::NotificationKind::Success, notifications::NotificationCategory::Athas, message, description, None);
+}
+
+/// The file an exported conversation is offered as: the session's title, with everything a file
+/// name cannot hold replaced, and `.md` on the end. A session with no title of its own falls back
+/// to a plain name rather than offering a file called `.md`.
+fn export_file_name(title: &str) -> String {
+    let stem: String = title
+        .chars()
+        .map(|character| if character.is_alphanumeric() || matches!(character, ' ' | '-' | '_') { character } else { '-' })
+        .collect();
+    let stem = stem.trim().trim_matches('-').trim();
+    if stem.is_empty() { "conversation.md".to_string() } else { format!("{stem}.md") }
+}
 /// How wide the secondary column opens beside the sidebar.
 const SECONDARY_WIDTH: f32 = 320.;
 const SECONDARY_MIN_WIDTH: f32 = 260.;
@@ -556,7 +574,7 @@ pub struct Workbench {
     pub(crate) secondary_scroll: gpui::ScrollHandle,
     /// What the next team session tab opens to do: a review or a hand-off.
     pending_team_send: Option<collaboration::SendTo>,
-    /// The agent History shows when it opens next (AI: Import Agent Session).
+    /// The agent All sessions shows when it opens next (AI: Import Agent Session).
     pub(crate) pending_history_agent: Option<Option<String>>,
     /// Terminals on their way into an editor tab, by the tab's id: one dragged out of the bottom
     /// pane, or the command a new one runs.
@@ -2231,6 +2249,13 @@ impl Workbench {
             notifications::info(cx, "Open a session to share it");
             return;
         };
+        self.share_session_by_id(&session.id, window, cx);
+    }
+
+    /// Shares a session named by its row, which need not be the one in front: the draft is read
+    /// from the history on disk, as the share dialog's own refresh does.
+    pub(crate) fn share_session_by_id(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.state.session(id).cloned() else { return };
         let Some(draft) = agent_ui::persistence::sessions_dir()
             .and_then(|dir| collaboration::sharing::agent_draft_from_disk(&dir, &session.id.0, &session.title))
         else {
@@ -2239,6 +2264,76 @@ impl Workbench {
         };
         let dialog = cx.new(|cx| collaboration::ShareDialog::new(draft, window, cx));
         self.open_modal(dialog, window, cx);
+    }
+
+    /// A session's history as markdown, read from disk. `None` when the session has no history
+    /// yet, so a row that cannot produce one says so rather than writing an empty file.
+    fn session_markdown(&self, id: &SessionId) -> Option<String> {
+        let session = self.state.session(id)?;
+        let dir = agent_ui::persistence::sessions_dir()?;
+        let transcript = agent_ui::persistence::load(&dir, &id.0)?;
+        if transcript.entries.is_empty() {
+            return None;
+        }
+        let running = session.status == workspace::SessionStatus::Running;
+        Some(agent_ui::session_commands::format_transcript(session.title.trim(), &transcript, running))
+    }
+
+    /// Copy as Markdown: the whole conversation on the clipboard, the same text Open as Markdown
+    /// puts in a tab.
+    fn copy_session_markdown(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        match self.session_markdown(id) {
+            Some(markdown) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                session_notice(cx, "Conversation copied", None);
+            }
+            None => {
+                notifications::info(cx, "This session has nothing to copy yet");
+            }
+        }
+    }
+
+    /// Export…: the same markdown, written wherever the save panel is pointed.
+    fn export_session(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        let Some(markdown) = self.session_markdown(id) else {
+            notifications::info(cx, "This session has nothing to export yet");
+            return;
+        };
+        let name = self.state.session(id).map(|session| session.title.trim().to_string()).unwrap_or_default();
+        let name = export_file_name(&name);
+        // The home folder where there is one; the web build has none, and the save panel there
+        // takes the path it is given as a name only.
+        let home = crate::project_picker::home_directory();
+        let directory = if home.is_empty() { std::path::PathBuf::from(".") } else { std::path::PathBuf::from(home) };
+        let path = cx.prompt_for_new_path(&directory, Some(&name));
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(path))) = path.await else { return };
+            let written = std::fs::write(&path, markdown);
+            cx.update(|cx| match written {
+                Ok(()) => {
+                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                    session_notice(cx, "Conversation exported", name.map(Into::into));
+                }
+                Err(error) => {
+                    notifications::error(cx, "Could not export the conversation", Some(format!("{error:#}").into()));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Forks a session named by its row: its history up to now becomes a new session of the same
+    /// agent, so this one can be left where it is. The transcript is the one on disk, which is
+    /// what a session that is not open has.
+    fn fork_session_by_id(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.state.session(id).cloned() else { return };
+        let transcript = agent_ui::persistence::sessions_dir().and_then(|dir| agent_ui::persistence::load(&dir, &id.0));
+        let Some(transcript) = transcript.filter(|transcript| !transcript.entries.is_empty()) else {
+            notifications::info(cx, "This session has nothing to fork yet");
+            return;
+        };
+        let title = agent_ui::summary::fork_title(&session.title);
+        self.fork_session(id, &title, &transcript, window, cx);
     }
 
     /// Shares the file in front, or its selected code, to the web (`shareEditor`).
@@ -2500,7 +2595,7 @@ impl Workbench {
             };
             entries.push(MenuEntry::Separator);
             entries.push(tool("Skills", ui::IconName::BookOpen, agent_ui::skills::RESOURCE_KIND, "Skills"));
-            entries.push(tool("History", ui::IconName::History, "history", "History"));
+            entries.push(tool("All sessions", ui::IconName::History, "history", "All sessions"));
         }
         entries
     }
@@ -2573,14 +2668,22 @@ impl Workbench {
     }
 
     /// A session's actions (`SessionSidebarRow`): its More actions menu (`context` false) holds
-    /// Open in New Window, Pin, Rename, Archive and Delete; the right-click menu leads with Open,
-    /// and while the session is in another window only Open and Open in New Window work.
+    /// Open in New Window, Fork, Pin, Rename and Mark as Unread; then what the conversation can
+    /// be turned into -- Copy as Markdown, Copy Working Directory, Export and Share -- then Move
+    /// to Project, Archive and Delete. The right-click menu leads with Open, and while the
+    /// session is in another window only Open and Open in New Window work.
+    ///
+    /// Each row carries the letter that picks it while the menu is open (`MenuItem::key`), so the
+    /// common ones are one keystroke from the menu being up.
     fn session_menu_entries(&self, id: &SessionId, context: bool, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let weak = cx.weak_entity();
         let Some(session) = self.state.session(id) else { return Vec::new() };
         let pinned = session.pinned;
         let archived = session.archived_at.is_some();
         let title = session.title.clone();
+        let unread = session.unread;
+        let in_front = self.state.focused_session().is_some_and(|front| front.id == *id);
+        let workspace_path = session.workspace_path.clone();
         let elsewhere = context && crate::detached::session_is_detached(&id.0, cx);
         let item = |label: &'static str, icon: ui::IconName, change: fn(&mut WorkspaceState, &SessionId)| {
             let weak = weak.clone();
@@ -2589,19 +2692,77 @@ impl Workbench {
                 weak.update(cx, |this, cx| this.update_state(cx, |state| change(state, &id))).ok();
             })
         };
+        // What the conversation itself can be turned into: these read the history from disk, so
+        // they work on a row whose session is not open.
+        let act = |label: &'static str, icon: ui::IconName, key: char, run: fn(&mut Self, &SessionId, &mut Window, &mut Context<Self>)| {
+            let weak = weak.clone();
+            let id = id.clone();
+            MenuItem::new(label).icon(icon).key(key).disabled(elsewhere).on_select(move |window, cx| {
+                weak.update(cx, |this, cx| run(this, &id, window, cx)).ok();
+            })
+        };
         let new_window = {
             let weak = weak.clone();
             let id = id.clone();
-            MenuItem::new("Open in New Window").icon(ui::IconName::WindowExpand).on_select(move |_, cx| {
+            MenuItem::new("Open in New Window").icon(ui::IconName::WindowExpand).key('w').on_select(move |_, cx| {
                 weak.update(cx, |this, cx| this.move_session_to_new_window(&id, cx)).ok();
             })
         };
         let rename = {
             let weak = weak.clone();
             let id = id.clone();
-            MenuItem::new("Rename").icon(ui::IconName::PencilLine).disabled(elsewhere).on_select(move |window, cx| {
+            MenuItem::new("Rename").icon(ui::IconName::PencilLine).key('r').disabled(elsewhere).on_select(move |window, cx| {
                 weak.update(cx, |this, cx| this.start_session_rename(&id, window, cx)).ok();
             })
+        };
+        // The folder the session works in, for pasting into a terminal. A chat that belongs to no
+        // folder has nothing to copy, so the row is disabled rather than copying an empty string.
+        let copy_directory = {
+            let path = workspace_path.clone();
+            MenuItem::new("Copy Working Directory")
+                .icon(ui::IconName::FolderOpen)
+                .key('d')
+                .disabled(elsewhere || path.is_none())
+                .on_select(move |_, cx| {
+                    let Some(path) = path.clone() else { return };
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
+                    session_notice(cx, "Working directory copied", None);
+                })
+        };
+        // Move to Project lists the projects the workspace knows, with the one the session is
+        // already in marked, and "No Project" for a chat that belongs to none.
+        let move_to_project = {
+            let current = session.project.clone();
+            let mut rows: Vec<MenuEntry> = Vec::new();
+            let row = |label: String, project: Option<workspace::ProjectId>, checked: bool| {
+                let weak = weak.clone();
+                let id = id.clone();
+                MenuItem::new(label).checked(checked).on_select(move |_, cx| {
+                    let project = project.clone();
+                    let id = id.clone();
+                    weak.update(cx, |this, cx| this.update_state(cx, |state| state.set_session_project(&id, project.clone()))).ok();
+                })
+            };
+            rows.push(row("No Project".to_string(), None, current.is_none()).into());
+            if !self.state.projects.is_empty() {
+                rows.push(MenuEntry::Separator);
+            }
+            for project in &self.state.projects {
+                rows.push(row(project.name.clone(), Some(project.id.clone()), current.as_ref() == Some(&project.id)).into());
+            }
+            // The project it is in already, on the row itself, so the menu answers "which one?"
+            // without the fly-out having to be opened.
+            let current_name = current
+                .as_ref()
+                .and_then(|project| self.state.project(project))
+                .map(|project| project.name.clone())
+                .unwrap_or_else(|| "None".to_string());
+            MenuItem::new("Move to Project")
+                .icon(ui::IconName::Folder)
+                .value(current_name)
+                .disabled(elsewhere)
+                .submenu(rows)
+                .searchable_submenu("Search projects…", "No projects")
         };
         let delete = {
             let weak = weak.clone();
@@ -2621,16 +2782,32 @@ impl Workbench {
             entries.push(item("Open", ui::IconName::ChatBubbleText, |state, id| state.open_session(id)).disabled(false).into());
         }
         entries.push(new_window.into());
+        entries.push(act("Fork", ui::IconName::GitBranch, 'f', |this, id, window, cx| this.fork_session_by_id(id, window, cx)).into());
         entries.push(if pinned {
-            item("Unpin", ui::IconName::PinSlash, |state, id| state.set_session_pinned(id, false)).into()
+            item("Unpin", ui::IconName::PinSlash, |state, id| state.set_session_pinned(id, false)).key('p').into()
         } else {
-            item("Pin", ui::IconName::Pin, |state, id| state.set_session_pinned(id, true)).into()
+            item("Pin", ui::IconName::Pin, |state, id| state.set_session_pinned(id, true)).key('p').into()
         });
         entries.push(rename.into());
+        // Marking the session in front unread would be undone by the frame after it, so the row
+        // is there and disabled rather than missing: the menu keeps its shape between sessions.
+        entries.push(
+            item("Mark as Unread", ui::IconName::CircleDot, |state, id| state.set_session_unread(id, true))
+                .key('u')
+                .disabled(elsewhere || unread || in_front)
+                .into(),
+        );
+        entries.push(MenuEntry::Separator);
+        entries.push(act("Copy as Markdown", ui::IconName::Copy, 'm', |this, id, _, cx| this.copy_session_markdown(id, cx)).into());
+        entries.push(copy_directory.into());
+        entries.push(act("Export…", ui::IconName::Download, 'e', |this, id, _, cx| this.export_session(id, cx)).into());
+        entries.push(act("Share…", ui::IconName::Upload, 's', |this, id, window, cx| this.share_session_by_id(id, window, cx)).into());
+        entries.push(MenuEntry::Separator);
+        entries.push(move_to_project.into());
         entries.push(if archived {
-            item("Restore", ui::IconName::ArrowCounterClockwise, |state, id| state.archive_session(id, false)).into()
+            item("Restore", ui::IconName::ArrowCounterClockwise, |state, id| state.archive_session(id, false)).key('a').into()
         } else {
-            item("Archive", ui::IconName::Archive, |state, id| state.archive_session(id, true)).into()
+            item("Archive", ui::IconName::Archive, |state, id| state.archive_session(id, true)).key('a').into()
         });
         entries.push(MenuEntry::Separator);
         entries.push(delete.into());
@@ -2892,7 +3069,7 @@ impl Render for Workbench {
                 this.update_state(cx, |state| state.open_resource("outline", "", "Outline"))
             }))
             .on_action(cx.listener(|this, _: &ShowSessionHistory, _, cx| {
-                this.update_state(cx, |state| state.open_resource("history", "", "History"))
+                this.update_state(cx, |state| state.open_resource("history", "", "All sessions"))
             }))
             .on_action(cx.listener(|this, _: &ShowSkills, _, cx| {
                 let root = this.active_root();
@@ -3259,4 +3436,30 @@ fn repair_session_titles(mut state: WorkspaceState) -> (WorkspaceState, bool) {
         session.title = transcript.map(|transcript| agent_ui::history::transcript_title(&transcript)).unwrap_or_else(|| "Untitled session".into());
     }
     (state, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::export_file_name;
+
+    #[test]
+    fn export_name_keeps_a_readable_title() {
+        assert_eq!(export_file_name("Pull request #852 merge"), "Pull request -852 merge.md");
+        assert_eq!(export_file_name("WASM decision"), "WASM decision.md");
+    }
+
+    #[test]
+    fn export_name_falls_back_when_the_title_has_nothing_to_keep() {
+        assert_eq!(export_file_name(""), "conversation.md");
+        assert_eq!(export_file_name("///"), "conversation.md");
+    }
+
+    #[test]
+    fn export_name_does_not_leave_a_path_separator_in() {
+        assert!(!export_file_name("a/b/c").contains('/'));
+        // A title that is only path travel leaves nothing to keep, so it falls back rather than
+        // offering `...md` in the save panel.
+        assert_eq!(export_file_name(".."), "conversation.md");
+        assert_eq!(export_file_name("../../etc/passwd"), "etc-passwd.md");
+    }
 }

@@ -259,7 +259,7 @@ pub(crate) fn handlers(root: Stateful<Div>, cx: &mut Context<Workbench>) -> Stat
 }
 
 impl Workbench {
-    /// AI: Import Agent Session (`importAgentSession`): History with the sessions of the agent in
+    /// AI: Import Agent Session (`importAgentSession`): All sessions with the sessions of the agent in
     /// front, when it keeps its own (`selectBrowseSessionsAgentId`); all agents otherwise.
     pub(crate) fn import_agent_session(&mut self, cx: &mut Context<Self>) {
         let agent = self
@@ -267,12 +267,12 @@ impl Workbench {
             .focused_session()
             .map(|session| session.agent.clone())
             .filter(|agent| agent_ui::outside_sessions::LISTING_AGENTS.contains(&agent.as_str()));
-        let key = crate::centre_views::tab_key(&workspace::TabItem::Resource { kind: "history".into(), id: String::new(), title: "History".into() });
+        let key = crate::centre_views::tab_key(&workspace::TabItem::Resource { kind: "history".into(), id: String::new(), title: "All sessions".into() });
         let open = self.centre_views.iter().find(|(view_key, _)| view_key.ends_with(&key)).and_then(|(_, view)| view.view.clone().downcast::<agent_ui::HistoryView>().ok());
         match open {
             Some(view) => view.update(cx, |view, cx| view.set_agent(agent, cx)),
             None => self.pending_history_agent = Some(agent),
         }
-        self.update_state(cx, |state| state.open_resource("history", "", "History"));
+        self.update_state(cx, |state| state.open_resource("history", "", "All sessions"));
     }
 }

@@ -703,7 +703,7 @@ fn scene_state(scene: &str) -> WorkspaceState {
         "extensions" => state.open_resource("extensions", "", "Integrations"),
         "debugger" => state.open_resource("debugger", "", "Run and Debug"),
         "problems" => state.open_resource("problems", "", "Diagnostics"),
-        "history" => state.open_resource("history", "", "History"),
+        "history" => state.open_resource("history", "", "All sessions"),
         "dashboard" => {
             if let Some(project) = state.active_project.clone() {
                 state.open_project_dashboard(&project);

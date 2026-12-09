@@ -1335,9 +1335,19 @@ impl Workbench {
                     window.dispatch_action(action.boxed_clone(), cx);
                 }
             };
-            entries.push(ui::MenuItem::new("Open as Markdown").icon(IconName::File).on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript))).into());
-            entries.push(ui::MenuItem::new("Share").icon(IconName::Upload).disabled(!has_messages).on_select(run(Box::new(collaboration::ShareSession))).into());
-            entries.push(ui::MenuItem::new("Open in New Window").icon(IconName::WindowExpand).on_select(run(Box::new(crate::agent_commands::OpenAgentInNewWindow))).into());
+            // Opening the conversation as a tab is this menu's own: it is about the thing in
+            // front, not about the session as a row.
+            entries.push(
+                ui::MenuItem::new("Open as Markdown")
+                    .icon(IconName::File)
+                    .disabled(!has_messages)
+                    .on_select(run(Box::new(agent_ui::session_commands::OpenChatTranscript)))
+                    .into(),
+            );
+            // The rest is what the session's row in the sidebar offers, built once so the two
+            // menus cannot drift: Fork, Rename, Copy as Markdown, Export, Share, Move to Project,
+            // Archive, Delete.
+            entries.extend(self.session_menu_entries(id, false, cx));
             entries.push(ui::MenuEntry::Separator);
         }
         let full_screen = self.fullscreen_group.is_some();
