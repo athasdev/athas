@@ -6,8 +6,8 @@
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
-    App, AppContext, Bounds, Task, TitlebarOptions, WindowBounds, WindowHandle, WindowId, WindowOptions, px,
-    size,
+    App, AppContext, Bounds, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowId,
+    WindowOptions, px, size,
 };
 use serde::{Deserialize, Serialize};
 use workbench::{NewWindowRequest, Workbench};
@@ -125,6 +125,10 @@ fn options(bounds: WindowBounds, display: Option<gpui::DisplayId>) -> WindowOpti
         // window from anywhere in the top ~28px, so dragging a tab there moved the window.
         app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(480.), px(360.))),
+        // Linux: the window draws its own title bar, buttons and resize edges, so it asks for
+        // client-side decorations. gpui otherwise asks for server-side ones, and a compositor
+        // that draws them (KDE) put its own title bar above the app's.
+        window_decorations: Some(WindowDecorations::Client),
         app_id: Some(paths::BUNDLE_ID.into()),
         tabbing_identifier: Some(workbench::TABBING_IDENTIFIER.into()),
         ..Default::default()

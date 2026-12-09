@@ -145,7 +145,7 @@
               Comment=A code editor
               Exec=athas %F
               Icon=athas
-              StartupWMClass=athas
+              StartupWMClass=dev.athas.gpui
               Terminal=false
               Categories=Utility;TextEditor;Development;
               Keywords=Code;Editor;Text;Development;Programming;

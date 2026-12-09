@@ -5,7 +5,9 @@ Keywords=Code;Editor;Text;Development;Programming;
 Comment={{comment}}
 {{/if}}
 Exec={{exec}}
-StartupWMClass={{exec}}
+# The window's Wayland app id / X11 class (`paths::BUNDLE_ID` in a release build): how the
+# desktop matches a window to this entry and its icon.
+StartupWMClass=com.code.athas
 Icon={{icon}}
 Name={{name}}
 Terminal=false
