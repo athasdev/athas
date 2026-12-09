@@ -585,6 +585,9 @@ pub struct Workbench {
     jump_list: navigation::JumpList,
     /// Help > Onboarding asked for the welcome over the centre, tabs or not.
     onboarding_reopened: bool,
+    /// A tab has come to the front, so the centre is wanted for it. Settings, which fills the
+    /// centre while its sidebar is up, hands it back on the next frame.
+    settings_yield_centre: bool,
     /// The git status the Files tool colors its rows with: the project's repository's shared
     /// store, once found.
     /// The services of the project in front (its file watcher), whichever tools are open.
@@ -835,6 +838,7 @@ impl Workbench {
             bottom_full_screen: false,
             jump_list: Default::default(),
             onboarding_reopened: false,
+            settings_yield_centre: false,
             project_hub: None,
             session_rename: None,
             expanded_session_lists: Default::default(),
@@ -905,9 +909,11 @@ impl Workbench {
             self.group_history.insert(0, active);
             self.group_history.truncate(32);
         }
-        // A tab that opens or comes to the front covers the welcome.
+        // A tab that opens or comes to the front covers the welcome, and wants the centre
+        // Settings may be filling.
         if self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len())) != front {
             self.onboarding_reopened = false;
+            self.settings_yield_centre = true;
         }
         let max_tabs = settings::get(cx).max_open_tabs.max(0.) as usize;
         let dirty = &self.dirty_tabs;
@@ -1005,6 +1011,12 @@ impl Workbench {
     /// Creates the tool views the layout shows, for the project in front, and drops the ones of
     /// a project that left.
     fn sync_tool_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Settings fills the centre while its sidebar is up, so a tab opened from anywhere else
+        // -- the palette, a shortcut, the title row -- would open behind it and show nothing.
+        // Settings hands the centre back, sidebar and all, as closing it does.
+        if std::mem::take(&mut self.settings_yield_centre) && self.settings_takes_the_centre() {
+            cx.defer_in(window, |this, window, cx| this.close_settings_sidebar(window, cx));
+        }
         let root = self.state.active_project().map(|project| PathBuf::from(&project.path));
         let view = self.state.layout.sidebar_view;
         self.sync_project_hub(cx);

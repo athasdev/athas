@@ -262,6 +262,7 @@ impl Workbench {
     fn reopen_onboarding(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.onboarding = None;
         self.onboarding_reopened = true;
+        self.settings_yield_centre = true;
         self.ensure_onboarding(cx);
         cx.notify();
     }
@@ -284,6 +285,7 @@ impl Workbench {
         self.whats_new_unread = Some(false);
         self.onboarding = None;
         self.onboarding_reopened = true;
+        self.settings_yield_centre = true;
         self.attach_onboarding(view, cx);
         cx.notify();
     }
