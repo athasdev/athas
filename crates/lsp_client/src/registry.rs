@@ -257,18 +257,39 @@ fn node_entrypoint(package_root: &Path, command: &str) -> Option<PathBuf> {
     Some(package_root.join(relative)).filter(|path| path.is_file())
 }
 
+/// Whether `file_name` is the executable a manifest calls `name`. An archive spells the name its
+/// own way -- OmniSharp's Linux build ships `OmniSharp` -- and Windows adds an extension, so the
+/// installer keeps whichever name the archive had and the search has to allow for both
+/// (athasdev/athas#873).
+fn is_binary_named(file_name: &str, name: &str) -> bool {
+    if file_name.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    cfg!(windows)
+        && file_name
+            .rsplit_once('.')
+            .is_some_and(|(stem, extension)| stem.eq_ignore_ascii_case(name) && ["exe", "cmd", "bat"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
+}
+
 /// An executable called `name` in `dir` or a few levels below (release archives nest a `bin/`).
 fn find_binary(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     let direct = dir.join(name);
     if is_executable(&direct) {
         return Some(direct);
     }
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|entry| entry.path()).collect();
+    entries.sort();
+    let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = entries.into_iter().partition(|path| path.is_dir());
+    let named = files
+        .into_iter()
+        .find(|path| path.file_name().and_then(|file_name| file_name.to_str()).is_some_and(|file_name| is_binary_named(file_name, name)) && is_executable(path));
+    if named.is_some() {
+        return named;
+    }
     if depth == 0 {
         return None;
     }
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
-    entries.sort();
-    entries.into_iter().find_map(|sub| find_binary(&sub, name, depth - 1))
+    dirs.into_iter().find_map(|sub| find_binary(&sub, name, depth - 1))
 }
 
 /// The folder a server should treat as the workspace for `file`: the project the workbench gave,
@@ -343,6 +364,27 @@ mod tests {
         assert_eq!(package_identity("@vue/language-server@2.1"), "@vue/language-server");
         assert_eq!(package_identity("pyright@1.1.400"), "pyright");
         assert_eq!(package_identity("gopls"), "gopls");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_a_binary_the_archive_spelled_its_own_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("com.code.athas");
+        let paths = SearchPaths { path_dirs: Vec::new(), athas_data_dirs: vec![data.clone()] };
+        // OmniSharp's release archives ship `OmniSharp`, beside files that only start with the
+        // name; the manifest calls the server `omnisharp` (athasdev/athas#873).
+        std::fs::create_dir_all(data.join("tools/binary/omnisharp")).unwrap();
+        std::fs::write(data.join("tools/binary/omnisharp/OmniSharp.dll"), "not it").unwrap();
+        executable(&data.join("tools/binary/omnisharp/OmniSharp"));
+        // The spelling that comes back is the filesystem's: a case-insensitive one answers to the
+        // lowercase name the manifest asked for.
+        let program = resolve(&entry("binary", "omnisharp", None), &paths).expect("omnisharp is installed").program;
+        assert_eq!(program.parent(), Some(data.join("tools/binary/omnisharp").as_path()));
+        assert!(program.file_name().unwrap().to_string_lossy().eq_ignore_ascii_case("omnisharp"), "{program:?}");
+        assert!(is_binary_named("OmniSharp", "omnisharp"));
+        assert!(!is_binary_named("OmniSharp.dll", "omnisharp"));
+        assert_eq!(is_binary_named("omnisharp.exe", "omnisharp"), cfg!(windows));
     }
 
     #[cfg(unix)]
