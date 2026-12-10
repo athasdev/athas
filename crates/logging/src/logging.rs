@@ -87,8 +87,31 @@ fn init_in(dir: &Path, level: LevelFilter) -> std::io::Result<PathBuf> {
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(level.max(LevelFilter::Warn));
     }
+    log_panics();
     log::info!("Athas {} started", env!("CARGO_PKG_VERSION"));
     Ok(path)
+}
+
+/// Writes a panic into the log before the process goes down. A panic reaches the log as stderr
+/// on Unix, where [`redirect_stderr`] sends it there, but a Windows build has nowhere to print
+/// to: its log simply stopped at the last record before the crash, which is all a report of one
+/// could say (athasdev/athas#874). Logging it is the same line on every platform, and the hook
+/// the crash reporter installs afterwards chains to this one.
+fn log_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "Box<dyn Any>".to_string());
+        match info.location() {
+            Some(location) => log::error!(target: "athas::panic", "panicked at {location}: {message}"),
+            None => log::error!(target: "athas::panic", "panicked: {message}"),
+        }
+        previous(info);
+    }));
 }
 
 /// Sets a large log aside under a dated name and drops the oldest set-aside ones.
