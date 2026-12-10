@@ -234,7 +234,6 @@ enum Section {
     Staged,
     Changes,
     Untracked,
-    History,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1743,12 +1742,6 @@ impl GitPanel {
         Some(ui::DraggedResource::new(git_diff::DIFF_KIND, git_diff::diff_id(repo.as_deref(), &target), target.title(), file.name.clone(), ui::IconName::GitDiff))
     }
 
-    pub(crate) fn commit_drag(&self, commit: &Commit) -> ui::DraggedResource {
-        let title = format!("{} {}", model::short_hash(&commit.hash), commit.summary);
-        let repo = self.repo_root();
-        ui::DraggedResource::new(git_diff::COMMIT_KIND, git_diff::commit_id(repo.as_deref(), &commit.hash), title.clone(), title, ui::IconName::GitCommit)
-    }
-
     fn open_blame(&mut self, file: &ChangeFile, cx: &mut Context<Self>) {
         git_diff::open_blame(cx, self.repo_root().as_deref(), &file.path);
     }
@@ -2720,6 +2713,15 @@ mod tests {
             panic!("timed out");
         };
         wait(cx, &|cx| paths(cx) == ["a.txt"]);
+        // The numbers are a second read, after the file list: the status is answered without
+        // waiting for the diff behind them.
+        let counted = |cx: &mut TestAppContext| {
+            store.read_with(cx, |store, _| match store.status() {
+                Some(Ok(tree)) => tree.stats.len(),
+                _ => 0,
+            })
+        };
+        wait(cx, &|cx| counted(cx) == 1);
         let generation = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root.join("a.txt")).map(|(_, state)| state.generation));
         let first = generation(cx).expect("the read is published");
         let changed_files = |cx: &mut TestAppContext| cx.update(|cx| workbench_api::repository_state(cx, &root).map(|(_, state)| state.changed_files));
@@ -2736,6 +2738,48 @@ mod tests {
         assert!(changes.get() >= 2);
         assert!(matches!(pending.try_recv(), Ok(Some(Ok(tree))) if tree.files.len() == 2));
         assert_eq!(changed_files(cx), Some(2));
+    }
+
+    #[gpui::test]
+    fn the_changes_list_is_the_rows_it_draws(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
+        git(dir.path(), &["add", "b.txt"]);
+        std::fs::write(dir.path().join("c.txt"), "untracked\n").unwrap();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.file_count() == 3 && !panel.reloading));
+
+        let names = |cx: &mut gpui::VisualTestContext| {
+            panel.update(cx, |panel, cx| {
+                panel.changes_rows(cx);
+                panel
+                    .rows
+                    .iter()
+                    .map(|row| match row {
+                        crate::view::ChangeRow::Header(section) => format!("[{}]", GitPanel::section_title(*section)),
+                        crate::view::ChangeRow::Folder { dir, .. } => format!("<{dir}>"),
+                        crate::view::ChangeRow::File { file, .. } => file.name.clone(),
+                        crate::view::ChangeRow::More(count) => format!("+{count}"),
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(names(cx), ["[Staged]", "b.txt", "[Changes]", "a.txt", "[Untracked]", "c.txt"]);
+
+        // A folded section keeps its caption and drops its files.
+        panel.update(cx, |panel, cx| panel.toggle_section(Section::Changes, cx));
+        assert_eq!(names(cx), ["[Staged]", "b.txt", "[Changes]", "[Untracked]", "c.txt"]);
+        panel.update(cx, |panel, cx| panel.toggle_section(Section::Changes, cx));
+
+        // The filter narrows the files, and the rows follow it without anything else changing.
+        panel.update(cx, |panel, cx| panel.filter_input.update(cx, |input, cx| input.set_text("c.txt".to_string(), cx)));
+        assert_eq!(names(cx), ["[Staged]", "[Changes]", "[Untracked]", "c.txt"]);
     }
 
     #[gpui::test]

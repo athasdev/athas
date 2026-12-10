@@ -179,6 +179,12 @@ impl Workbench {
     }
 
     pub fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_open_at(None, window, cx);
+    }
+
+    /// Quick open, opened on `section` rather than on Files: History is the Agents section of
+    /// it, so there is one list of chats rather than a screen of its own that drifts from it.
+    pub(crate) fn quick_open_at(&mut self, section: Option<palette::QuickOpenSection>, window: &mut Window, cx: &mut Context<Self>) {
         if self.select_next_in_open_picker::<QuickOpenDelegate>(cx) {
             return;
         }
@@ -192,6 +198,11 @@ impl Workbench {
                 id: session.id.0.clone(),
                 title: session.title.clone(),
                 project: session.project.as_ref().and_then(|id| self.state.project(id)).map(|project| project.name.clone()),
+                mark: Some(match agent_ui::model_vendor::agent_mark_source(&session.agent) {
+                    Some(agent_ui::model_vendor::AgentMark::Art(path)) => palette::QuickOpenMark::Art(path),
+                    Some(agent_ui::model_vendor::AgentMark::Glyph(path)) => palette::QuickOpenMark::Glyph(path),
+                    None => palette::QuickOpenMark::Icon(agent_ui::model_vendor::provider_icon(&session.agent)),
+                }),
             })
             .collect();
         let tabs = self.quick_open_tabs();
@@ -246,6 +257,10 @@ impl Workbench {
         })
         .with_tabs(tabs)
         .with_agents(agents);
+        let delegate = match section {
+            Some(section) => delegate.with_section(section),
+            None => delegate,
+        };
         let delegate = match self.state.active_project().map(|project| PathBuf::from(&project.path)) {
             Some(root) => {
                 let github_root = root.clone();

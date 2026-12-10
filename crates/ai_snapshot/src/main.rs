@@ -6,6 +6,7 @@
 //! `api-keys` (the API key dialog; `ai-settings` with `ATHAS_SNAPSHOT_MCP_EDITOR` set to a server id or `new` opens the MCP server dialog) or `model-menu` (a long model menu; `ATHAS_SNAPSHOT_TYPE` types into it); `ATHAS_SNAPSHOT_INTEGRATION` (`skills`, `skills:catalog`) shows an Integrations view in `ai-settings`, `ATHAS_SNAPSHOT_REVEAL` (`mcp:github`) reveals an installed row there. The model service and files the scenes show are local stand-ins:
 //! a mock HTTP server and a temporary folder; nothing reaches a real API or the keychain.
 //!
+//! `ATHAS_SNAPSHOT_FRAMES=30` draws the scene that many times and prints what a frame costs.
 //! `ATHAS_AGENT_FIXTURE` sets the session's transcript (see `agent_ui::SessionView`),
 //! `ATHAS_SNAPSHOT_COMPOSER_MENU` (`effort` or `preferences`) opens a composer menu,
 //! `ATHAS_SNAPSHOT_CHANGES` opens the Changes sidebar in the session's side column (`all` for
@@ -21,7 +22,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use agent_ui::{
-    AiSettingsView, HistoryView, ReviewView, SessionInfo, SessionView,
+    AiSettingsView, ReviewView, SessionInfo, SessionView,
     agent_registry::AgentRegistry,
     inline_edit::{InlineEditPrompt, InlineEditRequest},
     review::{FileChange, Store},
@@ -180,34 +181,6 @@ fn main() -> Result<()> {
 
     let window = cx.open_window(size(px(width), px(height)), |window, cx| {
         cx.new(|cx| match scene.as_str() {
-            "history" => {
-                let dir = std::env::var("ATHAS_HISTORY_DIR").map(PathBuf::from).ok();
-                let history = cx.new(|cx| HistoryView::with_dir(dir, window, cx));
-                if std::env::var_os("ATHAS_SNAPSHOT_AGENT_SESSIONS").is_some() {
-                    let session = |agent: &str, id: &str, title: &str, at: &str| agent_ui::outside_sessions::OutsideSession {
-                        agent: agent.into(),
-                        session_id: id.into(),
-                        title: title.into(),
-                        updated_at: at.into(),
-                        deletable: agent == "claude-code",
-                    };
-                    let page = agent_ui::outside_sessions::SessionPage {
-                        sessions: vec![
-                            session("claude-code", "cli-1", "Fix the flaky login test", "2026-11-13T09:00:00Z"),
-                            session("claude-code", "cli-2", "Add retries to the HTTP client", "2026-11-12T16:30:00Z"),
-                            session("codex", "th-1", "Explain the build cache", "2026-11-10T11:00:00Z"),
-                        ],
-                        next: vec![("claude-code".into(), "page-2".into())],
-                        errors: std::env::var("ATHAS_SNAPSHOT_AGENT_SESSIONS_ERROR").ok().into_iter().collect(),
-                    };
-                    let holders = [("cli-2".to_string(), "athas-session".to_string())].into_iter().collect();
-                    history.update(cx, |history, cx| {
-                        history.set_project(Some(project.clone()), cx);
-                        history.show_agent_sessions(page, holders, cx);
-                    });
-                }
-                Root { centre: history.into(), dock: None, page: false }
-            }
             "review" => {
                 let review = cx.new(|cx| ReviewView::new("snapshot".into(), "Add retries to the HTTP client".into(), cx));
                 Root { centre: review.into(), dock: None, page: false }
@@ -416,6 +389,19 @@ fn main() -> Result<()> {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(60));
         }
+    }
+    // `ATHAS_SNAPSHOT_FRAMES=30`: draw the scene that many times over and say what a frame
+    // costs, so a view that builds too much per frame shows up as a number instead of a hunch.
+    if let Ok(frames) = std::env::var("ATHAS_SNAPSHOT_FRAMES").map(|frames| frames.parse::<u32>().unwrap_or(30))
+        && frames > 0
+    {
+        let started = std::time::Instant::now();
+        for _ in 0..frames {
+            cx.update_window(window.into(), |_, window, _| window.refresh())?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into()).context("drawing the window")?;
+        }
+        println!("{:.1} ms a frame over {frames} frames", started.elapsed().as_secs_f64() * 1000. / frames as f64);
     }
     let image = cx.capture_screenshot(window.into()).context("capturing the window")?;
     image.save(&out).with_context(|| format!("writing {out}"))?;

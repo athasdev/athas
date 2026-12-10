@@ -13,8 +13,8 @@ use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize
 
 use crate::{
     DraftKind, GitPanel, GitSection, RepoState, Section,
-    model::{self, ChangeFile, can_discard, filter_files, matches_query, plural, short_hash, status_letter},
-    repository::{Commit, FileStatus, RemoteOp},
+    model::{self, ChangeFile, can_discard, filter_files, plural, short_hash, status_letter},
+    repository::{FileStatus, RemoteOp},
 };
 
 /// How many rows one repository shows in the multi-repository panel, where it has no scroll of
@@ -577,56 +577,66 @@ impl GitPanel {
     }
 
     /// The buttons a section header shows on hover.
+    ///
+    /// Each one looks its files up when it is pressed rather than carrying a copy of them: the
+    /// header is drawn every frame, and a copy of a section meant copying every changed file in
+    /// it, three times over, sixty times a second.
     fn section_actions(&self, section: Section, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match section {
             Section::Conflicts => {
-                let all = self.groups.conflicts().to_vec();
                 vec![
-                    row_button("git-resolve-all", IconName::Plus, "Mark all resolved", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
-                        .into_any_element(),
+                    row_button("git-resolve-all", IconName::Plus, "Mark all resolved", cx, move |this, _, _, cx| {
+                        let all = this.groups.conflicts().to_vec();
+                        this.stage_checked(all, cx)
+                    })
+                    .into_any_element(),
                 ]
             }
             Section::Staged => {
-                let all = self.groups.staged.clone();
                 vec![
                     row_button("git-review-staged", IconName::GitDiff, "Review staged", cx, |this, _, _, cx| this.view_all(git_diff::Scope::Staged, cx))
                         .into_any_element(),
-                    row_button("git-unstage-all", IconName::Minus, "Unstage all", cx, move |this, _, _, cx| this.set_staged(all.clone(), false, cx))
-                        .into_any_element(),
+                    row_button("git-unstage-all", IconName::Minus, "Unstage all", cx, move |this, _, _, cx| {
+                        let all = this.groups.staged.clone();
+                        this.set_staged(all, false, cx)
+                    })
+                    .into_any_element(),
                 ]
             }
             Section::Changes => {
-                let all = self.groups.split_unstaged().0.to_vec();
-                let discardable: Vec<ChangeFile> = all.iter().filter(|file| can_discard(file)).cloned().collect();
                 vec![
                     row_button("git-stash-all", IconName::Stack, "Stash all", cx, |this, _, _, cx| this.stash("WIP from sidebar".into(), None, cx))
                         .into_any_element(),
                     row_button("git-discard-all", IconName::ArrowCounterClockwise, "Discard all", cx, move |this, event, window, cx| {
-                        this.confirm_discard(discardable.clone(), below(event), window, cx)
+                        let discardable: Vec<ChangeFile> = this.groups.split_unstaged().0.iter().filter(|file| can_discard(file)).cloned().collect();
+                        this.confirm_discard(discardable, below(event), window, cx)
                     })
                     .into_any_element(),
-                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
-                        .into_any_element(),
+                    row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| {
+                        let all = this.groups.split_unstaged().0.to_vec();
+                        this.stage_checked(all, cx)
+                    })
+                    .into_any_element(),
                 ]
             }
             Section::Untracked => {
-                let all = self.groups.split_unstaged().1.to_vec();
                 vec![
-                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
-                        .into_any_element(),
+                    row_button("git-stage-untracked", IconName::Plus, "Stage all", cx, move |this, _, _, cx| {
+                        let all = this.groups.split_unstaged().1.to_vec();
+                        this.stage_checked(all, cx)
+                    })
+                    .into_any_element(),
                 ]
             }
-            Section::History => Vec::new(),
         }
     }
 
-    fn section_title(section: Section) -> &'static str {
+    pub(crate) fn section_title(section: Section) -> &'static str {
         match section {
             Section::Conflicts => "Conflicts",
             Section::Staged => "Staged",
             Section::Changes => "Changes",
             Section::Untracked => "Untracked",
-            Section::History => "History",
         }
     }
 
@@ -636,14 +646,7 @@ impl GitPanel {
             Section::Staged => self.groups.staged.len(),
             Section::Changes => self.groups.split_unstaged().0.len(),
             Section::Untracked => self.groups.split_unstaged().1.len(),
-            Section::History => self.commits.len(),
         }
-    }
-
-    /// The History search field shows in the section's sticky area once there are more than five
-    /// commits.
-    fn section_has_toolbar(&self, section: Section) -> bool {
-        section == Section::History && self.commits.len() > 5
     }
 
     /// A section's caption, there only when the panel has more than one group. It tells the
@@ -659,11 +662,6 @@ impl GitPanel {
             header = header.trailing(div().flex().items_center().gap(px(2.)).children(actions));
         }
         header.into_any_element()
-    }
-
-    /// The History search bar under its header.
-    fn render_history_toolbar(&self) -> gpui::Div {
-        div().h(bar_height()).pl(px(16.)).pr(px(8.)).flex().items_center().child(self.history_filter_input.clone())
     }
 
     /// The Changes list, flattened into rows: the sections that have files, each with its
@@ -706,7 +704,6 @@ impl GitPanel {
                 Section::Staged => filter_files(&self.groups.staged, query),
                 Section::Changes => filter_files(all_changed, query),
                 Section::Untracked => filter_files(all_untracked, query),
-                Section::History => Vec::new(),
             };
             self.push_file_rows(&mut rows, section, &files);
         }
@@ -724,7 +721,7 @@ impl GitPanel {
             Section::Conflicts => "conflicts",
             Section::Staged => "staged",
             Section::Untracked => "untracked",
-            Section::Changes | Section::History => "changes",
+            Section::Changes => "changes",
         };
         for (dir, files) in model::folder_groups(files) {
             let nested = !dir.is_empty();
@@ -743,7 +740,8 @@ impl GitPanel {
     /// The rows the virtualised list asks for, by their place in [`GitPanel::rows`].
     fn render_change_rows(&mut self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let colors = cx.theme().colors.clone();
-        range.filter_map(|index| self.rows.get(index).cloned()).map(|row| self.render_change_row(&row, &colors, cx)).collect()
+        let panel = &*self;
+        range.filter_map(|index| panel.rows.get(index)).map(|row| panel.render_change_row(row, &colors, cx)).collect()
     }
 
     fn render_change_row(&self, row: &ChangeRow, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -770,13 +768,17 @@ impl GitPanel {
                 .when(*nested, |this| this.pl(metrics::sidebar_inset() + px(12.)))
                 .child(self.render_file_row(file, *show_dir, colors, cx))
                 .into_any_element(),
-            ChangeRow::More(count) => inset(div())
+            ChangeRow::More(count) => div()
+                .flex()
+                .flex_none()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .h(metrics::list_row())
                 .px(metrics::sidebar_inset() + px(6.))
                 .text_size(typography::text_caption())
                 .text_color(colors.subtle_foreground)
-                .child(format!("{} more — open this repository to see {}", count, if *count == 1 { "it" } else { "them" }))
+                .child(div().min_w_0().truncate().child(format!("{count} more — filter to reach them")))
                 .into_any_element(),
         }
     }
@@ -917,136 +919,6 @@ impl GitPanel {
                 this.show_menu("git-compare", entries, below(event), Anchor::TopRight, window, cx);
             }))
             .into_any_element()
-    }
-
-    fn render_history(&self, now: i64, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let (ahead, _) = self.ahead_behind();
-        let query = self.history_filter_input.read(cx).text().trim().to_lowercase();
-        let commits: Vec<&Commit> = self
-            .commits
-            .iter()
-            .filter(|commit| {
-                query.is_empty()
-                    || matches_query(
-                        &query,
-                        [commit.summary.as_str(), commit.description.as_deref().unwrap_or(""), commit.author.as_str(), commit.email.as_str(), commit.hash.as_str()],
-                    )
-            })
-            .collect();
-        let count = commits.len();
-        let rows = commits.into_iter().enumerate().map(|(index, commit)| {
-            let unpushed = query.is_empty() && index < ahead;
-            let selected = self.open_commit.as_deref() == Some(commit.hash.as_str());
-            let hash = commit.hash.clone();
-            let base = commit.hash.clone();
-            let open = commit.clone();
-            let expanded = selected.then(|| {
-                let totals = self.open_commit_totals;
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .flex_col()
-                    .children(commit.description.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(|description| {
-                        div()
-                            .mb(px(8.))
-                            .text_size(typography::text_sm())
-                            .line_height(px(16.))
-                            .text_color(colors.muted_foreground)
-                            .line_clamp(6)
-                            .child(description.to_string())
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(typography::text_caption())
-                            .text_color(colors.subtle_foreground)
-                            .children(totals.map(|totals| {
-                                div().flex_none().child(format!("{} file{}", totals.files, if totals.files == 1 { "" } else { "s" }))
-                            }))
-                            .children(totals.and_then(|totals| diff_numbers(totals.additions, totals.deletions, colors)))
-                            .child(
-                                div()
-                                    .ml_auto()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(2.))
-                                    .child(div().font_family(typography::MONO_FONT).child(short_hash(&commit.hash).to_string()))
-                                    .child(row_button(format!("copy-{hash}"), IconName::Copy, "Copy commit hash", cx, move |this, _, _, cx| {
-                                        this.copy(hash.clone(), cx)
-                                    }))
-                                    .child(row_button(
-                                        format!("branch-{base}"),
-                                        IconName::GitBranch,
-                                        "New branch from this commit",
-                                        cx,
-                                        move |this, _, window, cx| this.start_branch_draft(Some(base.clone()), window, cx),
-                                    )),
-                            ),
-                    )
-            });
-            let dot = div().flex_none().size(px(6.)).rounded_full().bg(colors.primary);
-            let copy_hash = commit.hash.clone();
-            let branch_base = commit.hash.clone();
-            let actions = div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .child(row_button(format!("hover-copy-{}", commit.hash), IconName::Copy, "Copy commit hash", cx, move |this, _, _, cx| this.copy(copy_hash.clone(), cx)))
-                .child(row_button(format!("hover-branch-{}", commit.hash), IconName::GitBranch, "New branch from this commit", cx, move |this, _, window, cx| {
-                    this.start_branch_draft(Some(branch_base.clone()), window, cx)
-                }));
-            let item = ui::SidebarListItem::new(SharedString::from(format!("commit-{}-item", commit.hash)), commit.summary.clone())
-                .leading(ui::Avatar::new(&commit.author).size(px(16.)).image(git_diff::avatar::author_avatar(&commit.email, cx)))
-                .indicator(unpushed.then_some(dot))
-                .detail(commit.author.clone())
-                .trailing(model::relative_date(&commit.date, now))
-                .hover_trailing(actions)
-                .active(selected);
-            div()
-                .id(SharedString::from(format!("commit-{}", commit.hash)))
-                .flex()
-                .flex_col()
-                .w_full()
-                .flex_none()
-                .on_drag(self.commit_drag(&commit), |dragged, _, _, cx| dragged.preview(cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&open, cx)))
-                .child(item)
-                .children(expanded.map(|expanded| div().pl(px(22.)).pr(px(6.)).pb(px(6.)).child(expanded)))
-                .into_any_element()
-        });
-        let accent = colors.accent;
-        let hover = colors.foreground;
-        let searching = !query.is_empty();
-        div()
-            .flex()
-            .flex_col()
-            .children(rows)
-            .when(count == 0, |this| {
-                this.child(
-                    caption(if searching { "No matching commits" } else { "No commits yet" }, colors)
-                        .py(px(16.))
-                        .text_center()
-                        .text_size(typography::text_sm()),
-                )
-            })
-            .when(self.has_more_commits && !searching, |this| {
-                this.child(
-                    div()
-                        .id("git-load-more")
-                        .mt(px(4.))
-                        .py(px(6.))
-                        .rounded(metrics::radius_md())
-                        .text_center()
-                        .text_size(typography::text_sm())
-                        .text_color(colors.subtle_foreground)
-                        .hover(move |style| style.bg(accent).text_color(hover))
-                        .child("Load older commits")
-                        .on_click(cx.listener(|this, _, _, cx| this.load_more_commits(cx))),
-                )
-            })
     }
 
     fn render_branch_draft(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {

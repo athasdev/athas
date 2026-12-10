@@ -135,6 +135,10 @@ pub fn matches_query<'a>(query: &str, candidates: impl IntoIterator<Item = &'a s
 }
 
 pub fn filter_files<'a>(files: &'a [ChangeFile], query: &str) -> Vec<&'a ChangeFile> {
+    // Nothing typed is the usual case and every file matches it, so it never walks the paths.
+    if query.trim().is_empty() {
+        return files.iter().collect();
+    }
     files.iter().filter(|file| matches_query(query, [file.path.as_str()])).collect()
 }
 

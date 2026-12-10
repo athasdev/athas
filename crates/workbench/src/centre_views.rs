@@ -720,22 +720,6 @@ impl Workbench {
                     let view = self.ensure_outline(window, cx);
                     CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
                 }
-                "history" => {
-                    let project = self.state.active_project().filter(|project| !project.is_remote()).map(|project| PathBuf::from(&project.path));
-                    let view = cx.new(|cx| {
-                        let mut view = agent_ui::HistoryView::new(window, cx);
-                        view.set_project(project, cx);
-                        view
-                    });
-                    if let Some(agent) = self.pending_history_agent.take() {
-                        view.update(cx, |view, cx| view.set_agent(agent, cx));
-                    }
-                    let subscription = cx.subscribe_in(&view, window, |this, _, event: &agent_ui::HistoryEvent, window, cx| match event {
-                        agent_ui::HistoryEvent::OpenSession(id) => this.open_session(SessionId(id.clone()), window, cx),
-                        agent_ui::HistoryEvent::ImportSession(session) => this.import_outside_session(session.clone(), cx),
-                    });
-                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: Some(subscription), editor: None, session: None }
-                }
                 "team" => {
                     let view = cx.new(collaboration::TeamView::new);
                     let subscription = cx.subscribe(&view, |this, _, event: &collaboration::TeamViewEvent, cx| match event {

@@ -20,7 +20,6 @@ actions!(
         CycleAgentMode,
         LogOutOfAgent,
         RestartAgent,
-        ImportAgentSession,
         OpenAgentCliInTerminal,
         ShowSessionChanges,
         SetProviderApiKey,
@@ -33,7 +32,6 @@ pub(crate) fn register(cx: &mut App) {
     keymap::register(cx, "ai.cycleAgentMode", CycleAgentMode);
     keymap::register(cx, "ai.logOutOfAgent", LogOutOfAgent);
     keymap::register(cx, "ai.restartAgent", RestartAgent);
-    keymap::register(cx, "ai.importAgentSession", ImportAgentSession);
     keymap::register(cx, "ai.openAgentCliInTerminal", OpenAgentCliInTerminal);
     keymap::register(cx, "ai.showSessionChanges", ShowSessionChanges);
     keymap::register(cx, "ai.setProviderApiKey", SetProviderApiKey);

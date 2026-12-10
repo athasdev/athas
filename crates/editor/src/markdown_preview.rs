@@ -219,6 +219,41 @@ pub struct MarkdownPreview {
     /// against those blocks -- the one that moved focus out of a field and committed it -- is
     /// carried over the write before it is used.
     shift: Option<(usize, isize)>,
+    /// Where each block sat on the page the last time it was drawn: what lets a long document
+    /// draw the blocks around the viewport and leave the rest as the space they took.
+    geometry: Rc<std::cell::RefCell<Geometry>>,
+}
+
+/// The page as it was last laid out, so the next frame can tell what is on screen without
+/// building it. It is dropped whenever the page would lay out differently -- the document
+/// changed, a section folded, the window is a different width -- and the frame after that
+/// measures everything again.
+#[derive(Default)]
+pub(crate) struct Geometry {
+    /// The page's width when the rows were measured.
+    width: f32,
+    /// Each block's top and height on the page, for the blocks that have been drawn.
+    rows: Vec<Option<(f32, f32)>>,
+}
+
+impl Geometry {
+    /// Forgets what was measured: the page is about to lay out differently.
+    fn clear(&mut self, blocks: usize) {
+        self.width = 0.;
+        self.rows.clear();
+        self.rows.resize(blocks, None);
+    }
+
+    fn note(&mut self, index: usize, width: f32, top: f32, height: f32) {
+        if (self.width - width).abs() > 0.5 {
+            let blocks = self.rows.len();
+            self.clear(blocks);
+            self.width = width;
+        }
+        if let Some(slot) = self.rows.get_mut(index) {
+            *slot = Some((top, height));
+        }
+    }
 }
 
 /// Find in the preview (`SearchPopover` over `markdown-preview.tsx`): matches of the query in the
@@ -248,6 +283,7 @@ impl MarkdownPreview {
             caret: None,
             read_only: false,
             shift: None,
+            geometry: Rc::default(),
         }
     }
 
@@ -373,6 +409,7 @@ impl MarkdownPreview {
             return blocks.clone();
         }
         let blocks = Arc::new(markdown::parse(&editor.text()));
+        self.geometry.borrow_mut().clear(blocks.len());
         self.cache = Some((version, blocks.clone()));
         blocks
     }
@@ -1131,6 +1168,7 @@ impl MarkdownPreview {
                         if !this.folded.remove(&start) {
                             this.folded.insert(start);
                         }
+                        this.forget_geometry();
                         cx.notify();
                     }))
             }))
@@ -1164,7 +1202,15 @@ impl MarkdownPreview {
                 .map(|block| block.source.start)
                 .collect(),
         };
+        self.forget_geometry();
         cx.notify();
+    }
+
+    /// The page will lay out differently from the last frame, so what was measured of it is of
+    /// no use: every block is drawn again, and measured again, on the next frame.
+    fn forget_geometry(&self) {
+        let blocks = self.geometry.borrow().rows.len();
+        self.geometry.borrow_mut().clear(blocks);
     }
 
     /// What can be done to a block: what it is, a copy of it, where it sits, and taking it away.
@@ -1321,6 +1367,23 @@ impl Render for MarkdownPreview {
         let find_bar = self.render_find_bar(total, current, &query, cx).map(IntoElement::into_any_element);
         let mut edit_field = edit_field;
         let gap = px(14. * markdown::PREVIEW_FLOW);
+        // What the page is showing, in its own coordinates, with a viewport of slack above and
+        // below so scrolling runs into blocks that are already drawn. A block measured outside
+        // it is left as the space it took: a long document is thousands of blocks, and building
+        // every one of them on every frame is what made a README too heavy to scroll.
+        let scroll_top = -f32::from(self.scroll.offset().y);
+        let viewport = self.scroll.bounds();
+        let viewport_top = f32::from(viewport.top());
+        let viewport_height = f32::from(viewport.size.height).max(1.);
+        let window_top = scroll_top - viewport_height;
+        let window_bottom = scroll_top + viewport_height * 2.;
+        {
+            let mut geometry = self.geometry.borrow_mut();
+            if geometry.rows.len() != blocks.len() {
+                geometry.clear(blocks.len());
+            }
+        }
+        let measured = |index: usize| self.geometry.borrow().rows.get(index).copied().flatten();
         let rows: Vec<(Option<u8>, usize, AnyElement)> = blocks
             .iter()
             .enumerate()
@@ -1336,12 +1399,30 @@ impl Render for MarkdownPreview {
                 {
                     return (level, start, field);
                 }
-                let element = renderer.block(block, cx);
-                let handles = editable.then(|| self.render_block_handles(index, block.source.clone(), level.map(|_| start), cx));
-                if reveal != Some(index) && handles.is_none() {
-                    return (level, start, element);
+                // A heading left out is still a heading: the fold below it hangs off the row's
+                // level and where it starts, not off the element. The block being revealed is
+                // drawn wherever it is, because the scroll to it is measured from the row.
+                if reveal != Some(index)
+                    && let Some((top, height)) = measured(index)
+                    && (top + height < window_top || top > window_bottom)
+                {
+                    return (level, start, div().h(px(height)).into_any_element());
                 }
+                let element = renderer.block(block, cx);
                 let bounds = reveal_bounds.clone();
+                let geometry = self.geometry.clone();
+                // Each drawn row says where it sat and how tall it was, so the next frame knows
+                // what it can leave out.
+                let measure = gpui::canvas(
+                    move |area, _, _| {
+                        let top = f32::from(area.origin.y) - viewport_top + scroll_top;
+                        geometry.borrow_mut().note(index, f32::from(area.size.width), top, f32::from(area.size.height));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full();
+                let handles = editable.then(|| self.render_block_handles(index, block.source.clone(), level.map(|_| start), cx));
                 let dropped = block.source.clone();
                 // The gutter is part of the row, reaching back into the page's left padding, so
                 // the pointer never leaves the block on its way to the handles.
@@ -1356,6 +1437,7 @@ impl Render for MarkdownPreview {
                     .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| this.drop_paths(Some(dropped.clone()), paths, cx)))
                     .children(handles)
                     .child(div().flex_1().min_w_0().child(element))
+                    .child(measure)
                     .when(reveal == Some(index), |this| {
                         this.child(gpui::canvas(move |area, _, _| bounds.set(Some(area)), |_, _, _, _| {}).absolute().size_full())
                     })

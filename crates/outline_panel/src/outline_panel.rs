@@ -7,12 +7,11 @@ mod outline_picker;
 
 pub use outline_picker::OutlinePickerDelegate;
 
-use ui::WithScrollbar as _;
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use editor::{Editor, LspEvent};
 use ui::scale::px;
-use gpui::{Anchor, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*,};
+use gpui::{Anchor, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, point, prelude::*,};
 use lsp_client::lsp::{self, DocumentSymbolResponse, SymbolKind};
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, InputAppearance, MenuEntry, MenuItem, OpenMenu, PaneTitle, TextInput, TextInputEvent, pane_header, typography};
@@ -184,20 +183,6 @@ pub fn symbol_at_line(symbols: &[Symbol], line: u32) -> Option<Vec<usize>> {
     Some(path)
 }
 
-/// The scroll top that brings a row fully into view with `padding` to spare, or `None` when it
-/// already is (`outline-scroll.ts`).
-pub fn reveal_scroll_top(scroll_top: f32, viewport_top: f32, viewport_bottom: f32, row_top: f32, row_bottom: f32, padding: f32) -> Option<f32> {
-    let visible_top = viewport_top + padding;
-    let visible_bottom = viewport_bottom - padding;
-    if row_top < visible_top {
-        return Some((scroll_top - (visible_top - row_top)).max(0.));
-    }
-    if row_bottom > visible_bottom {
-        return Some((scroll_top + row_bottom - visible_bottom).max(0.));
-    }
-    None
-}
-
 fn kind_icon(kind: SymbolKind) -> IconName {
     match kind {
         SymbolKind::FUNCTION | SymbolKind::METHOD | SymbolKind::CONSTRUCTOR => IconName::Function,
@@ -225,11 +210,21 @@ pub struct OutlinePanel {
     /// The row keyboard navigation is on.
     selected: Option<usize>,
     kind_menu: Option<OpenMenu>,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
+    /// The tree flattened into the rows the list draws, and what it was built from. Rebuilding
+    /// it copies every symbol, so it is rebuilt when the symbols, the folds or a filter change
+    /// and not once a frame.
+    rows: Vec<Row>,
+    rows_key: Option<(u64, String)>,
+    rows_epoch: u64,
     /// A row to bring into view once the list has been laid out.
     reveal: Option<usize>,
     /// The caret's symbol when last drawn, so the list follows it as it moves.
     last_active: Option<Vec<usize>>,
+    /// What the rows mark as they are drawn: the caret's symbol, and the row the keyboard is
+    /// on. Worked out in `render`, where the list's own rows cannot read the editor.
+    active_path: Option<Vec<usize>>,
+    keyboard_row: Option<usize>,
     /// Whether the last request found a server that answers.
     supported: bool,
     loading: bool,
@@ -269,9 +264,14 @@ impl OutlinePanel {
             kinds: KindFilter::ALL.into_iter().collect(),
             selected: None,
             kind_menu: None,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
+            rows: Vec::new(),
+            rows_key: None,
+            rows_epoch: 0,
             reveal: None,
             last_active: None,
+            active_path: None,
+            keyboard_row: None,
             supported: false,
             loading: false,
             refresh: None,
@@ -292,6 +292,7 @@ impl OutlinePanel {
         self.editor_subscriptions.clear();
         self.symbols.clear();
         self.collapsed.clear();
+        self.invalidate_rows();
         self.supported = false;
         if let Some(editor) = &editor {
             self.editor_subscriptions.push(cx.subscribe(editor, |panel, _, event: &LspEvent, cx| {
@@ -331,6 +332,7 @@ impl OutlinePanel {
                 panel.supported = response.is_some();
                 if let Some(response) = response {
                     panel.symbols = response.map(symbols_from_response).unwrap_or_default();
+                    panel.invalidate_rows();
                 }
                 cx.notify();
             })
@@ -338,9 +340,20 @@ impl OutlinePanel {
         }));
     }
 
-    fn rows(&self, cx: &App) -> Vec<Row> {
-        let filter = self.filter.read(cx).text().to_string();
-        visible_rows(&filter_kinds(&self.symbols, &self.kinds), &self.collapsed, filter.trim())
+    /// The rows have to be built again: the symbols, the folds or the kinds behind them
+    /// changed. The filter is part of the key, so typing in it needs no call.
+    fn invalidate_rows(&mut self) {
+        self.rows_epoch += 1;
+    }
+
+    /// The flattened tree, built only when what it is made of changed.
+    fn rows(&mut self, cx: &App) -> &[Row] {
+        let key = (self.rows_epoch, self.filter.read(cx).text().to_string());
+        if self.rows_key.as_ref() != Some(&key) {
+            self.rows = visible_rows(&filter_kinds(&self.symbols, &self.kinds), &self.collapsed, key.1.trim());
+            self.rows_key = Some(key);
+        }
+        &self.rows
     }
 
     fn open_kind_menu(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,6 +365,7 @@ impl OutlinePanel {
                 move |_, cx| {
                     weak.update(cx, |panel, cx| {
                         panel.kinds = KindFilter::ALL.into_iter().collect();
+                        panel.invalidate_rows();
                         cx.notify();
                     })
                     .ok();
@@ -363,6 +377,7 @@ impl OutlinePanel {
             let weak = weak.clone();
             MenuEntry::from(MenuItem::new(kind.label()).icon(kind.icon()).checked(self.kinds.contains(&kind)).on_select(move |_, cx| {
                 weak.update(cx, |panel, cx| {
+                    panel.invalidate_rows();
                     if !panel.kinds.remove(&kind) {
                         panel.kinds.insert(kind);
                     }
@@ -394,13 +409,12 @@ impl OutlinePanel {
             cx.stop_propagation();
             return;
         }
-        let rows = self.rows(cx);
-        if rows.is_empty() {
+        if self.rows(cx).is_empty() {
             return;
         }
-        let last = rows.len() - 1;
+        let last = self.rows.len() - 1;
         let current = self.selected.unwrap_or(0).min(last);
-        let row = &rows[current];
+        let row = self.rows[current].clone();
         let selected = match key {
             "down" => Some((current + 1).min(last)),
             "up" => Some(current.saturating_sub(1)),
@@ -413,15 +427,17 @@ impl OutlinePanel {
             }
             "right" if row.has_children && self.collapsed.contains(&row.path) => {
                 self.collapsed.remove(&row.path);
+                self.invalidate_rows();
                 Some(current)
             }
             "left" if row.has_children && !self.collapsed.contains(&row.path) => {
                 self.collapsed.insert(row.path.clone());
+                self.invalidate_rows();
                 Some(current)
             }
             "left" if row.path.len() > 1 => {
                 let parent = &row.path[..row.path.len() - 1];
-                rows.iter().position(|candidate| candidate.path == parent).or(Some(current))
+                self.rows.iter().position(|candidate| candidate.path == parent).or(Some(current))
             }
             _ => return,
         };
@@ -433,19 +449,64 @@ impl OutlinePanel {
         cx.notify();
     }
 
+    /// Brings the row waiting to be revealed into view; the list does the measuring.
     fn reveal_row(&mut self) {
-        let Some(index) = self.reveal else { return };
-        let Some(row) = self.scroll.bounds_for_item(index) else { return };
-        self.reveal = None;
-        let viewport = self.scroll.bounds();
-        let offset = self.scroll.offset();
-        let scroll_top = -f32::from(offset.y);
-        let row_top = f32::from(row.top()) - scroll_top;
-        let row_bottom = f32::from(row.bottom()) - scroll_top;
-        if let Some(top) = reveal_scroll_top(scroll_top, f32::from(viewport.top()), f32::from(viewport.bottom()), row_top, row_bottom, 4.) {
-            let max = f32::from(self.scroll.max_offset().y);
-            self.scroll.set_offset(point(offset.x, -px(top.min(max))));
+        if let Some(index) = self.reveal.take() {
+            self.scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
         }
+    }
+
+    /// The rows the list asks for, by their place in [`OutlinePanel::rows`].
+    fn render_rows(&mut self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let colors = cx.theme().colors.clone();
+        range.filter_map(|index| self.rows.get(index).cloned().map(|row| (index, row))).map(|(index, row)| self.render_row(index, &row, &colors, cx)).collect()
+    }
+
+    fn render_row(&self, index: usize, row: &Row, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let is_active = self.active_path.as_ref() == Some(&row.path);
+        let is_selected = self.keyboard_row == Some(index);
+        let collapsed = self.collapsed.contains(&row.path);
+        let toggle_path = row.path.clone();
+        let selection = row.symbol.selection;
+        div()
+            .id(("outline-row", index))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .pl(px(6. + row.depth as f32 * 14.))
+            .pr(px(8.))
+            .rounded(ui::metrics::radius_md())
+            .text_size(typography::text_sm())
+            .map(|this| ui::sidebar_row(this, is_active, false, cx))
+            .when(is_selected, |this| this.border_1().border_color(colors.focus_ring))
+            .on_click(cx.listener(move |panel, _, window, cx| {
+                panel.selected = Some(index);
+                panel.jump(selection, window, cx);
+            }))
+            .child(
+                div()
+                    .id(("outline-toggle", index))
+                    .flex_none()
+                    .w(px(12.))
+                    .when(row.has_children, |this| {
+                        this.child(Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).size(IconSize::XSmall).color(colors.subtle_foreground))
+                            .on_click(cx.listener(move |panel, _, _, cx| {
+                                cx.stop_propagation();
+                                if !panel.collapsed.remove(&toggle_path) {
+                                    panel.collapsed.insert(toggle_path.clone());
+                                }
+                                panel.invalidate_rows();
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .child(Icon::new(kind_icon(row.symbol.kind)).size(IconSize::XSmall).color(colors.subtle_foreground))
+            .child(div().flex_none().max_w(px(220.)).truncate().child(row.symbol.name.clone()))
+            .children(row.symbol.detail.clone().map(|detail| {
+                div().flex_1().min_w_0().truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(SharedString::from(detail))
+            }))
+            .into_any_element()
     }
 
     /// Open a File: the system file dialog, then the file in the editor.
@@ -476,19 +537,21 @@ impl Render for OutlinePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let filter = self.filter.read(cx).text().to_string();
-        let rows = self.rows(cx);
+        let count = self.rows(cx).len();
         let keyboard_row = self.selected.filter(|_| self.focus_handle.is_focused(window));
         let caret_line = self.editor.as_ref().map(|editor| editor.read(cx).cursor_position().0.saturating_sub(1) as u32);
         let active = caret_line.and_then(|line| symbol_at_line(&self.symbols, line));
         if active != self.last_active {
             if let Some(path) = &active {
-                self.reveal = rows.iter().position(|row| &row.path == path).or(self.reveal);
+                self.reveal = self.rows.iter().position(|row| &row.path == path).or(self.reveal);
             }
             self.last_active = active.clone();
         }
         self.reveal_row();
-        let header = pane_header(cx).child(PaneTitle::new("Outline").icon(IconName::Sitemap).detail(if rows.is_empty() { String::new() } else { rows.len().to_string() }));
-        let body = if rows.is_empty() {
+        self.active_path = active;
+        self.keyboard_row = keyboard_row;
+        let header = pane_header(cx).child(PaneTitle::new("Outline").icon(IconName::Sitemap).detail(if count == 0 { String::new() } else { count.to_string() }));
+        let body = if count == 0 {
             // `outline-sidebar.tsx`: a message (with Open a File when there is nothing to
             // outline), a spinner while symbols load.
             let state = match (&self.editor, self.loading, self.supported) {
@@ -511,51 +574,18 @@ impl Render for OutlinePanel {
             };
             div().flex().flex_1().items_center().justify_center().min_h(px(96.)).px(px(12.)).py(px(24.)).child(content).into_any_element()
         } else {
-            let list = rows.into_iter().enumerate().map(|(index, row)| {
-                let is_active = active.as_ref() == Some(&row.path);
-                let is_selected = keyboard_row == Some(index);
-                let collapsed = self.collapsed.contains(&row.path);
-                let toggle_path = row.path.clone();
-                let selection = row.symbol.selection;
-                div()
-                    .id(("outline-row", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(24.))
-                    .pl(px(6. + row.depth as f32 * 14.))
-                    .pr(px(8.))
-                    .rounded(ui::metrics::radius_md())
-                    .text_size(typography::text_sm())
-                    .map(|this| ui::sidebar_row(this, is_active, false, cx))
-                    .when(is_selected, |this| this.border_1().border_color(colors.focus_ring))
-                    .on_click(cx.listener(move |panel, _, window, cx| {
-                        panel.selected = Some(index);
-                        panel.jump(selection, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .id(("outline-toggle", index))
-                            .flex_none()
-                            .w(px(12.))
-                            .when(row.has_children, |this| {
-                                this.child(Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).size(IconSize::XSmall).color(colors.subtle_foreground))
-                                    .on_click(cx.listener(move |panel, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if !panel.collapsed.remove(&toggle_path) {
-                                            panel.collapsed.insert(toggle_path.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                            }),
-                    )
-                    .child(Icon::new(kind_icon(row.symbol.kind)).size(IconSize::XSmall).color(colors.subtle_foreground))
-                    .child(div().flex_none().max_w(px(220.)).truncate().child(row.symbol.name.clone()))
-                    .children(row.symbol.detail.clone().map(|detail| {
-                        div().flex_1().min_w_0().truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(SharedString::from(detail))
-                    }))
-            });
-            div().id("outline-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(px(6.)).pb(px(6.)).children(list).scrollbar_with(&self.scroll).into_any_element()
+            // Only the rows on screen are built: a large file's outline runs to thousands of
+            // symbols, and every one of them was an element on every frame.
+            ui::with_scrollbar_on(
+                gpui::uniform_list("outline-rows", count, cx.processor(Self::render_rows))
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .px(px(6.))
+                    .pb(px(6.)),
+                ui::Scrollbar::uniform("outline-scrollbar", &self.scroll).flush(),
+                ui::Plane::Page,
+            )
+            .into_any_element()
         };
         let all_kinds = self.kinds.len() == KindFilter::ALL.len();
         let filter_bar = div()
@@ -650,11 +680,4 @@ mod tests {
         assert_eq!(visible_rows(&types, &HashSet::new(), "").iter().map(|row| row.symbol.name.as_str()).collect::<Vec<_>>(), ["Point"]);
     }
 
-    #[test]
-    fn reveal_scrolls_the_least_with_padding() {
-        assert_eq!(reveal_scroll_top(100., 0., 200., 50., 74., 4.), None);
-        assert_eq!(reveal_scroll_top(100., 0., 200., 2., 26., 4.), Some(98.));
-        assert_eq!(reveal_scroll_top(100., 0., 200., 190., 214., 4.), Some(118.));
-        assert_eq!(reveal_scroll_top(1., 0., 200., -30., -6., 4.), Some(0.));
-    }
 }

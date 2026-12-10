@@ -15,6 +15,7 @@
 //! `github:run:step-only`, `github:run:nowrap`, `github:pr`, `github:issue`), `bottom-buffers` (the last tab moved into the
 //! bottom pane) and `bottom-debugger` (Run and Debug in the bottom pane).
 //! Environment:
+//! `ATHAS_SNAPSHOT_FRAMES=30` (draws the scene that many times and prints what a frame costs),
 //! `ATHAS_SNAPSHOT_SCROLLBARS=1` (every overlay scrollbar's thumb shown, as if hovered),
 //! `ATHAS_SNAPSHOT_SETTINGS_PAGE` (the page `settings` opens on), `ATHAS_SNAPSHOT_SETTINGS_JSON`
 //! (settings to start from), `ATHAS_SNAPSHOT_SETTINGS_QUERY`, `ATHAS_SNAPSHOT_WORKSPACE_SECTION`, `ATHAS_SNAPSHOT_KEYBINDINGS_EDIT=1`,
@@ -595,6 +596,19 @@ fn main() -> Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(settle_ms / 6));
         }
     }
+    // `ATHAS_SNAPSHOT_FRAMES=30`: draw the scene that many times over and say what a frame
+    // costs, so a view that builds too much per frame shows up as a number instead of a hunch.
+    if let Ok(frames) = std::env::var("ATHAS_SNAPSHOT_FRAMES").map(|frames| frames.parse::<u32>().unwrap_or(30))
+        && frames > 0
+    {
+        let started = std::time::Instant::now();
+        for _ in 0..frames {
+            cx.update_window(window.into(), |_, window, _| window.refresh())?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into()).context("drawing the window")?;
+        }
+        println!("{:.1} ms a frame over {frames} frames", started.elapsed().as_secs_f64() * 1000. / frames as f64);
+    }
     let image = cx.capture_screenshot(window.into()).context("capturing the window")?;
     image.save(&out).with_context(|| format!("writing {out}"))?;
     println!("{out} {}x{}", image.width(), image.height());
@@ -703,7 +717,6 @@ fn scene_state(scene: &str) -> WorkspaceState {
         "extensions" => state.open_resource("extensions", "", "Integrations"),
         "debugger" => state.open_resource("debugger", "", "Run and Debug"),
         "problems" => state.open_resource("problems", "", "Diagnostics"),
-        "history" => state.open_resource("history", "", "All sessions"),
         "dashboard" => {
             if let Some(project) = state.active_project.clone() {
                 state.open_project_dashboard(&project);

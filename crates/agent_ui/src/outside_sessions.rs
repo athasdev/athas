@@ -105,75 +105,16 @@ pub fn forget_sidebar_session(session_id: &str, cx: &mut App) {
 }
 
 /// Sorts newest first and leaves out sessions an Athas session already holds.
-pub fn without_held(mut sessions: Vec<OutsideSession>, held: &[String]) -> Vec<OutsideSession> {
+fn without_held(mut sessions: Vec<OutsideSession>, held: &[String]) -> Vec<OutsideSession> {
     sessions.retain(|session| !held.contains(&session.session_id));
     sessions.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
     sessions
 }
 
 /// Agent session ids saved Athas sessions hold.
-pub fn held_sessions() -> Vec<String> {
+fn held_sessions() -> Vec<String> {
     let Some(dir) = crate::persistence::sessions_dir() else { return Vec::new() };
-    crate::history::list(&dir)
-        .into_iter()
-        .filter_map(|session| {
-            crate::history::load(&session.id)?.agent_session_id
-        })
-        .collect()
-}
-
-/// The Athas session holding each agent session, by the agent's session id.
-pub fn holders() -> std::collections::HashMap<String, String> {
-    let Some(dir) = crate::persistence::sessions_dir() else { return Default::default() };
-    crate::history::list(&dir)
-        .into_iter()
-        .filter_map(|session| Some((crate::history::load(&session.id)?.agent_session_id?, session.id)))
-        .collect()
-}
-
-/// One page of the agents' own sessions for the history (`agent-sessions-dialog.tsx loadPage`):
-/// what each agent listed, in agent order and newest first within it, and where each agent with
-/// more to list goes on.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SessionPage {
-    pub sessions: Vec<OutsideSession>,
-    /// `(agent, cursor)` for each agent with a next page.
-    pub next: Vec<(String, String)>,
-    /// An installed agent that could not list, as the line the history shows for it
-    /// (`agent-sessions-dialog.tsx FieldError`).
-    pub errors: Vec<String>,
-}
-
-/// The first page from every agent that lists its sessions, or, with `next`, the following page
-/// of each agent that has one. Sessions Athas holds stay in, so they can be opened.
-#[cfg(not(target_family = "wasm"))]
-pub fn list_page(cwd: PathBuf, next: Option<Vec<(String, String)>>, cx: &mut App) -> Task<SessionPage> {
-    let executor = cx.background_executor().clone();
-    cx.background_spawn(async move {
-        let requests: Vec<(String, Option<String>)> = match next {
-            Some(next) => next.into_iter().map(|(agent, cursor)| (agent, Some(cursor))).collect(),
-            None => LISTING_AGENTS.iter().map(|agent| (agent.to_string(), None)).collect(),
-        };
-        let mut page = SessionPage::default();
-        for (agent, cursor) in requests {
-            match list_agent_page(&agent, &cwd, cursor, &executor).await {
-                Ok((mut found, more)) => {
-                    found.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-                    page.sessions.extend(found);
-                    if let Some(more) = more {
-                        page.next.push((agent, more));
-                    }
-                }
-                Err(error) => page.errors.push(format!("Could not list {} sessions: {error}", crate::acp::agents::display_name(&agent))),
-            }
-        }
-        page
-    })
-}
-
-#[cfg(target_family = "wasm")]
-pub fn list_page(_cwd: PathBuf, _next: Option<Vec<(String, String)>>, _cx: &mut App) -> Task<SessionPage> {
-    Task::ready(SessionPage::default())
+    crate::history::list(&dir).into_iter().filter_map(|session| crate::history::load(&session.id)?.agent_session_id).collect()
 }
 
 /// Asks each installed agent that lists its sessions for those in `cwd`. An agent that is not
@@ -199,26 +140,6 @@ pub fn list(_cwd: PathBuf, _cx: &mut App) -> Task<Vec<OutsideSession>> {
 }
 
 /// Deletes one of an agent's own sessions with `session/delete` (`agent-sessions-dialog.tsx`).
-#[cfg(not(target_family = "wasm"))]
-pub fn delete(session: &OutsideSession, cwd: PathBuf, cx: &mut App) -> Task<Result<(), String>> {
-    let executor = cx.background_executor().clone();
-    let (agent, session_id) = (session.agent.clone(), session.session_id.clone());
-    cx.background_spawn(async move {
-        let Some(agent) = connect(&agent, &cwd, &executor).await? else { return Err("The agent is not installed".into()) };
-        let result = if agent.connection.supports_session_delete() {
-            agent.connection.delete_session(&session_id).await.map_err(|error| error.to_string())
-        } else {
-            Err("This agent can't delete its sessions".into())
-        };
-        agent.connection.close();
-        result
-    })
-}
-
-#[cfg(target_family = "wasm")]
-pub fn delete(_session: &OutsideSession, _cwd: PathBuf, _cx: &mut App) -> Task<Result<(), String>> {
-    Task::ready(Err("Agents run in the desktop app".into()))
-}
 
 /// An agent started only to answer about its sessions; dropping it stops it.
 #[cfg(not(target_family = "wasm"))]
@@ -263,18 +184,6 @@ async fn list_agent(agent: &str, cwd: &std::path::Path, executor: &gpui::Backgro
     let deletable = connection.supports_session_delete();
     connection.close();
     Ok(outside(agent, result?, deletable))
-}
-
-/// One page of `agent`'s sessions from `cursor`, and the next page's cursor.
-#[cfg(not(target_family = "wasm"))]
-async fn list_agent_page(agent: &str, cwd: &std::path::Path, cursor: Option<String>, executor: &gpui::BackgroundExecutor) -> Result<(Vec<OutsideSession>, Option<String>), String> {
-    let Some(listing) = connect(agent, cwd, executor).await? else { return Ok((Vec::new(), None)) };
-    let connection = &listing.connection;
-    let result = if connection.supports_session_list() { connection.list_sessions_page(cwd, cursor).await.map_err(|error| error.to_string()) } else { Ok((Vec::new(), None)) };
-    let deletable = connection.supports_session_delete();
-    connection.close();
-    let (sessions, next) = result?;
-    Ok((outside(agent, sessions, deletable), next))
 }
 
 #[cfg(not(target_family = "wasm"))]

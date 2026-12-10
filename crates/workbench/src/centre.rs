@@ -1030,7 +1030,6 @@ impl Workbench {
                     "git-blame" => IconName::History,
                     "references" => IconName::Link,
                     "outline" => IconName::ListChecks,
-                    "history" => IconName::History,
                     "team" | "team-session" => IconName::Users,
                     "github-issue" => IconName::CircleDot,
                     "github-run" => IconName::PlayCircle,

@@ -365,10 +365,14 @@ impl GitRepository for LocalRepository {
         // A repository without commits or with an odd index still shows; it just shows no
         // numbers.
         let stats = vc::git_status_diff_stats(self.path()).unwrap_or_default();
-        Some(Ok(stats
+        let mut stats: Vec<DiffStat> = stats
             .into_iter()
             .map(|stat| DiffStat { path: stat.file_path, staged: stat.staged, additions: stat.additions, deletions: stat.deletions })
-            .collect()))
+            .collect();
+        // In order, so that two reads of the same working tree are the same read: git counts
+        // them into a map, and the store takes a different order for a change.
+        stats.sort_by(|a, b| (a.staged, &a.path).cmp(&(b.staged, &b.path)));
+        Some(Ok(stats))
     }
 
     fn branches(&self) -> Result<Vec<String>> {
@@ -624,7 +628,9 @@ mod tests {
         assert_eq!(tree.branch, "main");
         assert!(tree.files.contains(&StatusEntry { path: "a.txt".into(), status: FileStatus::Modified, staged: false }));
         assert!(tree.files.contains(&StatusEntry { path: "b.txt".into(), status: FileStatus::Untracked, staged: false }));
-        assert!(tree.stats.iter().any(|stat| stat.path == "a.txt" && stat.additions == 1));
+        // The numbers are read after the status, on their own.
+        let stats = repo.diff_stats().unwrap().unwrap();
+        assert!(stats.iter().any(|stat| stat.path == "a.txt" && stat.additions == 1));
 
         repo.set_staged(&["b.txt".into()], true).unwrap();
         let tree = repo.status().unwrap();

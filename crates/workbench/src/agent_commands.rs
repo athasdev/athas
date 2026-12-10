@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use agent_ui::{
     SessionView,
-    session_commands::{CycleAgentMode, ImportAgentSession, LogOutOfAgent, OpenAgentCliInTerminal, OpenChatTranscript, RestartAgent, ShowSessionChanges, ToggleFollowAgent},
+    session_commands::{CycleAgentMode, LogOutOfAgent, OpenAgentCliInTerminal, OpenChatTranscript, RestartAgent, ShowSessionChanges, ToggleFollowAgent},
 };
 use gpui::{Context, Div, Entity, Stateful, actions, prelude::*};
 use workspace::SessionId;
@@ -239,7 +239,6 @@ pub(crate) fn handlers(root: Stateful<Div>, cx: &mut Context<Workbench>) -> Stat
         .on_action(cx.listener(|this, _: &RestartAgent, _, cx| this.with_session_view(cx, |view, cx| view.restart_agent(cx))))
         .on_action(cx.listener(|this, _: &OpenAgentCliInTerminal, _, cx| this.with_session_view(cx, |view, cx| view.open_agent_cli(cx))))
         .on_action(cx.listener(|this, _: &ShowSessionChanges, window, cx| this.toggle_session_pane(crate::dock::SessionPane::Changes, window, cx)))
-        .on_action(cx.listener(|this, _: &ImportAgentSession, _, cx| this.import_agent_session(cx)))
         .on_action(cx.listener(|this, _: &OpenAgentInNewWindow, _, cx| this.open_agent_in_new_window(cx)))
         .on_action(cx.listener(|this, _: &ToggleSessionDetails, _, cx| this.toggle_session_details(cx)))
         .on_action(cx.listener(|this, _: &ShowSessionBrowser, window, cx| this.toggle_session_pane(crate::dock::SessionPane::Browser, window, cx)))
@@ -258,21 +257,3 @@ pub(crate) fn handlers(root: Stateful<Div>, cx: &mut Context<Workbench>) -> Stat
         }))
 }
 
-impl Workbench {
-    /// AI: Import Agent Session (`importAgentSession`): All sessions with the sessions of the agent in
-    /// front, when it keeps its own (`selectBrowseSessionsAgentId`); all agents otherwise.
-    pub(crate) fn import_agent_session(&mut self, cx: &mut Context<Self>) {
-        let agent = self
-            .state
-            .focused_session()
-            .map(|session| session.agent.clone())
-            .filter(|agent| agent_ui::outside_sessions::LISTING_AGENTS.contains(&agent.as_str()));
-        let key = crate::centre_views::tab_key(&workspace::TabItem::Resource { kind: "history".into(), id: String::new(), title: "All sessions".into() });
-        let open = self.centre_views.iter().find(|(view_key, _)| view_key.ends_with(&key)).and_then(|(_, view)| view.view.clone().downcast::<agent_ui::HistoryView>().ok());
-        match open {
-            Some(view) => view.update(cx, |view, cx| view.set_agent(agent, cx)),
-            None => self.pending_history_agent = Some(agent),
-        }
-        self.update_state(cx, |state| state.open_resource("history", "", "All sessions"));
-    }
-}

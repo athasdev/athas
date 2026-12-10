@@ -28,6 +28,17 @@ pub struct QuickOpenSession {
     pub id: String,
     pub title: String,
     pub project: Option<String>,
+    /// The mark of the agent running it, so a chat reads here as it reads in the sidebar.
+    pub mark: Option<QuickOpenMark>,
+}
+
+/// The picture an agent brings to a session's row: artwork in its own colours, a one-colour
+/// glyph the UI tints, or a flat icon. Built by the caller -- the palette knows no agents.
+#[derive(Clone, Debug)]
+pub enum QuickOpenMark {
+    Art(SharedString),
+    Glyph(SharedString),
+    Icon(IconName),
 }
 
 /// An installed agent a new chat can start with (`use-agents-section.tsx`).
@@ -1084,9 +1095,15 @@ impl PickerDelegate for QuickOpenDelegate {
             Match::Session(session_index, matched) => {
                 let session = &self.sessions[*session_index];
                 let title = if session.title.is_empty() { "New Session".to_string() } else { session.title.clone() };
-                PaletteRow::new(title)
-                    .icon(IconName::Sparkle)
-                    .description(session.project.clone().unwrap_or_else(|| "Chat".into()))
+                let row = PaletteRow::new(title);
+                let muted = cx.theme().colors.muted_foreground;
+                let row = match &session.mark {
+                    Some(QuickOpenMark::Art(path)) => row.leading(ui::BrandMark::image(path.clone()).size(ui::scale::px(14.))),
+                    Some(QuickOpenMark::Glyph(path)) => row.leading(ui::Icon::from_path(path.clone()).size(ui::IconSize::Small).color(muted)),
+                    Some(QuickOpenMark::Icon(icon)) => row.icon(*icon),
+                    None => row.icon(IconName::Sparkle),
+                };
+                row.description(session.project.clone().unwrap_or_else(|| "Chat".into()))
                     .inline()
                     .highlights(matched.positions.clone())
                     .selected(selected)

@@ -252,7 +252,7 @@ pub(crate) fn extra_command_info(id: &str) -> Option<(&'static str, &'static str
         "app.checkForUpdates" => Some(("Check for Updates", "Application", "Look for a newer Athas", ui::IconName::Download)),
         "app.downloadUpdate" => Some(("Download Update", "Application", "Download the update a check found", ui::IconName::Download)),
         "app.viewReleaseNotes" => Some(("View Release Notes", "Application", "What changed in the latest release", ui::IconName::Megaphone)),
-        "ai.searchHistory" => Some(("All Sessions", "Agent", "Every session, Athas's own and the agents'", ui::IconName::History)),
+        "ai.searchHistory" => Some(("History", "Agent", "Find a past agent chat", ui::IconName::History)),
         "run.showActions" => Some(("Run Script or Task", "Run", "Run one of the project's scripts in a terminal", ui::IconName::Play)),
         "notifications.clear" => Some(("Clear Notifications", "View", "Forget every notification", ui::IconName::Trash)),
         "help.documentation" => Some(("Documentation", "Help", "Open the Athas documentation", ui::IconName::BookOpen)),
@@ -574,8 +574,6 @@ pub struct Workbench {
     pub(crate) secondary_scroll: gpui::ScrollHandle,
     /// What the next team session tab opens to do: a review or a hand-off.
     pending_team_send: Option<collaboration::SendTo>,
-    /// The agent All sessions shows when it opens next (AI: Import Agent Session).
-    pub(crate) pending_history_agent: Option<Option<String>>,
     /// Terminals on their way into an editor tab, by the tab's id: one dragged out of the bottom
     /// pane, or the command a new one runs.
     pending_terminals: HashMap<String, centre_views::PendingTerminal>,
@@ -839,7 +837,6 @@ impl Workbench {
             secondary: None,
             secondary_scroll: gpui::ScrollHandle::new(),
             pending_team_send: None,
-            pending_history_agent: None,
             pending_terminals: HashMap::new(),
             next_terminal_tab: 0,
             close_guard: Default::default(),
@@ -870,12 +867,14 @@ impl Workbench {
             // (a tab closes, a panel goes away), take it back right here.
             _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)),
         };
-        // Settings had a tab of its own for a while, and cloud agents a screen; a saved workspace
-        // may still hold either. Neither has a view any more, so drop the tab rather than leave
+        // Settings had a tab of its own for a while, cloud agents a screen, and the chats a
+        // History screen before quick open's Agents section took it over; a saved workspace may
+        // still hold any of them. None has a view any more, so drop the tab rather than leave
         // one that draws nothing.
         this.state.close_resource("settings", "settings");
         this.state.close_resource_kind("cloud-runs");
         this.state.close_resource_kind("cloud-run");
+        this.state.close_resource_kind("history");
         this.publish_projects(cx);
         this.observe_ui_extensions(window, cx);
         this
@@ -2595,7 +2594,21 @@ impl Workbench {
             };
             entries.push(MenuEntry::Separator);
             entries.push(tool("Skills", ui::IconName::BookOpen, agent_ui::skills::RESOURCE_KIND, "Skills"));
-            entries.push(tool("All sessions", ui::IconName::History, "history", "All sessions"));
+        }
+        // History is quick open's Agents section: every chat is already listed there, under the
+        // search that finds them, so there is no second list of chats to keep in step with it.
+        {
+            entries.push(
+                MenuItem::new("History")
+                    .icon(ui::IconName::History)
+                    .on_select({
+                        let weak = weak.clone();
+                        move |window, cx| {
+                            weak.update(cx, |this, cx| this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)).ok();
+                        }
+                    })
+                    .into(),
+            );
         }
         entries
     }
@@ -3068,8 +3081,8 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowOutline, _, cx| {
                 this.update_state(cx, |state| state.open_resource("outline", "", "Outline"))
             }))
-            .on_action(cx.listener(|this, _: &ShowSessionHistory, _, cx| {
-                this.update_state(cx, |state| state.open_resource("history", "", "All sessions"))
+            .on_action(cx.listener(|this, _: &ShowSessionHistory, window, cx| {
+                this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowSkills, _, cx| {
                 let root = this.active_root();

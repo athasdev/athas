@@ -176,7 +176,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "ai.openCustomize",
     "ai.manageAllowedCommands",
     "ai.openAcpInspector",
-    "ai.importAgentSession",
     "ai.openAgentCliInTerminal",
     "ai.sendSelectionToClaudeCode",
     "ai.logOutOfAgent",

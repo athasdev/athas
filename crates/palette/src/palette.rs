@@ -23,7 +23,7 @@ pub use command_palette::{
 };
 pub use fuzzy::{FuzzyMatch, fuzzy_match};
 pub use picker::{Picker, PickerDelegate, init, modal_layer, shortcut_text};
-pub use quick_open::{FileIndexHit, index_files_changed, recent_workspace_files, search_file_index, search_project_files, track_file_access, QuickOpenAgent, QuickOpenDelegate, QuickOpenItem, QuickOpenSession, QuickOpenTab, Section as QuickOpenSection};
+pub use quick_open::{FileIndexHit, index_files_changed, recent_workspace_files, search_file_index, search_project_files, track_file_access, QuickOpenAgent, QuickOpenDelegate, QuickOpenItem, QuickOpenMark, QuickOpenSession, QuickOpenTab, Section as QuickOpenSection};
 pub use quick_open_sources::{
     QuickOpenCommit, QuickOpenGit, QuickOpenGitChange, QuickOpenGitHub, QuickOpenIssue, QuickOpenPullRequest,
 };
