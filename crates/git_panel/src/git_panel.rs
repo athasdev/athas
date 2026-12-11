@@ -28,7 +28,7 @@ use gpui::{
     Anchor, AnyElement, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PathPromptOptions, Pixels, Point, SharedString, Subscription, Task, Window,
 };
-use ui::{InputAppearance, MenuEntry, MenuItem, OpenMenu, TextArea, TextAreaEvent, TextAreaVariant, TextInput, TextInputEvent};
+use ui::{InputAppearance, MenuEntry, MenuItem, MenuSize, OpenMenu, TextArea, TextAreaEvent, TextAreaVariant, TextInput, TextInputEvent};
 
 use model::{ChangeFile, CommitScope, Groups, can_discard, change_files, group, has_conflict_markers, plural, visible_changes};
 use git_diff::{DiffTarget, Scope};
@@ -397,6 +397,8 @@ pub struct GitPanel {
     draft: Option<DraftKind>,
     notice_epoch: usize,
     open_menu: Option<OpenMenu>,
+    /// Where the last menu opened, so a confirm asked from one of its items takes its place.
+    menu_origin: Option<(Point<Pixels>, Anchor)>,
     /// The commit composer's width at its last paint: the diff numbers hide under 230px, as the
     /// original's `@max-[230px]/composer:hidden`.
     pub(crate) composer_width: std::rc::Rc<std::cell::Cell<f32>>,
@@ -572,6 +574,7 @@ impl GitPanel {
             draft: None,
             notice_epoch: 0,
             open_menu: None,
+            menu_origin: None,
             composer_width: std::rc::Rc::new(std::cell::Cell::new(0.)),
             settings,
             pending: Vec::new(),
@@ -684,8 +687,7 @@ impl GitPanel {
             GitCommand::Pull => self.run_remote(RemoteOp::Pull, cx),
             GitCommand::Fetch => self.run_remote(RemoteOp::Fetch, cx),
             GitCommand::DiscardAll if self.settings.confirm_discard => {
-                let position = window.mouse_position();
-                self.confirm_discard_all(position, window, cx);
+                self.confirm_discard_all((window.mouse_position(), Anchor::TopRight), window, cx);
             }
             GitCommand::DiscardAll => self.discard_all(cx),
         }
@@ -1871,8 +1873,8 @@ impl GitPanel {
                 .map(|branch| {
                     let name = branch.clone();
                     self.item(branch, cx, move |this, window, cx| {
-                        let position = window.mouse_position();
-                        this.confirm_delete_branch(name.clone(), position, window, cx)
+                        let at = this.menu_origin(window);
+                        this.confirm_delete_branch(name.clone(), at, window, cx)
                     })
                     .icon(ui::IconName::Trash)
                     .into()
@@ -1935,8 +1937,8 @@ impl GitPanel {
             entries.push(MenuEntry::Separator);
             entries.push(
                 self.item("Remove Worktree…", cx, move |this, window, cx| {
-                    let position = window.mouse_position();
-                    this.confirm_remove_worktree(path.clone(), position, window, cx)
+                    let at = this.menu_origin(window);
+                    this.confirm_remove_worktree(path.clone(), at, window, cx)
                 })
                 .icon(ui::IconName::Trash)
                 .destructive()
@@ -2282,6 +2284,20 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_sized_menu(key, entries, MenuSize::Auto, position, anchor, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_sized_menu(
+        &mut self,
+        key: &str,
+        entries: Vec<MenuEntry>,
+        size: MenuSize,
+        position: Point<Pixels>,
+        anchor: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.menu_is_open(key) {
             if let Some(menu) = self.open_menu.take() {
                 menu.close(window, cx);
@@ -2289,7 +2305,8 @@ impl GitPanel {
             cx.notify();
             return;
         }
-        self.open_menu = Some(OpenMenu::new(key.to_string(), entries, position, anchor, window, cx, |this: &mut Self, _| {
+        self.menu_origin = Some((position, anchor));
+        self.open_menu = Some(OpenMenu::sized(key.to_string(), entries, size, position, anchor, window, cx, |this: &mut Self, _| {
             this.open_menu = None
         }));
         cx.notify();
@@ -2300,6 +2317,10 @@ impl GitPanel {
         if self.menu_is_open(key) && let Some(menu) = self.open_menu.take() {
             self.open_menu = Some(menu.searchable(placeholder.to_string(), empty.to_string(), cx));
         }
+    }
+
+    fn menu_origin(&self, window: &Window) -> (Point<Pixels>, Anchor) {
+        self.menu_origin.unwrap_or((window.mouse_position(), Anchor::TopRight))
     }
 
     fn menu_is_open(&self, key: &str) -> bool {
@@ -2320,84 +2341,92 @@ impl GitPanel {
     }
 
     /// Asks before something that cannot be undone, as a menu with the question and one action.
+    #[allow(clippy::too_many_arguments)]
     fn confirm(
         &mut self,
         key: &str,
         question: impl Into<SharedString>,
+        detail: Option<SharedString>,
         label: &str,
-        position: Point<Pixels>,
+        (position, anchor): (Point<Pixels>, Anchor),
         window: &mut Window,
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        let entries = vec![
-            MenuEntry::Label(question.into()),
+        let mut entries = vec![MenuEntry::Label(question.into())];
+        entries.extend(detail.map(MenuEntry::Text));
+        entries.push(
             self.item(label.to_string(), cx, move |this, _, cx| action(this, cx))
                 .icon(ui::IconName::Trash)
                 .destructive()
                 .into(),
-        ];
-        self.show_menu(key, entries, position, Anchor::TopRight, window, cx);
+        );
+        self.show_sized_menu(key, entries, MenuSize::Default, position, anchor, window, cx);
     }
 
-    fn confirm_discard(&mut self, files: Vec<ChangeFile>, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_discard(&mut self, files: Vec<ChangeFile>, at: (Point<Pixels>, Anchor), window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<ChangeFile> = files.into_iter().filter(can_discard).collect();
         let label = match files.as_slice() {
             [] => return,
             [file] => file.name.clone(),
             files => plural(files.len(), "file"),
         };
-        let question = if self.discard_snapshot(cx).is_some() {
-            format!("Discard changes in {label}? The current version is saved to Local History first. To get it back, run File: Show Local History on the file and restore the “discard” entry.")
+        let detail = if self.discard_snapshot(cx).is_some() {
+            "A copy goes to Local History first."
         } else {
-            format!("Discard changes in {label}? This can't be undone.")
+            "This can't be undone."
         };
-        self.confirm("discard", question, "Discard", position, window, cx, move |this, cx| this.discard(files.clone(), true, cx));
+        self.confirm("discard", format!("Discard changes in {label}?"), Some(detail.into()), "Discard", at, window, cx, move |this, cx| {
+            this.discard(files.clone(), true, cx)
+        });
     }
 
-    fn confirm_discard_all(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_discard_all(&mut self, at: (Point<Pixels>, Anchor), window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(
             "discard-all",
-            // `reset --hard`: staged changes go too.
-            "Discard all changes, staged and unstaged? Local History keeps a copy of each file.",
+            "Discard all changes?",
+            Some("Staged changes go too. Local History keeps a copy of each file.".into()),
             "Discard",
-            position,
+            at,
             window,
             cx,
             |this, cx| this.discard_all(cx),
         );
     }
 
-    fn confirm_delete_branch(&mut self, branch: String, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_delete_branch(&mut self, branch: String, at: (Point<Pixels>, Anchor), window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(
             "delete-branch",
             format!("Delete branch \"{branch}\"?"),
+            None,
             "Delete",
-            position,
+            at,
             window,
             cx,
             move |this, cx| this.delete_branch(branch.clone(), cx),
         );
     }
 
-    fn confirm_remove_worktree(&mut self, path: String, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_remove_worktree(&mut self, path: String, at: (Point<Pixels>, Anchor), window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(
             "remove-worktree",
-            format!("Remove the worktree at {path}? Its folder is deleted."),
+            "Remove this worktree?",
+            Some(format!("Its folder is deleted: {path}").into()),
             "Remove",
-            position,
+            at,
             window,
             cx,
             move |this, cx| this.remove_worktree(path.clone(), cx),
         );
     }
 
-    fn confirm_remove_remote(&mut self, name: String, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_remove_remote(&mut self, name: String, at: (Point<Pixels>, Anchor), window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(
             "remove-remote",
             format!("Remove remote \"{name}\"?"),
+            None,
             "Remove",
-            position,
+            at,
             window,
             cx,
             move |this, cx| this.remove_remote(name.clone(), cx),
@@ -2440,8 +2469,8 @@ impl GitPanel {
             entries.push(MenuEntry::Separator);
             entries.push(
                 self.item("Discard Changes", cx, move |this, window, cx| {
-                    let position = window.mouse_position();
-                    this.confirm_discard(vec![target.clone()], position, window, cx)
+                    let at = this.menu_origin(window);
+                    this.confirm_discard(vec![target.clone()], at, window, cx)
                 })
                     .icon(ui::IconName::Trash)
                     .destructive()
@@ -2574,8 +2603,8 @@ impl GitPanel {
             MenuEntry::Separator,
             self.item("Discard all changes", cx, |this, window, cx| {
                 if this.settings.confirm_discard {
-                    let position = window.mouse_position();
-                    this.confirm_discard_all(position, window, cx)
+                    let at = this.menu_origin(window);
+                    this.confirm_discard_all(at, window, cx)
                 } else {
                     this.discard_all(cx)
                 }

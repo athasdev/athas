@@ -586,7 +586,7 @@ impl GitPanel {
                     row_button("git-stash-all", IconName::Stack, "Stash all", cx, |this, _, _, cx| this.stash("WIP from sidebar".into(), None, cx))
                         .into_any_element(),
                     row_button("git-discard-all", IconName::ArrowCounterClockwise, "Discard all", cx, move |this, event, window, cx| {
-                        this.confirm_discard(discardable.clone(), below(event), window, cx)
+                        this.confirm_discard(discardable.clone(), (below(event), Anchor::TopRight), window, cx)
                     })
                     .into_any_element(),
                     row_button("git-stage-all", IconName::Plus, "Stage all", cx, move |this, _, _, cx| this.stage_checked(all.clone(), cx))
@@ -698,7 +698,7 @@ impl GitPanel {
             let target = file.clone();
             actions.push(
                 row_button(format!("discard-{key}"), IconName::ArrowCounterClockwise, "Discard", cx, move |this, event, window, cx| {
-                    this.confirm_discard(vec![target.clone()], below(event), window, cx)
+                    this.confirm_discard(vec![target.clone()], (below(event), Anchor::TopRight), window, cx)
                 })
                 .into_any_element(),
             );
