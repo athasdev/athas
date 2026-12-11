@@ -28,7 +28,7 @@ pub use model::{
     navigate, navigator_width, section_at, tree_rows,
 };
 
-pub fn header_height() -> Pixels { px(36.) }
+pub fn header_height() -> Pixels { px(44.) }
 fn navigator_row() -> Pixels { px(28.) }
 const TREE_INDENT: f32 = 12.;
 fn icon() -> Pixels { px(14.) }
@@ -267,7 +267,29 @@ impl<V: 'static> Multibuffer<V> {
     pub fn sticky_section(&self) -> Option<usize> {
         let top = self.list.logical_scroll_top();
         let section = section_at(&self.starts, top.item_ix, self.entries.len())?;
-        (top.item_ix != self.starts[section] || top.offset_in_item > px(0.)).then_some(section)
+        // A header row can carry more above the header itself (the gap from the section above,
+        // a group's title): the pinned copy takes over only once the header reaches the top,
+        // or it would jump up over what is above it.
+        let above = self.list.bounds_for_item(self.starts[section]).map_or(px(0.), |bounds| (bounds.size.height - header_height()).max(px(0.)));
+        (top.item_ix != self.starts[section] || top.offset_in_item > above).then_some(section)
+    }
+
+    /// How far the pinned header is pushed up by the next section's header reaching it, so
+    /// one header hands over to the next instead of sliding under it. Measured from the scroll
+    /// position and the rows' heights, not their last positions, which lag a frame behind.
+    fn sticky_push(&self) -> Pixels {
+        let top = self.list.logical_scroll_top();
+        let Some(section) = section_at(&self.starts, top.item_ix, self.entries.len()) else { return px(0.) };
+        let Some(&next) = self.starts.get(section + 1) else { return px(0.) };
+        let mut distance = -top.offset_in_item;
+        for item in top.item_ix..next {
+            if distance >= header_height() {
+                return px(0.);
+            }
+            let Some(bounds) = self.list.bounds_for_item(item) else { return px(0.) };
+            distance += bounds.size.height;
+        }
+        (distance - header_height()).min(px(0.))
     }
 
     /// The key the navigator highlights: the section at the top of the view.
@@ -368,6 +390,15 @@ impl<V: 'static> Multibuffer<V> {
             .into_any_element()
     }
 
+    /// `header` with a line that parts its section from the one above. A shut section above
+    /// already ends in its own header's line, so it gets no second one.
+    pub fn separated(&self, section: usize, header: AnyElement, cx: &App) -> AnyElement {
+        if section == 0 || self.is_collapsed(section - 1) {
+            return header;
+        }
+        div().w_full().border_t_1().border_color(cx.theme().colors.divider).child(header).into_any_element()
+    }
+
     /// A section's header: the collapse chevron, the file (opening it, or else scrolling to it),
     /// the trailing readings and `actions`.
     pub fn render_header(&self, section: usize, actions: Vec<AnyElement>, on_open: Option<OpenHandler<V>>, cx: &mut Context<V>) -> AnyElement {
@@ -388,7 +419,7 @@ impl<V: 'static> Multibuffer<V> {
             .w_full()
             .min_w_0()
             .h(header_height())
-            .px(px(6.))
+            .px(px(8.))
             .border_b_1()
             .border_color(colors.divider)
             .bg(colors.background)
@@ -490,7 +521,7 @@ impl<V: 'static> Multibuffer<V> {
                             .min_w_0()
                             .overflow_hidden()
                             .child(body)
-                            .children(sticky.map(|sticky| div().absolute().top_0().left_0().right_0().child(sticky)))
+                            .children(sticky.map(|sticky| div().absolute().top(self.sticky_push()).left_0().right_0().child(sticky)))
                             .children(overlay),
                     )
                     .when(show_navigator, |this| this.child(self.render_navigator(cx))),
