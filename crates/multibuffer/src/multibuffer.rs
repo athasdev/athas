@@ -10,18 +10,19 @@
 //! the list, the sticky header and the navigator.
 
 mod model;
+mod saved;
 
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
 use ui::scale::px;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseMoveEvent, Pixels, SharedString, Subscription, UniformListScrollHandle, Window, div, img, prelude::*,
+    MouseMoveEvent, Pixels, SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*,
     uniform_list,
 };
 use theme::{ActiveTheme, ThemeColors};
 use ui::TooltipExt as _;
-use ui::{Button, ButtonSize, Icon, IconName, IconSize, InputAppearance, SidebarListItem, TextInput, TextInputEvent, metrics, typography};
+use ui::{Button, ButtonSize, FolderRow, Icon, IconName, IconSize, InputAppearance, SidebarListItem, TextInput, TextInputEvent, metrics, typography};
 
 pub use model::{
     DEFAULT_NAVIGATOR_WIDTH, Entry, NavAction, NavigatorMode, Section, Tone, TreeRow, filter_sections, flatten, fuzzy_score,
@@ -30,7 +31,9 @@ pub use model::{
 
 pub fn header_height() -> Pixels { px(36.) }
 fn navigator_row() -> Pixels { px(28.) }
-const TREE_INDENT: f32 = 12.;
+/// A folder row's chevron and the gap after it. Each level steps in by this much, so a row's
+/// icon sits under its folder's name.
+const TREE_INDENT: f32 = 18.;
 fn icon() -> Pixels { px(14.) }
 
 /// What opening a section does (its header's name button).
@@ -66,16 +69,6 @@ pub fn file_icon(name: &str, tone: Tone, cx: &App) -> AnyElement {
         .unwrap_or_else(|| Icon::new(IconName::File).size(IconSize::XSmall).color(tone.color(&cx.theme().colors)).into_any_element())
 }
 
-fn folder_icon(name: &str, expanded: bool, cx: &App) -> AnyElement {
-    match extensions::icon_for(name, true, expanded, cx) {
-        Some(source) => img(source).flex_none().size(icon()).into_any_element(),
-        None => Icon::new(if expanded { IconName::FolderOpen } else { IconName::Folder })
-            .size(IconSize::XSmall)
-            .color(cx.theme().colors.subtle_foreground)
-            .into_any_element(),
-    }
-}
-
 fn readings(readings: &[(SharedString, Tone)], colors: &ThemeColors) -> Option<AnyElement> {
     (!readings.is_empty()).then(|| {
         div()
@@ -108,6 +101,12 @@ pub struct Multibuffer<V: 'static> {
     /// Keyboard focus in the navigator, and the row it is on.
     navigator_focus: FocusHandle,
     navigator_cursor: Option<usize>,
+    /// The cursor last moved by a key: only then is it ringed. A click already shows where it
+    /// went, as the highlighted row.
+    keyboard_cursor: bool,
+    /// A section picked in the navigator stays highlighted until the list is scrolled by hand,
+    /// even when the list cannot scroll its header to the top.
+    pinned: bool,
     /// Called with a section's key when the navigator picks it, beside scrolling to it.
     on_select: Option<SelectHandler<V>>,
     _subscription: Subscription,
@@ -130,28 +129,32 @@ impl<V: 'static> Multibuffer<V> {
                 cx.notify();
             }
         });
+        let id = id.into();
+        let saved = saved::load(&id);
         let list = ListState::new(0, ListAlignment::Top, px(800.));
         let owner = cx.entity_id();
         list.set_scroll_handler(move |_, _, cx| cx.notify(owner));
         Self {
             accessor,
-            id: id.into(),
+            id,
             sections: Vec::new(),
             entries: Vec::new(),
             starts: Vec::new(),
             collapsed: HashSet::new(),
             footer: false,
             list,
-            navigator_open,
-            mode: NavigatorMode::Flat,
+            navigator_open: saved.open.unwrap_or(navigator_open),
+            mode: saved.mode().unwrap_or_default(),
             filter,
             collapsed_dirs: HashSet::new(),
-            width: DEFAULT_NAVIGATOR_WIDTH,
+            width: saved.width.unwrap_or(DEFAULT_NAVIGATOR_WIDTH),
             resize: None,
             selected: None,
             navigator_scroll: UniformListScrollHandle::new(),
             navigator_focus: cx.focus_handle(),
             navigator_cursor: None,
+            keyboard_cursor: false,
+            pinned: false,
             on_select: None,
             _subscription: subscription,
         }
@@ -227,6 +230,7 @@ impl<V: 'static> Multibuffer<V> {
     pub fn scroll_to_section(&mut self, section: usize) {
         let Some(&start) = self.starts.get(section) else { return };
         self.selected = Some(self.sections[section].key.clone());
+        self.pinned = true;
         self.list.scroll_to(ListOffset { item_ix: start, offset_in_item: px(0.) });
     }
 
@@ -272,7 +276,15 @@ impl<V: 'static> Multibuffer<V> {
 
     /// The key the navigator highlights: the section at the top of the view.
     pub fn active_key(&self) -> Option<SharedString> {
+        if self.pinned && self.selected.is_some() {
+            return self.selected.clone();
+        }
         self.top_section().map(|section| self.sections[section].key.clone()).or_else(|| self.selected.clone())
+    }
+
+    /// Keeps the navigator as the user left it for the next multibuffer with this id.
+    fn save_navigator(&self) {
+        saved::save(&self.id, saved::SavedNavigator { open: Some(self.navigator_open), tree: Some(self.mode == NavigatorMode::Tree), width: Some(self.width) });
     }
 
     pub fn navigator_open(&self) -> bool {
@@ -305,6 +317,7 @@ impl<V: 'static> Multibuffer<V> {
     fn navigator_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<V>) -> Option<usize> {
         if self.filter.focus_handle(cx).is_focused(window) && event.keystroke.key == "down" {
             self.navigator_cursor = Some(0);
+            self.keyboard_cursor = true;
             window.focus(&self.navigator_focus, cx);
             cx.stop_propagation();
             cx.notify();
@@ -317,11 +330,17 @@ impl<V: 'static> Multibuffer<V> {
         let current = self.navigator_cursor.unwrap_or(0);
         let forced = !self.filter_text(cx).trim().is_empty();
         let action = navigate(&rows, current, event.keystroke.key.as_str())?;
+        self.keyboard_cursor = true;
         let mut picked = None;
         match action {
             NavAction::Select(index) => {
                 self.navigator_cursor = Some(index);
                 self.navigator_scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+                // The highlight moves with the cursor and the file comes into view: one marker,
+                // not a ring here and a highlight there.
+                if let Some(TreeRow::File { section, .. }) = rows.get(index) {
+                    self.scroll_to_section(*section);
+                }
             }
             NavAction::Expand(dir) if !forced => {
                 self.collapsed_dirs.remove(&dir);
@@ -363,6 +382,7 @@ impl<V: 'static> Multibuffer<V> {
             .on_click(cx.listener(move |owner, _, _, cx| {
                 let this = accessor(owner);
                 this.navigator_open = !this.navigator_open;
+                this.save_navigator();
                 cx.notify();
             }))
             .into_any_element()
@@ -489,6 +509,13 @@ impl<V: 'static> Multibuffer<V> {
                             .min_h_0()
                             .min_w_0()
                             .overflow_hidden()
+                            .on_scroll(cx.listener(move |owner, _: &gpui::ScrollEvent, _, cx| {
+                                let this = accessor(owner);
+                                if this.pinned {
+                                    this.pinned = false;
+                                    cx.notify();
+                                }
+                            }))
                             .child(body)
                             .children(sticky.map(|sticky| div().absolute().top_0().left_0().right_0().child(sticky)))
                             .children(overlay),
@@ -505,7 +532,9 @@ impl<V: 'static> Multibuffer<V> {
                     }
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener(move |owner, _, _, cx| {
-                    accessor(owner).resize = None;
+                    let this = accessor(owner);
+                    this.resize = None;
+                    this.save_navigator();
                     cx.notify();
                 }))
             })
@@ -527,7 +556,9 @@ impl<V: 'static> Multibuffer<V> {
                 .active(self.mode == mode)
                 .tooltip(tooltip)
                 .on_click(cx.listener(move |owner, _, _, cx| {
-                    accessor(owner).mode = mode;
+                    let this = accessor(owner);
+                    this.mode = mode;
+                    this.save_navigator();
                     cx.notify();
                 }))
         };
@@ -616,13 +647,12 @@ impl<V: 'static> Multibuffer<V> {
 
     fn render_navigator_rows(&self, range: Range<usize>, window: &mut Window, cx: &mut Context<V>) -> Vec<AnyElement> {
         let colors = cx.theme().colors.clone();
-        let cursor = self.navigator_cursor.filter(|_| self.navigator_focus.is_focused(window));
+        let cursor = self.navigator_cursor.filter(|_| self.keyboard_cursor && self.navigator_focus.is_focused(window));
         let ring = colors.focus_ring;
         let accessor = self.accessor;
         let query = self.filter_text(cx);
         let kept = filter_sections(&self.sections, &query);
         let active = self.active_key();
-        let (accent, foreground) = (colors.accent, colors.foreground);
         match self.mode {
             NavigatorMode::Flat => kept[range.start.min(kept.len())..range.end.min(kept.len())]
                 .iter()
@@ -637,7 +667,7 @@ impl<V: 'static> Multibuffer<V> {
                     if let Some(metadata) = readings(&item.metadata, &colors) {
                         row = row.trailing(metadata);
                     }
-                    div().h(navigator_row()).rounded(metrics::radius_md()).when(cursor == Some(index), |this| this.border_1().border_color(ring)).child(row).into_any_element()
+                    div().h(navigator_row()).child(row).into_any_element()
                 })
                 .collect(),
             NavigatorMode::Tree => {
@@ -650,61 +680,36 @@ impl<V: 'static> Multibuffer<V> {
                         TreeRow::Dir { id, label, depth, expanded } => {
                             let index = range.start + offset;
                             let dir = id.clone();
-                            let name = label.rsplit('/').next().unwrap_or(label).to_string();
-                            div()
-                                .id(SharedString::from(format!("{}-nav-dir-{}", self.id, range.start + offset)))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .h(navigator_row())
-                                .pl(px(6. + *depth as f32 * TREE_INDENT))
-                                .pr(px(6.))
-                                .rounded(metrics::radius_md())
-                                .text_size(typography::text_sm())
-                                .text_color(colors.muted_foreground)
-                                .hover(move |style| style.bg(accent).text_color(foreground))
-                                .when(cursor == Some(index), |this| this.border_1().border_color(ring))
-                                .child(Icon::new(if *expanded { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(colors.subtle_foreground))
-                                .child(folder_icon(&name, *expanded, cx))
-                                .child(div().min_w_0().truncate().child(label.clone()))
-                                .anchored_tooltip({ let text: gpui::SharedString = (id.clone()).into(); move || ui::Tooltip::new(text.clone()) })
-                                .when(!forced, |this| {
-                                    this.on_click(cx.listener(move |owner, _, window, cx| {
-                                        let this = accessor(owner);
-                                        this.navigator_cursor = Some(index);
-                                        window.focus(&this.navigator_focus, cx);
-                                        if !this.collapsed_dirs.remove(&dir) {
-                                            this.collapsed_dirs.insert(dir.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                                })
-                                .into_any_element()
+                            let mut row = FolderRow::new(SharedString::from(format!("{}-nav-dir-{index}", self.id)), label.clone(), *expanded)
+                                .indent(px(*depth as f32 * TREE_INDENT));
+                            if !forced {
+                                row = row.on_toggle(cx.listener(move |owner, _, window, cx| {
+                                    let this = accessor(owner);
+                                    this.navigator_cursor = Some(index);
+                                    this.keyboard_cursor = false;
+                                    window.focus(&this.navigator_focus, cx);
+                                    if !this.collapsed_dirs.remove(&dir) {
+                                        this.collapsed_dirs.insert(dir.clone());
+                                    }
+                                    cx.notify();
+                                }));
+                            }
+                            div().h(navigator_row()).rounded(metrics::radius_md()).when(cursor == Some(index), |this| this.border_1().border_color(ring)).child(row).into_any_element()
                         }
                         TreeRow::File { section, label, depth } => {
                             let index = range.start + offset;
                             let item = &self.sections[*section];
-                            let is_active = active.as_ref() == Some(&item.key);
-                            div()
-                                .id(SharedString::from(format!("{}-nav-file-{section}", self.id)))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .h(navigator_row())
-                                .pl(px(6. + *depth as f32 * TREE_INDENT + 16.))
-                                .pr(px(6.))
-                                .rounded(metrics::radius_md())
-                                .text_size(typography::text_sm())
-                                .text_color(if is_active { colors.foreground } else { colors.muted_foreground })
-                                .when(is_active, |this| this.bg(colors.selected))
-                                .when(!is_active, |this| this.hover(move |style| style.bg(accent).text_color(foreground)))
-                                .when(cursor == Some(index), |this| this.border_1().border_color(ring))
-                                .child(file_icon(item.icon_name(), item.tone, cx))
-                                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                                .children(readings(&item.metadata, &colors))
-                                .anchored_tooltip({ let text: gpui::SharedString = (item.path.clone()).into(); move || ui::Tooltip::new(text.clone()) })
-                                .on_click(select_section(accessor, *section, index, cx))
-                                .into_any_element()
+                            // Past the chevron's room a folder has, so a file's icon lines up with a sibling folder's.
+                            let mut row = SidebarListItem::new(SharedString::from(format!("{}-nav-file-{section}", self.id)), label.clone())
+                                .indent(px((*depth + 1) as f32 * TREE_INDENT))
+                                .leading(file_icon(item.icon_name(), item.tone, cx))
+                                .active(active.as_ref() == Some(&item.key))
+                                .text_tooltip(item.path.clone())
+                                .on_click(select_section(accessor, *section, index, cx));
+                            if let Some(metadata) = readings(&item.metadata, &colors) {
+                                row = row.trailing(metadata);
+                            }
+                            div().h(navigator_row()).child(row).into_any_element()
                         }
                     })
                     .collect()
@@ -717,6 +722,7 @@ fn select_section<V: 'static>(accessor: fn(&mut V) -> &mut Multibuffer<V>, secti
     cx.listener(move |owner: &mut V, _: &ClickEvent, window, cx| {
         let this = accessor(owner);
         this.navigator_cursor = Some(index);
+        this.keyboard_cursor = false;
         window.focus(&this.navigator_focus, cx);
         this.scroll_to_section(section);
         cx.notify();

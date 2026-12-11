@@ -1607,7 +1607,13 @@ impl Render for DiffView {
                     selection.selecting = false;
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus_handle, cx)))
+            // Not when something inside took the click's focus (the file filter, the file list): that
+            // would take it straight back.
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                if !window.default_prevented() {
+                    window.focus(&this.focus_handle, cx)
+                }
+            }))
             .relative()
             .flex()
             .flex_col()
