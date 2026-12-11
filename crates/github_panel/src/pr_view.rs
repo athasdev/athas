@@ -847,28 +847,46 @@ impl PullRequestView {
 
     fn render_tabs(&self, page: &Page, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let pr = &page.details;
-        let tab = |id: &'static str, label: &str, icon: IconName, which: Tab, cx: &mut Context<Self>| {
-            Button::new(id, label.to_string())
-                .leading_icon(icon)
-                .variant(ButtonVariant::Tab)
-                .size(ButtonSize::Small)
-                .active(self.tab == which)
-                .on_click(cx.listener(move |this, _, _, cx| this.show_tab(which, cx)))
+        let active = match self.tab {
+            Tab::Overview => "overview",
+            Tab::Changes => "changes",
+            Tab::Checks => "checks",
         };
-        let checks = pr.status_checks.len();
+        let tabs = ui::Tabs::new(
+            "pr-tabs",
+            vec![
+                ui::TabsTrigger::new("overview", "Overview").icon(IconName::Info),
+                ui::TabsTrigger::new("changes", "Changes").icon(IconName::Files).count(pr.changed_files as usize),
+                ui::TabsTrigger::new("checks", "Checks").icon(IconName::ListChecks).count(pr.status_checks.len()),
+            ],
+            active,
+        )
+        // A page's own navigation, so the taller rung: the row carries nothing but these and
+        // the commits menu beside them.
+        .size(ui::TabsSize::Medium)
+        .natural()
+        .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+            let tab = match value.as_ref() {
+                "changes" => Tab::Changes,
+                "checks" => Tab::Checks,
+                _ => Tab::Overview,
+            };
+            this.show_tab(tab, cx);
+        }));
         div()
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap(px(6.))
             .py(px(4.))
-            .ml(px(-8.))
-            .child(tab("pr-tab-overview", "Overview", IconName::Info, Tab::Overview, cx))
+            .child(tabs)
+            // The commits are a menu, not a tab: it opens a list to search rather than putting
+            // a fourth view under the row.
             .child(
-                Button::new("pr-tab-commits", format!("Commits {}", page.commits.len()))
+                Button::new("pr-commits", format!("Commits {}", page.commits.len()))
                     .leading_icon(IconName::GitCommit)
                     .trailing_icon(IconName::ChevronDown)
-                    .variant(ButtonVariant::Tab)
-                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Medium)
                     .active(menus::is_open(&self.open_menu, "pr-commits"))
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         let entries = this.commits_menu();
@@ -882,15 +900,7 @@ impl PullRequestView {
                         cx.notify();
                     })),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(tab("pr-tab-changes", "Changes", IconName::Files, Tab::Changes, cx))
-                    .child(widgets::mono_numbers(pr.additions, pr.deletions, colors).mr(px(6.))),
-            )
-            .child(tab("pr-tab-checks", &if checks > 0 { format!("Checks {checks}") } else { "Checks".to_string() }, IconName::ListChecks, Tab::Checks, cx))
-            .child(widgets::caption(model::plural(pr.changed_files as usize, "file"), colors).ml_auto())
+            .child(widgets::mono_numbers(pr.additions, pr.deletions, colors).ml_auto())
     }
 
     /// The pull request's commits, each opening its diff from the local repository (`pr-commits-dropdown.tsx`).

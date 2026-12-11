@@ -529,8 +529,7 @@ impl GitPanel {
                     .plane(Plane::Page)
                     .tooltip(if all_collapsed { "Expand all repositories" } else { "Collapse all repositories" })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_all_collapsed(!all_collapsed, cx))),
-            )
-            .child(self.render_header_buttons(cx));
+            );
         let more = self.render_more_button(cx);
 
         div()

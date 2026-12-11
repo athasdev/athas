@@ -754,13 +754,13 @@ impl GitHubPanel {
         .detach();
     }
 
-    /// Folds a section open or shut; sections open independently, one under the other.
-    pub(crate) fn toggle_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        if self.open_sections.remove(&section) {
-            cx.notify();
+    /// Shows one of the list's tabs. Only the tab in front is loaded and kept fresh: the
+    /// sections the footer opens keep theirs, as they are a column of their own.
+    pub(crate) fn show_list_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section == section && self.open_sections.contains(&section) {
             return;
         }
-        self.open_sections.insert(section);
+        self.open_sections.retain(|open| open.in_footer());
         self.show_section(section, cx);
     }
 

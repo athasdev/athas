@@ -18,7 +18,7 @@ pub mod hunks;
 mod store;
 pub(crate) mod view;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, actions};
 
@@ -136,6 +136,4 @@ pub fn hunk_at_line(path: &Path, line: usize) -> Option<(String, Hunk)> {
 }
 
 /// A short path for the review's rows.
-pub(crate) fn display_path(path: &PathBuf, root: Option<&Path>) -> String {
-    root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path).display().to_string()
-}
+pub(crate) use util::format::display_path;

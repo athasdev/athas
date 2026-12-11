@@ -185,20 +185,7 @@ pub fn hex_preview(data: &[u8], total: u64) -> String {
 }
 
 /// "512 B", "1.5 KB", "12.3 MB".
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.;
-    let mut unit = 0;
-    while value >= 1024. && unit + 1 < UNITS.len() {
-        value /= 1024.;
-        unit += 1;
-    }
-    let value = format!("{value:.1}");
-    format!("{} {}", value.strip_suffix(".0").unwrap_or(&value), UNITS[unit])
-}
+pub use util::format::file_size as format_size;
 
 #[cfg(test)]
 mod tests {
@@ -256,8 +243,5 @@ mod tests {
     fn names_types_and_sizes() {
         assert_eq!(file_type(Path::new("a/b.WASM")), "WebAssembly Binary");
         assert_eq!(file_type(Path::new("blob")), "Binary File");
-        assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(1536), "1.5 KB");
-        assert_eq!(format_size(1024 * 1024), "1 MB");
     }
 }

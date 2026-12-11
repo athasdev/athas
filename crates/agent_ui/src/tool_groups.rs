@@ -66,13 +66,8 @@ pub fn step_phase(call: &ToolCall, streaming: bool) -> StepPhase {
     }
 }
 
-/// A short running time such as "8s" or "2m 05s" (`lib/elapsed-time.ts`).
-pub fn format_elapsed(seconds: u64) -> String {
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    format!("{}m {:02}s", seconds / 60, seconds % 60)
-}
+/// A short running time such as "8s", "2m 05s" or "1h 03m" (`lib/elapsed-time.ts`).
+pub use util::format::duration as format_elapsed;
 
 /// Whole seconds, shown only once a step took long enough for the number to mean something.
 pub fn format_duration(ms: Option<u64>) -> Option<String> {
@@ -81,7 +76,13 @@ pub fn format_duration(ms: Option<u64>) -> Option<String> {
 
 /// The run of tool calls and thoughts in a row that holds `index`: one group, however short.
 pub fn run_at(entries: &[Entry], index: usize) -> Option<Range<usize>> {
-    let is_call = |index: usize| matches!(entries.get(index), Some(Entry::ToolCall(_) | Entry::Thought(_)));
+    // A step that starts a subagent is not folded into a run: another agent starting is not
+    // one of "ran 4 commands", and a run it was counted into is where it went unnoticed.
+    let is_call = |index: usize| match entries.get(index) {
+        Some(Entry::ToolCall(call)) => !call.is_subagent(),
+        Some(Entry::Thought(_)) => true,
+        _ => false,
+    };
     if !is_call(index) {
         return None;
     }
@@ -362,6 +363,24 @@ mod tests {
 
     fn call(id: &str, kind: ToolKind, path: &str, status: ToolStatus) -> ToolCall {
         ToolCall { id: id.into(), title: format!("{kind:?} {path}"), kind, status, locations: vec![Location { path: path.into(), line: None }], ..Default::default() }
+    }
+
+    /// Another agent starting is not one of "ran 4 commands": it keeps its own row, and the
+    /// steps on either side of it still fold into runs of their own.
+    #[test]
+    fn a_subagent_stands_outside_the_runs_around_it() {
+        let mut spawn = call("s", ToolKind::Think, "/p", ToolStatus::Completed);
+        spawn.raw_input = Some(serde_json::json!({ "prompt": "Find the bug", "subagent_type": "Explore" }));
+        let entries = vec![
+            Entry::ToolCall(call("1", ToolKind::Read, "/p/a.rs", ToolStatus::Completed)),
+            Entry::ToolCall(call("2", ToolKind::Read, "/p/b.rs", ToolStatus::Completed)),
+            Entry::ToolCall(spawn),
+            Entry::ToolCall(call("3", ToolKind::Read, "/p/c.rs", ToolStatus::Completed)),
+        ];
+        assert_eq!(run_at(&entries, 0), Some(0..2));
+        assert_eq!(run_at(&entries, 1), Some(0..2), "the run stops at the subagent");
+        assert_eq!(run_at(&entries, 2), None, "the subagent is in no run");
+        assert_eq!(run_at(&entries, 3), Some(3..4), "the steps after it start a run of their own");
     }
 
     #[test]

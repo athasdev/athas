@@ -308,6 +308,9 @@ impl SessionView {
         let content = match entry {
             Entry::User(message) => self.render_user_message(index, &message, cx),
             Entry::Agent(message) => self.render_agent_message(index, &message.text, window, cx),
+            // A step that starts a subagent is drawn on its own, not behind a run's summary:
+            // "Worked for 2s" is how another agent starting went unnoticed.
+            Entry::ToolCall(call) if call.is_subagent() => self.render_tool_call(index, &call, false, window, cx),
             Entry::Thought(_) | Entry::ToolCall(_) => {
                 match self.render_group_header(index, cx) {
                     // A group: its summary, and while open all its steps in one box that shows
@@ -1032,6 +1035,7 @@ impl SessionView {
         use crate::tool_summary::Phase;
         let colors = cx.theme().colors.clone();
         let expanded = self.is_expanded(&call.id, index);
+        let subagent = call.subagent();
         let body = self.tool_call_body(index, call, window, cx);
         let has_body = !body.is_empty();
         // A `!` command runs on its own, not with the agent's turn.
@@ -1047,6 +1051,7 @@ impl SessionView {
                 let (icon, color) = match phase {
                     Phase::Running => (IconName::Key, colors.warning),
                     Phase::Failed => (IconName::WarningCircle, colors.destructive),
+                    _ if subagent.is_some() => (IconName::Users, colors.subtle_foreground),
                     _ => (kind_icon(summary.kind), colors.subtle_foreground),
                 };
                 Icon::new(icon).size(IconSize::Small).color(color).into_any_element()
@@ -1108,7 +1113,7 @@ impl SessionView {
         let can_open_diff = call.diffs().next().is_some();
         // A thought reads "Thought" with its first line; one on its own reads "Thought for 3s"
         // (`ThoughtRow`).
-        let thought = summary.kind == ToolKind::Think;
+        let thought = summary.kind == ToolKind::Think && subagent.is_none();
         let lone_thought = thought && crate::tool_groups::run_at(&self.transcript.entries, index).is_none();
         let thought_text = call
             .content
@@ -1121,7 +1126,15 @@ impl SessionView {
                 let text = call.raw_output.as_ref().filter(|_| thought && call.content.is_empty()).map(crate::tool_summary::raw_output_text)?;
                 Some(text.trim().lines().next().unwrap_or_default().trim().to_string())
             });
-        let (verb, target) = if lone_thought {
+        // A step that starts a subagent read "Thought" with the adapter's internal metadata
+        // after it. It says which agent it started and what it was sent to do.
+        let (verb, target) = if let Some(subagent) = &subagent {
+            let target = subagent
+                .description
+                .clone()
+                .or_else(|| subagent.prompt.lines().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_string()));
+            (format!("Subagent · {}", subagent.kind), target)
+        } else if lone_thought {
             (duration.as_ref().map_or_else(|| "Thought".to_string(), |duration| format!("Thought for {duration}")), None)
         } else if thought {
             ("Thought".to_string(), thought_text.filter(|line| !line.is_empty()))
@@ -1129,6 +1142,12 @@ impl SessionView {
             (summary.verb.clone(), summary.target.clone())
         };
         let duration = if lone_thought { None } else { duration };
+        // The step finishes the moment a background agent starts; the agent itself is still out
+        // there, and its answer goes back to the agent that sent it, not to this step.
+        let (status, duration) = match &subagent {
+            Some(subagent) if subagent.background => (Some(caption("In the background".into(), colors.subtle_foreground)), None),
+            _ => (status, duration),
+        };
         let running_text = summary.phase == Phase::Running && !waiting;
         div()
             .w_full()
@@ -1272,6 +1291,9 @@ impl SessionView {
         if self.permissions.iter().any(|permission| permission.tool_call_id == call.id) {
             return body;
         }
+        if let Some(subagent) = call.subagent() {
+            return self.subagent_body(index, &subagent, call, cx);
+        }
         if let Some(command) = call.command()
             && call.kind == ToolKind::Execute
         {
@@ -1404,6 +1426,93 @@ impl SessionView {
                     body.push(view.into_any_element());
                 }
             }
+        }
+        body
+    }
+
+    /// What a subagent was sent to do, and what came back: the step's own body, in place of the
+    /// adapter's internal metadata. A background agent has no answer here -- it reports to the
+    /// agent that started it -- so what it leaves instead is its transcript, which opens as a
+    /// file.
+    fn subagent_body(&self, index: usize, subagent: &crate::thread::Subagent, call: &ToolCall, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let palette = colors(cx);
+        let mut body: Vec<AnyElement> = Vec::new();
+        let label = |text: &str, cx: &mut Context<Self>| {
+            div()
+                .flex_none()
+                .text_size(typography::text_caption())
+                .text_color(colors(cx).subtle_foreground)
+                .child(text.to_string())
+                .into_any_element()
+        };
+        let prose = |text: String, path: SpanPath, sel: &crate::selection::Selecting, cx: &mut Context<Self>| {
+            div()
+                .text_size(typography::text_sm())
+                .line_height(px(19.))
+                .text_color(colors(cx).muted_foreground)
+                .child(selectable_text(text.trim(), path, sel, cx))
+                .into_any_element()
+        };
+        if !subagent.prompt.trim().is_empty() {
+            body.push(label("Prompt", cx));
+            let path = self.part_path(index, &body);
+            let sel = self.selecting(cx);
+            body.push(prose(subagent.prompt.clone(), path, &sel, cx));
+        }
+        // What it answered. A background agent's step holds the adapter's metadata instead, and
+        // that is never shown: it is addressed to the agent, not to the person reading this.
+        let answer = (!subagent.background)
+            .then(|| {
+                call.content
+                    .iter()
+                    .find_map(|content| match content {
+                        ToolContent::Text { text } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .or_else(|| call.raw_output.as_ref().map(crate::tool_summary::raw_output_text))
+            })
+            .flatten()
+            .filter(|text| !text.trim().is_empty());
+        if let Some(answer) = answer {
+            body.push(label("Answer", cx));
+            let blocks = Rc::new(crate::markdown::parse(&answer));
+            let path = self.part_path(index, &body);
+            let sel = self.selecting(cx);
+            body.push(
+                div()
+                    .text_size(typography::text_sm())
+                    .line_height(px(19.))
+                    .text_color(palette.muted_foreground)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(render_blocks(&blocks, &path, &sel, cx))
+                    .into_any_element(),
+            );
+        } else if subagent.background {
+            body.push(
+                div()
+                    .text_size(typography::text_sm())
+                    .text_color(palette.subtle_foreground)
+                    .child("Working on its own. What it finds goes back to the agent that started it.")
+                    .into_any_element(),
+            );
+        }
+        // Its own thread -- every step it took, as the adapter wrote it down. It is a file, and
+        // it opens as one: the transcript cannot draw another agent's steps inside this row.
+        if let Some(path) = subagent.transcript_path.clone().filter(|path| path.is_file()) {
+            body.push(
+                div()
+                    .flex()
+                    .child(
+                        Button::new(("open-subagent-transcript", index), "Open its transcript")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::XSmall)
+                            .leading_icon(IconName::FileText)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_location(path.clone(), None, cx))),
+                    )
+                    .into_any_element(),
+            );
         }
         body
     }
@@ -3460,9 +3569,7 @@ fn last_lines(text: &str, limit: usize) -> String {
     format!("… {} earlier lines\n{}", lines.len() - limit, lines[lines.len() - limit..].join("\n"))
 }
 
-fn display_path(path: &std::path::Path, root: Option<&std::path::Path>) -> String {
-    root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path).display().to_string()
-}
+use util::format::display_path;
 
 /// Draws Markdown blocks. `path` keeps element ids unique across the transcript and places
 /// each run of text in the selection (`selection::SpanPath`).
@@ -3968,7 +4075,10 @@ pub(crate) fn code_line_spans(language: Option<&str>, code: &str) -> LineSpans {
 impl SessionView {
     /// The agent picker's choices: Athas Agent and the agents this machine can run. Installing
     /// more is Integrations' job, which the last row opens.
-    pub(crate) fn agent_choice_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+    /// The agents a session can run. `hand_off` is for a conversation that has already started:
+    /// picking one there hands the work over to it in a new session instead of changing this
+    /// one's agent, which cannot be done once it has a history.
+    pub(crate) fn agent_choice_entries(&mut self, hand_off: bool, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let current = if builtin::is_builtin(&self.info.agent) {
             builtin::AGENT_ID.to_string()
         } else if crate::codex::is_codex(&self.info.agent) {
@@ -3984,20 +4094,31 @@ impl SessionView {
         if !choices.contains(&current) {
             choices.push(current.clone());
         }
-        let mut entries = vec![MenuEntry::Label("Agents".into())];
-        entries.extend(choices.into_iter().map(|id| {
-            let view = cx.entity();
-            let item = if id == crate::codex::AGENT_ID {
-                MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai)
-            } else if id == builtin::AGENT_ID {
-                crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID)
-            } else {
-                crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id)
-            };
-            MenuEntry::Item(item.checked(current == id).on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.set_agent(id.clone(), cx));
-            }))
-        }));
+        let mut entries: Vec<MenuEntry> = choices
+            .into_iter()
+            .map(|id| {
+                let view = cx.entity();
+                let item = if id == crate::codex::AGENT_ID {
+                    MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai)
+                } else if id == builtin::AGENT_ID {
+                    crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID)
+                } else {
+                    crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id)
+                };
+                let item = item.checked(current == id);
+                // The session's own agent is where the conversation already is: nothing to
+                // hand over to.
+                if hand_off && current == id {
+                    return MenuEntry::Item(item.disabled(true));
+                }
+                MenuEntry::Item(item.on_select(move |_, cx| {
+                    view.update(cx, |this, cx| if hand_off { this.hand_off_to(&id, cx) } else { this.set_agent(id.clone(), cx) });
+                }))
+            })
+            .collect();
+        if hand_off {
+            entries.insert(0, MenuEntry::Label("Hand this work to".into()));
+        }
         entries.push(MenuEntry::Item(MenuItem::new("More agents…").icon(IconName::Plus).on_select(|_, cx| crate::open_agent_integrations(cx))));
         entries
     }

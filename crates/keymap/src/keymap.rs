@@ -9,7 +9,7 @@ mod vscode_import;
 pub mod when;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     sync::OnceLock,
@@ -98,13 +98,29 @@ pub struct DescribedCommands {
 impl Global for DescribedCommands {}
 
 /// Describes a command the catalog does not list, and how the palette words it right now.
+///
+/// The catalog (`assets/keymaps/commands.json`) is the one source for a command's title,
+/// category and icon: when it already names this id, only the palette wording is kept, so there
+/// is never a second copy of the title to drift. A crate that describes a catalogued command
+/// anyway is caught by `catalogued_commands_are_not_described_twice` in its own tests.
 pub fn describe(cx: &mut App, info: CommandInfo, palette: Option<PaletteText>) {
+    let catalogued = command(&info.id).is_some();
     let described = cx.default_global::<DescribedCommands>();
-    described.infos.retain(|existing| existing.id != info.id);
     if let Some(palette) = palette {
         described.palette.insert(info.id.clone(), palette);
     }
+    if catalogued {
+        return;
+    }
+    described.infos.retain(|existing| existing.id != info.id);
     described.infos.push(info);
+}
+
+/// How the palette words a command the catalog already names, such as a setting toggle that
+/// reads "Enable Auto Save" while the setting is off. Its title, category and icon stay the
+/// catalog's.
+pub fn palette_wording(cx: &mut App, id: &str, wording: PaletteText) {
+    cx.default_global::<DescribedCommands>().palette.insert(id.to_string(), wording);
 }
 
 /// A command's title and category, from the catalog or a crate's description.
@@ -112,11 +128,28 @@ pub fn command_info(cx: &App, id: &str) -> Option<CommandInfo> {
     command(id).cloned().or_else(|| cx.try_global::<DescribedCommands>()?.infos.iter().find(|info| info.id == id).cloned())
 }
 
-/// Every command: the catalog's, then the ones crates described.
+/// Registered commands nothing describes: no palette row, no Keyboard Shortcuts row, and a
+/// keymap file naming one is refused. The workbench logs these once at startup in a debug build,
+/// so a command added without its `assets/keymaps/commands.json` entry says so.
+pub fn undescribed_commands(cx: &App) -> Vec<String> {
+    let Some(registry) = cx.try_global::<CommandRegistry>() else { return Vec::new() };
+    let known = known_command_ids(cx);
+    registry.ids().iter().filter(|id| !known.contains(*id)).cloned().collect()
+}
+
+/// Every command a keybindings file may name: the catalog's and the ones crates described at
+/// startup. The keybinding editor, the import and the export all ask here, so a command that is
+/// registered but not in `commands.json` can still be bound.
+pub fn known_command_ids(cx: &App) -> HashSet<String> {
+    all_commands(cx).into_iter().map(|info| info.id).collect()
+}
+
+/// Every command: the catalog's, then the ones crates described. `describe` keeps the catalog's
+/// ids out of `infos`, so nothing here is listed twice.
 pub fn all_commands(cx: &App) -> Vec<CommandInfo> {
     let mut all = commands().to_vec();
     if let Some(described) = cx.try_global::<DescribedCommands>() {
-        all.extend(described.infos.iter().filter(|info| command(&info.id).is_none()).cloned());
+        all.extend(described.infos.iter().cloned());
     }
     all
 }
@@ -242,15 +275,28 @@ pub fn effective_bindings(preset: &str, user: &[Keybinding]) -> Vec<Keybinding> 
     bindings
 }
 
-/// Each command's binding in effect: its first enabled one.
+/// The key to print beside a command: its first enabled binding that holds anywhere, else its
+/// first enabled one.
+///
+/// A menu row and a palette row are offered whatever has the keyboard, so the key beside them
+/// has to be one that works there. `workbench.closeWindow` is ⌘W in a detached window and ⇧⌘W
+/// everywhere else, and the menu read ⌘W — a key that does nothing in the window it was drawn in.
 pub fn shortcuts_by_command(bindings: &[Keybinding]) -> HashMap<String, String> {
-    let mut shortcuts = HashMap::new();
+    let mut shortcuts: HashMap<String, (String, bool)> = HashMap::new();
     for binding in bindings {
-        if binding.enabled != Some(false) && !binding.key.is_empty() {
-            shortcuts.entry(binding.command.clone()).or_insert_with(|| binding.key.clone());
+        if binding.enabled == Some(false) || binding.key.is_empty() {
+            continue;
+        }
+        let holds_anywhere = binding.when.as_ref().is_none_or(|when| when.trim().is_empty());
+        match shortcuts.get(&binding.command) {
+            Some((_, true)) => {}
+            Some((_, false)) if !holds_anywhere => {}
+            _ => {
+                shortcuts.insert(binding.command.clone(), (binding.key.clone(), holds_anywhere));
+            }
         }
     }
-    shortcuts
+    shortcuts.into_iter().map(|(command, (key, _))| (command, key)).collect()
 }
 
 /// Each command's binding in effect: its first enabled one, else its first
@@ -745,6 +791,14 @@ mod tests {
         }];
         let shortcuts = shortcuts_by_command(&effective_bindings("none", &user));
         assert_eq!(shortcuts["workbench.toggleSidebar"], "cmd+alt+b");
+        // A command bound both ways prints the key that holds anywhere, not the gated one.
+        let both = vec![
+            binding("cmd+w", "workbench.closeWindow", Some("detachedWindow"), None),
+            binding("cmd+shift+w", "workbench.closeWindow", None, None),
+        ];
+        assert_eq!(shortcuts_by_command(&both)["workbench.closeWindow"], "cmd+shift+w");
+        let gated_only = vec![binding("cmd+w", "workbench.closeWindow", Some("detachedWindow"), None)];
+        assert_eq!(shortcuts_by_command(&gated_only)["workbench.closeWindow"], "cmd+w");
         assert_eq!(effective_bindings("none", &user).iter().filter(|b| b.command == "workbench.toggleSidebar").count(), 1);
     }
 

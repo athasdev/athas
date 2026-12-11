@@ -7,6 +7,7 @@ mod extension_dialog;
 mod extension_view;
 mod icon_theme_picker;
 mod install_prompt;
+mod sandbox_actions;
 mod tool_watch;
 pub mod ui_extensions;
 mod widgets;
@@ -116,6 +117,24 @@ pub struct ExtensionsView {
     key_error: Option<SharedString>,
     /// A key is being checked against the provider right now.
     checking_key: bool,
+    /// A sign-in waiting in the browser: the provider, and the code its page shows. Dropping it
+    /// is what cancels: the loop asking the provider stops when it is no longer this one.
+    signing_in: Option<SigningIn>,
+    /// Counts sign-ins, so a loop left over from a cancelled one never mistakes a new one for its own.
+    sign_in_attempts: u32,
+    /// The `…` menu of a sandbox row, while it is open.
+    open_menu: Option<ui::OpenMenu>,
+    /// A question asked over the page, such as installing a build with no published checksum.
+    confirm: Option<(gpui::Entity<ui::AlertDialog>, Subscription)>,
+    /// The question under a sandbox row (a port, a name, a delete), and the field it types in.
+    sandbox_prompt: Option<sandbox_actions::Prompt>,
+    prompt_input: gpui::Entity<TextInput>,
+    /// The sandbox (or snapshot) an action is running on, and what the row says meanwhile.
+    sandbox_busy: Option<(String, SharedString)>,
+    /// What the last action came to; `true` when it failed.
+    sandbox_notice: Option<(SharedString, bool)>,
+    /// The provider's saved snapshots, once asked.
+    saved_snapshots: Option<Vec<sandbox_actions::SnapshotRow>>,
     /// How many updates Update All set out to install, while it is running. The catalog says how
     /// many are left, so the two together are the count the button shows.
     update_all_total: Option<usize>,
@@ -140,7 +159,7 @@ impl ExtensionsView {
                 .appearance(InputAppearance::Field)
                 .appearance(InputAppearance::Search).leading_icon(IconName::Search)
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_global::<ui_extensions::UiExtensions>(|_, cx| cx.notify()),
             cx.subscribe(&search, |this, input, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed(_) => {
@@ -159,6 +178,12 @@ impl ExtensionsView {
         if *extensions::get(cx).catalog_source() == CatalogSource::Bundled {
             extensions::refresh_catalog(cx).detach();
         }
+        let prompt_input = cx.new(|cx| TextInput::new(window, cx).appearance(InputAppearance::Field));
+        subscriptions.push(cx.subscribe(&prompt_input, |this, _, event: &TextInputEvent, cx| match event {
+            TextInputEvent::Confirmed => this.confirm_prompt(cx),
+            TextInputEvent::Cancelled => this.cancel_prompt(cx),
+            _ => {}
+        }));
         let key_input = cx.new(|cx| {
             TextInput::new(window, cx).placeholder("Paste the API key").appearance(InputAppearance::Field).masked()
         });
@@ -170,6 +195,15 @@ impl ExtensionsView {
             sandboxes: std::collections::HashMap::new(),
             key_error: None,
             checking_key: false,
+            signing_in: None,
+            sign_in_attempts: 0,
+            open_menu: None,
+            confirm: None,
+            sandbox_prompt: None,
+            prompt_input,
+            sandbox_busy: None,
+            sandbox_notice: None,
+            saved_snapshots: None,
             update_all_total: None,
             editing_key: None,
             selected: None,
@@ -344,6 +378,13 @@ impl ExtensionsView {
             cx.notify();
             return;
         }
+        self.key_input.update(cx, |input, cx| input.set_text("", cx));
+        self.check_and_keep_key(provider, key, cx);
+    }
+
+    /// Asks the provider with `key` and keeps it if the provider answered. Shared by a typed key
+    /// and one a browser sign-in handed over.
+    fn check_and_keep_key(&mut self, provider: String, key: String, cx: &mut Context<Self>) {
         self.key_error = None;
         self.checking_key = true;
         cx.notify();
@@ -361,6 +402,9 @@ impl ExtensionsView {
                     Some(Ok(listed)) => {
                         this.keep_key(&provider, &key, cx);
                         this.sandboxes.insert(provider.clone(), listed);
+                        if sandbox_actions::has_actions(&provider) {
+                            this.refresh_snapshots(cx);
+                        }
                     }
                     // Refused. Keeping it would only hide the problem until the first command.
                     Some(Err(error)) if error.kind == sandbox::ErrorKind::Auth => {
@@ -379,7 +423,8 @@ impl ExtensionsView {
             .ok();
         })
         .detach();
-        self.key_input.update(cx, |input, cx| input.set_text("", cx));
+        #[cfg(target_family = "wasm")]
+        let _ = (provider, key);
     }
 
     /// Puts a key in the keychain and shows it as saved.
@@ -394,6 +439,133 @@ impl ExtensionsView {
                 log::error!("The sandbox key could not be saved: {error}");
                 self.key_error = Some("This computer's keychain would not keep the key.".into());
             }
+        }
+    }
+
+    /// The sign-in waiting in the browser, if any.
+    pub(crate) fn signing_in(&self) -> Option<&SigningIn> {
+        self.signing_in.as_ref()
+    }
+
+    /// Signs in in the browser instead of asking for a pasted key: opens the provider's page,
+    /// then asks every couple of seconds until the page hands over a key, which is checked and
+    /// kept exactly like a typed one.
+    pub(crate) fn start_sign_in(&mut self, provider: &str, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            /// Long enough for a sign-in by email, which waits on a code in an inbox.
+            const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+            const EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+            let provider = provider.to_string();
+            self.key_error = None;
+            self.editing_key = None;
+            self.sign_in_attempts += 1;
+            let attempt = self.sign_in_attempts;
+            self.signing_in = Some(SigningIn { provider: provider.clone(), code: None, url: None, copied: false, attempt });
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let started = cx.background_spawn(async move { sandbox::boat::start_sign_in() }).await;
+                let sign_in = match started {
+                    Ok(sign_in) => sign_in,
+                    Err(error) => {
+                        this.update(cx, |this, cx| this.end_sign_in(attempt, Some(error.message.into()), cx)).ok();
+                        return;
+                    }
+                };
+                let still_ours = this
+                    .update(cx, |this, cx| {
+                        let Some(signing) = this.signing_in.as_mut().filter(|signing| signing.attempt == attempt) else { return false };
+                        signing.code = sign_in.code.clone().map(SharedString::from);
+                        signing.url = Some(sign_in.url.clone());
+                        cx.open_url(&sign_in.url);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !still_ours {
+                    return;
+                }
+                let began = std::time::Instant::now();
+                loop {
+                    cx.background_executor().timer(EVERY).await;
+                    let waiting = this.update(cx, |this, _| this.signing_in.as_ref().is_some_and(|signing| signing.attempt == attempt)).unwrap_or(false);
+                    if !waiting {
+                        return;
+                    }
+                    if began.elapsed() > GIVE_UP_AFTER {
+                        this.update(cx, |this, cx| this.end_sign_in(attempt, Some("The sign-in was not finished in time. Start it again.".into()), cx)).ok();
+                        return;
+                    }
+                    let asked = {
+                        let sign_in = sign_in.clone();
+                        cx.background_spawn(async move { sandbox::boat::poll_sign_in(&sign_in) }).await
+                    };
+                    let message: SharedString = match asked {
+                        // Offline for a moment is not a failed sign-in; the page is still open.
+                        Ok(sandbox::boat::SignInState::Pending) | Err(_) => continue,
+                        Ok(sandbox::boat::SignInState::Done(key)) => {
+                            this.update(cx, |this, cx| {
+                                if this.signing_in.as_ref().is_some_and(|signing| signing.attempt == attempt) {
+                                    this.end_sign_in(attempt, None, cx);
+                                    this.check_and_keep_key(provider.clone(), key, cx);
+                                }
+                            })
+                            .ok();
+                            return;
+                        }
+                        Ok(sandbox::boat::SignInState::Expired) => "The sign-in expired before it was finished. Start it again.".into(),
+                        Ok(sandbox::boat::SignInState::Refused(why)) => format!("Boat ended the sign-in ({why}).").into(),
+                    };
+                    this.update(cx, |this, cx| this.end_sign_in(attempt, Some(message), cx)).ok();
+                    return;
+                }
+            })
+            .detach();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (provider, cx);
+    }
+
+    /// Puts the sign-in code on the clipboard, and has its chip say so for a moment.
+    pub(crate) fn copy_sign_in_code(&mut self, cx: &mut Context<Self>) {
+        let Some(signing) = self.signing_in.as_mut() else { return };
+        let Some(code) = signing.code.clone() else { return };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_string()));
+        signing.copied = true;
+        let attempt = signing.attempt;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            this.update(cx, |this, cx| {
+                if let Some(signing) = this.signing_in.as_mut().filter(|signing| signing.attempt == attempt) {
+                    signing.copied = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens the sign-in page again, for a browser tab that was closed or lost.
+    pub(crate) fn reopen_sign_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = self.signing_in.as_ref().and_then(|signing| signing.url.clone()) {
+            cx.open_url(&url);
+        }
+    }
+
+    pub(crate) fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.signing_in = None;
+        cx.notify();
+    }
+
+    fn end_sign_in(&mut self, attempt: u32, error: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.signing_in.as_ref().is_some_and(|signing| signing.attempt == attempt) {
+            self.signing_in = None;
+            if error.is_some() {
+                self.key_error = error;
+            }
+            cx.notify();
         }
     }
 
@@ -412,6 +584,9 @@ impl ExtensionsView {
     /// Asks the provider what the account has. Called when a page with a saved key opens, and
     /// after a sandbox is stopped.
     pub(crate) fn refresh_sandboxes(&mut self, provider: &str, cx: &mut Context<Self>) {
+        if sandbox_actions::has_actions(provider) {
+            self.refresh_snapshots(cx);
+        }
         #[cfg(not(target_family = "wasm"))]
         {
             let provider = provider.to_string();
@@ -497,7 +672,39 @@ impl ExtensionsView {
         }
     }
 
-    pub(crate) fn install(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Installs, asking first when the build arrives without a published checksum: Athas pins
+    /// the hash of what it downloads and refuses a later build at that address that differs,
+    /// but the first download is taken on trust, so it is the user's to take.
+    pub(crate) fn install(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = settings::get(cx);
+        if extensions::get(cx).status(id, settings, cx).unverified {
+            let name = extensions::get(cx).entry(id).map_or_else(|| id.to_string(), |entry| entry.manifest.display_name.clone());
+            let (id, view) = (id.to_string(), cx.entity().downgrade());
+            let dialog = ui::AlertDialog::confirm(
+                "Install an unverified build",
+                format!(
+                    "The registry publishes no checksum for {name}'s build on this platform, so Athas cannot check the download against one. It records the hash of what it downloads now, and refuses any later build at the same address that does not match it."
+                ),
+                ui::ConfirmOptions { confirm_label: "Install".into(), ..Default::default() },
+                move |window, cx| {
+                    view.update(cx, |this, cx| this.start_install(&id, window, cx)).ok();
+                },
+                cx,
+            );
+            let subscription = cx.subscribe_in(&dialog, window, |this, _, _: &gpui::DismissEvent, window, cx| {
+                this.confirm = None;
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            });
+            window.focus(&dialog.focus_handle(cx), cx);
+            self.confirm = Some((dialog, subscription));
+            cx.notify();
+            return;
+        }
+        self.start_install(id, window, cx);
+    }
+
+    fn start_install(&mut self, id: &str, _: &mut Window, cx: &mut Context<Self>) {
         let task = extensions::install(id, cx);
         let theme_extension = extensions::get(cx).entry(id).is_some_and(|entry| entry.kind == ExtensionKind::Theme);
         cx.spawn(async move |this, cx| {
@@ -858,9 +1065,9 @@ impl ExtensionsView {
                 .size(ButtonSize::Small)
                 .tone(ui::ButtonTone::Accent)
                 .tooltip("Update")
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.install(&update_id, cx);
+                    this.install(&update_id, window, cx);
                 }))
                 .into_any_element();
         }
@@ -880,10 +1087,10 @@ impl ExtensionsView {
         Button::icon(SharedString::from(format!("extension-install-{id}")), IconName::Plus)
             .size(ButtonSize::Small)
             .tooltip("Install")
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 // The card opens the extension's page; its button only installs.
                 cx.stop_propagation();
-                this.install(&install_id, cx);
+                this.install(&install_id, window, cx);
             }))
             .into_any_element()
     }
@@ -975,7 +1182,7 @@ impl ExtensionsView {
             let title = if grouped { kind.label() } else { self.filter_label(cx) };
             sections.push(self.section(title, count, rows, None, colors));
         }
-        div().flex().flex_col().gap(px(22.)).children(sections).into_any_element()
+        div().flex().flex_col().gap(px(20.)).children(sections).into_any_element()
     }
 
     /// The first page: every kind that has anything, cut to [`LANDING_PER_KIND`], each with the
@@ -1001,7 +1208,7 @@ impl ExtensionsView {
             });
             sections.push(self.section(kind.label(), of_kind.len(), rows, more, colors));
         }
-        div().flex().flex_col().gap(px(22.)).children(sections).into_any_element()
+        div().flex().flex_col().gap(px(20.)).children(sections).into_any_element()
     }
 
     /// A headed section of the catalog: the kind, how many it holds, and the way into its own
@@ -1069,6 +1276,18 @@ impl ExtensionsView {
     }
 }
 
+/// A browser sign-in that has not finished yet.
+pub(crate) struct SigningIn {
+    pub provider: String,
+    /// What the provider's page shows, once it has said.
+    pub code: Option<SharedString>,
+    /// The sign-in page, to open again if the browser lost it.
+    pub url: Option<String>,
+    /// The code was just copied, so its chip says so for a moment.
+    pub copied: bool,
+    attempt: u32,
+}
+
 /// The client for a provider Athas speaks to, by the id its manifest declares. A provider in a
 /// manifest this build has no client for is nothing Athas can do anything with.
 ///
@@ -1119,7 +1338,7 @@ fn matches_query(entry: &CatalogEntry, query: &str) -> bool {
 }
 
 impl Render for ExtensionsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let body = match self.selected.clone().and_then(|id| extensions::get(cx).entry(&id)) {
             Some(entry) => detail::render(self, &entry, &colors, cx),
@@ -1180,5 +1399,27 @@ impl Render for ExtensionsView {
             .text_color(colors.foreground)
             .font_family(typography::ui_font())
             .child(body)
+            .children(self.render_sandbox_menu())
+            // Anchored to the window: embedded in Settings this view is taller than the window
+            // and the page scrolls it, so a scrim over the view itself would centre the dialog
+            // off screen.
+            .children(self.confirm.as_ref().map(|(dialog, _)| {
+                let viewport = window.viewport_size();
+                gpui::deferred(
+                    gpui::anchored().position(gpui::point(px(0.), px(0.))).child(
+                        div()
+                            .id("extensions-confirm")
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .bg(colors.scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(dialog.clone()),
+                    ),
+                )
+                .with_priority(3)
+            }))
     }
 }

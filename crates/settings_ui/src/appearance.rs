@@ -265,6 +265,8 @@ pub fn theme_choices(cx: &App) -> AnyElement {
         ],
         scheme.value(),
     )
+    // A page's own navigation, so the taller rung: the rows under it are page rows, not chrome.
+    .size(ui::TabsSize::Medium)
     // In the sidebar the three schemes are wider than the card: they run onto a second row
     // rather than past its edge.
     .wrap()
@@ -278,6 +280,7 @@ pub fn theme_choices(cx: &App) -> AnyElement {
         vec![TabsTrigger::new("classic", "Classic"), TabsTrigger::new("glass", "Glass")],
         if settings.window_transparency { "glass" } else { "classic" },
     )
+    .size(ui::TabsSize::Medium)
     .on_change(|value, _, cx| {
         let glass = value.as_ref() == "glass";
         settings::update(cx, |settings| settings.window_transparency = glass);

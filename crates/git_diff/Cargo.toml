@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/git_diff.rs"
 
 [dependencies]
+util.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 web-time.workspace = true

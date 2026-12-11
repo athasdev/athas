@@ -643,6 +643,10 @@ impl Workbench {
                 if let Some((path, start, end, text)) = self.pending_selections.remove(&id.0) {
                     view.update(cx, |view, cx| view.add_selection(path, start, end, text, window, cx));
                 }
+                // A handover opens with its brief already written, for the user to read and send.
+                if let Some(prompt) = self.pending_prompts.remove(&id.0) {
+                    view.update(cx, |view, cx| view.set_prompt(&prompt, window, cx));
+                }
                 let session_id: SessionId = id.clone();
                 let subscription = cx.subscribe_in(&view, window, move |this, _, event: &SessionViewEvent, window, cx| {
                     let id = session_id.clone();
@@ -652,6 +656,10 @@ impl Workbench {
                         SessionViewEvent::OpenBrowser(url) => browser_view::open_browser_tab(url.as_deref(), cx),
                         SessionViewEvent::Fork { title, transcript } => {
                             this.fork_session(&id, title, transcript, window, cx);
+                        }
+                        SessionViewEvent::HandOff { agent, title, prompt } => {
+                            let (agent, title, prompt) = (agent.clone(), title.clone(), prompt.clone());
+                            this.hand_off_session(&id, &agent, &title, &prompt, window, cx);
                         }
                         SessionViewEvent::TitleChanged(title) => {
                             let title = title.clone();

@@ -198,7 +198,7 @@ impl RenderOnce for Tab {
             .gap(metrics::chrome_gap())
             .h(metrics::tab())
             .when(self.stretch, |this| this.flex_1().min_w_0().justify_center().px(px(20.)))
-            .when(!self.stretch && self.closable, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(10.)).pr(px(28.)))
+            .when(!self.stretch && self.closable, |this| this.flex_none().min_w(px(80.)).max_w(metrics::tab_max_width()).pl(px(10.)).pr(px(24.)))
             .when(!self.stretch && !self.closable, |this| this.flex_none().max_w(metrics::tab_max_width()).px(px(10.)))
             // A pill, not a card: the tab strips read as a row of chips, and the curve wants the
             // extra step of inline padding so the label does not sit against it.

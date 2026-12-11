@@ -7,8 +7,14 @@
   only; their tables arrive with the installed package.
 - `icons/<id>.svg`: each extension's icon, and whether it is drawn in `currentColor`.
 - `pierre/`: the built-in Pierre icon themes, with their icons pointed at the embedded assets.
+  Rebuilt only when the Tauri app's source tree is beside this one; left as it is otherwise.
 
 Run `python3 scripts/generate_extensions_catalog.py` after the official extensions change.
+`extensions::catalog::tests::the_bundled_catalog_matches_the_manifests` fails until you do.
+
+A source this script cannot find leaves what the catalog already holds alone rather than
+dropping it: the CDN folders and the Pierre themes are published elsewhere, and a run without
+them used to quietly rewrite every path and delete `assets/extensions/pierre/`.
 """
 
 import json
@@ -46,14 +52,34 @@ def is_monochrome(svg: str) -> bool:
 
 
 def cdn_paths() -> dict:
-    if not CDN_MANIFESTS.exists():
+    """The CDN folder of each extension, from the published manifests when they are here and
+    from the catalog already written when they are not."""
+    if CDN_MANIFESTS.exists():
+        manifests = json.loads(CDN_MANIFESTS.read_text())
+        return {manifest["id"]: path for path, manifest in manifests.items()}
+    catalog = OUT / "catalog.json"
+    if not catalog.exists():
         return {}
-    manifests = json.loads(CDN_MANIFESTS.read_text())
-    return {manifest["id"]: path for path, manifest in manifests.items()}
+    return {entry["manifest"]["id"]: entry["path"] for entry in json.loads(catalog.read_text())["extensions"]}
+
+
+def installations() -> dict:
+    """Where each extension installs from. Published separately, so a checkout without the file
+    keeps what the catalog already holds."""
+    if ARTIFACTS.exists():
+        return json.loads(ARTIFACTS.read_text())["installations"]
+    catalog = OUT / "catalog.json"
+    if not catalog.exists():
+        return {}
+    return {
+        entry["manifest"]["id"]: entry["manifest"]["installation"]
+        for entry in json.loads(catalog.read_text())["extensions"]
+        if "installation" in entry["manifest"]
+    }
 
 
 def build_catalog() -> int:
-    installations = json.loads(ARTIFACTS.read_text())["installations"]
+    installed_from = installations()
     paths = cdn_paths()
     icons_dir = OUT / "icons"
     if icons_dir.exists():
@@ -65,8 +91,8 @@ def build_catalog() -> int:
         folder = manifest_path.parent
         manifest = json.loads(manifest_path.read_text())
         extension_id = manifest["id"]
-        if extension_id in installations:
-            manifest["installation"] = installations[extension_id]
+        if extension_id in installed_from:
+            manifest["installation"] = installed_from[extension_id]
         for theme in manifest.get("icons", []):
             for table in ICON_THEME_TABLES:
                 theme.pop(table, None)
@@ -87,7 +113,12 @@ def build_catalog() -> int:
 
 
 def build_pierre() -> None:
-    """The file tree already embeds the Complete icons; the rest are copied next to the themes."""
+    """The file tree already embeds the Complete icons; the rest are copied next to the themes.
+
+    The source is the Tauri app's; without it the themes already written stay where they are."""
+    if not (PIERRE / "extension.json").exists():
+        print(f"{PIERRE.relative_to(ROOT.parent)} is not here; leaving assets/extensions/pierre alone")
+        return
     out = OUT / "pierre"
     if out.exists():
         shutil.rmtree(out)

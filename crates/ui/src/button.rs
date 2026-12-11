@@ -24,8 +24,6 @@ pub enum ButtonVariant {
     Outline,
     /// Borderless: toolbars, icon buttons, quiet actions.
     Ghost,
-    /// A view switch in a header: no fill, the active one reads by tone.
-    Tab,
     /// A trigger in the window chrome — the activity rail, the title strip — where there is no
     /// surface behind it. Shaped and filled like the rows it sits beside, so a chrome control and
     /// a sidebar row read as one family instead of a pill over a list.
@@ -324,46 +322,27 @@ impl Button {
     }
 }
 
-struct SizeSpec {
-    height: f32,
-    padding: f32,
-    gap: f32,
-    text: gpui::Pixels,
-    icon: IconSize,
+/// What one rung of the control ladder is made of: the height, what it holds and how it rounds.
+/// `Tabs` reads it too (`ButtonSize::spec`), which is what makes a chip a button-shaped chip.
+pub(crate) struct SizeSpec {
+    pub(crate) height: f32,
+    pub(crate) padding: f32,
+    pub(crate) gap: f32,
+    pub(crate) text: gpui::Pixels,
+    pub(crate) icon: IconSize,
+    /// The corner, from the height: see [`metrics::control_radius`].
+    pub(crate) radius: gpui::Pixels,
 }
 
 impl ButtonSize {
-    fn spec(self) -> SizeSpec {
-        match self {
-            ButtonSize::XSmall => SizeSpec {
-                height: 20.,
-                padding: 6.,
-                gap: 4.,
-                text: typography::text_caption(),
-                icon: IconSize::XSmall,
-            },
-            ButtonSize::Small => SizeSpec {
-                height: 24.,
-                padding: 8.,
-                gap: 4.,
-                text: typography::text_chrome(),
-                icon: IconSize::XSmall,
-            },
-            ButtonSize::Medium => SizeSpec {
-                height: 28.,
-                padding: 10.,
-                gap: 6.,
-                text: typography::text_sm(),
-                icon: IconSize::Small,
-            },
-            ButtonSize::Large => SizeSpec {
-                height: 32.,
-                padding: 12.,
-                gap: 8.,
-                text: typography::text_base(),
-                icon: IconSize::Medium,
-            },
-        }
+    pub(crate) fn spec(self) -> SizeSpec {
+        let (height, padding, gap, text, icon) = match self {
+            ButtonSize::XSmall => (metrics::control_xs(), 6., 4., typography::text_caption(), IconSize::XSmall),
+            ButtonSize::Small => (metrics::control_sm(), 8., 4., typography::text_chrome(), IconSize::XSmall),
+            ButtonSize::Medium => (metrics::control_md(), 10., 6., typography::text_sm(), IconSize::Small),
+            ButtonSize::Large => (metrics::control_lg(), 12., 8., typography::text_base(), IconSize::Medium),
+        };
+        SizeSpec { height: f32::from(height), padding, gap, text, icon, radius: metrics::control_radius(height) }
     }
 }
 
@@ -405,7 +384,6 @@ impl RenderOnce for Button {
             // The window tab's look, Athas's trigger style: a soft track on hover, a raised knob
             // while active (the sidebar toggle, the project switcher, the rail).
             ButtonVariant::Ghost => (transparent, colors.subtle_foreground, colors.segment_track, colors.foreground),
-            ButtonVariant::Tab => (transparent, colors.subtle_foreground, transparent, colors.foreground),
             ButtonVariant::Chrome => (transparent, colors.subtle_foreground, colors.accent, colors.foreground),
         };
         let mut shadow = (self.variant == ButtonVariant::Outline).then(|| shadows.raised.clone());
@@ -421,7 +399,6 @@ impl RenderOnce for Button {
                     shadow = Some(shadows.raised_inset.clone());
                     hover_bg = bg;
                 }
-                ButtonVariant::Tab => fg = colors.foreground,
                 // The selected row's fill, with no knob or shadow: see `ButtonVariant::Chrome`.
                 ButtonVariant::Chrome => {
                     fg = colors.foreground;
@@ -497,7 +474,7 @@ impl RenderOnce for Button {
             // rule was written to avoid. A button is a control; `radius_md` is what a control is.
             // `pill` is the one exception, and it is asked for by name, never inferred from the
             // fill: a control set *inside* a capsule field rounds with the capsule it sits in.
-            .when(!self.pill, |this| this.rounded(metrics::radius_md()))
+            .when(!self.pill, |this| this.rounded(spec.radius))
             .when(self.pill, |this| this.rounded_full())
             .when_some(shadow, |this, shadow| this.shadow(shadow))
             .when(self.icon_only, |this| this.w(px(spec.height)))

@@ -73,6 +73,7 @@ impl AgentRegistry {
                     extensions::AgentInstall {
                         installed: state.is_installed(),
                         external: matches!(state, InstallState::External(_)),
+                        unverified: registry.agent(id).is_some_and(CatalogAgent::unverified_download),
                         update_available: matches!(state, InstallState::Managed { update: Some(_), .. }),
                         version: match state {
                             InstallState::Managed { version, .. } => version,
@@ -186,6 +187,21 @@ impl AgentRegistry {
             this.update(cx, |this, cx| {
                 // The labels read agents by id, without the registry: tell them what it loaded.
                 crate::acp::agents::set_registry_names(agents.iter().map(|agent| (agent.id.clone(), agent.name.clone())).collect());
+                // The catalog page lists every agent the app can install, not only the eight an
+                // extension contributes: hand it the ones that come from the registry alone.
+                extensions::set_agent_catalog(
+                    agents
+                        .iter()
+                        .filter(|agent| agent.source == super::Source::Registry)
+                        .map(|agent| extensions::HostedAgent {
+                            id: agent.id.clone(),
+                            name: agent.name.clone(),
+                            description: agent.description.clone(),
+                            version: agent.available_version().map(str::to_string),
+                        })
+                        .collect(),
+                    cx,
+                );
                 this.agents = agents;
                 this.states = states;
                 this.tools = tools;

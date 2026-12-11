@@ -665,6 +665,12 @@ pub const SETTINGS_PAGES: &[(&str, &str)] = &[
 ];
 
 impl Settings {
+    /// Whether tab completion runs: its own switch, under the AI master switch
+    /// (`coreFeatures.aiChat`), so AI off means no suggestions either.
+    pub fn ai_completion_on(&self) -> bool {
+        self.core_features.ai_chat && self.ai_completion
+    }
+
     fn as_map(&self) -> serde_json::Map<String, Value> {
         match serde_json::to_value(self) {
             Ok(Value::Object(map)) => map,
@@ -722,6 +728,18 @@ impl Settings {
 /// `{externalEditor === "custom" ? … : null}` in the tabs).
 pub fn row_visible(def: &SettingDef, settings: &Settings) -> bool {
     let mac = cfg!(target_os = "macos");
+    // AI off leaves its page holding only the switch that turns it back on, and takes the AI
+    // rows other pages carry with it.
+    if !settings.core_features.ai_chat {
+        let master = def.key == Some("coreFeatures.aiChat");
+        let elsewhere = matches!(
+            def.key,
+            Some("confirmQuitWithRunningAgents" | "aiAgentNotifications" | "aiAgentFinishNotifications" | "aiAgentNotificationSound")
+        );
+        if (def.tab == "ai" && !master) || elsewhere {
+            return false;
+        }
+    }
     match def.key {
         Some("customEditorCommand") => settings.external_editor == "custom",
         Some("systemAccentColor") => mac,
@@ -833,88 +851,63 @@ pub fn parse_edited(text: &str, current: &Settings) -> std::result::Result<(Sett
     Ok((settings, issues))
 }
 
+/// The editor settings an extension may change, each under the `EditorSettings` field it sends
+/// and the `settings.json` key it stands for. One row per setting: nothing else names them.
+const OVERRIDABLE: &[(&str, &str)] = &[
+    ("fontSize", "fontSize"),
+    ("lineHeight", "editorLineHeight"),
+    ("tabSize", "tabSize"),
+    ("lineNumbers", "lineNumbers"),
+    ("wordWrap", "wordWrap"),
+    ("renderWhitespace", "renderWhitespace"),
+    ("renderIndentGuides", "renderIndentGuides"),
+];
+
 /// Editor settings an extension changed for this session (`editor.updateSettings`). They sit on
 /// top of the user's settings until cleared or the app quits, and are never saved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditorOverrides {
-    pub font_size: Option<f64>,
-    pub line_height: Option<f64>,
-    pub tab_size: Option<f64>,
-    pub line_numbers: Option<bool>,
-    pub word_wrap: Option<bool>,
-    pub render_whitespace: Option<String>,
-    pub render_indent_guides: Option<bool>,
+    /// By `settings.json` key, so applying one is `Settings::set` and nothing mirrors the
+    /// fields of `Settings` a second time.
+    values: BTreeMap<&'static str, Value>,
 }
 
 impl EditorOverrides {
-    /// The overridable keys of an `EditorSettings` object; others, and values of the wrong type,
-    /// are ignored.
+    /// The overridable keys of an `EditorSettings` object. A value the Settings row would not
+    /// accept is ignored, so an extension cannot set what the user could not — the row's own
+    /// options and range are the only list of what is allowed.
     pub fn from_json(value: &Value) -> Self {
-        let number = |key: &str| value.get(key).and_then(Value::as_f64).filter(|number| number.is_finite() && *number > 0.0);
-        let flag = |key: &str| value.get(key).and_then(Value::as_bool);
-        Self {
-            font_size: number("fontSize"),
-            line_height: number("lineHeight"),
-            tab_size: number("tabSize"),
-            line_numbers: flag("lineNumbers"),
-            word_wrap: flag("wordWrap"),
-            render_whitespace: value
-                .get("renderWhitespace")
-                .and_then(Value::as_str)
-                .filter(|mode| ["none", "selection", "trailing", "all", "boundary"].contains(mode))
-                .map(str::to_string),
-            render_indent_guides: flag("renderIndentGuides"),
+        let mut values = BTreeMap::new();
+        for (field, key) in OVERRIDABLE {
+            let Some(sent) = value.get(field) else { continue };
+            if validate(key, sent).is_ok() && Settings::default().get(key).is_some_and(|current| current.is_boolean() == sent.is_boolean()) {
+                values.insert(*key, sent.clone());
+            }
         }
+        Self { values }
     }
 
     fn merge(&mut self, other: EditorOverrides) {
-        self.font_size = other.font_size.or(self.font_size);
-        self.line_height = other.line_height.or(self.line_height);
-        self.tab_size = other.tab_size.or(self.tab_size);
-        self.line_numbers = other.line_numbers.or(self.line_numbers);
-        self.word_wrap = other.word_wrap.or(self.word_wrap);
-        self.render_whitespace = other.render_whitespace.or(self.render_whitespace.take());
-        self.render_indent_guides = other.render_indent_guides.or(self.render_indent_guides);
+        self.values.extend(other.values);
     }
 
     /// Drops the overrides masking settings the user just changed, so their value takes effect.
     fn drop_changed(&mut self, before: &Settings, after: &Settings) {
-        if before.font_size != after.font_size {
-            self.font_size = None;
-        }
-        if before.editor_line_height != after.editor_line_height {
-            self.line_height = None;
-        }
-        if before.tab_size != after.tab_size {
-            self.tab_size = None;
-        }
-        if before.line_numbers != after.line_numbers {
-            self.line_numbers = None;
-        }
-        if before.word_wrap != after.word_wrap {
-            self.word_wrap = None;
-        }
-        if before.render_whitespace != after.render_whitespace {
-            self.render_whitespace = None;
-        }
-        if before.render_indent_guides != after.render_indent_guides {
-            self.render_indent_guides = None;
-        }
+        self.values.retain(|key, _| before.get(key) == after.get(key));
     }
 
     /// `settings` with these overrides applied.
     pub fn apply(&self, settings: &Settings) -> Settings {
         let mut out = settings.clone();
-        out.font_size = self.font_size.unwrap_or(out.font_size);
-        out.editor_line_height = self.line_height.unwrap_or(out.editor_line_height);
-        out.tab_size = self.tab_size.unwrap_or(out.tab_size);
-        out.line_numbers = self.line_numbers.unwrap_or(out.line_numbers);
-        out.word_wrap = self.word_wrap.unwrap_or(out.word_wrap);
-        if let Some(mode) = &self.render_whitespace {
-            out.render_whitespace = mode.clone();
+        for (key, value) in &self.values {
+            out.set(key, value.clone()).ok();
         }
-        out.render_indent_guides = self.render_indent_guides.unwrap_or(out.render_indent_guides);
         out
+    }
+
+    /// The override on `key`, if any. For tests and for the inspector.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.values.get(key)
     }
 }
 
@@ -1109,19 +1102,36 @@ mod tests {
     #[test]
     fn editor_overrides_sit_on_top_until_the_setting_changes() {
         let base = Settings::default();
-        let mut overrides = EditorOverrides::from_json(&serde_json::json!({ "fontSize": 20, "wordWrap": true, "theme": "x", "tabSize": "4", "renderWhitespace": "all" }));
-        assert_eq!(overrides.font_size, Some(20.0));
-        assert_eq!(overrides.tab_size, None);
+        let mut overrides = EditorOverrides::from_json(&serde_json::json!({
+            "fontSize": 20, "wordWrap": true, "theme": "x", "tabSize": "4", "renderWhitespace": "all"
+        }));
+        assert_eq!(overrides.get("fontSize"), Some(&Value::from(20)));
+        // A key the rows do not have, a value of the wrong type, and a value outside the row's
+        // range are all refused — the same rules the user's own `settings.json` is held to.
+        assert_eq!(overrides.get("theme"), None);
+        assert_eq!(overrides.get("tabSize"), None);
+        assert_eq!(EditorOverrides::from_json(&serde_json::json!({ "fontSize": 400 })).get("fontSize"), None);
+        assert_eq!(EditorOverrides::from_json(&serde_json::json!({ "renderWhitespace": "selection" })).get("renderWhitespace"), None);
         let effective = overrides.apply(&base);
         assert_eq!((effective.font_size, effective.word_wrap, effective.render_whitespace.as_str()), (20.0, true, "all"));
-        overrides.merge(EditorOverrides { tab_size: Some(8.0), ..Default::default() });
-        assert_eq!((overrides.font_size, overrides.tab_size), (Some(20.0), Some(8.0)));
+        overrides.merge(EditorOverrides::from_json(&serde_json::json!({ "tabSize": 8 })));
+        assert_eq!((overrides.get("fontSize"), overrides.get("tabSize")), (Some(&Value::from(20)), Some(&Value::from(8))));
         let mut changed = base.clone();
         changed.font_size = 16.0;
         overrides.drop_changed(&base, &changed);
-        assert_eq!(overrides.font_size, None);
+        assert_eq!(overrides.get("fontSize"), None);
         assert_eq!(overrides.apply(&changed).font_size, 16.0);
-        assert_eq!(overrides.word_wrap, Some(true));
+        assert_eq!(overrides.get("wordWrap"), Some(&Value::from(true)));
+    }
+
+    /// Every overridable key is a Settings row, so `validate` has something to check it against.
+    #[test]
+    fn every_overridable_key_is_a_row() {
+        let defaults = Settings::default();
+        for (_, key) in OVERRIDABLE {
+            assert!(defaults.get(key).is_some(), "{key}");
+            assert!(SETTING_DEFS.iter().any(|def| def.key == Some(*key)), "{key} has no Settings row");
+        }
     }
 
     #[test]

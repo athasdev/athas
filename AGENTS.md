@@ -16,7 +16,10 @@ test findings (`REMAINING.md`, `BUGS.md`, `BUGHUNT.md`), the task log (`WORKLOG.
 (`PORTING.md`, regenerate with `python3 .notes/scripts/porting.py`), the file-by-file audits
 (`audits/`) and `visual-parity.md`. `.notes/scripts/disk.sh` reports and sweeps the build caches:
 `target/` grows by GBs per build and cargo never collects the dead artifacts, so sweep instead of
-`cargo clean` (a sweep keeps the newest artifacts; a clean costs a cold rebuild).
+`cargo clean` (a sweep keeps the newest artifacts; a clean costs a cold rebuild). Most of the
+dead weight is the fingerprint directories under `target/debug/build` and the old incremental
+sessions, which `cargo sweep` does not know about; `disk.sh sweep` prunes those too (and
+`disk.sh prune` does only that, skipping itself while a build is running).
 
 ## Iteration loop (the user tests the running app)
 
@@ -182,6 +185,13 @@ and copying the gallery is how a surface ends up looking like the rest of the ap
 - **Spacing is `metrics::space`**, radii and sizes are the other `metrics` constants, colours are
   `cx.theme().colors`. A literal `px(14.)` or a hand-mixed colour is how two surfaces that should
   match stop matching.
+- **A control stands on the control ladder** (`metrics::control_xs/sm/md/lg` = 20/24/28/32) and
+  takes its corner from its height (`metrics::control_radius`): 20 rounds at 4, 24 and 28 at 6,
+  32 at 8, after Apple's rule that a corner belongs to the size of the thing it is on. `Button`
+  and `Tabs` share one `SizeSpec`, so a chip is a button-shaped chip -- give a strip the size of
+  the buttons it sits with (`TabsSize::Small` beside `ButtonSize::Small`, `Medium` for a page's
+  own navigation). A pill is for the things that are capsules whatever their size: a search
+  field, a badge, a document tab.
 - A hand-rolled version of something `ui` has is a bug even when it looks right: it will not
   follow the next theme, token or shape change.
 

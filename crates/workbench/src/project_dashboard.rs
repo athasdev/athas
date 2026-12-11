@@ -364,7 +364,7 @@ impl Workbench {
                         .max_w(px(if two_columns { 1040. } else { 520. }))
                         .flex()
                         .flex_col()
-                        .gap(px(18.))
+                        .gap(px(16.))
                         .child(header)
                         .child(div().h(px(1.)).w_full().flex_none().bg(colors.divider))
                         // What to do next on one side, what the project has open on the other.

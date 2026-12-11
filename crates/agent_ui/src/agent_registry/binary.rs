@@ -1,6 +1,7 @@
 //! Download builds of agents: fetched over HTTPS, checked against the registry's SHA-256 before
-//! anything is unpacked, and unpacked into a versioned directory without letting the archive
-//! write outside it.
+//! anything is unpacked -- or, for a build the registry publishes no checksum for, against the
+//! hash the first install recorded -- and unpacked into a versioned directory without letting the
+//! archive write outside it.
 //!
 //! Layout, for an agent `<id>`: `agents/<id>/<version>-<key>/` holds one complete install per
 //! version. Directories are built under a `.staging-*` name and renamed into place, so a version
@@ -231,23 +232,52 @@ fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// Fails unless the file's SHA-256 is `expected` (hex, any case).
-pub fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
+/// What a download is checked against before it is unpacked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Expected<'a> {
+    /// The checksum the registry or the manifest publishes, when there is one. It names the
+    /// build as well as checking it, so a re-published version installs beside the old one.
+    pub published: Option<&'a str>,
+    /// The hash an earlier install of this same archive recorded. A build nobody publishes a
+    /// checksum for is still pinned, on first use, to the bytes that were installed then.
+    pub pinned: Option<&'a str>,
+}
+
+/// An install in place: its version directory, its executable, and the SHA-256 of the archive it
+/// came from, which the caller records so the next install of that archive is checked against it.
+pub struct Build {
+    pub dir: String,
+    pub executable: PathBuf,
+    pub sha256: Option<String>,
+}
+
+/// Hashes the download and checks it against what is known about the build: the published
+/// checksum when the registry gives one, else the hash pinned by an earlier install. With
+/// neither -- a first install of a build nobody publishes a checksum for -- the hash it returns
+/// becomes that pin.
+fn checked_download(path: &Path, expected: Expected<'_>) -> Result<String, String> {
     let actual = sha256_file(path).map_err(|error| format!("Failed to hash the download: {error}"))?;
-    if actual.eq_ignore_ascii_case(expected.trim()) {
-        Ok(())
-    } else {
-        Err(format!("The download does not match the registry checksum (expected {expected}, got {actual})"))
+    match (expected.published, expected.pinned) {
+        (Some(published), _) if !actual.eq_ignore_ascii_case(published.trim()) => {
+            Err(format!("The download does not match the registry checksum (expected {published}, got {actual})"))
+        }
+        // The registry publishes no checksum for this build, and the one installed from this
+        // same address was different: the build was replaced since, so it is not installed.
+        (None, Some(pinned)) if !actual.eq_ignore_ascii_case(pinned.trim()) => {
+            Err(format!("The download no longer matches the build installed from this address earlier (expected {pinned}, got {actual}). Remove the agent and install it again to accept the new build."))
+        }
+        _ => Ok(actual),
     }
 }
 
-/// A well-formed registry checksum, lowercased.
-pub fn checked_sha256(sha256: Option<&str>) -> Result<String, String> {
-    let sha256 = sha256.map(str::trim).filter(|sha| !sha.is_empty()).ok_or("The registry publishes no checksum for this platform's build")?;
+/// A well-formed published checksum, lowercased; `None` when none is published, which is not an
+/// error: such a build is pinned on its first install instead (see [`Expected`]).
+pub fn checked_sha256(sha256: Option<&str>) -> Result<Option<String>, String> {
+    let Some(sha256) = sha256.map(str::trim).filter(|sha| !sha.is_empty()) else { return Ok(None) };
     if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("The registry checksum for this build is malformed".into());
     }
-    Ok(sha256.to_ascii_lowercase())
+    Ok(Some(sha256.to_ascii_lowercase()))
 }
 
 /// Resolves `cmd` inside an install directory, refusing paths and links that leave it.
@@ -361,26 +391,25 @@ pub fn download_https(url: &str, destination: &Path) -> Result<(), String> {
 
 pub type Download = fn(&str, &Path) -> Result<(), String>;
 
-/// Downloads, verifies (when the registry gave a checksum) and unpacks a build into its version
-/// directory under `agent_dir`, reusing it when it is already there. Returns the version
-/// directory's name and the executable.
-pub fn install(download: Download, agent_dir: &Path, version: &str, archive_url: &str, sha256: Option<&str>, cmd: &str) -> Result<(String, PathBuf), String> {
-    let dir_name = version_dir_name(version, &format!("{archive_url}\n{}", sha256.unwrap_or_default()));
+/// Downloads, checks (against the published checksum, else the pinned one) and unpacks a build
+/// into its version directory under `agent_dir`, reusing it when it is already there.
+pub fn install(download: Download, agent_dir: &Path, version: &str, archive_url: &str, expected: Expected<'_>, cmd: &str) -> Result<Build, String> {
+    let dir_name = version_dir_name(version, &format!("{archive_url}\n{}", expected.published.unwrap_or_default()));
     let final_dir = agent_dir.join(&dir_name);
+    let known = || expected.published.or(expected.pinned).map(str::to_ascii_lowercase);
     if final_dir.is_dir()
         && let Ok(executable) = locate_command(&final_dir, cmd)
     {
-        return Ok((dir_name, executable));
+        return Ok(Build { dir: dir_name, executable, sha256: known() });
     }
     fs::create_dir_all(agent_dir).map_err(|error| format!("Failed to create {}: {error}", agent_dir.display()))?;
     let suffix = unique_suffix();
     let download_path = agent_dir.join(format!(".download-{suffix}"));
     let staging = agent_dir.join(format!(".staging-{suffix}"));
+    let mut digest = None;
     let result = (|| {
         download(archive_url, &download_path)?;
-        if let Some(sha256) = sha256 {
-            verify_sha256(&download_path, sha256)?;
-        }
+        digest = Some(checked_download(&download_path, expected)?);
         fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
         extract(&download_path, archive_kind(archive_url), &staging, cmd).map_err(|error| format!("Failed to unpack the download: {error}"))?;
         let executable = locate_command(&staging, cmd)?;
@@ -393,7 +422,7 @@ pub fn install(download: Download, agent_dir: &Path, version: &str, archive_url:
     }
     promote(&staging, &final_dir)?;
     let executable = locate_command(&final_dir, cmd)?;
-    Ok((dir_name, executable))
+    Ok(Build { dir: dir_name, executable, sha256: digest.or_else(known) })
 }
 
 #[cfg(test)]
@@ -426,15 +455,62 @@ mod tests {
 
     #[test]
     fn checksums_are_checked_before_unpacking() {
-        assert!(checked_sha256(None).is_err());
+        // No checksum is not an error (the ACP Registry publishes none for any binary build);
+        // a malformed one still is.
+        assert_eq!(checked_sha256(None).unwrap(), None);
         assert!(checked_sha256(Some("abc")).is_err());
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
         fs::write(&file, b"hello").unwrap();
         let sum = "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824";
-        assert_eq!(checked_sha256(Some(sum)).unwrap(), sum.to_ascii_lowercase());
-        assert!(verify_sha256(&file, sum).is_ok());
-        assert!(verify_sha256(&file, &"0".repeat(64)).is_err());
+        assert_eq!(checked_sha256(Some(sum)).unwrap().as_deref(), Some(sum.to_ascii_lowercase().as_str()));
+        assert_eq!(checked_download(&file, Expected { published: Some(sum), pinned: None }).unwrap(), sum.to_ascii_lowercase());
+        assert!(checked_download(&file, Expected { published: Some(&"0".repeat(64)), pinned: None }).is_err());
+        // A published checksum decides on its own: a stale pin beside it is not consulted.
+        assert!(checked_download(&file, Expected { published: Some(sum), pinned: Some(&"0".repeat(64)) }).is_ok());
+    }
+
+    #[test]
+    fn a_build_without_a_published_checksum_is_pinned_on_first_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, b"hello").unwrap();
+        let sum = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        // Nothing known yet: the download is taken, and its hash is what gets pinned.
+        assert_eq!(checked_download(&file, Expected::default()).unwrap(), sum);
+        // The same bytes at that address later: unchanged, so it installs.
+        assert!(checked_download(&file, Expected { published: None, pinned: Some(sum) }).is_ok());
+        // Other bytes at the same address: the build was replaced, so it does not.
+        fs::write(&file, b"tampered").unwrap();
+        let error = checked_download(&file, Expected { published: None, pinned: Some(sum) }).unwrap_err();
+        assert!(error.contains("no longer matches"), "{error}");
+    }
+
+    #[test]
+    fn an_unpinned_build_installs_and_reports_the_hash_to_pin() {
+        thread_local!(static ARCHIVE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
+        ARCHIVE.with(|archive| *archive.borrow_mut() = tar_gz(&[("devin/devin", b"#!/bin/sh\necho hi\n")]));
+        fn fake(_: &str, destination: &Path) -> Result<(), String> {
+            ARCHIVE.with(|archive| fs::write(destination, &*archive.borrow())).map_err(|error| error.to_string())
+        }
+        let sum = hex(&Sha256::digest(ARCHIVE.with(|archive| archive.borrow().clone())));
+        let dir = tempfile::tempdir().unwrap();
+        let url = "https://x/devin.tar.gz";
+        let build = install(fake, &dir.path().join("devin"), "1.0.0", url, Expected::default(), "devin").unwrap();
+        assert_eq!(build.sha256.as_deref(), Some(sum.as_str()), "the first install hands back the hash to record");
+
+        // What the next install of the same address is checked against. A replaced build is
+        // refused, and leaves nothing behind.
+        ARCHIVE.with(|archive| *archive.borrow_mut() = tar_gz(&[("devin/devin", b"#!/bin/sh\necho other\n")]));
+        let replaced = dir.path().join("replaced");
+        assert!(install(fake, &replaced, "1.0.0", url, Expected { published: None, pinned: Some(&sum) }, "devin").is_err());
+        assert_eq!(fs::read_dir(&replaced).unwrap().count(), 0);
+
+        // The version directory is named for the published checksum only, so the pin does not
+        // send an install that is already there round again.
+        let again = install(fake, &dir.path().join("devin"), "1.0.0", url, Expected { published: None, pinned: Some(&sum) }, "devin").unwrap();
+        assert_eq!(again.dir, build.dir);
+        assert_eq!(again.sha256.as_deref(), Some(sum.as_str()));
     }
 
     #[test]
@@ -448,10 +524,10 @@ mod tests {
         let sum = hex(&Sha256::digest(&bytes));
         let dir = tempfile::tempdir().unwrap();
         let agent_dir = dir.path().join("kimi");
-        let (name, executable) = install(fake, &agent_dir, "1.0.0", "https://x/kimi.tar.gz", Some(&sum), "kimi").unwrap();
-        assert!(name.starts_with("1.0.0-"));
-        assert!(executable.ends_with("kimi-1.0.0/kimi"));
-        assert!(install(fake, &dir.path().join("bad"), "1.0.0", "https://x/kimi.tar.gz", Some(&"0".repeat(64)), "kimi").is_err());
+        let build = install(fake, &agent_dir, "1.0.0", "https://x/kimi.tar.gz", Expected { published: Some(&sum), pinned: None }, "kimi").unwrap();
+        assert!(build.dir.starts_with("1.0.0-"));
+        assert!(build.executable.ends_with("kimi-1.0.0/kimi"));
+        assert!(install(fake, &dir.path().join("bad"), "1.0.0", "https://x/kimi.tar.gz", Expected { published: Some(&"0".repeat(64)), pinned: None }, "kimi").is_err());
         assert_eq!(fs::read_dir(dir.path().join("bad")).unwrap().count(), 0);
     }
 

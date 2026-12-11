@@ -1613,6 +1613,9 @@ impl SettingsView {
     fn page_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.page {
             "keyboard" => vec![self.keybindings_editor(window, cx).into_any_element()],
+            // AI off leaves the page holding only its own switch; the view below it has nothing
+            // left to configure.
+            "ai" if cx.try_global::<settings::SettingsStore>().is_some_and(|_| !settings::get(cx).core_features.ai_chat) => Vec::new(),
             "ai" => {
                 let scroll = self.scroll.clone();
                 let view = self.ai.get_or_insert_with(|| {

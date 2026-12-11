@@ -175,45 +175,22 @@ impl DockerView {
         self.filter_input.read(cx).text().to_string()
     }
 
-    fn render_tabs(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let services = self.compose.as_ref().map_or(0, |project| project.services.len());
-        let tabs = [
-            ("docker-tab-containers", "Containers", IconName::Cube, self.containers.len(), Tab::Containers),
-            ("docker-tab-images", "Images", IconName::Stack, self.images.len(), Tab::Images),
-            ("docker-tab-volumes", "Volumes", IconName::HardDrives, self.volumes.len(), Tab::Volumes),
-            ("docker-tab-networks", "Networks", IconName::Sitemap, self.networks.len(), Tab::Networks),
-            ("docker-tab-compose", "Compose", IconName::Nodes, services, Tab::Compose),
-            ("docker-tab-project", "Project", IconName::Package, self.project.as_ref().map_or(0, crate::project::item_count), Tab::Project),
-        ];
-        let raised_inset = cx.theme().shadows.raised_inset.clone();
-        div().flex().flex_none().items_center().gap(px(2.)).children(tabs.into_iter().map(|(id, label, icon, count, tab)| {
-            let active = self.tab == tab && self.detail.is_none();
-            let fg = if active { colors.foreground } else { colors.subtle_foreground };
-            let hover = colors.foreground;
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(metrics::chrome_control())
-                .px(px(8.))
-                .rounded_full()
-                .text_size(typography::text_sm())
-                .font_weight(typography::MEDIUM)
-                .text_color(fg)
-                .when(active, |this| this.bg(colors.raised).shadow(raised_inset.clone()))
-                .hover(move |style| style.text_color(hover))
-                .child(Icon::new(icon).size(IconSize::XSmall).color(fg))
-                .child(label)
-                .when(count > 0, |this| {
-                    this.child(
-                        div()
-                            .text_size(typography::text_caption())
-                            .text_color(colors.subtle_foreground)
-                            .child(if count > 999 { "999+".to_string() } else { count.to_string() }),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
+    fn render_tabs(&self, _colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = |tab: Tab| match tab {
+            Tab::Containers => self.containers.len(),
+            Tab::Images => self.images.len(),
+            Tab::Volumes => self.volumes.len(),
+            Tab::Networks => self.networks.len(),
+            Tab::Compose => self.compose.as_ref().map_or(0, |project| project.services.len()),
+            Tab::Project => self.project.as_ref().map_or(0, crate::project::item_count),
+        };
+        let triggers: Vec<ui::TabsTrigger> =
+            Tab::ALL.into_iter().map(|tab| ui::TabsTrigger::new(tab.key(), tab.title()).icon(tab.icon()).count(count(tab))).collect();
+        let active = if self.detail.is_none() { self.tab.key() } else { "" };
+        ui::Tabs::new("docker-tabs", triggers, active).size(ui::TabsSize::Small).natural().on_change(cx.listener(|this, value: &SharedString, _, cx| {
+            if let Some(tab) = Tab::ALL.into_iter().find(|tab| tab.key() == value.as_ref()) {
+                this.show_tab(tab, cx);
+            }
         }))
     }
 

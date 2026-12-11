@@ -71,9 +71,7 @@ pub fn visible_groups<'a>(store: &'a DiagnosticsStore, filters: Filters) -> Vec<
 }
 
 /// A path relative to the project, for row labels.
-pub fn display_path(path: &Path, root: Option<&Path>) -> String {
-    root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path).to_string_lossy().into_owned()
-}
+pub use util::format::display_path;
 
 pub(crate) fn severity_icon(severity: Severity, cx: &App) -> Icon {
     let colors = &cx.theme().colors;

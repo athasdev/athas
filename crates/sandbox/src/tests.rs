@@ -436,15 +436,110 @@ mod boat {
     }
 
     #[test]
-    fn a_command_longer_than_boat_allows_is_clamped_rather_than_rejected() {
+    fn a_command_longer_than_boat_waits_for_runs_detached_and_is_read_until_it_ends() {
+        // Started detached; the first ask has half the output and more to come, the second the
+        // rest and the exit code.
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let server = MockServer::start(move |request: &Request| {
+            if request.method == "POST" {
+                return Response::json(200, json!({ "ok": true, "type": "command.started", "processId": 42 }));
+            }
+            match asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Response::json(200, json!({ "ok": true, "status": "running", "stdout": "Compiling", "stderr": "", "stdoutNextOffset": 9, "stderrNextOffset": 0, "more": true })),
+                _ => Response::json(200, json!({ "ok": true, "status": "exited", "exitCode": 0, "stdout": " done", "stderr": "", "stdoutNextOffset": 14, "stderrNextOffset": 0, "more": false })),
+            }
+        });
+        let client = Boat::new("boat_key").with_base(server.url());
+
+        // Athas gives a command fifteen minutes; Boat holds a call open for ten at most.
+        let exec = Exec::new("cargo build").with_timeout(Duration::from_secs(15 * 60));
+        let output = client.exec(&sandbox_of(), &exec).expect("the command runs");
+
+        assert_eq!(output.stdout, "Compiling done");
+        assert_eq!(output.exit_code, Some(0));
+        let requests = server.requests();
+        assert_eq!(requests[0].json()["detached"], json!(true));
+        assert!(requests[0].json().get("timeoutSeconds").is_none());
+        // The second ask starts where the first one's output ended.
+        assert!(requests[2].path.contains("/commands/42") && requests[2].path.contains("stdoutOffset=9"), "{}", requests[2].path);
+    }
+
+    #[test]
+    fn a_short_command_waits_on_one_call() {
         let server = MockServer::start(|_| Response::json(200, json!({ "ok": true, "exitCode": 0, "stdout": "", "stderr": "", "timedOut": false })));
         let client = Boat::new("boat_key").with_base(server.url());
 
-        // Athas gives a command fifteen minutes; Boat refuses anything over ten.
-        let exec = Exec::new("cargo build").with_timeout(Duration::from_secs(15 * 60));
-        client.exec(&sandbox_of(), &exec).expect("the command runs");
+        client.exec(&sandbox_of(), &Exec::new("ls").with_timeout(Duration::from_secs(60))).expect("the command runs");
 
-        assert_eq!(server.requests()[0].json()["timeoutSeconds"], json!(600));
+        assert_eq!(server.requests().len(), 1);
+        assert_eq!(server.requests()[0].json()["timeoutSeconds"], json!(60));
+    }
+
+    #[test]
+    fn a_listed_sandbox_reads_boats_own_field_names() {
+        let server = MockServer::start(|_| {
+            Response::json(200, json!({ "ok": true, "sandboxes": [
+                { "id": "bx_a", "state": "archived", "type": "default", "vcpu": 4, "memoryGB": 8, "archiveAfter": "2026-12-11T12:00:00Z" }
+            ] }))
+        });
+        let client = Boat::new("boat_key").with_base(server.url());
+
+        let listed = client.list().expect("listed");
+
+        assert_eq!(listed[0].state, "stopped");
+        assert_eq!(listed[0].cpus, 4);
+        assert_eq!(listed[0].memory_mb, 8 * 1024);
+        assert_eq!(listed[0].template, "default");
+        assert_eq!(listed[0].ends_at.as_deref(), Some("2026-12-11T12:00:00Z"));
+    }
+
+    #[test]
+    fn a_delete_names_the_sandbox_twice() {
+        let server = MockServer::start(|_| Response::json(202, json!({ "ok": true, "type": "sandbox.delete" })));
+        let client = Boat::new("boat_key").with_base(server.url());
+
+        client.delete("bx_a").expect("deleted");
+
+        let request = &server.requests()[0];
+        assert_eq!(request.method, "DELETE");
+        assert_eq!(request.header("X-Ascii-Confirm-Delete"), Some("bx_a"));
+    }
+
+    #[test]
+    fn a_port_and_a_fork_come_back_as_what_the_ui_shows() {
+        let server = MockServer::start(|request: &Request| match request.path.ends_with("/host") {
+            true => Response::json(200, json!({ "ok": true, "url": "https://bx-a-3000.on.boat.dev?_token=t" })),
+            false => Response::json(202, json!({ "ok": true, "id": "bx_b", "status": "forking" })),
+        });
+        let client = Boat::new("boat_key").with_base(server.url());
+
+        assert_eq!(client.expose_port("bx_a", 3000, false).unwrap(), "https://bx-a-3000.on.boat.dev?_token=t");
+        assert_eq!(client.fork("bx_a").unwrap(), "bx_b");
+        assert_eq!(server.requests()[0].json()["port"], json!(3000));
+    }
+
+    #[test]
+    fn a_snapshot_name_is_made_into_one_boat_takes() {
+        assert_eq!(crate::boat::snapshot_name("Before Upgrade").as_deref(), Some("before-upgrade"));
+        assert_eq!(crate::boat::snapshot_name("-nope"), None);
+        assert_eq!(crate::boat::snapshot_name("çok"), None);
+        assert_eq!(crate::boat::snapshot_name("  "), None);
+    }
+
+    #[test]
+    fn the_shell_command_pins_the_host_key_it_was_given() {
+        let access = crate::boat::SshAccess {
+            alias: "bx_a".into(),
+            user: "user".into(),
+            host: "203.0.113.4".into(),
+            port: 2201,
+            key: "/data/boat/id_ed25519".into(),
+            known_hosts: "/data/boat/known_hosts_bx_a".into(),
+        };
+        assert_eq!(
+            access.command(),
+            "ssh -i /data/boat/id_ed25519 -p 2201 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/data/boat/known_hosts_bx_a -o HostKeyAlias=bx_a user@203.0.113.4"
+        );
     }
 
     #[test]

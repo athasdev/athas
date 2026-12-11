@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/diagnostics_panel.rs"
 
 [dependencies]
+util.workspace = true
 # Line previews from open editors.
 workbench_api.workspace = true
 paths.workspace = true

@@ -22,8 +22,20 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# Kept in step with `ui::metrics::space::STEPS`; `crates/ui/src/metrics.rs` is the source.
-STEPS = {0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0}
+METRICS = Path(__file__).resolve().parent.parent / "crates" / "ui" / "src" / "metrics.rs"
+
+
+def steps() -> set[float]:
+    """The scale, read from `ui::metrics::space::STEPS`. Restating it here is how the guard and
+    the app end up measuring against different scales."""
+    source = METRICS.read_text()
+    match = re.search(r"pub const STEPS: \[f32; \d+\] = \[([^\]]*)\];", source)
+    if not match:
+        raise SystemExit(f"{METRICS}: no `pub const STEPS`; the design guard has nothing to measure against")
+    return {float(value.strip().rstrip(".")) for value in match.group(1).split(",") if value.strip()}
+
+
+STEPS = steps()
 
 # The methods that place space between or around things.
 SPACING = "gap|gap_x|gap_y|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr"

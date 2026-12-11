@@ -88,7 +88,7 @@ impl RenderOnce for Badge {
             .items_center()
             .justify_center()
             .gap(px(4.))
-            .h(px(20.))
+            .h(crate::metrics::control_xs())
             .max_w_full()
             .px(px(8.))
             .rounded_full()

@@ -71,6 +71,8 @@ pub struct ExtensionStatus {
     pub blocked: bool,
     /// An agent found on the machine rather than installed here: nothing of it is ours to remove.
     pub external: bool,
+    /// An agent whose build has no published checksum ([`AgentInstall::unverified`]).
+    pub unverified: bool,
 }
 
 pub struct Extensions {
@@ -97,6 +99,10 @@ pub struct Extensions {
     tool_repairs: HashSet<String>,
     /// Counts tool installs that finished, so language servers can be looked for again.
     tools_generation: u64,
+    /// Agents the host's own catalog offers that no extension contributes -- the ACP Registry's.
+    /// They are listed and installed here like extensions, through [`AgentHost`]; the host keeps
+    /// them up to date with [`set_agent_catalog`].
+    agent_catalog: Vec<CatalogEntry>,
 }
 
 impl Global for Extensions {}
@@ -107,11 +113,47 @@ pub struct AgentInstall {
     pub installed: bool,
     /// Found on the machine rather than installed by this app, which does not remove it.
     pub external: bool,
+    /// Its build arrives without a published checksum: the first install is taken on trust,
+    /// and pinned, so the surface installing it asks before it starts.
+    pub unverified: bool,
     pub version: Option<String>,
     pub update_available: bool,
     pub operation: Option<Operation>,
     pub error: Option<SharedString>,
 }
+
+/// An agent the host offers that no extension contributes: the ACP Registry's own. It is shown
+/// in the catalog through a stand-in entry, so one page lists every agent the app can install.
+#[derive(Clone, Debug)]
+pub struct HostedAgent {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub version: Option<String>,
+}
+
+impl HostedAgent {
+    /// The entry the catalog lists it as. `None` for an id that cannot be an extension id.
+    fn entry(self) -> Option<CatalogEntry> {
+        let extension_id = format!("{AGENT_ID_PREFIX}{}", self.id);
+        let manifest: ExtensionManifest = serde_json::from_value(serde_json::json!({
+            "$schema": manifest::SCHEMA_URL,
+            "id": extension_id,
+            "name": self.id,
+            "displayName": self.name,
+            "description": self.description.clone().unwrap_or_else(|| "Coding agent from the ACP Registry".into()),
+            "version": self.version.unwrap_or_else(|| "0.0.0".into()),
+            "publisher": "ACP Registry",
+            "categories": ["Agent"],
+            "agents": [{ "id": self.id, "name": self.name, "binaryName": self.id, "description": self.description }],
+        }))
+        .ok()?;
+        Some(CatalogEntry { path: format!("agent/{}", self.id), manifest: Arc::new(manifest), icon: None, kind: ExtensionKind::Agent })
+    }
+}
+
+/// What a stand-in agent entry's extension id starts with, so it cannot collide with a real one.
+pub const AGENT_ID_PREFIX: &str = "acp.";
 
 /// The one place that knows whether an agent is installed: the host that runs agents. An agent
 /// extension keeps no install record of its own, so the two cannot disagree; it asks here.
@@ -125,6 +167,13 @@ impl Global for AgentHost {}
 
 pub fn set_agent_host(host: AgentHost, cx: &mut App) {
     cx.set_global(host);
+}
+
+/// The agents the host offers beyond the extension catalog, for the catalog page to list.
+pub fn set_agent_catalog(agents: Vec<HostedAgent>, cx: &mut App) {
+    if cx.has_global::<Extensions>() {
+        cx.update_global::<Extensions, _>(|extensions, _| extensions.set_agent_catalog(agents));
+    }
 }
 
 /// Tells the extension views an agent's install state changed, so they draw it again.
@@ -153,6 +202,7 @@ impl Extensions {
             tools: HashMap::new(),
             tool_repairs: HashSet::new(),
             tools_generation: 0,
+            agent_catalog: Vec::new(),
         };
         extensions.read_installed_manifests();
         extensions.rebuild();
@@ -264,6 +314,14 @@ impl Extensions {
                 });
             }
         }
+        // The registry's agents, minus any an extension already contributes under the same id:
+        // that extension's own entry is the richer one, and it installs the same agent.
+        entries.extend(
+            self.agent_catalog
+                .iter()
+                .filter(|entry| entry.manifest.agents().next().is_some_and(|agent| self.contributed_agent(&agent.id).is_none()))
+                .cloned(),
+        );
         entries
     }
 
@@ -282,10 +340,29 @@ impl Extensions {
         Some((entry.manifest.id.clone(), entry.manifest.display_name.clone()))
     }
 
-    /// The agent an extension contributes, when a host answers for its install state.
+    /// The agent an extension contributes, when a host answers for its install state. A
+    /// registry agent that no extension contributes answers here too, through the entry
+    /// [`set_agent_catalog`] made for it.
     fn hosted_agent(&self, id: &str, cx: &App) -> Option<String> {
         cx.try_global::<AgentHost>()?;
-        self.catalog.get(id)?.manifest.agents().next().map(|agent| agent.id.clone())
+        let manifest = self
+            .catalog
+            .get(id)
+            .map(|entry| &entry.manifest)
+            .or_else(|| self.agent_catalog.iter().find(|entry| entry.manifest.id == id).map(|entry| &entry.manifest))?;
+        manifest.agents().next().map(|agent| agent.id.clone())
+    }
+
+    /// The extension contributing the agent `agent_id`, if one does.
+    fn contributed_agent(&self, agent_id: &str) -> Option<&CatalogEntry> {
+        self.catalog.entries().iter().find(|entry| entry.manifest.agents().any(|agent| agent.id == agent_id))
+    }
+
+    /// Replaces the agents the host offers beyond the extension catalog. The entries stand in
+    /// for extensions that do not exist, so the catalog page lists and installs them as it does
+    /// the rest; everything about their install still goes through [`AgentHost`].
+    pub fn set_agent_catalog(&mut self, agents: Vec<HostedAgent>) {
+        self.agent_catalog = agents.into_iter().filter_map(|agent| agent.entry()).collect();
     }
 
     pub fn status(&self, id: &str, settings: &settings::Settings, cx: &App) -> ExtensionStatus {
@@ -300,6 +377,7 @@ impl Extensions {
                 error: install.error,
                 blocked: !allowed_by_policy(id, settings),
                 external: install.external,
+                unverified: install.unverified,
             };
         }
         let record = self.store.get(id);
@@ -315,14 +393,15 @@ impl Extensions {
             error: self.errors.get(id).cloned(),
             blocked: !allowed_by_policy(id, settings),
             external: false,
+            unverified: false,
         }
     }
 
     pub fn installed_count(&self, cx: &App) -> usize {
         let hosted = cx.try_global::<AgentHost>();
-        let agents = self
-            .catalog
-            .entries()
+        // Over everything the page lists, the registry's agents included.
+        let listed = self.entries();
+        let agents = listed
             .iter()
             .filter_map(|entry| entry.manifest.agents().next())
             .filter(|agent| hosted.is_some_and(|host| (host.status)(&agent.id, cx).installed))
@@ -1199,6 +1278,35 @@ mod tests {
             theme::init(cx, None, Appearance::Dark, false);
             init_with(cx, dir, None);
         });
+    }
+
+    /// The ACP Registry's agents are the catalog's too: the one page that lists what the app
+    /// can install cannot stop at the eight an extension happens to contribute.
+    #[gpui::test]
+    async fn registry_agents_join_the_catalog(cx: &mut TestAppContext) {
+        setup(cx, None);
+        let contributed = cx.update(|cx| {
+            get(cx).entries().iter().filter_map(|entry| entry.manifest.agents().next().map(|agent| agent.id.clone())).collect::<Vec<_>>()
+        });
+        let known = contributed.first().cloned().expect("the bundled catalog contributes an agent");
+        let before = cx.update(|cx| get(cx).entries().len());
+        cx.update(|cx| {
+            set_agent_catalog(
+                vec![
+                    HostedAgent { id: "devin".into(), name: "Devin".into(), description: Some("Devin CLI coding agent".into()), version: Some("1.2.3".into()) },
+                    // Already contributed by an extension: that entry stays the only one.
+                    HostedAgent { id: known.clone(), name: "Duplicate".into(), description: None, version: None },
+                ],
+                cx,
+            );
+        });
+        let entries = cx.update(|cx| get(cx).entries());
+        assert_eq!(entries.len(), before + 1, "one new entry: the agent no extension contributes");
+        let devin = entries.iter().find(|entry| entry.manifest.display_name == "Devin").expect("Devin is in the catalog");
+        assert_eq!(devin.kind, ExtensionKind::Agent);
+        assert_eq!(devin.manifest.id, format!("{AGENT_ID_PREFIX}devin"));
+        assert_eq!(devin.manifest.agents().next().map(|agent| agent.id.as_str()), Some("devin"));
+        assert_eq!(entries.iter().filter(|entry| entry.manifest.display_name == "Duplicate").count(), 0);
     }
 
     /// Puts a theme extension served by a local server into the catalog.

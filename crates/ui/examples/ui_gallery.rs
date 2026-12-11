@@ -354,13 +354,17 @@ impl Gallery {
         let swatch = |background: gpui::Hsla, foreground: gpui::Hsla| {
             div().size_full().flex().items_center().justify_center().bg(background).child(div().w(px(40.)).h(px(6.)).rounded_full().bg(foreground))
         };
-        let tabs = |variant| {
+        let tabs = |id: &'static str, size: ui::TabsSize| {
             Tabs::new(
-                SharedString::from(format!("tabs-{variant:?}")),
-                vec![TabsTrigger::new("general", "General"), TabsTrigger::new("editor", "Editor").icon(IconName::Code), TabsTrigger::new("ai", "AI").disabled(true)],
+                id,
+                vec![
+                    TabsTrigger::new("general", "General"),
+                    TabsTrigger::new("editor", "Editor").icon(IconName::Code).count(12),
+                    TabsTrigger::new("ai", "AI").disabled(true),
+                ],
                 "editor",
             )
-            .variant(variant)
+            .size(size)
         };
         div()
             .flex()
@@ -388,10 +392,9 @@ impl Gallery {
                             .trigger(div().flex().items_center().gap(px(4.)).text_color(colors.muted_foreground).child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)).child("Advanced"))
                             .child(div().pl(px(16.)).pt(px(4.)).child(Checkbox::new("col-c", true).label("Format on save"))),
                     )
-                    .child(caption("Tabs: segmented, line, text"))
-                    .child(tabs(TabsVariant::Default))
-                    .child(tabs(TabsVariant::Line))
-                    .child(tabs(TabsVariant::Text))
+                    .child(caption("Tabs: a page's, and a panel strip's"))
+                    .child(tabs("tabs-page", ui::TabsSize::Medium))
+                    .child(tabs("tabs-strip", ui::TabsSize::Small).natural())
                     .child(caption("Toggles and button groups"))
                     .child(
                         div()

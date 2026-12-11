@@ -17,6 +17,7 @@ mod command_surface;
 mod commands;
 mod detached;
 mod extension_contributions;
+mod menu_model;
 mod menus;
 mod agent_commands;
 mod more_commands;
@@ -238,30 +239,6 @@ const COMMANDS: fn(&mut App) = |cx| {
     keymap::register(cx, "editor.inlineEdit", editor::InlineEdit);
 };
 
-/// Titles for commands of this build that the web workbench does not have.
-pub(crate) fn extra_command_info(id: &str) -> Option<(&'static str, &'static str, &'static str, ui::IconName)> {
-    match id {
-        "agent.newChat" => Some(("New Chat", "Agent", "Start a chat outside any project", ui::IconName::ChatBubbleText)),
-        "workbench.togglePaneMaximize" => Some(("Toggle Maximized Pane", "View", "Give the editor area the whole window", ui::IconName::ArrowsOut)),
-        "remote.connect" => Some(("Open Remote…", "File", "Open a folder on a server over SSH", ui::IconName::Remote)),
-        "project.close" => Some(("Close Project", "File", "Close the project in front", ui::IconName::X)),
-        "project.remove" => Some(("Remove Project from Athas", "File", "Close the project in front and forget it", ui::IconName::Trash)),
-        "help.shortcuts" => Some(("Keyboard Shortcuts", "Help", "The keys this window answers", ui::IconName::Keyboard)),
-        "workbench.closeWindow" => Some(("Close Window", "Workbench", "Close this window", ui::IconName::X)),
-        "cli.uninstallTerminalCommand" => Some(("CLI: Uninstall Terminal Command", "CLI", "Remove the athas command from your PATH", ui::IconName::TerminalWindow)),
-        "app.checkForUpdates" => Some(("Check for Updates", "Application", "Look for a newer Athas", ui::IconName::Download)),
-        "app.downloadUpdate" => Some(("Download Update", "Application", "Download the update a check found", ui::IconName::Download)),
-        "app.viewReleaseNotes" => Some(("View Release Notes", "Application", "What changed in the latest release", ui::IconName::Megaphone)),
-        "ai.searchHistory" => Some(("History", "Agent", "Find a past agent chat", ui::IconName::History)),
-        "run.showActions" => Some(("Run Script or Task", "Run", "Run one of the project's scripts in a terminal", ui::IconName::Play)),
-        "notifications.clear" => Some(("Clear Notifications", "View", "Forget every notification", ui::IconName::Trash)),
-        "help.documentation" => Some(("Documentation", "Help", "Open the Athas documentation", ui::IconName::BookOpen)),
-        "help.changelog" => Some(("Changelog", "Help", "What changed in each release", ui::IconName::Megaphone)),
-        "help.reportBug" => Some(("Report a Bug", "Help", "Open a bug report on GitHub", ui::IconName::Bug)),
-        _ => None,
-    }
-}
-
 /// Where browser tabs report their frames.
 fn browser_frame_tracker() -> Option<impl IntoElement> {
     Some(browser_view::frame_tracker())
@@ -282,6 +259,13 @@ pub fn init(cx: &mut App) {
     extension_contributions::init(cx);
     claude_ide_hooks::init(cx);
     COMMANDS(cx);
+    #[cfg(debug_assertions)]
+    cx.defer(|cx| {
+        let undescribed = keymap::undescribed_commands(cx);
+        if !undescribed.is_empty() {
+            eprintln!("commands: no assets/keymaps/commands.json entry for {undescribed:?}");
+        }
+    });
     more_commands::register(cx);
     agent_commands::register(cx);
     git_commands::register(cx);
@@ -555,6 +539,9 @@ pub struct Workbench {
     lsp_subscriptions: Vec<(gpui::EntityId, Subscription)>,
     pub(crate) session_panes: std::collections::HashMap<String, crate::dock::SessionPanes>,
     pub(crate) pending_selections: std::collections::HashMap<String, crate::agent_commands::PendingSelection>,
+    /// What a session opens with written in its composer, by session id: the brief a handover
+    /// to another agent carries over.
+    pub(crate) pending_prompts: std::collections::HashMap<String, String>,
     /// Outside sessions to take over once their view exists: the agent's session id and when the
     /// agent last touched it (Unix ms, 0 when unknown).
     pub(crate) pending_imports: std::collections::HashMap<String, (String, u64)>,
@@ -763,6 +750,7 @@ impl Workbench {
                 this.state.layout.sidebar_view = SidebarView::Files;
                 this.save();
             }
+            crate::menus::settings_changed(cx);
             let preset = settings::get(cx).keybinding_preset.clone();
             if cx.try_global::<keymap::ActiveKeymap>().is_some_and(|active| active.preset != preset) {
                 reload_keymap(cx);
@@ -830,6 +818,7 @@ impl Workbench {
             lsp_subscriptions: Vec::new(),
             session_panes: Default::default(),
             pending_selections: Default::default(),
+            pending_prompts: Default::default(),
             pending_imports: Default::default(),
             pending_session_focus: None,
             account_menu: None,
@@ -1454,6 +1443,12 @@ impl Workbench {
             window.dispatch_action(Box::new(terminal_view::NewTerminal), cx);
             return;
         }
+        // With AI off there is no session to start, so the shortcut keeps its other meaning: a
+        // new file.
+        if !self.tool_available(SidebarView::Agents, cx) {
+            window.dispatch_action(Box::new(crate::more_commands::NewFile), cx);
+            return;
+        }
         self.start_session(self.state.active_project.clone(), cx);
     }
 
@@ -1893,9 +1888,9 @@ impl Workbench {
         let panel = self.render_secondary_panel(cx)?;
         let resizing = matches!(self.drag, Some(Drag::Secondary { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-        // The hairline is always there, as the sidebar's is: the column has no surface of its
-        // own, so without it there is nothing between it and the centre.
-        let hairline = cx.theme().colors.divider;
+        // Like the sidebar, the column sits on the window plane beside the rail: the centre's
+        // border divides them, so the resize edge draws no line of its own.
+        let hairline = gpui::transparent_black();
         Some(
             div()
                 .flex()
@@ -2931,7 +2926,8 @@ impl Render for Workbench {
         let fade_plane = if narrow && (self.sidebar_overlay_open || self.secondary.is_some()) {
             theme.colors.surface
         } else {
-            theme.colors.background
+            // The sidebar and the secondary column are on the window plane, beside the rail.
+            theme.colors.window
         };
         ui::set_sidebar_fade_plane(cx, fade_plane);
         // A full-screen editor group takes the whole workbench, sidebars included.
@@ -2966,12 +2962,20 @@ impl Render for Workbench {
             .children(self.render_title_trailing(cx))
             .children(self.render_window_controls(window, cx));
         let title_row = self.drag_region(title_row, cx);
-        // The sidebar and the centre are one panel inside that frame, split by a hairline.
-        let shell = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
+        // The chrome panels (the sidebar, the secondary column) sit on the window plane beside
+        // the rail, with no surface of their own: the rail, the sidebar and the title strip read
+        // as one page. Only the centre is a panel, and its border is what divides the two.
+        let centre_card = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32)).child(self.render_centre(window, cx));
+        let shell = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
             .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
-            .relative()
-            .child(self.render_centre(window, cx))
+            .child(centre_card)
             .children(self.render_sidebar_overlay(narrow, window, cx))
             .children(self.render_secondary_overlay(narrow, cx));
         let body = div()

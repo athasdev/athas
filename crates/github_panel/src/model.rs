@@ -51,15 +51,7 @@ pub fn sidebar_time(value: &str, now: DateTime<Utc>) -> String {
 }
 
 pub fn format_duration(seconds: i64) -> String {
-    let seconds = seconds.max(0);
-    let (hours, minutes, rest) = (seconds / 3600, (seconds % 3600) / 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}h {minutes:02}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {rest:02}s")
-    } else {
-        format!("{rest}s")
-    }
+    util::format::duration(seconds.max(0) as u64)
 }
 
 /// How long something ran, or has been running while `active`.

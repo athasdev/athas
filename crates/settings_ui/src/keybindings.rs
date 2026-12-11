@@ -136,9 +136,10 @@ pub fn save_user(bindings: &[Keybinding], cx: &mut App) {
     keymap::user_bindings_changed(cx);
 }
 
-/// The commands a keybindings file may name: every command Athas defines.
-pub fn command_ids() -> HashSet<&'static str> {
-    keymap::commands().iter().map(|command| command.id.as_str()).collect()
+/// The commands a keybindings file may name: every command Athas defines, the catalog's and the
+/// ones crates describe at startup ([`keymap::known_command_ids`]).
+pub fn command_ids(cx: &App) -> HashSet<String> {
+    keymap::known_command_ids(cx)
 }
 
 /// Applies a parsed keybindings file: its preset, then its bindings over the user's own.
@@ -326,7 +327,7 @@ impl KeybindingsEditor {
                 let parsed = std::fs::read_to_string(&path)
                     .map_err(anyhow::Error::from)
                     .and_then(|text| settings::parse_jsonc(&text));
-                match parsed.map(|value| keymap::parse_keybindings_import(&value, &command_ids(), keymap::ImportPlatform::current())) {
+                match parsed.map(|value| keymap::parse_keybindings_import(&value, &command_ids(cx), keymap::ImportPlatform::current())) {
                     Ok(Some(import)) => apply_import(&import, cx),
                     Ok(None) => notify(cx, NotificationKind::Error, "Invalid keybindings file format", None),
                     Err(error) => notify(cx, NotificationKind::Error, format!("Failed to import keybindings: {error:#}"), None),

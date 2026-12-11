@@ -322,7 +322,9 @@ impl RenderOnce for Alert {
             .px(px(10.))
             .py(px(8.))
             .bg(fill)
-            .when(self.variant != AlertVariant::Banner, |this| this.rounded(metrics::radius_md()))
+            // A block that holds content, so it rounds as the card beside it does, not as a
+            // control would.
+            .when(self.variant != AlertVariant::Banner, |this| this.rounded(metrics::radius_lg()))
             .when(self.corner_action.is_some(), |this| this.pr(px(72.)))
             .font_family(typography::ui_font())
             .text_size(typography::text_sm())

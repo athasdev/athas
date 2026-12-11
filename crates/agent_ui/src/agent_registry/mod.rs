@@ -21,6 +21,18 @@ pub mod binary {
 
     pub type Download = fn(&str, &Path) -> Result<(), String>;
 
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct Expected<'a> {
+        pub published: Option<&'a str>,
+        pub pinned: Option<&'a str>,
+    }
+
+    pub struct Build {
+        pub dir: String,
+        pub executable: PathBuf,
+        pub sha256: Option<String>,
+    }
+
     pub fn registry_platform() -> Option<&'static str> {
         None
     }
@@ -29,15 +41,15 @@ pub mod binary {
         None
     }
 
-    pub fn checked_sha256(sha256: Option<&str>) -> Result<String, String> {
-        sha256.map(str::to_ascii_lowercase).ok_or_else(|| "The registry publishes no checksum for this platform's build".into())
+    pub fn checked_sha256(sha256: Option<&str>) -> Result<Option<String>, String> {
+        Ok(sha256.map(str::to_ascii_lowercase))
     }
 
     pub fn download_https(_: &str, _: &Path) -> Result<(), String> {
         Err("Agents are not installed in the browser".into())
     }
 
-    pub fn install(_: Download, _: &Path, _: &str, _: &str, _: Option<&str>, _: &str) -> Result<(String, PathBuf), String> {
+    pub fn install(_: Download, _: &Path, _: &str, _: &str, _: Expected<'_>, _: &str) -> Result<Build, String> {
         Err("Agents are not installed in the browser".into())
     }
 
@@ -100,8 +112,10 @@ pub struct InstallSpec {
     /// The build to download, for binary installs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<String>,
-    /// The build's SHA-256 (lowercase hex), checked before it is unpacked; the registry always
-    /// gives one, extension manifests (whose catalog is itself checksummed) do not.
+    /// The build's SHA-256 (lowercase hex), checked before it is unpacked. Published by neither
+    /// the ACP Registry (which gives one for no binary build today) nor the extension manifests
+    /// (whose catalog is itself checksummed), so it is usually filled in by the install itself:
+    /// the hash of what was downloaded, which every later install of that archive must match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
 }
@@ -131,6 +145,13 @@ pub struct CatalogAgent {
 impl CatalogAgent {
     pub fn available_version(&self) -> Option<&str> {
         self.install.as_ref().and_then(|install| install.version.as_deref())
+    }
+
+    /// Whether installing it downloads a build nobody publishes a checksum for. Athas pins the
+    /// hash of what it downloads and refuses any later build at that address that differs, but
+    /// the first download is taken on trust, so it asks before taking it.
+    pub fn unverified_download(&self) -> bool {
+        self.install.as_ref().is_some_and(|install| install.runtime == Runtime::Binary && install.archive.is_some() && install.sha256.is_none())
     }
 }
 
@@ -310,7 +331,9 @@ struct BinaryTarget {
     env: BTreeMap<String, String>,
 }
 
-/// A checksummed HTTPS build for this platform, or why there is none.
+/// An HTTPS build for this platform, or why there is none. A build the registry publishes no
+/// checksum for is still offered: it is pinned to what the first install downloads, after the
+/// user is told it is unverified ([`CatalogAgent::unverified_download`]).
 fn binary_install(agent: &RegistryAgent) -> Option<Result<InstallSpec, String>> {
     let target = registry_platform().and_then(|platform| agent.distribution.binary.get(platform))?;
     if !target.archive.starts_with("https://") {
@@ -325,7 +348,7 @@ fn binary_install(agent: &RegistryAgent) -> Option<Result<InstallSpec, String>> 
         args: target.args.clone(),
         env: target.env.clone(),
         archive: Some(target.archive.clone()),
-        sha256: Some(sha256),
+        sha256,
     }))
 }
 
@@ -569,9 +592,19 @@ impl Installs {
             Runtime::Binary => {
                 let archive = spec.archive.clone().ok_or_else(|| format!("{} has no download for this platform", agent.name))?;
                 let version = spec.version.clone().unwrap_or_else(|| "latest".into());
-                let (version_dir, executable) = binary::install(self.download, &package_dir, &version, &archive, spec.sha256.as_deref(), &spec.command)?;
-                binary::remove_stale_versions(&package_dir, &[&version_dir, "install.json"]);
-                executable
+                // Trust on first use: with no published checksum, what the last install of this
+                // same address recorded is what this one must match. A build that changed under
+                // a URL Athas already installed from is refused rather than quietly taken.
+                let pinned = self
+                    .installed(&agent.id)
+                    .filter(|installed| installed.spec.archive.as_deref() == Some(archive.as_str()))
+                    .and_then(|installed| installed.spec.sha256);
+                let expected = binary::Expected { published: spec.sha256.as_deref(), pinned: pinned.as_deref() };
+                let build = binary::install(self.download, &package_dir, &version, &archive, expected, &spec.command)?;
+                binary::remove_stale_versions(&package_dir, &[&build.dir, "install.json"]);
+                // `install.json` carries the pin: the hash of the build that is now in place.
+                spec.sha256 = build.sha256.or(spec.sha256);
+                build.executable
             }
         };
         let installed = Installed { spec, runner };
@@ -899,19 +932,28 @@ mod tests {
 
     #[test]
     fn the_registry_merges_into_the_catalog() {
-        let registry = parse_registry(
-            r#"{"agents":[
+        // The fixture's build is for whatever machine the test runs on.
+        let body = r#"{"agents":[
                 {"id":"gemini","name":"Gemini","version":"9.9.9","distribution":{"npx":{"package":"@google/gemini-cli@9.9.9","args":["--acp"]}}},
-                {"id":"goose","name":"Goose","version":"1.0.0","distribution":{"binary":{"darwin-aarch64":{"archive":"https://x/a.tgz","cmd":"./goose"}}}},
+                {"id":"goose","name":"Goose","version":"1.0.0","distribution":{"binary":{"PLATFORM":{"archive":"https://x/a.tgz","cmd":"./goose"}}}},
                 {"id":"fast-agent","name":"fast-agent","version":"0.3.1","distribution":{"uvx":{"package":"fast-agent-acp","args":["-x"]}}},
                 {"id":"Bad Id","name":"x","version":"1"},
                 {"id":"floating","name":"Floating","version":"latest","distribution":{"npx":{"package":"floating"}}}
-            ]}"#,
-        )
-        .unwrap();
+            ]}"#
+        .replace("PLATFORM", binary::registry_platform().unwrap_or("darwin-aarch64"));
+        let registry = parse_registry(&body).unwrap();
         assert_eq!(registry.len(), 4);
         assert_eq!(registry[0].id, "gemini-cli");
-        assert!(registry[1].unavailable.is_some());
+        // The registry publishes no checksum for any of its builds. One is still offered: the
+        // first install pins the hash of what it downloads, after saying that it is unverified.
+        match registry[1].install.as_ref() {
+            Some(install) => {
+                assert_eq!(install.sha256, None);
+                assert!(registry[1].unverified_download() && registry[1].unavailable.is_none());
+            }
+            // A machine the fixture's platform key is not for.
+            None => assert!(registry[1].unavailable.is_some()),
+        }
         assert_eq!(registry[2].install.as_ref().unwrap().runtime, Runtime::Uvx);
         assert!(registry[3].unavailable.is_some());
 
@@ -1013,6 +1055,55 @@ mod tests {
         installs.uninstall("test-agent").unwrap();
         assert_eq!(installs.state(&agent, &[], None), InstallState::NotInstalled);
         assert!(!dir.path().join("test-agent").exists());
+    }
+
+    /// The ACP Registry publishes a checksum for none of its binary builds, so Athas pins one
+    /// itself: the hash of the build the first install downloaded, kept in `install.json` and
+    /// checked on every install from that address after.
+    #[test]
+    fn a_build_with_no_published_checksum_is_pinned_by_the_first_install() {
+        thread_local!(static BUILD: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
+        BUILD.with(|build| *build.borrow_mut() = b"#!/bin/sh\necho devin\n".to_vec());
+        fn fake(_: &str, destination: &Path) -> Result<(), String> {
+            BUILD.with(|build| std::fs::write(destination, &*build.borrow())).map_err(|error| error.to_string())
+        }
+        let spec = InstallSpec {
+            runtime: Runtime::Binary,
+            package: "devin".into(),
+            version: Some("1.0.0".into()),
+            range: None,
+            command: "devin".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            archive: Some("https://x/devin".into()),
+            sha256: None,
+        };
+        let agent = CatalogAgent {
+            id: "devin".into(),
+            name: "Devin".into(),
+            description: None,
+            source: Source::Registry,
+            binary: None,
+            install: Some(spec.clone()),
+            unavailable: None,
+        };
+        // Nothing to check it against, so the user is asked before it is downloaded.
+        assert!(agent.unverified_download());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut installs = Installs::new(dir.path().to_path_buf());
+        installs.download = fake;
+        let installed = installs.install(&agent, &Tools::default(), &|_| Ok(())).unwrap();
+        let pinned = installed.spec.sha256.expect("the first install records the hash of what it downloaded");
+        assert_eq!(installs.installed("devin").unwrap().spec.sha256.as_deref(), Some(pinned.as_str()), "install.json carries the pin");
+
+        // A newer version downloads again from the same address. The build served there is not
+        // the one that was installed, so it is refused and the pin stands.
+        BUILD.with(|build| *build.borrow_mut() = b"#!/bin/sh\necho someone-else\n".to_vec());
+        let newer = CatalogAgent { install: Some(InstallSpec { version: Some("1.1.0".into()), ..spec }), ..agent.clone() };
+        let error = installs.install(&newer, &Tools::default(), &|_| Ok(())).unwrap_err();
+        assert!(error.contains("no longer matches"), "{error}");
+        assert_eq!(installs.installed("devin").unwrap().spec.sha256.as_deref(), Some(pinned.as_str()));
     }
 
     #[test]

@@ -177,44 +177,61 @@ impl GitHubPanel {
         div().flex().flex_1().min_h_0().items_center().justify_center().child(state).into_any_element()
     }
 
-    /// The sections one under the other in one scrolling column, each under the sidebar's quiet
-    /// title with a chevron that folds it. A title shows its section's create button on hover,
-    /// folded or not, as Source Control's do.
-    fn render_accordion(&mut self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut column =
-            div().id("github-list").flex().flex_col().size_full().overflow_y_scroll().track_scroll(&self.list_scroll).gap(px(2.)).pt(ui::metrics::sidebar_list_top()).pb(px(12.));
-        for section in self.sections.clone().into_iter().filter(|section| !section.in_footer()) {
-            let open = self.open_sections.contains(&section);
-            let count = self.section_count(section);
-            let mut header = ui::SectionHeader::new(SharedString::from(format!("github-section-{}", section.id())), section.title(), open)
-                .on_toggle(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_section(section, cx)));
-            if count > 0 {
-                header = header.count(count);
-            }
-            column = column.child(header.trailing(self.render_section_buttons(section, cx)));
-            // Each section's rows are a pass over what it holds, so they are built only while it
-            // is open or still on its way shut.
-            let body_id = SharedString::from(format!("github-section-body-{}", section.id()));
-            let amount = ui::disclosure_frame(body_id.clone(), open, window, cx);
-            if amount > 0. {
-                let rows = match (&self.repo, section) {
-                    (RepoState::Missing(error), _) => vec![self.render_repo_missing(error.clone(), colors, cx)],
-                    (_, Section::PullRequests) => self.render_pull_requests(colors, cx),
-                    (_, Section::Issues) => self.render_issues(colors, cx),
-                    (_, Section::Actions) => self.render_runs(colors, cx),
-                    (_, Section::Releases) => self.render_releases(colors, cx),
-                    (_, Section::Deployments) => self.render_deployments(colors, cx),
-                };
-                let body = div().flex().flex_col().px(px(8.)).pb(px(4.)).children(rows);
-                column = column.children(ui::disclosure_body(body_id, amount, body, window, cx));
-            }
-        }
+    /// The list sections as a strip of tabs under the header, and the one in front under it.
+    /// They were an accordion -- two headings with chevrons, each folding its own rows -- which
+    /// meant a sidebar showing both at once, each cut short, and neither in full. They are the
+    /// panel's two lists, so they are its tabs, as Source Control's Changes and History are.
+    fn render_list(&mut self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+        let sections: Vec<Section> = self.sections.iter().copied().filter(|section| !section.in_footer()).collect();
+        let active = sections.iter().copied().find(|section| *section == self.section).or_else(|| sections.first().copied());
+        let triggers: Vec<ui::TabsTrigger> =
+            sections.iter().map(|section| ui::TabsTrigger::new(section.id(), section.title()).count(self.section_count(*section))).collect();
+        let strip = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .h(px(32.))
+            .px(px(8.))
+            .child(
+                ui::Tabs::new("github-tabs", triggers, active.map_or("", Section::id))
+                    .size(ui::TabsSize::Small)
+                    .natural()
+                    .on_change(cx.listener(|panel, value: &SharedString, _, cx| {
+                        if let Some(section) = Section::ALL.into_iter().find(|section| section.id() == value.as_ref()) {
+                            panel.show_list_section(section, cx);
+                        }
+                    })),
+            )
+            .child(div().flex_1().min_w_0())
+            .children(active.map(|section| self.render_section_buttons(section, cx)));
+        let rows = match (&self.repo, active) {
+            (RepoState::Missing(error), _) => vec![self.render_repo_missing(error.clone(), colors, cx)],
+            (_, Some(Section::Issues)) => self.render_issues(colors, cx),
+            (_, Some(Section::Actions)) => self.render_runs(colors, cx),
+            (_, Some(Section::Releases)) => self.render_releases(colors, cx),
+            (_, Some(Section::Deployments)) => self.render_deployments(colors, cx),
+            (_, _) => self.render_pull_requests(colors, cx),
+        };
+        let column = div()
+            .id("github-list")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
+            .gap(px(2.))
+            .px(px(8.))
+            .pt(px(2.))
+            .pb(px(12.))
+            .children(rows);
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .child(strip)
             .child(ui::with_scrollbar_on(column, ui::Scrollbar::new("github-list-scrollbar", &self.list_scroll).flush(), ui::Plane::Page))
     }
 
@@ -900,7 +917,7 @@ impl GitHubPanel {
 }
 
 impl Render for GitHubPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         // As `GitHubPRsView`: the account first, then the tabs and bars over the list, which says
         // when the repository is missing.
@@ -922,7 +939,7 @@ impl Render for GitHubPanel {
                     // The repository stands in for the tool's name, so the list starts right
                     // under the one header row.
                     .child(self.render_header(&colors, cx))
-                    .child(self.render_accordion(&colors, window, cx))
+                    .child(self.render_list(&colors, cx))
                     .child(self.render_footer(&colors, cx))
                     .into_any_element()
             }

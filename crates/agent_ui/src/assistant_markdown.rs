@@ -176,6 +176,31 @@ pub fn normalize(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The name this file gives a fence and the extension the editor highlights it by are two
+    /// tables (`markdown::extension_for_language`); a name only one of them knows draws the
+    /// snippet as plain text, which is how `markup`, `nginx`, `objectivec` and `erlang` lost
+    /// their colours.
+    #[test]
+    fn every_language_hint_highlights() {
+        for hint in LANGUAGE_HINTS {
+            let extension = editor::extension_for_language(hint);
+            let path = std::path::Path::new("snippet").with_extension(extension);
+            let language = editor::language_name_for_path(&path);
+            assert_ne!(language, "Plain Text", "fence ```{hint} falls back to .{extension}");
+        }
+    }
+
+    /// And every alias `normalize_language` produces is one of those names.
+    #[test]
+    fn every_alias_lands_on_a_hint() {
+        for alias in ["ts", "js", "py", "rmd", "rb", "rs", "sh", "shell", "zsh", "fish", "env", "yml", "md", "mdx", "cs", "kt", "cc", "c++", "cxx", "hpp", "h", "dockerfile", "tf", "vue", "svelte", "html", "xml", "svg", "htm", "objc", "objective-c", "hs", "ex", "exs", "erl", "clj", "gql", "tex", "mk"] {
+            let name = normalize_language(alias);
+            let extension = editor::extension_for_language(&name);
+            let path = std::path::Path::new("snippet").with_extension(extension);
+            assert_ne!(editor::language_name_for_path(&path), "Plain Text", "```{alias} reads as {name}");
+        }
+    }
+
     #[test]
     fn unwraps_prose_in_a_plain_fence() {
         let warning = "```\nModel metadata for `gpt-5.6-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\n```";

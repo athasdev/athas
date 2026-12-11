@@ -1,8 +1,10 @@
 //! The small helpers of `src/utils` that features share and the GPUI crates did not have yet:
-//! date formatting (`date.ts`), search text matching (`search-match.ts`), find-in-text
+//! date formatting (`date.ts`), sizes and how-long-ago (`format.rs`), search text matching
+//! (`search-match.ts`), find-in-text
 //! (`text-search.ts`), frecency (`frecency.ts`) and `capitalize.ts`.
 
 pub mod date;
+pub mod format;
 pub mod search_match;
 pub mod text_search;
 

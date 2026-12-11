@@ -12,7 +12,7 @@ use theme::{ActiveTheme, ThemeColors};
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, Plane, metrics, typography};
 
 use crate::{
-    DraftKind, GitPanel, GitSection, RepoState, Section,
+    DraftKind, GitPanel, GitSection, PanelTab, RepoState, Section,
     model::{self, ChangeFile, can_discard, filter_files, plural, short_hash, status_letter},
     repository::{FileStatus, RemoteOp},
 };
@@ -177,22 +177,6 @@ impl Row {
 }
 
 impl GitPanel {
-    pub(crate) fn render_header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                Button::icon("git-refresh", IconName::ArrowClockwise)
-                    .size(ButtonSize::Small)
-                    .plane(Plane::Page)
-                    .tooltip("Refresh")
-                    .disabled(self.reloading)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .into_any_element()
-    }
-
     /// Git actions, the button that sits against the tool's name.
     pub(crate) fn render_more_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let menu_open = self.menu_is_open("git-actions");
@@ -251,23 +235,101 @@ impl GitPanel {
             .min_h_0()
             .min_w_0()
             .child(self.render_composer(colors, cx))
-            .child(self.render_changes_toolbar(cx))
-            .child(
-                div()
-                    .id("git-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    // Without this the longest path sets the width and drags the whole list
-                    // sideways, names and all, off the left of the panel.
-                    .min_w_0()
-                    .overflow_x_hidden()
-                    .child(self.render_changes(colors, window, cx)),
-            )
+            .map(|this| match self.tab {
+                PanelTab::Changes => this
+                    .child(self.render_tab_strip(Some(self.render_changes_actions(cx)), cx))
+                    .children(self.render_changes_filter(cx))
+                    .child(
+                        div()
+                            .id("git-scroll")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            // Without this the longest path sets the width and drags the whole list
+                            // sideways, names and all, off the left of the panel.
+                            .min_w_0()
+                            .overflow_x_hidden()
+                            .child(self.render_changes(colors, window, cx)),
+                    ),
+                PanelTab::History => {
+                    let body = self.section_body(GitSection::History, cx);
+                    let actions = div().flex().flex_none().items_center().gap(px(2.)).children(body.actions).into_any_element();
+                    this.child(self.render_tab_strip(Some(actions), cx))
+                        .children(body.filters)
+                        .child(self.render_history(body.rows, body.empty, cx))
+                }
+            })
     }
 
-    /// The bar over the list: the file count, the filter behind its button, then Compare.
+    /// The strip under the commit box: the panel's two lists, and the buttons belonging to
+    /// whichever is in front.
+    fn render_tab_strip(&self, trailing: Option<AnyElement>, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut triggers = vec![ui::TabsTrigger::new(PanelTab::Changes.key(), "Changes").count(self.file_count())];
+        if self.is_visible("history") {
+            triggers.push(ui::TabsTrigger::new(PanelTab::History.key(), "History"));
+        }
+        let tabs = ui::Tabs::new("git-tabs", triggers, self.tab.key())
+            .size(ui::TabsSize::Small)
+            .natural()
+            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                let tab = if value.as_ref() == PanelTab::History.key() { PanelTab::History } else { PanelTab::Changes };
+                this.show_tab(tab, cx);
+            }));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .h(bar_height())
+            .pl(px(8.))
+            .pr(px(8.))
+            .child(tabs)
+            .child(div().flex_1().min_w_0())
+            .children(trailing)
+    }
+
+    /// The History tab's commits, scrolling under the strip.
+    fn render_history(&self, rows: Vec<AnyElement>, empty: EmptyState, cx: &mut Context<Self>) -> AnyElement {
+        if rows.is_empty() {
+            return div().flex().flex_1().items_center().justify_center().p(px(16.)).child(empty).into_any_element();
+        }
+        let list = div()
+            .id("git-history-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.history_scroll)
+            .px(metrics::sidebar_inset())
+            .pb(px(8.))
+            .gap(px(2.))
+            .children(rows);
+        ui::faded_scroll(list, &self.history_scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
+    }
+
+    /// The Changes buttons: the filter behind its button, then Compare.
+    fn render_changes_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.filter_is_open(cx);
+        let filter = Button::icon("git-filter", IconName::Filter)
+            .size(ButtonSize::Small)
+            .plane(Plane::Page)
+            .active(open)
+            .tooltip(if open { "Hide filter" } else { "Filter changes" })
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_filter(window, cx)))
+            .into_any_element();
+        div().flex().flex_none().items_center().gap(px(2.)).child(filter).child(self.render_compare_button(cx)).into_any_element()
+    }
+
+    /// The Changes filter field, under the strip while it is open.
+    fn render_changes_filter(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.filter_is_open(cx).then(|| self.render_toolbar(self.filter_input.clone(), None).into_any_element())
+    }
+
+    /// The bar over the list in a multi-repository section: the file count, the filter behind
+    /// its button, then Compare.
     fn render_changes_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.filter_is_open(cx);
         let filter = Button::icon("git-filter", IconName::Filter)
@@ -294,29 +356,26 @@ impl GitPanel {
         }
     }
 
-    /// The row under the list. History alone: stashes, remotes and tags were three more rows for
-    /// lists you open now and then, and the remote control's menu already holds them.
-    fn render_footer(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if self.is_visible("history") {
-            let item = ui::SidebarListItem::new(GitSection::History.row_id(), GitSection::History.title())
-                .leading(Icon::new(IconName::History).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .active(self.open_section == Some(GitSection::History))
-                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.toggle_git_section(GitSection::History, cx)));
-            rows.push(div().flex_none().px(px(8.)).child(item).into_any_element());
-        }
-        div().flex().flex_col().flex_none().gap(px(2.)).py(px(4.)).children(rows)
-    }
-
     /// The header before there are sections (no repository yet, still loading): the tool's
     /// name, so the sidebar's tools all start the same way.
     fn render_title_only(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = self.render_header_buttons(cx);
         let more = self.render_more_button(cx);
-        ui::PanelHeader::new("Source Control").more(more).trailing(actions)
+        ui::PanelHeader::new("Source Control").more(more)
     }
 
-    fn render_identity(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The header of a single repository: the branch is the tool's name here, so the row carries
+    /// the branch selector, the remote control and the actions, and the panel spends no second
+    /// row on a title that only repeats the rail.
+    fn render_single_repo_header(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+        let more = self.render_more_button(cx);
+        ui::PanelHeader::new("Source Control")
+            .title(self.render_branch_chip(colors, cx))
+            .trailing(self.render_sync_button(cx))
+            .more(more)
+    }
+
+    /// The branch selector: the repository, the branch it is on, and the menu that switches it.
+    fn render_branch_chip(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let repo_name = self
             .repo_root()
             .and_then(|root| root.file_name().map(|name| name.to_string_lossy().into_owned()))
@@ -364,7 +423,12 @@ impl GitPanel {
                 move || ui::Tooltip::new(text.clone())
             })
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.show_branches_menu(below(event), Anchor::TopLeft, window, cx)));
+        context
+    }
 
+    /// A repository's own bar, for a section of a multi-repository panel: the branch selector
+    /// and the remote control, where the single-repository panel puts both in its header.
+    fn render_identity(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_none()
@@ -372,7 +436,7 @@ impl GitPanel {
             .gap(px(2.))
             .h(bar_height())
             .px(px(8.))
-            .child(context)
+            .child(self.render_branch_chip(colors, cx))
             .child(div().flex_1())
             .child(self.render_sync_button(cx))
     }
@@ -1067,23 +1131,19 @@ impl Render for GitPanel {
                 div().flex().flex_col().flex_1().min_h_0().child(self.render_title_only(cx)).child(missing).into_any_element()
             }
             RepoState::Ready(_) if self.tree.is_some() => {
-                let title = self.render_title_only(cx).into_any_element();
-                let identity = self.render_identity(&colors, cx).into_any_element();
+                let header = self.render_single_repo_header(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
                 let changes = self.render_changes_section(&colors, window, cx).into_any_element();
                 let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
-                let footer = self.render_footer(&colors, cx).into_any_element();
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(title)
-                    .child(identity)
+                    .child(header)
                     .children(branch_draft)
                     .child(changes)
                     .children(draft.map(|draft| div().flex_none().px(px(8.)).child(draft)))
-                    .child(footer)
                     .into_any_element()
             }
             _ => div()

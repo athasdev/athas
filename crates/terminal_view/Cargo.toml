@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/terminal_view.rs"
 
 [dependencies]
+util.workspace = true
 paths.workspace = true
 web-time.workspace = true
 gpui.workspace = true

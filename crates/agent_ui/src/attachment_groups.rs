@@ -55,10 +55,11 @@ impl Kind {
     }
 }
 
+/// Whether an attachment groups as an image: whatever the composer sends as an `image/*` MIME
+/// type (`mentions::acp_mime_type`), so the grouping and the bytes agree. This is wider than
+/// what GPUI can draw (`ui::image_kinds`): an AVIF reaches the agent but has no preview here.
 fn is_image_path(path: &std::path::Path) -> bool {
-    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
-        matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" | "svg")
-    })
+    crate::mentions::acp_mime_type(path).is_some_and(|mime| mime.starts_with("image/"))
 }
 
 pub fn kind(attachment: &Attachment) -> Kind {

@@ -1,8 +1,13 @@
 //! Words a Settings search matches besides a row's own text (`keywords` in the original's
 //! `config/search-index.ts`), by row label. Generated from that file, rows drawn by the pages'
 //! own views (theme cards, API keys, shortcuts) included.
+//!
+//! The label is the only thing joining a row to its keywords, so renaming a row silently drops
+//! them. `every_row_here_still_exists` catches that: rename the row here too, or take the row
+//! out when the setting goes.
 
 const KEYWORDS: &[(&str, &[&str])] = &[
+    ("AI Features", &["ai", "agent", "chat", "completion", "disable", "off", "hide", "feature"]),
     ("API key", &["ollama", "api", "key", "token", "auth", "cloud", "bearer"]),
     ("Agent Finished Notifications", &["ai", "agent", "notification", "finished", "complete", "error", "done"]),
     ("Agent Notification Sound", &["ai", "agent", "notification", "sound", "audio", "alert"]),
@@ -29,7 +34,6 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Clear chat history", &["ai", "agent", "chat", "clear", "delete", "history"]),
     ("Close Tab", &["keyboard", "shortcut", "close", "tab"]),
     ("Code Lens", &["code", "lens", "actions", "lsp"]),
-    ("Collapse Empty Sections", &["git", "collapse", "empty", "sections", "staged"]),
     ("Color Scheme", &["scheme", "system", "os", "auto", "sync", "light", "dark", "appearance", "mode"]),
     ("Command Notifications", &["terminal", "notification", "command", "finished", "toast", "background"]),
     ("Command Palette", &["keyboard", "shortcut", "command", "palette"]),
@@ -185,8 +189,23 @@ pub fn search_keywords(label: &str) -> &'static [&'static str] {
 
 #[cfg(test)]
 mod tests {
+    use crate::{SETTING_DEFS, SETTINGS_PAGES};
+
     #[test]
     fn sorted_for_lookup() {
         assert!(super::KEYWORDS.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
+
+    /// Every label here is a row Settings draws, by `SETTING_DEFS` or by a page's own view.
+    /// `Collapse Empty Sections` sat here for a release matching nothing.
+    #[test]
+    fn every_row_here_still_exists() {
+        let drawn: Vec<&str> = SETTING_DEFS.iter().map(|def| def.label).chain(VIEW_ROWS.iter().copied()).collect();
+        let orphans: Vec<&str> = super::KEYWORDS.iter().map(|(label, _)| *label).filter(|label| !drawn.contains(label)).collect();
+        assert!(orphans.is_empty(), "no Settings row is labelled {orphans:?}");
+        assert!(!SETTINGS_PAGES.is_empty());
+    }
+
+    /// Rows a page draws itself, which `SETTING_DEFS` therefore does not name.
+    const VIEW_ROWS: &[&str] = &[];
 }

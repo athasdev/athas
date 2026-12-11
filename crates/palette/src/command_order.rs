@@ -109,27 +109,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "window.minimize",
     "window.toggleMaximize",
     "window.toggleFullscreen",
-    "git.openBranchManager",
-    "git.checkoutBranch",
-    "git.manageWorktrees",
-    "git.createBranch",
-    "git.deleteBranch",
-    "git.showBranchDiff",
-    "git.selectRepository",
-    "git.initializeRepository",
-    "git.showChanges",
-    "git.showHistory",
-    "git.manageRemotes",
-    "git.addRemote",
-    "git.removeRemote",
-    "git.manageTags",
-    "git.createTag",
-    "git.deleteTag",
-    "git.compareTags",
-    "git.viewStashes",
-    "git.applyStash",
-    "git.popStash",
-    "git.dropStash",
     "git.stageAll",
     "git.unstageAll",
     "git.commit",
@@ -138,15 +117,7 @@ pub const COMMAND_ORDER: &[&str] = &[
     "git.fetch",
     "git.discardAll",
     "git.refresh",
-    "github.showReleases",
-    "github.showDeployments",
     "github.newRelease",
-    "github.newIssue",
-    "github.newPullRequest",
-    "github.runWorkflow",
-    "github.showPullRequests",
-    "github.showIssues",
-    "github.showActions",
     "github.refresh",
     "github.checkAuthentication",
     "github.connectAccount",
@@ -186,7 +157,28 @@ pub const COMMAND_ORDER: &[&str] = &[
     "lsp.restartAllServers",
     "lsp.stopAllServers",
     "cli.installTerminalCommand",
-    "vim.enterNormalMode",
-    "vim.enterInsertMode",
-    "vim.enterVisualMode",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The order names commands that exist. A row here for an id nothing registers is a line
+    /// that can never match, and it hid stale ids from the web workbench for a long time.
+    #[test]
+    fn every_ordered_command_is_in_the_catalog() {
+        let missing: Vec<&str> = COMMAND_ORDER
+            .iter()
+            .copied()
+            .filter(|id| !id.starts_with("preferences.openSettingsTab") && keymap::command(id).is_none())
+            .collect();
+        assert!(missing.is_empty(), "not in assets/keymaps/commands.json: {missing:?}");
+    }
+
+    #[test]
+    fn the_order_lists_each_command_once() {
+        let mut seen = std::collections::HashSet::new();
+        let repeated: Vec<&str> = COMMAND_ORDER.iter().copied().filter(|id| !seen.insert(*id)).collect();
+        assert!(repeated.is_empty(), "listed twice: {repeated:?}");
+    }
+}

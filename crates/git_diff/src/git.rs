@@ -47,18 +47,7 @@ pub fn is_image(path: &str) -> bool {
 
 /// The format GPUI decodes an image path with.
 pub fn image_format(path: &str) -> Option<gpui::ImageFormat> {
-    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => gpui::ImageFormat::Png,
-        "jpg" | "jpeg" => gpui::ImageFormat::Jpeg,
-        "gif" => gpui::ImageFormat::Gif,
-        "webp" => gpui::ImageFormat::Webp,
-        "svg" => gpui::ImageFormat::Svg,
-        "bmp" => gpui::ImageFormat::Bmp,
-        "tif" | "tiff" => gpui::ImageFormat::Tiff,
-        "ico" => gpui::ImageFormat::Ico,
-        _ => return None,
-    })
+    ui::image_kinds::format_for_extension(path.rsplit_once('.')?.1)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -841,18 +830,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
-/// "just now", "5 minutes ago", "3 days ago", then the date: how blame and commits say when.
+/// "just now", "5 minutes ago", "3 days ago": how blame and commits say when. Both times are
+/// seconds since the epoch, as [`now`] gives them.
 pub fn relative_time(time: i64, now: i64) -> String {
-    let elapsed = (now - time).max(0);
-    let unit = |count: i64, word: &str| format!("{count} {word}{} ago", if count == 1 { "" } else { "s" });
-    match elapsed {
-        0..60 => "just now".into(),
-        60..3600 => unit(elapsed / 60, "minute"),
-        3600..86_400 => unit(elapsed / 3600, "hour"),
-        86_400..2_592_000 => unit(elapsed / 86_400, "day"),
-        2_592_000..31_536_000 => unit(elapsed / 2_592_000, "month"),
-        _ => unit(elapsed / 31_536_000, "year"),
-    }
+    util::format::relative_phrase(now - time)
 }
 
 pub fn now() -> i64 {

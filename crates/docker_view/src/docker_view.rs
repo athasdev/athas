@@ -92,6 +92,43 @@ enum Tab {
     Project,
 }
 
+impl Tab {
+    const ALL: [Tab; 6] = [Tab::Containers, Tab::Images, Tab::Volumes, Tab::Networks, Tab::Compose, Tab::Project];
+
+    fn key(self) -> &'static str {
+        match self {
+            Tab::Containers => "containers",
+            Tab::Images => "images",
+            Tab::Volumes => "volumes",
+            Tab::Networks => "networks",
+            Tab::Compose => "compose",
+            Tab::Project => "project",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Tab::Containers => "Containers",
+            Tab::Images => "Images",
+            Tab::Volumes => "Volumes",
+            Tab::Networks => "Networks",
+            Tab::Compose => "Compose",
+            Tab::Project => "Project",
+        }
+    }
+
+    fn icon(self) -> ui::IconName {
+        match self {
+            Tab::Containers => ui::IconName::Cube,
+            Tab::Images => ui::IconName::Stack,
+            Tab::Volumes => ui::IconName::HardDrives,
+            Tab::Networks => ui::IconName::Sitemap,
+            Tab::Compose => ui::IconName::Nodes,
+            Tab::Project => ui::IconName::Package,
+        }
+    }
+}
+
 enum Status {
     Loading,
     /// The CLI is missing or the daemon cannot be reached.

@@ -264,36 +264,30 @@ impl RenderOnce for ButtonGroupSeparator {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TabsVariant {
-    /// A row of chips: the one in front takes the selected fill, the rest are quiet until the
-    /// pointer is on them. It was a stadium track with a raised knob, which at chrome height came
-    /// out as a grey pill of 11px labels -- small, and nothing else in Athas is shaped that way.
-    /// A chip is the shape a control already has here, at a size that can be read and hit.
-    #[default]
-    Default,
-    /// Text with an underline under the active tab.
-    Line,
-    /// Plain text; the active tab reads by tone.
-    Text,
-}
-
 /// One tab of a [`Tabs`] list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabsTrigger {
     pub value: SharedString,
     pub label: SharedString,
     pub icon: Option<IconName>,
+    pub count: Option<usize>,
     pub disabled: bool,
 }
 
 impl TabsTrigger {
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { value: value.into(), label: label.into(), icon: None, disabled: false }
+        Self { value: value.into(), label: label.into(), icon: None, count: None, disabled: false }
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// How much the tab holds, read quietly after its name. Zero shows nothing: an empty tab
+    /// says so by being empty, and a nought on every tab is noise on the row.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = (count > 0).then_some(count);
         self
     }
 
@@ -304,24 +298,61 @@ impl TabsTrigger {
 }
 
 /// A tab list (`Tabs` + `TabsList`); the owner shows the active tab's content under it.
+///
+/// One shape, everywhere: a row of chips, the one in front holding the selected fill and the
+/// rest quiet until the pointer is on them. Every switcher in the app is this -- the panels'
+/// strips, the pull request's sections, Docker's lists, a settings page's groups -- so a tab
+/// reads the same whichever surface it is on. The document tabs of a pane are the one other
+/// shape, and they are [`Tab`](crate::Tab).
 #[derive(IntoElement)]
 pub struct Tabs {
     id: ElementId,
     triggers: Vec<TabsTrigger>,
     value: SharedString,
-    variant: TabsVariant,
     vertical: bool,
     wrap: bool,
+    /// Each tab as wide as its label, rather than the row split evenly between them: a strip in
+    /// a panel starts at the left, while a page's tabs fill the width they are given.
+    natural: bool,
+    size: TabsSize,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
+}
+
+/// How tall a tab row is: a rung of the control ladder, the same one its buttons are on. A
+/// strip beside `ButtonSize::Small` buttons takes `TabsSize::Small` and the two line up, which
+/// is the whole point of there being one ladder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabsSize {
+    /// The chrome: a toolbar or a panel's strip, beside `ButtonSize::Small`.
+    #[default]
+    Small,
+    /// A page's own navigation, beside `ButtonSize::Medium`.
+    Medium,
+}
+
+impl TabsSize {
+    fn button_size(self) -> crate::ButtonSize {
+        match self {
+            TabsSize::Small => crate::ButtonSize::Small,
+            TabsSize::Medium => crate::ButtonSize::Medium,
+        }
+    }
 }
 
 impl Tabs {
     pub fn new(id: impl Into<ElementId>, triggers: Vec<TabsTrigger>, value: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), triggers, value: value.into(), variant: TabsVariant::Default, vertical: false, wrap: false, on_change: None }
+        Self { id: id.into(), triggers, value: value.into(), vertical: false, wrap: false, natural: false, size: TabsSize::default(), on_change: None }
     }
 
-    pub fn variant(mut self, variant: TabsVariant) -> Self {
-        self.variant = variant;
+    pub fn size(mut self, size: TabsSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Tabs as wide as their labels, left to right, for a strip that shares its row with
+    /// something else.
+    pub fn natural(mut self) -> Self {
+        self.natural = true;
         self
     }
 
@@ -347,9 +378,12 @@ impl RenderOnce for Tabs {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
         let colors = &theme.colors;
-        let variant = self.variant;
         let vertical = self.vertical;
         let wrap = self.wrap;
+        let natural = self.natural || wrap;
+        // The rung of the control ladder this strip stands on: height, padding, gap, text size,
+        // icon size and corner, all of them the button's.
+        let spec = self.size.button_size().spec();
         let items = self.triggers.into_iter().enumerate().map(|(index, trigger)| {
             let active = trigger.value == self.value;
             let text = if active { colors.foreground } else { colors.subtle_foreground };
@@ -363,41 +397,35 @@ impl RenderOnce for Tabs {
                 .relative()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .h(match variant {
-                    TabsVariant::Default => metrics::rail_control(),
-                    _ => metrics::chrome_control(),
-                })
+                .gap(px(spec.gap))
+                .h(px(spec.height))
+                .px(px(spec.padding))
+                .rounded(spec.radius)
                 .whitespace_nowrap()
                 .text_color(text)
-                .map(|this| match (vertical, wrap) {
+                .map(|this| match (vertical, natural) {
                     (true, _) => this.w_full().justify_start(),
-                    // Wrapped, a tab is as wide as its label; stretching would leave the tabs
-                    // of the last row wider than those of the first.
+                    // As wide as its label; stretching would leave the tabs of a wrapped last
+                    // row wider than those of the first.
                     (false, true) => this.flex_none(),
                     (false, false) => this.flex_1().justify_center(),
                 })
-                .map(|this| match variant {
-                    TabsVariant::Default => this
-                        .px(px(12.))
-                        .rounded(metrics::radius_md())
-                        .when(active, |this| this.bg(colors.selected)),
-                    TabsVariant::Line => this.px(px(12.)).child(
-                        div().absolute().left(px(8.)).right(px(8.)).bottom(px(-1.)).h(px(2.)).rounded_full().when(active, |this| this.bg(colors.primary)),
-                    ),
-                    TabsVariant::Text => this.px(px(6.)),
-                })
+                .when(active, |this| this.bg(colors.selected))
                 .when(trigger.disabled, |this| this.opacity(0.5))
-                // One hover style: a chip takes the row's fill under it, the others only brighten.
-                .when(hoverable, |this| {
-                    let fill = if variant == TabsVariant::Default { colors.accent } else { gpui::transparent_black() };
-                    this.hover(move |style| style.text_color(hover_text).bg(fill))
-                })
+                // A chip takes the row's fill under it on the way to being chosen.
+                .when(hoverable, |this| this.hover(move |style| style.text_color(hover_text).bg(colors.accent)))
                 .children(trigger.icon.map(|icon| {
-                    let icon = Icon::new(icon).size(IconSize::Small).color(text);
+                    let icon = Icon::new(icon).size(spec.icon).color(text);
                     if hoverable { icon.group_hover_color("ui-tabs-trigger", hover_text) } else { icon }
                 }))
                 .child(trigger.label)
+                .children(trigger.count.map(|count| {
+                    div()
+                        .flex_none()
+                        .text_size(typography::text_caption())
+                        .text_color(colors.subtle_foreground)
+                        .child(if count > 999 { "999+".to_string() } else { count.to_string() })
+                }))
                 .when_some(handler, |this, handler| this.on_click(move |_: &ClickEvent, window, cx| handler(&value, window, cx)))
         });
         div()
@@ -410,17 +438,10 @@ impl RenderOnce for Tabs {
             .when(wrap, |this| this.flex_wrap())
             .font_family(typography::ui_font())
             .font_weight(typography::MEDIUM)
-            .text_size(match variant {
-                TabsVariant::Default => typography::text_sm(),
-                _ => typography::text_chrome(),
-            })
-            .map(|this| match variant {
-                // No track: the chips stand on the page, so a second row of them is a second row
-                // and not a grey block that has outgrown its shape.
-                TabsVariant::Default => this.gap(metrics::chrome_gap_tight()),
-                TabsVariant::Line => this.gap(metrics::chrome_gap()),
-                TabsVariant::Text => this.gap(metrics::chrome_gap_tight()),
-            })
+            .text_size(spec.text)
+            // No track: the chips stand on the page, so a second row of them is a second row
+            // and not a grey block that has outgrown its shape.
+            .gap(metrics::chrome_gap_tight())
             .children(items)
     }
 }
@@ -630,5 +651,46 @@ impl RenderOnce for Menubar {
             .font_family(typography::ui_font())
             .text_size(typography::text_chrome())
             .children(triggers)
+    }
+}
+
+#[cfg(test)]
+mod tabs_and_buttons_are_one_ladder {
+    use super::*;
+    use crate::{ButtonSize, metrics};
+
+    /// A chip is a button-shaped chip: same height, same padding, same gap, same text, same
+    /// icon, same corner. They were drawn apart once -- a 28px chip in a strip of 24px buttons,
+    /// and a 32px one on a page whose buttons were 24 -- which is the drift this test is here
+    /// to catch.
+    #[test]
+    fn a_chip_is_cut_from_its_buttons_rung() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        for (tabs, button) in [(TabsSize::Small, ButtonSize::Small), (TabsSize::Medium, ButtonSize::Medium)] {
+            let (chip, control) = (tabs.button_size().spec(), button.spec());
+            assert_eq!(chip.height, control.height, "{tabs:?}");
+            assert_eq!(chip.padding, control.padding, "{tabs:?}");
+            assert_eq!(chip.gap, control.gap, "{tabs:?}");
+            assert_eq!(chip.text, control.text, "{tabs:?}");
+            assert_eq!(chip.radius, control.radius, "{tabs:?}");
+        }
+    }
+
+    /// Every rung stands on the control ladder, and its corner comes from its height rather
+    /// than from a number typed beside it.
+    #[test]
+    fn every_rung_takes_its_corner_from_its_height() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        for size in [ButtonSize::XSmall, ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large] {
+            let spec = size.spec();
+            assert_eq!(spec.radius, metrics::control_radius(gpui::px(spec.height)), "{size:?}");
+            assert!(
+                [metrics::control_xs(), metrics::control_sm(), metrics::control_md(), metrics::control_lg()]
+                    .contains(&gpui::px(spec.height)),
+                "{size:?} is off the ladder",
+            );
+        }
     }
 }

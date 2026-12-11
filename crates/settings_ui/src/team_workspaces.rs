@@ -12,7 +12,7 @@ use ui::scale::px;
 use gpui::{AnyElement, App, AppContext, Context, Entity, Global, PathPromptOptions, SharedString, Subscription, Window, div, prelude::*,};
 use theme::ActiveTheme;
 use ui::{
-    Alert, Button, ButtonVariant, Card, IconName, Select, SelectEvent, SelectOption, SelectSearch, SelectWidth, TextArea, TextAreaEvent, TextInput, TextInputEvent, ToggleGroup, ToggleOption, Tone, metrics,
+    Alert, Button, ButtonVariant, Card, IconName, Select, SelectEvent, SelectOption, SelectSearch, SelectWidth, TextArea, TextAreaEvent, TextInput, TextInputEvent, Tone, metrics,
     typography,
 };
 use workspace::team::{self, EnvironmentInfo, EnvironmentKind, ManagementState, TeamCommand, TeamRepository, TeamWorkspace, WorkspaceSection};
@@ -1083,7 +1083,7 @@ impl Render for WorkspaceSettings {
             (_, false, ..) => "Not shared yet",
             _ => "Saved to repository file",
         });
-        let toggle_options = WorkspaceSection::ALL.iter().map(|section| ToggleOption::new(section.id(), section.label())).collect();
+        let toggle_options = WorkspaceSection::ALL.iter().map(|section| ui::TabsTrigger::new(section.id(), section.label())).collect();
         content = content
             .child(
                 div()
@@ -1092,7 +1092,7 @@ impl Render for WorkspaceSettings {
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(ToggleGroup::new("workspace-sections", toggle_options, section.id()).on_change({
+                    .child(ui::Tabs::new("workspace-sections", toggle_options, section.id()).size(ui::TabsSize::Medium).natural().on_change({
                         let management = self.management.clone();
                         move |id, _, cx| {
                             if let Some(section) = WorkspaceSection::from_id(&id) {

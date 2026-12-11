@@ -3398,6 +3398,34 @@ impl SessionView {
             .clone()
     }
 
+    /// Hands the conversation to `agent`: the workbench opens a new session on it with a brief
+    /// of this one in its composer. This session is left as it is.
+    pub(crate) fn hand_off_to(&mut self, agent: &str, cx: &mut Context<Self>) {
+        if agent == self.info.agent {
+            return;
+        }
+        let name = crate::acp::agents::display_name(agent);
+        let prompt = crate::handoff::brief(&self.transcript, &self.agent_name(), self.info.cwd.as_deref());
+        cx.emit(crate::SessionViewEvent::HandOff { agent: agent.to_string(), title: crate::handoff::title(&self.info.title, &name), prompt });
+    }
+
+    /// Writes `text` into the composer without sending it: what a handover opens with.
+    pub fn set_prompt(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.set_text(text.to_string(), cx);
+            composer.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Opens the step with this id, as clicking its row does; for previews and snapshots.
+    pub fn expand_step(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.transcript.entries.iter().position(|entry| matches!(entry, crate::thread::Entry::ToolCall(call) if call.id == id)) else { return };
+        if !self.is_expanded(id, index) {
+            self.toggle_expanded(id.to_string(), index, cx);
+        }
+    }
+
     pub(crate) fn toggle_expanded(&mut self, key: String, index: usize, cx: &mut Context<Self>) {
         if self.is_expanded(&key, index) {
             self.expanded.remove(&key);
@@ -3631,6 +3659,23 @@ impl SessionView {
                         })
                         .into(),
                 );
+                // A Boat sandbox is a whole machine: a shell and a desktop on the one this
+                // session is running in, without a trip to Boat's dashboard.
+                if let Some(live) = self.sandbox_live_id().filter(|_| choice.id == sandbox::boat::ID) {
+                    let shell = live.clone();
+                    inside.push(
+                        ui::MenuItem::new("Open Terminal")
+                            .icon(ui::IconName::Terminal)
+                            .on_select(move |_, cx| open_boat(shell.clone(), BoatOpen::Terminal, cx))
+                            .into(),
+                    );
+                    inside.push(
+                        ui::MenuItem::new("Open Desktop")
+                            .icon(ui::IconName::Monitor)
+                            .on_select(move |_, cx| open_boat(live.clone(), BoatOpen::Desktop, cx))
+                            .into(),
+                    );
+                }
             }
             let mut item = ui::MenuItem::new(choice.name.clone()).submenu(inside);
             item = match choice.icon.clone() {
@@ -3639,9 +3684,10 @@ impl SessionView {
             };
             entries.push(item.into());
         }
-        if !machines.is_empty() {
-            entries.push(ui::MenuEntry::Label("Machines".into()));
-        }
+        // Always shown, even with nothing saved: a machine over SSH is one of the answers, and a
+        // menu with no trace of it leaves nowhere to look for it.
+        entries.push(ui::MenuEntry::Label("Machines".into()));
+        let no_machines = machines.is_empty();
         for choice in machines {
             let chosen = this.clone();
             let target = SandboxTarget { provider: choice.id.clone(), sandbox: None };
@@ -3655,6 +3701,20 @@ impl SessionView {
             }
             entries.push(item.into());
         }
+        // Saving the connection happens in Remote, which can ask for a password or a host key;
+        // once saved, the machine is listed here.
+        entries.push(
+            ui::MenuItem::new(if no_machines { "Connect a machine over SSH…" } else { "Add a machine…" })
+                .icon(ui::IconName::Plus)
+                // To this window, not the active one: a window driven while another app is in
+                // front has no active window, and the action would go nowhere.
+                .on_select(|window, cx| {
+                    if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action("remote.connect")) {
+                        window.dispatch_action(action, cx);
+                    }
+                })
+                .into(),
+        );
         entries.push(
             ui::MenuItem::new("Add a provider…")
                 .icon(ui::IconName::PuzzlePiece)
@@ -4091,6 +4151,49 @@ fn has_visible_response(entries: &[Entry]) -> bool {
 #[cfg(not(target_family = "wasm"))]
 fn local_host(cwd: PathBuf, roots: Vec<PathBuf>) -> Arc<acp::host::LocalHost> {
     Arc::new(acp::host::LocalHost::new(cwd, roots))
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy)]
+enum BoatOpen {
+    Terminal,
+    Desktop,
+}
+
+/// Opens a shell (in a terminal tab) or the desktop (in the browser) of a Boat sandbox. The
+/// calls block, so they run in the background; what fails is said in a toast.
+#[cfg(not(target_family = "wasm"))]
+fn open_boat(id: String, what: BoatOpen, cx: &mut gpui::App) {
+    enum Opened {
+        Terminal(String),
+        Url(String),
+        Starting(String),
+    }
+    cx.spawn(async move |cx| {
+        let opened = cx
+            .background_spawn(async move {
+                let boat = sandbox::boat::from_keychain()?;
+                Ok::<_, sandbox::Error>(match what {
+                    BoatOpen::Terminal => Opened::Terminal(boat.ssh(&id)?.command()),
+                    BoatOpen::Desktop => match boat.desktop(&id)? {
+                        sandbox::boat::Desktop::Ready(url) => Opened::Url(url),
+                        sandbox::boat::Desktop::Starting(message) => Opened::Starting(message),
+                    },
+                })
+            })
+            .await;
+        cx.update(|cx| match opened {
+            Ok(Opened::Terminal(command)) => workbench_api::run_in_terminal(cx, command, None),
+            Ok(Opened::Url(url)) => cx.open_url(&url),
+            Ok(Opened::Starting(message)) => {
+                notifications::info(cx, message);
+            }
+            Err(error) => {
+                notifications::error(cx, "Boat", Some(error.message.into()));
+            }
+        });
+    })
+    .detach();
 }
 
 /// Whether running in `provider` means the workspace leaves this computer. Docker's container

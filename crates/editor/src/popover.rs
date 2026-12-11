@@ -137,7 +137,7 @@ impl Editor {
         if let Some(rename) = &self.lsp.rename
             && let Some(bounds) = self.offset_bounds(rename.range.start)
         {
-            let field = card(&theme).w(px(260.)).h(px(30.)).px(px(10.)).justify_center().child(rename.input.clone());
+            let field = card(&theme).w(px(260.)).h(ui::metrics::control_md()).px(px(10.)).justify_center().child(rename.input.clone());
             popovers.push(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(0.), px(2.))).child(field)).with_priority(2).into_any_element());
             return popovers;
         }

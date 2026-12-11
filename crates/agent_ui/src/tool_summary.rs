@@ -108,12 +108,7 @@ fn first_line(value: &str, max: usize) -> String {
     if line.chars().count() > max { format!("{}…", line.chars().take(max - 1).collect::<String>()) } else { line.to_string() }
 }
 
-fn display_path(path: &Path, root: Option<&Path>) -> String {
-    match root.and_then(|root| path.strip_prefix(root).ok()) {
-        Some(relative) if !relative.as_os_str().is_empty() => relative.to_string_lossy().into_owned(),
-        _ => path.to_string_lossy().into_owned(),
-    }
-}
+use util::format::display_path;
 
 /// `summarizeToolCall`, with the call's title standing for its name.
 pub fn summarize(call: &ToolCall, streaming: bool, root: Option<&Path>) -> Summary {

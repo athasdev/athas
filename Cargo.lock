@@ -238,6 +238,7 @@ dependencies = [
  "ui",
  "unicode-segmentation",
  "ureq",
+ "util",
  "web-time",
  "workbench_api",
  "workspace",
@@ -1147,6 +1148,7 @@ dependencies = [
  "theme",
  "ui",
  "url",
+ "util",
  "viewer",
  "wasm-bindgen",
  "web-sys",
@@ -2205,6 +2207,7 @@ dependencies = [
  "serde_json",
  "theme",
  "ui",
+ "util",
  "workbench_api",
 ]
 
@@ -2764,6 +2767,8 @@ dependencies = [
  "tempfile",
  "theme",
  "ui",
+ "util",
+ "workbench_api",
 ]
 
 [[package]]
@@ -3430,6 +3435,7 @@ dependencies = [
  "tempfile",
  "theme",
  "ui",
+ "util",
  "version_control",
  "web-time",
  "workbench_api",
@@ -3505,6 +3511,7 @@ dependencies = [
  "settings",
  "theme",
  "ui",
+ "util",
  "web-time",
  "web_protocol",
  "workbench_api",
@@ -6630,6 +6637,7 @@ name = "paths"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
+ "libc",
  "tempfile",
 ]
 
@@ -9236,6 +9244,7 @@ dependencies = [
  "tempfile",
  "theme",
  "ui",
+ "util",
  "web-time",
  "workbench_api",
  "wsl_core",
@@ -10275,6 +10284,7 @@ dependencies = [
  "theme",
  "ui",
  "usvg",
+ "util",
  "workbench_api",
 ]
 
@@ -11624,6 +11634,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "util",
  "web-time",
 ]
 

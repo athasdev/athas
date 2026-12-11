@@ -208,6 +208,9 @@ impl Editor {
 
     /// Opens the inline edit prompt over the selection, or over the caret's line.
     pub(crate) fn inline_edit(&mut self, _: &crate::InlineEdit, window: &mut Window, cx: &mut Context<Self>) {
+        if !ai_on(cx) {
+            return;
+        }
         let Some(hooks) = hooks(cx) else { return };
         if self.status != crate::Status::Ready {
             return;
@@ -298,11 +301,23 @@ impl Editor {
             document.apply_edits(vec![(range, replacement)], vec![Target::Exact { anchor: start, head: end }], EditKind::Other);
         });
     }
+}
 
+/// `coreFeatures.aiChat`: with AI off the editor draws none of its AI chrome and runs none of
+/// its AI commands.
+pub(crate) fn ai_on(cx: &gpui::App) -> bool {
+    cx.try_global::<settings::SettingsStore>().is_none_or(|_| settings::get(cx).core_features.ai_chat)
+}
+
+impl Editor {
     /// The toolbar above selected text once the pointer lets go (`EditorSelectionAgentAction`):
     /// Edit opens inline edit on the selection, and the chat button adds it to the agent chat.
     pub(crate) fn render_selection_actions(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         hooks(cx)?;
+        // Both of its buttons are AI; with AI off nothing hovers over a selection.
+        if !ai_on(cx) {
+            return None;
+        }
         let selection = self.document.newest_selection();
         if self.status != crate::Status::Ready
             || self.document.read_only

@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/agent_ui.rs"
 
 [dependencies]
+util.workspace = true
 paths.workspace = true
 web-time.workspace = true
 gpui.workspace = true

@@ -2,7 +2,8 @@
 //!
 //! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg]`
 //! Scenes: `catalog` (default), `category <kind>`, `search <query>`, `detail <extension id>`,
-//! `icons` (the icon theme picker). A few data-only extensions are installed into a temporary
+//! `icons` (the icon theme picker), `boat` (Boat's page signed in, with sandboxes, snapshots and
+//! a question open under a row). A few data-only extensions are installed into a temporary
 //! folder first, so badges and the installed state show.
 
 use std::sync::Arc;
@@ -56,7 +57,10 @@ fn main() -> Result<()> {
         Ok(())
     })?;
     cx.allow_parking();
-    for id in ["athas.rust", "athas.typescript", "athas.mcp.github", "athas.skill.debugging"] {
+    // The snapshot tool must not wake the keychain: a prompt nobody can see is a hang.
+    // SAFETY: set before any thread that reads the environment is started.
+    unsafe { std::env::set_var("ATHAS_NO_KEYCHAIN", "1") };
+    for id in ["athas.rust", "athas.typescript", "athas.mcp.github", "athas.skill.debugging", "athas.sandbox.boat"] {
         let task = cx.update(|cx| extensions::install(id, cx));
         wait(&mut cx, task)?;
     }
@@ -77,6 +81,10 @@ fn main() -> Result<()> {
                 .update(cx, |view, window, cx| match scene.as_str() {
                     "detail" => view.open_extension(&argument, cx),
                     "search" => view.search_for(&argument, window, cx),
+                    "boat" => {
+                        view.open_extension("athas.sandbox.boat", cx);
+                        view.show_boat_fixture(window, cx);
+                    }
                     _ => {}
                 })
                 .ok();
@@ -84,6 +92,14 @@ fn main() -> Result<()> {
         handle.into()
     };
     for _ in 0..4 {
+        // Again after the keychain read the page started, which would otherwise say "Not set".
+        if scene == "boat" {
+            cx.update_window(window, |view, window, cx| {
+                if let Ok(view) = view.downcast::<ExtensionsView>() {
+                    view.update(cx, |view, cx| view.show_boat_fixture(window, cx));
+                }
+            })?;
+        }
         cx.update_window(window, |_, window, _| window.refresh())?;
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(40));

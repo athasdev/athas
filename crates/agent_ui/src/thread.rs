@@ -411,6 +411,63 @@ impl ToolCall {
             _ => None,
         })
     }
+
+    /// Whether this step started a subagent, without reading the rest of it: the transcript
+    /// asks this of every step it lays out.
+    pub fn is_subagent(&self) -> bool {
+        self.raw_input
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|input| ["subagent_type", "subagentType"].iter().any(|key| input.get(*key).and_then(Value::as_str).is_some_and(|kind| !kind.trim().is_empty())))
+    }
+
+    /// The subagent this step started, if it started one. A Task-style call carries the kind of
+    /// agent and the prompt it was given in its input; a background one's result names the agent
+    /// and the file the adapter writes its transcript to. Without a kind of agent it is some
+    /// other tool that happens to take a prompt, and this is `None`.
+    pub fn subagent(&self) -> Option<Subagent> {
+        let input = self.raw_input.as_ref()?.as_object()?;
+        let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
+        let kind = text("subagent_type").or_else(|| text("subagentType"))?;
+        let prompt = text("prompt").unwrap_or_default();
+        let background = input.get("run_in_background").or_else(|| input.get("runInBackground")).and_then(Value::as_bool).unwrap_or(false);
+        let result = self.content.iter().find_map(|content| match content {
+            ToolContent::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        Some(Subagent {
+            kind,
+            description: text("description"),
+            prompt,
+            background,
+            agent_id: result.and_then(|text| field_after(text, "agentId:")),
+            transcript_path: result.and_then(|text| field_after(text, "output_file:")).map(PathBuf::from),
+        })
+    }
+}
+
+/// The word after `label` on the line that carries it, as the adapter writes the details of a
+/// background agent into its result (`agentId: ac2c… (internal ID …)`).
+fn field_after(text: &str, label: &str) -> Option<String> {
+    let value = text.lines().find_map(|line| line.trim().strip_prefix(label))?;
+    let value = value.trim().split_whitespace().next()?;
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// A subagent a step started: another agent, with its own prompt and its own transcript.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Subagent {
+    /// Which agent was asked (`Explore`, `general-purpose`, ...).
+    pub kind: String,
+    /// The few words the agent gave the task.
+    pub description: Option<String>,
+    pub prompt: String,
+    /// It was started in the background: its result goes back to the agent that started it
+    /// later, so this step says only that it began.
+    pub background: bool,
+    pub agent_id: Option<String>,
+    /// The subagent's own transcript on this machine, when the adapter wrote one.
+    pub transcript_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1046,6 +1103,42 @@ mod tests {
         transcript.apply(chunk("m1", " more"));
         transcript.apply(chunk("m2", "Two"));
         assert_eq!(transcript.entries.len(), 2);
+    }
+
+    /// What a Task-style step carries, as Claude Code's adapter sends it: the step itself said
+    /// nothing but "Thought", with the adapter's internal metadata as its first line.
+    #[test]
+    fn a_step_that_starts_a_subagent_says_what_it_started() {
+        let launched = "Async agent launched successfully. (This tool result is internal metadata.)\n\
+            agentId: ac2c09c06bd36 (internal ID - do not mention to user.)\n\
+            The agent is working in the background.\n\
+            output_file: /tmp/claude/tasks/ac2c09c06bd36.output\n";
+        let mut transcript = Transcript::default();
+        transcript.apply(update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "t1",
+            "title": "Audit the run lifecycle",
+            "kind": "think",
+            "status": "completed",
+            "rawInput": { "description": "Audit the run lifecycle", "prompt": "Read the runtime and report bugs.", "subagent_type": "Explore", "run_in_background": true },
+            "content": [{ "type": "content", "content": { "type": "text", "text": launched } }],
+        })));
+        let Some(Entry::ToolCall(call)) = transcript.entries.first() else { panic!("no step") };
+        let subagent = call.subagent().expect("the step started a subagent");
+        assert_eq!(subagent.kind, "Explore");
+        assert_eq!(subagent.description.as_deref(), Some("Audit the run lifecycle"));
+        assert_eq!(subagent.prompt, "Read the runtime and report bugs.");
+        assert!(subagent.background);
+        assert_eq!(subagent.agent_id.as_deref(), Some("ac2c09c06bd36"));
+        assert_eq!(subagent.transcript_path, Some(PathBuf::from("/tmp/claude/tasks/ac2c09c06bd36.output")));
+
+        // A tool that takes a prompt but starts no agent is not one (a fetch, a search).
+        let mut other = ToolCall { raw_input: Some(json!({ "prompt": "Summarise this", "url": "https://example.com" })), ..Default::default() };
+        assert_eq!(other.subagent(), None);
+        // Nor is one without the adapter's background details: it is simply a foreground agent.
+        other.raw_input = Some(json!({ "prompt": "Find the bug", "subagent_type": "general-purpose" }));
+        let subagent = other.subagent().expect("a foreground subagent");
+        assert!(!subagent.background && subagent.agent_id.is_none() && subagent.transcript_path.is_none());
     }
 
     /// A background subagent's step arriving mid-sentence used to cut the message in two, the

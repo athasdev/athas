@@ -203,7 +203,7 @@ struct Saved;
 impl sandbox::machines::Machines for Saved {
     fn list(&self) -> Vec<sandbox::machines::Machine> {
         let connected = crate::manager::manager().connected_ids();
-        crate::connections::load_default()
+        crate::connections::known()
             .into_iter()
             .map(|saved| sandbox::machines::Machine {
                 connected: connected.iter().any(|id| id == &saved.id),
@@ -225,7 +225,7 @@ impl sandbox::machines::Machines for Saved {
 /// thread and has no window to put a dialog in, so the only useful answer is where the dialog
 /// is: the connections panel, which asks once and remembers.
 fn needs_a_person(error: &anyhow::Error, machine: &str) -> Error {
-    let name = crate::connections::load_default()
+    let name = crate::connections::known()
         .into_iter()
         .find(|saved| saved.id == machine)
         .map(|saved| saved.name)

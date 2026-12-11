@@ -48,6 +48,12 @@ pub fn auth(provider: &str) -> Option<Auth> {
     }
 }
 
+/// Whether `provider` can be signed in to in the browser, which ends in the same key a person
+/// would otherwise paste ([`crate::boat::start_sign_in`]).
+pub fn signs_in(provider: &str) -> bool {
+    provider == crate::boat::ID
+}
+
 /// A client made from a key the caller already has, for checking a key before it is saved. Only
 /// ever answers for the providers that take a key: the others have nothing to check.
 pub fn with_key(provider: &str, key: &str) -> Option<Box<dyn Provider>> {

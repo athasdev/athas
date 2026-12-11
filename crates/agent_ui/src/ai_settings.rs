@@ -34,7 +34,7 @@ use ui::{
 };
 
 use crate::{
-    agent_registry::{AgentRegistry, InstallState, Operation},
+    agent_registry::{AgentRegistry, CatalogAgent, InstallState, Operation},
     builtin::prompt::Mode,
     composer::{Composer, ComposerEvent},
 };
@@ -2023,18 +2023,22 @@ impl AiSettingsView {
                         .gap(px(6.))
                         .child(caption("Installed outside this app", cx))
                         .when(agent.install.is_some() && agent.unavailable.is_none() && missing.is_none(), |this| {
-                            this.child(Button::new(("agent-adopt", index), "Install here").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| {
-                                registry.update(cx, |registry, cx| registry.install(&id, cx));
-                            }))
+                            let adopted = agent.clone();
+                            this.child(Button::new(("agent-adopt", index), "Install here").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(
+                                cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&adopted, window, cx)),
+                            ))
                         })
                         .into_any_element(),
-                    (None, InstallState::NotInstalled) => Button::new(("agent-install", index), "Install")
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Small)
-                        .leading_icon(IconName::Download)
-                        .disabled(agent.unavailable.is_some() || missing.is_some() || agent.install.is_none())
-                        .on_click(move |_, _, cx| registry.update(cx, |registry, cx| registry.install(&id, cx)))
-                        .into_any_element(),
+                    (None, InstallState::NotInstalled) => {
+                        let wanted = agent.clone();
+                        Button::new(("agent-install", index), "Install")
+                            .variant(ButtonVariant::Default)
+                            .size(ButtonSize::Small)
+                            .leading_icon(IconName::Download)
+                            .disabled(agent.unavailable.is_some() || missing.is_some() || agent.install.is_none())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&wanted, window, cx)))
+                            .into_any_element()
+                    }
                 };
                 let label = div()
                     .flex()
@@ -2181,15 +2185,15 @@ impl AiSettingsView {
             Integration::Skills => self.catalog_skill_rows(current, &query, cx),
             Integration::Extensions => self.extension_rows(current, &query, installed, cx),
         };
-        let sections = Integration::ALL.iter().map(|kind| ui::ToggleOption::new(kind.id(), kind.label())).collect();
-        let tabs = vec![ui::ToggleOption::new("catalog", "Catalog"), ui::ToggleOption::new("installed", kind.installed_label())];
+        let sections = Integration::ALL.iter().map(|kind| ui::TabsTrigger::new(kind.id(), kind.label())).collect();
+        let tabs = vec![ui::TabsTrigger::new("catalog", "Catalog"), ui::TabsTrigger::new("installed", kind.installed_label())];
         let toolbar = div()
             .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(12.))
-            .child(ui::ToggleGroup::new("integration-kinds", sections, kind.id()).on_change({
+            .child(ui::Tabs::new("integration-kinds", sections, kind.id()).size(ui::TabsSize::Medium).natural().on_change({
                 let this = cx.weak_entity();
                 move |value, _, cx| {
                     if let Some(kind) = Integration::ALL.into_iter().find(|kind| kind.id() == value.as_ref()) {
@@ -2219,7 +2223,7 @@ impl AiSettingsView {
             .justify_between()
             .gap(px(12.))
             .child(caption(kind.description(), cx))
-            .child(ui::ToggleGroup::new("integration-view", tabs, if installed { "installed" } else { "catalog" }).on_change({
+            .child(ui::Tabs::new("integration-view", tabs, if installed { "installed" } else { "catalog" }).size(ui::TabsSize::Medium).natural().on_change({
                 let this = cx.weak_entity();
                 move |value, _, cx| {
                     this.update(cx, |this, cx| {
@@ -2390,6 +2394,11 @@ impl AiSettingsView {
             },
             cx,
         );
+        self.show_confirm(dialog, window, cx);
+    }
+
+    /// Puts a confirmation over the page and gives it the keyboard.
+    fn show_confirm(&mut self, dialog: Entity<ui::AlertDialog>, window: &mut Window, cx: &mut Context<Self>) {
         let subscription = cx.subscribe_in(&dialog, window, |this, _, _: &gpui::DismissEvent, window, cx| {
             this.confirm = None;
             // The dialog held the keyboard; the page takes it back, or nothing answers a key.
@@ -2399,6 +2408,32 @@ impl AiSettingsView {
         window.focus(&dialog.focus_handle(cx), cx);
         self.confirm = Some((dialog, subscription));
         cx.notify();
+    }
+
+    /// Installs an agent, asking first when its build arrives without a published checksum.
+    fn start_install(&mut self, agent: &CatalogAgent, window: &mut Window, cx: &mut Context<Self>) {
+        if !agent.unverified_download() {
+            let id = agent.id.clone();
+            self.registry.update(cx, |registry, cx| registry.install(&id, cx));
+            return;
+        }
+        // The ACP Registry publishes a checksum for none of its binary builds, so refusing them
+        // left agents like Devin uninstallable. The first download is taken on trust instead --
+        // said plainly here -- and pinned: a later build at that address that differs is refused.
+        let (id, registry) = (agent.id.clone(), self.registry.clone());
+        let dialog = ui::AlertDialog::confirm(
+            "Install an unverified build",
+            format!(
+                "The registry publishes no checksum for {}'s build on this platform, so Athas cannot check the download against one. It records the hash of what it downloads now, and refuses any later build at the same address that does not match it.",
+                agent.name
+            ),
+            ui::ConfirmOptions { confirm_label: "Install".into(), ..Default::default() },
+            move |_, cx| {
+                registry.update(cx, |registry, cx| registry.install(&id, cx));
+            },
+            cx,
+        );
+        self.show_confirm(dialog, window, cx);
     }
 
     fn catalog_skill_rows(&self, current: &settings::Settings, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2676,8 +2711,26 @@ impl Render for AiSettingsView {
             .child(section("Chat history", history, cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .children(mcp_dialog)
+            // Anchored to the window, as the MCP editor is: this page is taller than the window
+            // and scrolls inside Settings, so a scrim laid over the page itself centred the
+            // dialog in the whole page -- off screen, behind a scrim with nothing on it.
             .children(self.confirm.as_ref().map(|(dialog, _)| {
-                gpui::deferred(div().id("ai-settings-confirm").absolute().inset_0().bg(colors.scrim).flex().items_center().justify_center().occlude().child(dialog.clone())).with_priority(1)
+                let viewport = window.viewport_size();
+                gpui::deferred(
+                    gpui::anchored().position(gpui::point(px(0.), px(0.))).child(
+                        div()
+                            .id("ai-settings-confirm")
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .bg(colors.scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(dialog.clone()),
+                    ),
+                )
+                .with_priority(3)
             }))
     }
 }

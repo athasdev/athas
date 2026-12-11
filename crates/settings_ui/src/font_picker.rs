@@ -173,9 +173,9 @@ impl FontPicker {
                         .items_center()
                         .gap(px(8.))
                         .w_full()
-                        .h(px(30.))
+                        .h(metrics::control_md())
                         .px(px(8.))
-                        .rounded(metrics::radius_md())
+                        .rounded(metrics::control_radius(metrics::control_md()))
                         // The picker's cursor, as `ui::Select` and the palette draw it.
                         .text_color(if selected { colors.primary_foreground } else { colors.foreground })
                         .when(selected, |this| this.bg(colors.primary))

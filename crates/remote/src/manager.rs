@@ -75,7 +75,7 @@ impl ConnectionManager {
         if let Some(connection) = self.get(id) {
             return Ok(connection);
         }
-        let saved = connections::load_default()
+        let saved = connections::known()
             .into_iter()
             .find(|connection| connection.id == id)
             .ok_or_else(|| anyhow!("No saved remote connection {id}"))?;

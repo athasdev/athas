@@ -311,8 +311,20 @@ fn main() -> Result<()> {
                 Root { centre: view.into(), dock: None, page: false }
             }
             _ => {
-                let info = SessionInfo { id: "snapshot".into(), title: "Snapshot".into(), agent: "athas".into(), cwd: Some(project.clone()) };
+                // `ATHAS_SNAPSHOT_SESSION=<id>` draws a transcript that is already saved,
+                // instead of an empty session: how a real conversation lays out.
+                let id = std::env::var("ATHAS_SNAPSHOT_SESSION").unwrap_or_else(|_| "snapshot".into());
+                let info = SessionInfo { id, title: "Snapshot".into(), agent: "athas".into(), cwd: Some(project.clone()) };
                 let session = cx.new(|cx| SessionView::new(info, window, cx));
+                // `ATHAS_SNAPSHOT_EXPAND=<tool call id>[,<id>]` opens those steps, as clicking
+                // their rows does.
+                if let Ok(steps) = std::env::var("ATHAS_SNAPSHOT_EXPAND") {
+                    session.update(cx, |session, cx| {
+                        for step in steps.split(',').map(str::trim).filter(|step| !step.is_empty()) {
+                            session.expand_step(step, cx);
+                        }
+                    });
+                }
                 if let Ok(menu) = std::env::var("ATHAS_SNAPSHOT_COMPOSER_MENU") {
                     session.update(cx, |session, cx| session.show_composer_menu(&menu, window, cx));
                 }

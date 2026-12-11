@@ -58,6 +58,7 @@ mod dock_view;
 pub mod elicitation;
 pub mod extension_hooks;
 mod follow_ups;
+pub mod handoff;
 pub mod history;
 pub mod hosted_usage;
 pub mod inline_edit;
@@ -148,6 +149,10 @@ pub enum SessionViewEvent {
     /// can go another way from there without losing this one. The transcript is the fork's own
     /// copy, already cut.
     Fork { title: String, transcript: Box<crate::thread::Transcript> },
+    /// Hand the conversation to another agent: a new session on `agent`, opened with `prompt`
+    /// (a brief of this one) written in its composer and not sent. This session is untouched --
+    /// an agent cannot take over a thread it has no history of (`crate::handoff`).
+    HandOff { agent: String, title: String, prompt: String },
 }
 
 /// Whether a session can start `agent` on this machine: Athas Agent always, another once its

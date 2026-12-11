@@ -1455,11 +1455,7 @@ fn model_plural(count: usize, word: &str) -> String {
 }
 
 fn format_bytes(bytes: usize) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.),
-    }
+    util::format::file_size(bytes as u64)
 }
 
 impl DiffView {

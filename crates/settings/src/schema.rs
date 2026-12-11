@@ -4,6 +4,7 @@
 use crate::{SettingDef, SettingKind};
 
 pub static SETTING_DEFS: &[SettingDef] = &[
+    SettingDef { tab: "ai", section: Some("Features"), label: "AI Features", description: Some("Agent sessions, chat and completions. Off takes every AI surface out of the app."), key: Some("coreFeatures.aiChat"), kind: SettingKind::Toggle },
     SettingDef { tab: "ai", section: Some("Athas"), label: "Plan", description: Some("Sign in to use Athas models"), key: None, kind: SettingKind::Action },
     SettingDef { tab: "ai", section: Some("Athas"), label: "Balance", description: None, key: None, kind: SettingKind::Action },
     SettingDef { tab: "ai", section: Some("Athas"), label: "Managed by your organization", description: None, key: None, kind: SettingKind::Action },

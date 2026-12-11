@@ -228,7 +228,6 @@ impl Workbench {
         let shown = width * self.sidebar_motion.value();
         let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
         let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-        let hairline = cx.theme().colors.divider;
         div()
             .relative()
             .flex()
@@ -236,14 +235,13 @@ impl Workbench {
             .h_full()
             .w(shown)
             .overflow_hidden()
-            .rounded_b(metrics::island_radius())
             .flex_row()
             .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
-            // Inside the shell the sidebar and the centre share a surface; a hairline divides
-            // them, and both sit flush against it.
+            // The column has no surface: it is the window plane the rail is on. The centre's own
+            // border is the line between the two, so the resize edge draws nothing of its own.
             .child(crate::resize_edge(
                 true,
-                hairline,
+                gpui::transparent_black(),
                 div()
                     .id("sidebar-resize")
                     .flex()
@@ -497,7 +495,7 @@ impl Workbench {
                     .gap(px(1.))
                     .pt(px(2.))
                     .children(lists.pinned.iter().map(|session| row(session, self, cx)))
-                    .child(div().pt(px(5.)).pb(px(1.)).px(px(6.)).child(ui::Separator::horizontal())),
+                    .child(div().pt(px(4.)).pb(px(1.)).px(px(6.)).child(ui::Separator::horizontal())),
             );
         }
         let mut list = div().flex().flex_col().gap(px(1.));

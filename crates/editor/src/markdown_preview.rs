@@ -1658,11 +1658,7 @@ fn image_extension(format: gpui::ImageFormat) -> &'static str {
 fn image_or_link(path: &Path, base: &Path) -> String {
     let shown = path.file_stem().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     let target = path.strip_prefix(base).unwrap_or(path).to_string_lossy().replace(' ', "%20");
-    let image = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp"));
-    match image {
+    match ui::image_kinds::is_image(path) {
         true => format!("![{shown}]({target})"),
         false => format!("[{shown}]({target})"),
     }

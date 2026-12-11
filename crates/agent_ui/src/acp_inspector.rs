@@ -461,12 +461,20 @@ impl Render for AcpInspectorView {
                 ))
                 .into_any_element();
         }
-        let tab_button = |id: &'static str, label: &'static str, icon: IconName, tab: Tab, cx: &mut Context<Self>| {
-            Button::new(id, label).variant(ButtonVariant::Ghost).size(ButtonSize::Small).leading_icon(icon).active(self.tab == tab).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.tab = tab;
-                cx.notify();
-            }))
-        };
+        let tabs_strip = ui::Tabs::new(
+            "acp-tabs",
+            vec![
+                ui::TabsTrigger::new("messages", "Messages").icon(IconName::List),
+                ui::TabsTrigger::new("capabilities", "Capabilities").icon(IconName::BracketsCurly),
+            ],
+            if self.tab == Tab::Messages { "messages" } else { "capabilities" },
+        )
+        .size(ui::TabsSize::Medium)
+        .natural()
+        .on_change(cx.listener(|this, value: &gpui::SharedString, _, cx| {
+            this.tab = if value.as_ref() == "capabilities" { Tab::Capabilities } else { Tab::Messages };
+            cx.notify();
+        }));
         let direction = match self.direction {
             None => "all",
             Some(Direction::Out) => "out",
@@ -484,8 +492,7 @@ impl Render for AcpInspectorView {
             .py(px(6.))
             .border_b_1()
             .border_color(colors.border)
-            .child(tab_button("acp-tab-messages", "Messages", IconName::List, Tab::Messages, cx))
-            .child(tab_button("acp-tab-capabilities", "Capabilities", IconName::BracketsCurly, Tab::Capabilities, cx))
+            .child(tabs_strip)
             .when(self.tab == Tab::Messages, |tabs| {
                 tabs.child(div().flex_1())
                     .child(div().w(px(208.)).child(self.query.clone()))

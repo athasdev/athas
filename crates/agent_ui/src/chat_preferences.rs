@@ -345,25 +345,23 @@ impl SessionView {
         }
     }
 
-    /// The agent picker's menu: which agent (fixed once the session has a conversation), then
-    /// the session's settings.
+    /// The agent picker's menu: the session's agent (fixed once it has a conversation), then its
+    /// other settings.
     fn agent_menu_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
-        let mut entries = if self.transcript.entries.is_empty() {
-            self.agent_choice_entries(cx)
-        } else {
-            vec![
-                MenuEntry::Label("Agent".into()),
-                MenuEntry::Item(crate::model_vendor::agent_menu_item(MenuItem::new(self.agent_name()), &self.info.agent).checked(true).disabled(true)),
-            ]
-        };
-        entries.push(MenuEntry::Separator);
+        let agent = self.agent_name();
+        // A started conversation keeps its agent: the one that answered holds the history, and
+        // another would have none of it. What it offers instead is the handover -- the same work
+        // on another agent, in a session of its own (`crate::handoff`).
+        let empty = self.transcript.entries.is_empty();
+        let agent_item = MenuItem::new("Agent").trailing_text(agent).submenu(self.agent_choice_entries(!empty, cx));
+        let mut entries = vec![MenuEntry::Label("Session".into()), MenuEntry::Item(agent_item)];
         entries.extend(self.preferences_entries(cx));
         entries
     }
 
     fn preferences_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let view = cx.entity();
-        let mut entries = vec![MenuEntry::Label("Session".into())];
+        let mut entries = Vec::new();
 
         if crate::builtin::is_builtin(&self.info.agent) {
             let providers = self.provider_entries(cx);

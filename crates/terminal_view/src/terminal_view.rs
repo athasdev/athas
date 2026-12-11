@@ -85,15 +85,7 @@ const LONG_COMMAND: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `formatTerminalCommandDuration`: `4s`, `2m 05s`, `1h 03m`.
 fn format_duration(duration: std::time::Duration) -> String {
-    let total = (duration.as_millis() as f64 / 1000.).round().max(1.) as u64;
-    let (hours, minutes, seconds) = (total / 3600, (total % 3600) / 60, total % 60);
-    if hours > 0 {
-        format!("{hours}h {minutes:02}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {seconds:02}s")
-    } else {
-        format!("{seconds}s")
-    }
+    util::format::duration((duration.as_millis() as f64 / 1000.).round().max(1.) as u64)
 }
 
 fn describe_command_completion(name: &str, code: Option<i32>, duration: std::time::Duration) -> (String, String, notifications::NotificationKind) {

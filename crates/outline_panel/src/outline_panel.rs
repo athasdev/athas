@@ -595,7 +595,7 @@ impl Render for OutlinePanel {
             .gap(px(4.))
             .mx(px(8.))
             .mb(px(4.))
-            .child(div().flex_1().min_w_0().h(px(30.)).px(px(8.)).flex().items_center().rounded(ui::metrics::radius_md()).bg(colors.field).child(self.filter.clone()))
+            .child(div().flex_1().min_w_0().h(ui::metrics::control_md()).px(px(8.)).flex().items_center().rounded(ui::metrics::control_radius(ui::metrics::control_md())).bg(colors.field).child(self.filter.clone()))
             .when(!filter.is_empty(), |this| {
                 this.child(
                     Button::icon("outline-clear-filter", IconName::X)

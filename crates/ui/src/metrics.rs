@@ -93,13 +93,40 @@ pub mod space {
     }
 }
 
+/// The control ladder: every control a pointer acts on stands at one of four heights, and its
+/// corner follows from which one. Apple's guidance is the rule behind both -- a control's corner
+/// belongs to its size (the radius that is right on a 32px button reads as a box on a 20px one),
+/// and corners that nest are concentric, the inner one tighter than the one around it by the
+/// inset between them. So the ladder is the single place a height and its corner are decided:
+/// `Button`, `Tabs`, `Select`, `TextInput` and `Badge` all read it, which is what keeps a chip
+/// the same shape as the button beside it.
+///
+/// Inside a row or a cell.
+pub fn control_xs() -> Pixels { scale::px(20.) }
+/// The chrome: toolbars, panel strips, sidebars. Most of the app's controls are this one.
+pub fn control_sm() -> Pixels { scale::px(24.) }
+/// Forms, dialogs and page content; a field and a list row stand here too.
+pub fn control_md() -> Pixels { scale::px(28.) }
+/// Primary navigation: the activity rail.
+pub fn control_lg() -> Pixels { scale::px(32.) }
+
+/// The corner a control of this height takes. Two of a kind round alike because they are the
+/// same height, not because they are the same component.
+pub fn control_radius(height: Pixels) -> Pixels {
+    match f32::from(height) {
+        height if height <= f32::from(control_xs()) => radius(),
+        height if height <= f32::from(control_md()) => radius_md(),
+        _ => radius_lg(),
+    }
+}
+
 /// Every pane header (editor tabs, sessions, dock panes, the bottom pane) is this one row.
 pub fn pane_header() -> Pixels { scale::px(40.) }
 /// A bar at the top of a pane's content, such as a search field (`ChromeBar region="content"`).
 pub fn content_header() -> Pixels { scale::px(28.) }
 /// One row of a list: sessions, files, branches and every other sidebar or dock list.
-pub fn list_row() -> Pixels { scale::px(28.) }
-pub fn tab() -> Pixels { scale::px(24.) }
+pub fn list_row() -> Pixels { control_md() }
+pub fn tab() -> Pixels { control_sm() }
 pub fn tab_max_width() -> Pixels { scale::px(200.) }
 /// The one gutter: around the workbench and between its columns and stacked panes.
 pub fn workbench_gap() -> Pixels { scale::px(6.) }
@@ -109,12 +136,12 @@ pub fn workbench_gap() -> Pixels { scale::px(6.) }
 pub fn island_radius() -> Pixels { scale::px(10.) }
 /// Where a pane's first item starts from its island's edge.
 pub fn pane_inset() -> Pixels { scale::px(12.) }
-pub fn chrome_control() -> Pixels { scale::px(24.) }
+pub fn chrome_control() -> Pixels { control_sm() }
 /// The activity bar's controls, and the bar's width: one trigger wide, no slack around it. The
 /// rail runs a step wider than a list row so its icons can carry the app's primary navigation at
 /// full size instead of reading as toolbar buttons.
-pub fn rail_control() -> Pixels { scale::px(32.) }
-pub fn chrome_hit_target() -> Pixels { scale::px(28.) }
+pub fn rail_control() -> Pixels { control_lg() }
+pub fn chrome_hit_target() -> Pixels { control_md() }
 pub fn chrome_gap_tight() -> Pixels { scale::px(2.) }
 pub fn chrome_gap() -> Pixels { scale::px(4.) }
 pub fn chrome_padding_inline() -> Pixels { scale::px(6.) }
@@ -147,10 +174,12 @@ pub fn space_2xl() -> Pixels { scale::px(24.) }
 pub fn radius_sm() -> Pixels { scale::px(2.) }
 /// Small marks a pointer acts on: a checkbox, a crumb, a drag chip, a slider step.
 pub fn radius() -> Pixels { scale::px(4.) }
-/// Controls and the rows a pointer runs down: a button, a list row, a menu item, a select
-/// option, a tooltip.
+/// Controls and the rows a pointer runs down: a button, a chip, a field, a list row, a menu
+/// item, a select option, a tooltip. Take it through [`control_radius`] where a height is at
+/// hand, so a control's corner follows its size rather than being chosen twice.
 pub fn radius_md() -> Pixels { scale::px(6.) }
-/// What holds them: a card, a field, a menu or select panel.
+/// What holds them: a card, a menu or select panel, and the tallest controls (32px), which a
+/// 6px corner leaves looking square.
 pub fn radius_lg() -> Pixels { scale::px(8.) }
 /// A block of content rather than a control: a message bubble, a grouped panel.
 pub fn radius_xl() -> Pixels { scale::px(12.) }
@@ -198,6 +227,52 @@ pub fn workbench_traffic_lights() -> gpui::Point<Pixels> {
 /// What the first thing in the title row clears: the window buttons, which hold their size at
 /// every zoom, and one inline padding, which does not.
 pub fn traffic_lights_inset() -> Pixels { gpui::px(TRAFFIC_LIGHTS_END) + chrome_padding_inline() }
+
+#[cfg(test)]
+mod control_ladder {
+    use super::*;
+
+    /// The four rungs, and the chrome names that are aliases of them: one height each, so a
+    /// toolbar button and the chip beside it cannot drift apart.
+    #[test]
+    fn the_chrome_sizes_are_rungs_of_the_ladder() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        assert_eq!(chrome_control(), control_sm());
+        assert_eq!(chrome_hit_target(), control_md());
+        assert_eq!(rail_control(), control_lg());
+        assert_eq!(list_row(), control_md());
+        assert_eq!(tab(), control_sm());
+        let ladder = [control_xs(), control_sm(), control_md(), control_lg()];
+        assert!(ladder.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// A corner grows with the control it is on, and never shrinks as the control grows.
+    #[test]
+    fn a_corner_follows_its_height() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        assert_eq!(control_radius(control_xs()), radius());
+        assert_eq!(control_radius(control_sm()), radius_md());
+        assert_eq!(control_radius(control_md()), radius_md());
+        assert_eq!(control_radius(control_lg()), radius_lg());
+        let corners: Vec<f32> = [control_xs(), control_sm(), control_md(), control_lg()]
+            .into_iter()
+            .map(|height| f32::from(control_radius(height)))
+            .collect();
+        assert!(corners.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    /// A control never rounds more than the surface it is set into, so a chip in a sidebar
+    /// cannot out-round the island around it.
+    #[test]
+    fn nothing_out_rounds_the_surface_it_sits_on() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        assert!(control_radius(control_lg()) <= island_radius());
+        assert!(island_radius() <= overlay_radius());
+    }
+}
 
 #[cfg(test)]
 mod traffic_lights {

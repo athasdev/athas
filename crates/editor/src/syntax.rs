@@ -357,13 +357,13 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         ),
         language(
             "JSON",
-            &["json", "jsonc", "json5"],
+            &["json", "jsonc", "json5", "ipynb"],
             &[".prettierrc", ".babelrc", ".eslintrc"],
             slash,
             c_block,
             grammar!(tree_sitter_json::LANGUAGE, &[tree_sitter_json::HIGHLIGHTS_QUERY, include_str!("queries/json.scm")]),
         ),
-        language("Python", &["py", "pyi", "pyw"], &[], hash, None, grammar!(tree_sitter_python::LANGUAGE, &[tree_sitter_python::HIGHLIGHTS_QUERY, include_str!("queries/python.scm")])),
+        language("Python", &["py", "pyi", "pyw", "ipy"], &[], hash, None, grammar!(tree_sitter_python::LANGUAGE, &[tree_sitter_python::HIGHLIGHTS_QUERY, include_str!("queries/python.scm")])),
         language("Go", &["go"], &[], slash, c_block, grammar!(tree_sitter_go::LANGUAGE, &[tree_sitter_go::HIGHLIGHTS_QUERY, include_str!("queries/go.scm")])),
         language("CSS", &["css"], &[], None, c_block, grammar!(tree_sitter_css::LANGUAGE, &[tree_sitter_css::HIGHLIGHTS_QUERY, include_str!("queries/css.scm")])),
         language("SCSS", &["scss", "less", "sass"], &[], slash, c_block, None),
@@ -374,7 +374,7 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("ERB", &["erb", "rhtml"], &[], None, Some(("<%#", "%>")), grammar!(tree_sitter_html::LANGUAGE, &[tree_sitter_html::HIGHLIGHTS_QUERY, include_str!("queries/html.scm")])),
         language(
             "XML",
-            &["xml", "svg", "plist", "xsd", "xsl", "xslt", "csproj", "fsproj", "vcxproj", "xaml", "storyboard", "xib"],
+            &["xml", "svg", "plist", "xsd", "xsl", "xslt", "csproj", "fsproj", "vcxproj", "vbproj", "props", "targets", "dtd", "wsdl", "xaml", "storyboard", "xib"],
             &[],
             None,
             html_block,
@@ -382,7 +382,7 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         ),
         language(
             "Markdown",
-            &["md", "markdown", "mdx"],
+            &["md", "markdown", "mdx", "rmd"],
             &[],
             None,
             html_block,
@@ -413,16 +413,16 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("C#", &["cs", "csx"], &[], slash, c_block, None),
         language("Scala", &["scala", "sc"], &[], slash, c_block, None),
         language("Dart", &["dart"], &[], slash, c_block, None),
-        language("PHP", &["php", "phtml"], &[], slash, c_block, None),
+        language("PHP", &["php", "phtml", "phar", "php3", "php4", "php5", "php7", "php8", "phps"], &[], slash, c_block, None),
         language("Zig", &["zig", "zon"], &[], slash, None, None),
         language("D", &["d", "di"], &[], slash, c_block, grammar!(tree_sitter_d::LANGUAGE, &[include_str!("queries/d_highlights.scm"), include_str!("queries/d.scm")])),
         language("Solidity", &["sol"], &[], slash, c_block, None),
         language("Protocol Buffers", &["proto"], &[], slash, c_block, None),
         language("Groovy", &["groovy", "gradle"], &["Jenkinsfile"], slash, c_block, None),
         language("Lua", &["lua"], &[], dashes, Some(("--[[", "]]")), None),
-        language("SQL", &["sql"], &[], dashes, c_block, None),
+        language("SQL", &["sql", "dsql"], &[], dashes, c_block, None),
         language("Haskell", &["hs", "elm"], &[], dashes, Some(("{-", "-}")), None),
-        language("Ruby", &["rb", "rake", "gemspec"], &["Gemfile", "Rakefile", "Podfile", "Brewfile"], hash, None, None),
+        language("Ruby", &["rb", "rbw", "rake", "gemspec", "ru", "builder", "jbuilder", "rxml", "rjs", "rabl", "thor", "podspec", "arb"], &["Gemfile", "Rakefile", "Podfile", "Brewfile"], hash, None, None),
         language("Perl", &["pl", "pm"], &[], hash, None, None),
         language("R", &["r"], &[], hash, None, None),
         language("Elixir", &["ex", "exs"], &["mix.lock"], hash, None, None),
@@ -435,7 +435,7 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("Dotenv", &["env"], &[".env", ".env.local", ".env.example"], hash, None, None),
         language("Ignore", &["gitignore", "dockerignore"], &[".gitignore", ".dockerignore", ".ignore", ".npmignore", ".eslintignore", ".prettierignore", ".stylelintignore", ".vscodeignore", ".rgignore", ".fdignore"], hash, None, None),
         language("Hash comments", &[], &["Procfile", ".gitattributes"], hash, None, None),
-        language("Lisp", &["clj", "cljs", "cljc", "edn", "el", "lisp", "scm", "ss", "rkt"], &[], Some(";"), None, None),
+        language("Lisp", &["clj", "cljs", "cljc", "edn", "el", "emacs", "lisp", "scm", "ss", "rkt"], &[], Some(";"), None, None),
         language("OCaml", &["ml", "mli", "mll", "mly"], &[], None, Some(("(*", "*)")), None),
         language("F#", &["fs", "fsi", "fsx"], &[], slash, Some(("(*", "*)")), None),
         language("Erlang", &["erl", "hrl"], &["rebar.config"], Some("%"), None, None),
@@ -448,8 +448,12 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("reStructuredText", &["rst"], &[], Some(".."), None, None),
         language("Diff", &["diff", "patch"], &[], None, None, None),
         language("GraphQL", &["graphql", "gql"], &[], hash, None, None),
-        language("Nginx", &[], &["nginx.conf"], hash, None, None),
+        language("Nginx", &["nginx"], &["nginx.conf"], hash, None, None),
         language("Objective-C", &["m", "mm"], &[], slash, c_block, None),
+        language("ReScript", &["res", "resi"], &[], slash, c_block, None),
+        language("CodeQL", &["ql", "qll"], &[], slash, c_block, None),
+        language("SystemRDL", &["rdl"], &[], slash, c_block, None),
+        language("TLA+", &["tla"], &[], Some("\\*"), Some(("(*", "*)")), None),
     ]
 });
 
@@ -493,38 +497,32 @@ pub fn language_named(name: &str) -> Option<Arc<LanguageConfig>> {
     all_languages().into_iter().find(|language| language.name == name)
 }
 
-/// The language of a `defaultLanguage` setting value (`typescript`, `rust`, …).
+/// The language of a `defaultLanguage` setting value (`typescript`, `rust`, …), and of an LSP
+/// language id. The names in `LANGUAGES` are the list; only the few ids that are not the name
+/// with different capitalisation are written out.
 pub fn language_for_id(id: &str) -> Option<Arc<LanguageConfig>> {
+    if id == "plaintext" {
+        return Some(PLAIN_TEXT.clone());
+    }
     let name = match id {
-        "plaintext" => return Some(PLAIN_TEXT.clone()),
-        "typescript" => "TypeScript",
-        "javascript" => "JavaScript",
-        "rust" => "Rust",
-        "python" => "Python",
-        "go" => "Go",
-        "markdown" => "Markdown",
-        "json" => "JSON",
-        "html" => "HTML",
-        "css" => "CSS",
-        "yaml" => "YAML",
-        "toml" => "TOML",
         "shell" | "shellscript" | "bash" => "Shell",
-        "java" => "Java",
-        "c" => "C",
-        "cpp" => "C++",
         "csharp" => "C#",
-        "kotlin" => "Kotlin",
-        "swift" => "Swift",
-        "php" => "PHP",
-        "ruby" => "Ruby",
-        "lua" => "Lua",
-        "sql" => "SQL",
-        "xml" => "XML",
-        "scss" => "SCSS",
-        "d" | "dlang" => "D",
-        _ => return None,
+        "cpp" => "C++",
+        "dlang" => "D",
+        "protobuf" => "Protocol Buffers",
+        "objc" | "objectivec" => "Objective-C",
+        "typescriptreact" => "TSX",
+        "javascriptreact" => "JSX",
+        "rmarkdown" => "Markdown",
+        "jupyter-notebook" => "JSON",
+        "elisp" => "Lisp",
+        "less" | "sass" => "SCSS",
+        "systemrdl" => "SystemRDL",
+        "tlaplus" => "TLA+",
+        "ql" => "CodeQL",
+        other => other,
     };
-    LANGUAGES.iter().find(|language| language.name == name).cloned()
+    LANGUAGES.iter().find(|language| language.name.eq_ignore_ascii_case(name)).cloned()
 }
 
 /// Guesses the language of a file its name does not identify, from a shebang or the first
@@ -1107,6 +1105,86 @@ mod web {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A manifest language id the editor draws under another name, and why. Everything else has
+    /// to match, so adding an extension to a manifest without teaching this table shows up here.
+    const DRAWN_AS: &[(&str, &str)] = &[
+        ("bash", "Shell"),
+        // Each of these is a dialect of something the highlighter already knows.
+        ("elisp", "Lisp"),
+        ("elm", "Haskell"),
+        ("less", "SCSS"),
+        ("sass", "SCSS"),
+        ("protobuf", "Protocol Buffers"),
+        ("typescriptreact", "TSX"),
+        ("javascriptreact", "JSX"),
+        ("jupyter-notebook", "JSON"),
+        ("rmarkdown", "Markdown"),
+        ("rescript", "ReScript"),
+        ("ql", "CodeQL"),
+        ("systemrdl", "SystemRDL"),
+        ("tlaplus", "TLA+"),
+        ("csharp", "C#"),
+        ("cpp", "C++"),
+        ("objc", "Objective-C"),
+        ("dockerfile", "Dockerfile"),
+        ("terraform", "Terraform"),
+        // `.erb` is Ruby to the language server and ERB to the highlighter, which is right: the
+        // file is a template with Ruby in it.
+        ("ruby", "Ruby"),
+    ];
+
+    /// An extension the highlighter is right to draw in something other than its manifest
+    /// language: a header C and Objective-C both claim, and a template with Ruby inside it.
+    const REFINED: &[(&str, &str)] = &[("h", "C"), ("erb", "ERB")];
+
+    /// The extension manifests say which files a language server, formatter and linter serve;
+    /// this table says which files the highlighter colours. They were written apart and drifted:
+    /// `.php5` had a language server and no colours. Every extension a manifest claims has to
+    /// reach the language the editor draws it in.
+    #[test]
+    fn the_manifests_and_the_highlighter_agree_on_every_extension() {
+        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/official");
+        let Ok(folders) = std::fs::read_dir(&official) else { return };
+        let mut claims: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for folder in folders.flatten() {
+            let Ok(json) = std::fs::read_to_string(folder.path().join("extension.json")) else { continue };
+            let manifest: serde_json::Value = serde_json::from_str(&json).expect("a valid manifest");
+            for language in manifest.get("languages").and_then(|value| value.as_array()).into_iter().flatten() {
+                let Some(id) = language.get("id").and_then(|value| value.as_str()) else { continue };
+                for extension in language.get("extensions").and_then(|value| value.as_array()).into_iter().flatten() {
+                    let Some(extension) = extension.as_str() else { continue };
+                    claims.entry(extension.trim_start_matches('.').to_ascii_lowercase()).or_default().push(id.to_string());
+                }
+            }
+        }
+        assert!(claims.len() > 100, "only {} extensions found; did the manifests move?", claims.len());
+        for (extension, ids) in &claims {
+            let drawn = language_name_for_path(&Path::new("file").with_extension(extension));
+            assert_ne!(drawn, "Plain Text", ".{extension} is {ids:?} to the manifests and has no colours");
+            if REFINED.iter().any(|(refined, name)| refined == extension && *name == drawn) {
+                continue;
+            }
+            let fits = ids.iter().any(|id| match DRAWN_AS.iter().find(|(language, _)| language == id) {
+                Some((_, name)) => *name == drawn,
+                None => drawn.eq_ignore_ascii_case(id),
+            });
+            assert!(fits, ".{extension} is {ids:?} to the manifests but {drawn} here; add it to DRAWN_AS or REFINED if that is right");
+        }
+    }
+
+    /// `defaultLanguage`'s options all name a language, so the setting cannot be set to one the
+    /// editor does not have.
+    #[test]
+    fn every_default_language_option_names_a_language() {
+        for id in ["plaintext", "typescript", "javascript", "rust", "python", "go", "markdown", "json"] {
+            assert!(language_for_id(id).is_some(), "{id}");
+        }
+        assert!(language_for_id("no-such-language").is_none());
+        assert_eq!(language_for_id("cpp").unwrap().name, "C++");
+        assert_eq!(language_for_id("shellscript").unwrap().name, "Shell");
+        assert_eq!(language_for_id("YAML").unwrap().name, "YAML");
+    }
 
     #[test]
     fn unknown_files_detect_or_fall_back_to_the_default_language() {

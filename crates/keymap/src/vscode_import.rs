@@ -476,7 +476,7 @@ fn translate_when(value: Option<&Value>, platform: ImportPlatform) -> Result<Opt
     Ok(Some(translated).filter(|clause| !clause.is_empty() && clause != "true"))
 }
 
-fn translate_command(command: &str, command_ids: &HashSet<&str>) -> Option<String> {
+fn translate_command(command: &str, command_ids: &HashSet<String>) -> Option<String> {
     if command_ids.contains(command) {
         return Some(command.to_string());
     }
@@ -488,7 +488,7 @@ fn translate_command(command: &str, command_ids: &HashSet<&str>) -> Option<Strin
 /// adds to the defaults instead of replacing them.
 pub fn import_vscode_keybindings(
     values: &[Value],
-    command_ids: &HashSet<&str>,
+    command_ids: &HashSet<String>,
     platform: ImportPlatform,
 ) -> (ImportFormat, Vec<Keybinding>, Vec<ImportIssue>) {
     let mut keybindings = Vec::new();
@@ -583,7 +583,7 @@ pub fn normalize_user_binding(value: &Value) -> Option<Keybinding> {
 
 /// Reads a keybindings file: Athas's export (`{"format": "athas.keybindings", …}`) or a VS Code
 /// style array. `None` when it is neither.
-pub fn parse_keybindings_import(value: &Value, command_ids: &HashSet<&str>, platform: ImportPlatform) -> Option<KeybindingsImport> {
+pub fn parse_keybindings_import(value: &Value, command_ids: &HashSet<String>, platform: ImportPlatform) -> Option<KeybindingsImport> {
     if let Some(values) = value.as_array() {
         let (format, keybindings, issues) = import_vscode_keybindings(values, command_ids, platform);
         return Some(KeybindingsImport { format, preset: None, keybindings, issues });
@@ -646,8 +646,8 @@ mod tests {
 
     use super::*;
 
-    fn ids() -> HashSet<&'static str> {
-        crate::commands().iter().map(|command| command.id.as_str()).collect()
+    fn ids() -> HashSet<String> {
+        crate::commands().iter().map(|command| command.id.clone()).collect()
     }
 
     #[test]

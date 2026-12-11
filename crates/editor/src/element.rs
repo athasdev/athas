@@ -1260,6 +1260,9 @@ impl Editor {
                     if *byte != b' ' && *byte != b'\t' {
                         continue;
                     }
+                    // The modes are the `renderWhitespace` row's options and nothing else
+                    // reaches here: both the user's `settings.json` and an extension's override
+                    // are checked against that row (`settings::validate`).
                     let show = match frame.whitespace.as_str() {
                         "trailing" => index >= trailing_from && plan.last_in_line,
                         "boundary" => {
@@ -1270,6 +1273,7 @@ impl Editor {
                                 && !matches!(bytes[index + 1], b' ' | b'\t');
                             !lone
                         }
+                        // "all", and anything a future row adds before this match knows it.
                         _ => true,
                     };
                     if !show {

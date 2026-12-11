@@ -1,17 +1,17 @@
 [
  {
+  "id": "agent.newChat",
+  "title": "New Chat",
+  "category": "Agent",
+  "description": "Start a chat outside any project",
+  "icon": "ChatBubbleText"
+ },
+ {
   "id": "ai.cycleAgentMode",
   "title": "AI: Cycle Agent Mode",
   "category": "AI",
   "description": "Switch the current chat between Agent, Ask and Plan",
   "icon": "ChatBubbleText"
- },
- {
-  "id": "ai.importAgentSession",
-  "title": "AI: Import Agent Session",
-  "category": "AI",
-  "description": "Browse the agent's sessions for this workspace and open one",
-  "icon": "History"
  },
  {
   "id": "ai.keepAgentHunk",
@@ -52,7 +52,6 @@
   "id": "ai.openAgentCliInTerminal",
   "title": "AI: Open Agent CLI in Terminal",
   "category": "AI",
-  "description": null,
   "icon": "TerminalWindow"
  },
  {
@@ -119,6 +118,20 @@
   "icon": "GitDiff"
  },
  {
+  "id": "ai.searchHistory",
+  "title": "History",
+  "category": "Agent",
+  "description": "Find a past agent chat",
+  "icon": "History"
+ },
+ {
+  "id": "ai.searchMessages",
+  "title": "Search Messages",
+  "category": "Agent",
+  "description": "Find a message in the chats of this project",
+  "icon": "Search"
+ },
+ {
   "id": "ai.sendSelectionToClaudeCode",
   "title": "AI: Send Selection to Claude Code",
   "category": "AI",
@@ -182,25 +195,71 @@
   "icon": "Wrench"
  },
  {
+  "id": "app.checkForUpdates",
+  "title": "Check for Updates",
+  "category": "Application",
+  "description": "Look for a newer Athas",
+  "icon": "Download"
+ },
+ {
+  "id": "app.downloadUpdate",
+  "title": "Download Update",
+  "category": "Application",
+  "description": "Download the update a check found",
+  "icon": "Download"
+ },
+ {
+  "id": "app.downloadUpdateLater",
+  "title": "Download Update Later",
+  "category": "Application",
+  "description": "Put off the update a check found",
+  "icon": "Download"
+ },
+ {
+  "id": "app.skipUpdateVersion",
+  "title": "Skip This Version",
+  "category": "Application",
+  "description": "Stop offering the update a check found",
+  "icon": "X"
+ },
+ {
+  "id": "app.viewReleaseNotes",
+  "title": "View Release Notes",
+  "category": "Application",
+  "description": "What changed in the latest release",
+  "icon": "Megaphone"
+ },
+ {
   "id": "browser.back",
   "title": "Go Back",
   "category": "Browser",
-  "description": null,
   "icon": null
  },
  {
   "id": "browser.focusAddressBar",
   "title": "Focus Address Bar",
   "category": "Browser",
-  "description": null,
   "icon": null
  },
  {
   "id": "browser.forward",
   "title": "Go Forward",
   "category": "Browser",
-  "description": null,
   "icon": null
+ },
+ {
+  "id": "browser.importBrowserData",
+  "title": "Import Browser Data",
+  "category": "Browser",
+  "description": "Bring bookmarks, history and passwords over from another browser",
+  "icon": "Download"
+ },
+ {
+  "id": "browser.managePasskeys",
+  "title": "Manage Passkeys",
+  "category": "Browser",
+  "description": "The passkeys this browser keeps",
+  "icon": "Key"
  },
  {
   "id": "browser.newTab",
@@ -213,7 +272,6 @@
   "id": "browser.openDevTools",
   "title": "Open Page Developer Tools",
   "category": "Browser",
-  "description": null,
   "icon": null
  },
  {
@@ -227,7 +285,6 @@
   "id": "browser.reload",
   "title": "Reload Page",
   "category": "Browser",
-  "description": null,
   "icon": null
  },
  {
@@ -238,31 +295,34 @@
   "icon": "TerminalWindow"
  },
  {
+  "id": "cli.uninstallTerminalCommand",
+  "title": "CLI: Uninstall Terminal Command",
+  "category": "CLI",
+  "description": "Remove the athas command from your PATH",
+  "icon": "TerminalWindow"
+ },
+ {
   "id": "debug.restart",
   "title": "Restart Debugging",
   "category": "Debug",
-  "description": null,
   "icon": null
  },
  {
   "id": "debug.start",
   "title": "Start Debugging",
   "category": "Debug",
-  "description": null,
   "icon": null
  },
  {
   "id": "debug.stop",
   "title": "Stop Debugging",
   "category": "Debug",
-  "description": null,
   "icon": null
  },
  {
   "id": "debug.toggleBreakpoint",
   "title": "Toggle Breakpoint",
   "category": "Debug",
-  "description": null,
   "icon": null
  },
  {
@@ -297,343 +357,294 @@
   "id": "editor.copy",
   "title": "Copy",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.copyLineDown",
   "title": "Copy Line Down",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.copyLineUp",
   "title": "Copy Line Up",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.cut",
   "title": "Cut",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.deleteLine",
   "title": "Delete Line",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.duplicateLine",
   "title": "Duplicate Line",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.expandSelection",
   "title": "Expand Selection",
   "category": "Selection",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.findNext",
   "title": "Find Next",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.findPrevious",
   "title": "Find Previous",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldAll",
   "title": "Fold All",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel1",
   "title": "Fold Level 1",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel2",
   "title": "Fold Level 2",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel3",
   "title": "Fold Level 3",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel4",
   "title": "Fold Level 4",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel5",
   "title": "Fold Level 5",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel6",
   "title": "Fold Level 6",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.foldLevel7",
   "title": "Fold Level 7",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.formatDocument",
   "title": "Format Document",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.formatSelection",
   "title": "Format Selection",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.goToBracket",
   "title": "Go to Bracket",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.goToDefinition",
   "title": "Go to Definition",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.goToImplementation",
   "title": "Go to Implementation",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.goToReferences",
   "title": "Go to References",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.goToTypeDefinition",
   "title": "Go to Type Definition",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.inlineEdit",
   "title": "Agent Inline Edit",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.insertCursorAbove",
   "title": "Add Cursor Above",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.insertCursorBelow",
   "title": "Add Cursor Below",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.insertCursorsAtLineEnds",
   "title": "Add Cursors to Line Ends",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.jumpToSelection",
   "title": "Jump to Selection",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.moveLineDown",
   "title": "Move Line Down",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.moveLineUp",
   "title": "Move Line Up",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.paste",
   "title": "Paste",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.peekReferences",
   "title": "Peek References",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.quickFix",
   "title": "Quick Fix",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.redo",
   "title": "Redo",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.removeBrackets",
   "title": "Remove Brackets",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.removeSecondaryCursors",
   "title": "Remove Secondary Cursors",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.renameSymbol",
   "title": "Rename Symbol",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.selectAll",
   "title": "Select All",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.selectAllOccurrences",
   "title": "Select All Occurrences of Find Match",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.selectNextOccurrence",
   "title": "Add Selection To Next Find Match",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.selectPreviousOccurrence",
   "title": "Add Selection To Previous Find Match",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.selectToBracket",
   "title": "Select to Bracket",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.showCallHierarchy",
   "title": "Show Call Hierarchy",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.showHover",
   "title": "Show Hover",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.showOutline",
   "title": "Go to Symbol in Editor",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.showTypeHierarchy",
   "title": "Show Type Hierarchy",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.shrinkSelection",
   "title": "Shrink Selection",
   "category": "Selection",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.toggleComment",
   "title": "Toggle Comment",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
@@ -647,7 +658,6 @@
   "id": "editor.toggleRenderWhitespace",
   "title": "Toggle Render Whitespace",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
@@ -661,36 +671,85 @@
   "id": "editor.triggerParameterHints",
   "title": "Trigger Parameter Hints",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.triggerSuggest",
   "title": "Trigger Suggest",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.undo",
   "title": "Undo",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.unfoldAll",
   "title": "Unfold All",
   "category": "Edit",
-  "description": null,
   "icon": null
  },
  {
   "id": "editor.useSelectionForFind",
   "title": "Use Selection for Find",
   "category": "Edit",
-  "description": null,
   "icon": null
+ },
+ {
+  "id": "features.toggleAgentSessions",
+  "title": "Features: Toggle Agent Sessions",
+  "category": "Features",
+  "icon": "ChatBubbleText"
+ },
+ {
+  "id": "features.toggleBreadcrumbs",
+  "title": "Features: Toggle Breadcrumbs",
+  "category": "Features",
+  "icon": "Sitemap"
+ },
+ {
+  "id": "features.toggleDebugger",
+  "title": "Features: Toggle Debugger",
+  "category": "Features",
+  "icon": "WarningCircle"
+ },
+ {
+  "id": "features.toggleDiagnostics",
+  "title": "Features: Toggle Diagnostics",
+  "category": "Features",
+  "icon": "WarningCircle"
+ },
+ {
+  "id": "features.toggleGit",
+  "title": "Features: Toggle Git",
+  "category": "Features",
+  "icon": "GitBranch"
+ },
+ {
+  "id": "features.togglePersistentCommands",
+  "title": "Features: Toggle Persistent Commands",
+  "category": "Features",
+  "icon": "Cloud"
+ },
+ {
+  "id": "features.toggleRemote",
+  "title": "Features: Toggle Remote",
+  "category": "Features",
+  "icon": "Cloud"
+ },
+ {
+  "id": "features.toggleSearch",
+  "title": "Features: Toggle Search",
+  "category": "Features",
+  "icon": "Search"
+ },
+ {
+  "id": "features.toggleTerminal",
+  "title": "Features: Toggle Terminal",
+  "category": "Features",
+  "icon": "TerminalWindow"
  },
  {
   "id": "file.close",
@@ -703,35 +762,30 @@
   "id": "file.closeAll",
   "title": "Close All Tabs",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
   "id": "file.closeOthers",
   "title": "Close Other Tabs",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
   "id": "file.closeSaved",
   "title": "Close Saved Tabs",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
   "id": "file.closeTabsToLeft",
   "title": "Close Tabs to the Left",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
   "id": "file.closeTabsToRight",
   "title": "Close Tabs to the Right",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
@@ -787,7 +841,6 @@
   "id": "file.revert",
   "title": "Revert File",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
@@ -903,6 +956,20 @@
   "icon": "List"
  },
  {
+  "id": "help.changelog",
+  "title": "Changelog",
+  "category": "Help",
+  "description": "What changed in each release",
+  "icon": "Megaphone"
+ },
+ {
+  "id": "help.documentation",
+  "title": "Documentation",
+  "category": "Help",
+  "description": "Open the Athas documentation",
+  "icon": "BookOpen"
+ },
+ {
   "id": "help.openLogs",
   "title": "Open Logs",
   "category": "Help",
@@ -915,6 +982,20 @@
   "category": "Settings",
   "description": "Open the onboarding flow again",
   "icon": "Sparkle"
+ },
+ {
+  "id": "help.reportBug",
+  "title": "Report a Bug",
+  "category": "Help",
+  "description": "Open a bug report on GitHub",
+  "icon": "Bug"
+ },
+ {
+  "id": "help.requestFeature",
+  "title": "Request a Feature",
+  "category": "Help",
+  "description": "Open a feature request on GitHub",
+  "icon": "Megaphone"
  },
  {
   "id": "help.sendProductFeedback",
@@ -941,14 +1022,12 @@
   "id": "java.organizeImports",
   "title": "Java: Organize Imports",
   "category": "Java",
-  "description": null,
   "icon": null
  },
  {
   "id": "java.refreshProject",
   "title": "Java: Refresh Project",
   "category": "Java",
-  "description": null,
   "icon": null
  },
  {
@@ -962,7 +1041,6 @@
   "id": "lsp.showStatus",
   "title": "LSP: Show Status",
   "category": "LSP",
-  "description": null,
   "icon": "TerminalWindow"
  },
  {
@@ -983,15 +1061,20 @@
   "id": "navigation.goBack",
   "title": "Go Back",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "navigation.goForward",
   "title": "Go Forward",
   "category": "Navigation",
-  "description": null,
   "icon": null
+ },
+ {
+  "id": "notifications.clear",
+  "title": "Clear Notifications",
+  "category": "View",
+  "description": "Forget every notification",
+  "icon": "Trash"
  },
  {
   "id": "preferences.colorTheme",
@@ -1022,11 +1105,81 @@
   "icon": "Broadcast"
  },
  {
+  "id": "project.close",
+  "title": "Close Project",
+  "category": "File",
+  "description": "Close the project in front",
+  "icon": "X"
+ },
+ {
+  "id": "project.remove",
+  "title": "Remove Project from Athas",
+  "category": "File",
+  "description": "Close the project in front and forget it",
+  "icon": "Trash"
+ },
+ {
+  "id": "remote.connect",
+  "title": "Open Remote…",
+  "category": "File",
+  "description": "Open a folder on a server over SSH",
+  "icon": "Remote"
+ },
+ {
+  "id": "run.showActions",
+  "title": "Run Script or Task",
+  "category": "Run",
+  "description": "Run one of the project's scripts in a terminal",
+  "icon": "Play"
+ },
+ {
+  "id": "settings.toggleAiCompletion",
+  "title": "AI: Toggle AI Completion",
+  "category": "AI",
+  "icon": "Sparkle"
+ },
+ {
+  "id": "settings.toggleAutoCompletion",
+  "title": "Language: Toggle Auto Completion",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
+  "id": "settings.toggleAutoDetectLanguage",
+  "title": "Language: Toggle Auto-detect Language",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
   "id": "settings.toggleAutoSave",
   "title": "General: Toggle Auto Save",
   "category": "Settings",
   "description": "Disable automatic file saving",
   "icon": "Save"
+ },
+ {
+  "id": "settings.toggleCodeLens",
+  "title": "Language: Toggle Code Lens",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
+  "id": "settings.toggleFormatOnSave",
+  "title": "Language: Toggle Format on Save",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
+  "id": "settings.toggleInlayHints",
+  "title": "Language: Toggle Inlay Hints",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
+  "id": "settings.toggleParameterHints",
+  "title": "Language: Toggle Parameter Hints",
+  "category": "Language",
+  "icon": "Code"
  },
  {
   "id": "settings.toggleRelativeLineNumbers",
@@ -1036,10 +1189,21 @@
   "icon": "Hash"
  },
  {
+  "id": "settings.toggleSemanticTokens",
+  "title": "Language: Toggle Semantic Tokens",
+  "category": "Language",
+  "icon": "Code"
+ },
+ {
+  "id": "settings.toggleTelemetry",
+  "title": "Advanced: Toggle Telemetry",
+  "category": "Advanced",
+  "icon": "Settings"
+ },
+ {
   "id": "settings.toggleVimMode",
   "title": "Vim Mode: Toggle",
   "category": "Vim",
-  "description": null,
   "icon": "TerminalWindow"
  },
  {
@@ -1109,7 +1273,6 @@
   "id": "terminal.close",
   "title": "Close Terminal",
   "category": "Terminal",
-  "description": null,
   "icon": null
  },
  {
@@ -1284,7 +1447,6 @@
   "id": "window.maximize",
   "title": "Maximize Window",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1298,14 +1460,12 @@
   "id": "window.minimize.alt",
   "title": "Minimize (Alt)",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
   "id": "window.minimize.mac",
   "title": "Minimize (Mac)",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1333,7 +1493,6 @@
   "id": "window.quit",
   "title": "Quit Application",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1347,7 +1506,6 @@
   "id": "window.toggleFullscreenMac",
   "title": "Toggle Fullscreen (Mac)",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1361,7 +1519,6 @@
   "id": "window.toggleMenuBar",
   "title": "Toggle Menu Bar",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1389,21 +1546,18 @@
   "id": "workbench.closeWindow",
   "title": "Close Window",
   "category": "Workbench",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.commandPalette",
   "title": "Command Palette",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.hostedAgent",
   "title": "New Athas Agent",
   "category": "Agent",
-  "description": null,
   "icon": null
  },
  {
@@ -1424,14 +1578,12 @@
   "id": "workbench.newTab",
   "title": "New Tab",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.newWindow",
   "title": "New Window",
   "category": "File",
-  "description": null,
   "icon": null
  },
  {
@@ -1445,21 +1597,18 @@
   "id": "workbench.nextTabAlt",
   "title": "Next Tab (Alt)",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.nextTabCtrlTab",
   "title": "Next Tab (Ctrl+Tab)",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.openBrowserBilling",
   "title": "Manage Athas Cloud Usage",
   "category": "Window",
-  "description": null,
   "icon": null
  },
  {
@@ -1473,7 +1622,6 @@
   "id": "workbench.openKeyboardShortcuts",
   "title": "Open Keyboard Shortcuts",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
@@ -1494,14 +1642,12 @@
   "id": "workbench.previousTabAlt",
   "title": "Previous Tab (Alt)",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.previousTabCtrlTab",
   "title": "Previous Tab (Ctrl+Shift+Tab)",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
@@ -1515,21 +1661,18 @@
   "id": "workbench.showDebugger",
   "title": "Show Run and Debug",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showDocker",
   "title": "Show Docker",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showFileExplorer",
   "title": "Show Files",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
@@ -1543,14 +1686,12 @@
   "id": "workbench.showFindReplace",
   "title": "Find and Replace",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showGitHub",
   "title": "Show GitHub",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
@@ -1564,28 +1705,24 @@
   "id": "workbench.showOutline",
   "title": "Show Outline",
   "category": "Navigation",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showProjectSearch",
   "title": "Project Search",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showSourceControl",
   "title": "Show Source Control",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.showThemeSelector",
   "title": "Theme Selector",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
@@ -1601,6 +1738,69 @@
   "category": "View",
   "description": "Split the active editor group to the right",
   "icon": "Columns"
+ },
+ {
+  "id": "workbench.switchToTab1",
+  "title": "Switch to Tab 1",
+  "category": "View",
+  "description": "Show the first tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab2",
+  "title": "Switch to Tab 2",
+  "category": "View",
+  "description": "Show the second tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab3",
+  "title": "Switch to Tab 3",
+  "category": "View",
+  "description": "Show the third tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab4",
+  "title": "Switch to Tab 4",
+  "category": "View",
+  "description": "Show the fourth tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab5",
+  "title": "Switch to Tab 5",
+  "category": "View",
+  "description": "Show the fifth tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab6",
+  "title": "Switch to Tab 6",
+  "category": "View",
+  "description": "Show the sixth tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab7",
+  "title": "Switch to Tab 7",
+  "category": "View",
+  "description": "Show the seventh tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab8",
+  "title": "Switch to Tab 8",
+  "category": "View",
+  "description": "Show the eighth tab of the pane in front",
+  "icon": "File"
+ },
+ {
+  "id": "workbench.switchToTab9",
+  "title": "Switch to Tab 9",
+  "category": "View",
+  "description": "Show the ninth tab of the pane in front",
+  "icon": "File"
  },
  {
   "id": "workbench.toggleActivePaneFullscreen",
@@ -1645,6 +1845,13 @@
   "icon": "Code"
  },
  {
+  "id": "workbench.togglePaneMaximize",
+  "title": "Toggle Maximized Pane",
+  "category": "View",
+  "description": "Give the editor area the whole window",
+  "icon": "ArrowsOut"
+ },
+ {
   "id": "workbench.toggleSidebar",
   "title": "Toggle Sidebar",
   "category": "View",
@@ -1655,14 +1862,12 @@
   "id": "workbench.toggleTerminal",
   "title": "Toggle Terminal",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {
   "id": "workbench.toggleTerminalAlt",
   "title": "Toggle Terminal (Alt)",
   "category": "View",
-  "description": null,
   "icon": null
  },
  {

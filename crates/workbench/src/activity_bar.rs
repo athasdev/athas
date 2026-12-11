@@ -89,6 +89,7 @@ impl Workbench {
         };
 
         let tools: Vec<SidebarView> = SidebarView::PROJECT_TOOLS.into_iter().filter(|view| self.tool_available(*view, cx)).collect();
+        let agents_shown = self.tool_available(SidebarView::Agents, cx);
         let item = |view: SidebarView, cx: &mut Context<Self>| {
             let button = match view {
                 SidebarView::Agents => Button::icon("activity-agents", IconName::ChatBubbleText),
@@ -130,7 +131,7 @@ impl Workbench {
                     .items_center()
                     .gap(metrics::chrome_gap_tight())
                     .pt(metrics::chrome_gap_tight())
-                    .child(item(SidebarView::Agents, cx))
+                    .children(agents_shown.then(|| item(SidebarView::Agents, cx)))
                     .children(tools.into_iter().map(|view| item(view, cx)))
                     .children(extension_items),
             )

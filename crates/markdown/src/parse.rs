@@ -785,6 +785,10 @@ pub fn slug(text: &str) -> String {
 }
 
 /// The extension the editor's syntax table knows for a code fence's language.
+///
+/// Every name `agent_ui::assistant_markdown::normalize_language` can produce has to land here:
+/// an unknown name falls through to itself and the snippet is drawn as plain text.
+/// `assistant_markdown::tests::every_language_hint_highlights` holds the two tables together.
 pub fn extension_for_language(language: &str) -> &str {
     match language {
         "rust" => "rs",
@@ -810,6 +814,11 @@ pub fn extension_for_language(language: &str) -> &str {
         "perl" => "pl",
         "haskell" => "hs",
         "clojure" => "clj",
+        "erlang" => "erl",
+        // `normalize_language` folds the markup family into one name.
+        "markup" => "html",
+        "objectivec" | "objective-c" => "m",
+        "nginx" => "nginx",
         "terraform" => "tf",
         "solidity" => "sol",
         "protobuf" => "proto",

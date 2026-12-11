@@ -239,7 +239,7 @@ impl Workbench {
             if device.sessions.is_empty() {
                 rows.push(
                     div()
-                        .pl(px(14.))
+                        .pl(px(12.))
                         .child(ui::quiet_note(if sync_on { "No sessions synced yet" } else { "Session sync is off" }, cx).px(px(6.)).py(px(2.)))
                         .into_any_element(),
                 );
@@ -251,7 +251,7 @@ impl Workbench {
                 let label = if session.title.trim().is_empty() { "Untitled session".to_string() } else { session.title.clone() };
                 let (share_id, title, source) = (session.share_id.clone(), session.title.clone(), session.source_id.clone());
                 div()
-                    .pl(px(14.))
+                    .pl(px(12.))
                     .child(
                         SidebarListItem::new(gpui::SharedString::from(format!("devices-panel-session-{}", session.share_id)), label)
                             .leading(Icon::new(IconName::ChatBubbleText).size(IconSize::XSmall).color(colors.subtle_foreground))

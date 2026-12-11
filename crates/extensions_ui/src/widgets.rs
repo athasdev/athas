@@ -103,22 +103,4 @@ pub(crate) fn operation_label(operation: Operation) -> String {
     }
 }
 
-pub(crate) fn format_size(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{:.0} KB", bytes as f64 / 1_000.),
-        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes() {
-        assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(18_967), "19 KB");
-        assert_eq!(format_size(12_337_474), "12.3 MB");
-    }
-}
+pub(crate) use util::format::file_size as format_size;

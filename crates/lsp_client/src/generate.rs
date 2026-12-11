@@ -28,11 +28,13 @@ fn root_markers(server: &str) -> Vec<String> {
     markers.iter().map(|marker| marker.to_string()).collect()
 }
 
-#[test]
-#[ignore = "rewrites assets/lsp/servers.json from the Athas checkout"]
-fn regenerate_servers_json() {
+/// The table the manifests describe, or `None` when the checkout has no `extensions/official`.
+fn table_from_manifests() -> Option<ServerTable> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let extensions = manifest_dir.join("../../extensions/official");
+    if !extensions.exists() {
+        return None;
+    }
     let mut folders: Vec<PathBuf> = std::fs::read_dir(&extensions).expect("extensions/official exists").flatten().map(|entry| entry.path()).collect();
     folders.sort();
     let mut table = ServerTable { languages: Vec::new(), servers: BTreeMap::new() };
@@ -66,6 +68,37 @@ fn regenerate_servers_json() {
             });
         }
     }
+    Some(table)
+}
+
+#[test]
+#[ignore = "rewrites assets/lsp/servers.json from the Athas checkout"]
+fn regenerate_servers_json() {
+    let Some(table) = table_from_manifests() else { return };
     let json = serde_json::to_string_pretty(&table).unwrap();
-    std::fs::write(manifest_dir.join("../../assets/lsp/servers.json"), json + "\n").unwrap();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/lsp/servers.json");
+    std::fs::write(path, json + "\n").unwrap();
+}
+
+/// `assets/lsp/servers.json` is generated from the manifests, and the generator is an ignored
+/// test — so nothing ran when a manifest changed. This does, on every `cargo test`: run
+/// `cargo test -p lsp_client -- --ignored regenerate_servers_json` when it fails.
+#[test]
+fn servers_json_matches_the_manifests() {
+    let Some(table) = table_from_manifests() else { return };
+    let current = crate::registry::table();
+    let names = |table: &ServerTable| table.languages.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>();
+    assert_eq!(names(current), names(&table), "the languages in assets/lsp/servers.json are stale");
+    assert_eq!(current.servers.keys().collect::<Vec<_>>(), table.servers.keys().collect::<Vec<_>>(), "the servers in assets/lsp/servers.json are stale");
+    for (language, expected) in current.languages.iter().zip(&table.languages) {
+        assert_eq!((&language.extensions, &language.filenames, &language.server), (&expected.extensions, &expected.filenames, &expected.server), "{} is stale", language.id);
+    }
+    for (name, expected) in &table.servers {
+        let server = &current.servers[name];
+        assert_eq!(
+            (&server.runtime, &server.command, &server.package, &server.args, &server.initialization_options, &server.root_markers),
+            (&expected.runtime, &expected.command, &expected.package, &expected.args, &expected.initialization_options, &expected.root_markers),
+            "{name} is stale"
+        );
+    }
 }

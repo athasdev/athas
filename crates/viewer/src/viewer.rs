@@ -19,7 +19,6 @@ use gpui::{
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, EmptyState, IconName, MenuEntry, MenuItem, OpenMenu, PathBreadcrumb, WithScrollbar, metrics, pane_actions, pane_header, typography};
 
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 /// Zoom levels the zoom buttons step through.
 const ZOOM_STEPS: &[f32] = &[0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1., 1.25, 1.5, 2., 3., 4., 6., 8., 12., 16.];
 const MIN_ZOOM: f32 = 0.05;
@@ -45,7 +44,7 @@ enum Kind {
 impl Kind {
     fn of(path: &Path) -> Option<Kind> {
         let extension = extension(path);
-        if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        if ui::image_kinds::format_for_extension(&extension).is_some() {
             Some(Kind::Image)
         } else if extension == "csv" || extension == "tsv" {
             Some(Kind::Csv)

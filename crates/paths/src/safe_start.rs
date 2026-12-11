@@ -30,7 +30,45 @@ pub fn begin() -> bool {
     }
     std::fs::write(&path, b"").ok();
     RECOVERING.store(recovering, Ordering::Relaxed);
+    #[cfg(unix)]
+    clear_on_terminate(&path);
     recovering
+}
+
+/// A quit asked for from outside -- `kill`, a logout or shutdown, Ctrl-C, the dev watcher
+/// restarting the app on every rebuild -- is a quit, not a crash, so it clears the marker too.
+/// Without this every dev launch counted as one after a crash and came up opaque.
+///
+/// The handler only unlinks a path made beforehand (`unlink` is safe in a signal handler), then
+/// puts the signal's default back and raises it again, so the process ends the way it was
+/// asked to.
+#[cfg(unix)]
+fn clear_on_terminate(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::OnceLock;
+
+    static MARKER: OnceLock<std::ffi::CString> = OnceLock::new();
+
+    extern "C" fn on_signal(signal: libc::c_int) {
+        if let Some(marker) = MARKER.get() {
+            // SAFETY: `unlink`, `signal` and `raise` are async-signal-safe, and the path was
+            // built before the handler was installed.
+            unsafe { libc::unlink(marker.as_ptr()) };
+        }
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+    }
+
+    let Ok(marker) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return };
+    if MARKER.set(marker).is_err() {
+        return;
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: installs a handler that does only async-signal-safe work.
+        unsafe { libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
 }
 
 /// Clears the marker: the app is quitting of its own accord.

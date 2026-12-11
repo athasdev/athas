@@ -17,6 +17,7 @@ webview = ["dep:wry", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", 
 devtools = ["wry?/devtools"]
 
 [dependencies]
+util.workspace = true
 paths.workspace = true
 gpui.workspace = true
 anyhow.workspace = true

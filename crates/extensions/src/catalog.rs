@@ -243,14 +243,14 @@ mod tests {
     #[test]
     fn every_official_manifest_parses() {
         let catalog = Catalog::bundled();
-        assert_eq!(catalog.entries().len(), 91);
+        assert_eq!(catalog.entries().len(), 97);
         let count = |kind| catalog.entries().iter().filter(|entry| entry.kind == kind).count();
         assert_eq!(count(ExtensionKind::Language), 47);
         assert_eq!(count(ExtensionKind::Mcp), 21);
         assert_eq!(count(ExtensionKind::Agent), 8);
         assert_eq!(count(ExtensionKind::Skill), 5);
         assert_eq!(count(ExtensionKind::IconTheme), 2);
-        assert_eq!(count(ExtensionKind::Theme), 1);
+        assert_eq!(count(ExtensionKind::Theme), 7);
         assert_eq!(count(ExtensionKind::Ai), 1);
         assert_eq!(count(ExtensionKind::Integration), 2);
         assert_eq!(count(ExtensionKind::Sandbox), 4);
@@ -261,8 +261,8 @@ mod tests {
     }
 
     /// Every theme a theme extension carries loads: the registry reads the same file the
-    /// extension hands it on install. The theme extensions are published, not bundled, so the
-    /// source folders are what is checked.
+    /// extension hands it on install. The source folders are what is checked, so a theme that
+    /// has not been through the catalog generator yet is caught too.
     #[test]
     fn every_official_theme_loads() {
         let official = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/official");
@@ -282,9 +282,7 @@ mod tests {
         assert_eq!(themes, 14, "the themes of the official theme extensions");
     }
 
-    /// The source manifests, not the generated copy. There are more of them than the bundled
-    /// catalog holds: the theme extensions ported from other projects are published to the
-    /// extension registry rather than built into the app.
+    /// The source manifests, not the generated copy.
     #[test]
     fn every_official_manifest_matches_the_schema_on_disk() {
         let official = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/official");
@@ -297,6 +295,38 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 97);
+    }
+
+    /// `assets/extensions/catalog.json` is generated from `extensions/official/`; nothing stops
+    /// a hand edit, and nothing used to notice when the generator was not run. It went six
+    /// extensions and one manifest change stale that way. Run
+    /// `python3 scripts/generate_extensions_catalog.py` when this fails.
+    #[test]
+    fn the_bundled_catalog_matches_the_manifests() {
+        let official = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/official");
+        let Ok(folders) = std::fs::read_dir(&official) else { return };
+        let catalog = Catalog::bundled();
+        let mut seen = 0;
+        for folder in folders.flatten() {
+            let path = folder.path().join("extension.json");
+            let Ok(json) = std::fs::read_to_string(&path) else { continue };
+            let source = ExtensionManifest::from_json(&json).unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+            let entry = catalog.get(&source.id).unwrap_or_else(|| panic!("{} is not in assets/extensions/catalog.json", source.id));
+            // Both sides through the same parse, so a field one of them leaves to its default
+            // does not read as a difference.
+            let mut bundled = serde_json::to_value(entry.manifest.as_ref()).expect("the manifest serialises");
+            let mut source = serde_json::to_value(&source).expect("the manifest serialises");
+            for side in [&mut bundled, &mut source] {
+                let object = side.as_object_mut().expect("an object");
+                // The generator adds where the package comes from, and drops the icon themes'
+                // tables: those arrive with the installed package.
+                object.remove("installation");
+                object.remove("icons");
+            }
+            assert_eq!(bundled, source, "{} is stale in the bundled catalog", entry.manifest.id);
+            seen += 1;
+        }
+        assert_eq!(seen, catalog.entries().len(), "the catalog holds extensions no manifest does");
     }
 
     #[test]

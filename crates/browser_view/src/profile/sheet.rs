@@ -304,18 +304,10 @@ impl PasskeySheet {
     }
 }
 
-/// "just now", "5 minutes ago", "3 days ago".
+/// "just now", "5 minutes ago", "3 days ago". Both times are **seconds** since the epoch, which
+/// is what a passkey records; `workspace::time::relative_time` takes milliseconds.
 pub fn relative_time(then: u64, now: u64) -> String {
-    let seconds = now.saturating_sub(then);
-    let (value, unit) = match seconds {
-        0..60 => return "just now".into(),
-        60..3600 => (seconds / 60, "minute"),
-        3600..86_400 => (seconds / 3600, "hour"),
-        86_400..2_592_000 => (seconds / 86_400, "day"),
-        2_592_000..31_536_000 => (seconds / 2_592_000, "month"),
-        _ => (seconds / 31_536_000, "year"),
-    };
-    format!("{value} {unit}{} ago", if value == 1 { "" } else { "s" })
+    util::format::relative_phrase(now.saturating_sub(then) as i64)
 }
 
 impl Render for PasskeySheet {
@@ -347,7 +339,7 @@ impl Render for PasskeySheet {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(12.))
             .w(px(360.).min(viewport.width - px(32.)))
             .p(px(16.))
             .rounded(metrics::overlay_radius())

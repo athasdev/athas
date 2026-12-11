@@ -134,7 +134,7 @@ impl Editor {
     }
 
     fn schedule_ghost(&mut self, delay: Duration, cx: &mut Context<Self>) {
-        if !settings::get(cx).ai_completion || hooks(cx).is_none() || is_sensitive_path(&self.path) {
+        if !settings::get(cx).ai_completion_on() || hooks(cx).is_none() || is_sensitive_path(&self.path) {
             return;
         }
         self.ghost.task = Some(cx.spawn(async move |this, cx| {
@@ -172,7 +172,7 @@ impl Editor {
             || !selection.is_empty()
             || self.document.selections.len() > 1
             || self.lsp.completion.is_some()
-            || !settings::get(cx).ai_completion
+            || !settings::get(cx).ai_completion_on()
         {
             return None;
         }

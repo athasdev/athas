@@ -207,6 +207,25 @@ impl GitSection {
     }
 }
 
+/// What the panel's body shows: the working tree, or the commits behind it. History was a row
+/// under the file list that opened a column beside the sidebar; it is a tab of the panel now, so
+/// the two lists of a repository are two tabs in one place rather than one list and a doorway.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelTab {
+    #[default]
+    Changes,
+    History,
+}
+
+impl PanelTab {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            PanelTab::Changes => "changes",
+            PanelTab::History => "history",
+        }
+    }
+}
+
 /// What the two-field form at the top of the Worktrees, Remotes and Tags tabs creates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DraftKind {
@@ -372,8 +391,12 @@ pub struct GitPanel {
     /// a row of its own under a heading that is always open now, and a filter you are not using
     /// should not cost a row.
     filter_open: bool,
-    /// The same, for the History panel's search field in the secondary column.
+    /// The same, for the History tab's search field.
     history_filter_open: bool,
+    /// Which of the panel's two lists is in front.
+    pub(crate) tab: PanelTab,
+    /// Where the History tab has scrolled.
+    pub(crate) history_scroll: gpui::ScrollHandle,
     /// Folder captions closed in the folder view of Changes and Staged (`staged:dir`, `changes:dir`).
     pub(crate) collapsed_folders: HashSet<String>,
     /// The Changes list, flattened into the rows the virtualised list draws, and what it was
@@ -602,6 +625,8 @@ impl GitPanel {
             last_full_reload: None,
             last_activation_reload: None,
             multi_scroll: gpui::ScrollHandle::new(),
+            tab: PanelTab::default(),
+            history_scroll: gpui::ScrollHandle::new(),
         };
         panel.restart_auto_fetch(cx);
         if !embedded {
@@ -743,7 +768,7 @@ impl GitPanel {
     pub fn render_header_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use gpui::{IntoElement as _, ParentElement as _, Styled as _};
         let more = self.render_more_button(cx);
-        gpui::div().flex().items_center().gap(ui::scale::px(2.)).child(self.render_header_buttons(cx)).child(more).into_any_element()
+        gpui::div().flex().items_center().gap(ui::scale::px(2.)).child(more).into_any_element()
     }
 
     fn on_filter_event(&mut self, input: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<Self>) {
@@ -2230,13 +2255,6 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// A footer row: opens its list in the secondary column, or closes the column when it is the
-    /// one already open.
-    pub(crate) fn toggle_git_section(&mut self, section: GitSection, cx: &mut Context<Self>) {
-        let next = (self.open_section != Some(section)).then_some(section);
-        self.open_section(next, cx);
-    }
-
     /// Follows the secondary column: the workbench calls this when the column closes or shows
     /// something else, so a footer row never reads as pressed over a column that moved on.
     pub fn open_section(&mut self, section: Option<GitSection>, cx: &mut Context<Self>) {
@@ -2248,7 +2266,17 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// Whether the History panel's search field is showing.
+    /// Shows one of the panel's two lists. Switching away from History closes its search, so
+    /// coming back is the list again rather than a field with the last query still in it.
+    pub(crate) fn show_tab(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// Whether the History tab's search field is showing.
     pub(crate) fn history_filter_is_open(&self, cx: &gpui::App) -> bool {
         self.history_filter_open || !self.history_filter_input.read(cx).text().trim().is_empty()
     }

@@ -129,6 +129,23 @@ fn tauri_store_path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("com.code.athas").join("remote-connections.json"))
 }
 
+/// Every machine Athas can reach without a form: the saved connections, then the hosts of
+/// `~/.ssh/config` that none of them already stands for -- the same rows Remote lists. A host
+/// from the config needs nothing saved to be used; its keys and user come from the config.
+pub fn known() -> Vec<SavedConnection> {
+    with_config_hosts(load_default(), crate::ssh_config::configured_hosts())
+}
+
+fn with_config_hosts(mut saved: Vec<SavedConnection>, hosts: Vec<String>) -> Vec<SavedConnection> {
+    let from_config: Vec<_> = hosts
+        .iter()
+        .filter(|host| !saved.iter().any(|connection| &connection.host == *host))
+        .map(|host| SavedConnection::for_config_host(host))
+        .collect();
+    saved.extend(from_config);
+    saved
+}
+
 /// The saved connections; the Tauri app's, converted, when this app has none yet.
 pub fn load_default() -> Vec<SavedConnection> {
     let Some(path) = default_store_path() else { return Vec::new() };
@@ -206,6 +223,15 @@ pub fn delete_password(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_host_is_a_machine_unless_a_saved_connection_already_is_it() {
+        let saved = vec![SavedConnection { host: "build".into(), ..sample() }];
+        let known = super::with_config_hosts(saved, vec!["build".into(), "personal".into()]);
+        let hosts: Vec<_> = known.iter().map(|connection| connection.host.as_str()).collect();
+        assert_eq!(hosts, ["build", "personal"]);
+        assert_eq!(known[1].id, SavedConnection::for_config_host("personal").id);
+    }
 
     fn sample() -> SavedConnection {
         SavedConnection {

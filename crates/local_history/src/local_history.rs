@@ -190,13 +190,7 @@ impl LocalHistory {
     }
 }
 
-fn format_size(bytes: u64) -> String {
-    match bytes {
-        b if b < 1024 => format!("{b} B"),
-        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
-        b => format!("{:.1} MB", b as f64 / 1024.0 / 1024.0),
-    }
-}
+use util::format::file_size as format_size;
 
 fn format_snapshot_date(created_at: u64) -> String {
     chrono::DateTime::from_timestamp_millis(created_at as i64)

@@ -11,6 +11,28 @@ use workspace::{SessionId, SidebarView};
 
 use crate::*;
 
+/// Whether a command id belongs to the agent, so `coreFeatures.aiChat` off takes it out of the
+/// palette. `workbench.newTab` stays: with AI off it makes a file instead of a session.
+pub(crate) fn is_agent_command(id: &str) -> bool {
+    id.starts_with("ai.")
+        || id.starts_with("agent.")
+        || matches!(
+            id,
+            "editor.addSelectionToChat"
+                | "editor.addSelectionToNewChat"
+                | "editor.inlineEdit"
+                | "terminal.generateName"
+                | "workbench.agentLauncher"
+                | "workbench.hostedAgent"
+                // Sharing and the team's hand-offs act on an agent session.
+                | "share.agent"
+                | "team.shareSession"
+                | "team.stopSharingSession"
+                | "team.handOffSession"
+                | "team.requestReview"
+        )
+}
+
 impl Workbench {
     /// Whether Settings > Features leaves a tool on (`isAvailable` of the sidebar views).
     pub(crate) fn tool_available(&self, view: SidebarView, cx: &gpui::App) -> bool {
@@ -18,6 +40,7 @@ impl Workbench {
         match view {
             SidebarView::Git => features.git,
             SidebarView::GitHub => features.github,
+            SidebarView::Agents => features.ai_chat,
             _ => true,
         }
     }
@@ -85,11 +108,16 @@ impl Workbench {
                 matches!(extension.as_str(), "md" | "markdown" | "rmd")
             }),
             "view.toggleNativeMenuBar" => !cfg!(target_family = "wasm"),
+            // Buttons on the update notification, bindable but not worth a palette row of their own.
+            "app.downloadUpdateLater" | "app.skipUpdateVersion" => true,
             "view.toggleCompactMenuBar" => matches!(self.platform, crate::Platform::Mac),
             "file.close" => self.state.focused_tabs().and_then(|tabs| tabs.active_item()).is_none(),
             "workbench.showOutline" => front_file().is_none(),
             "window.newTerminalWindow" => !settings.core_features.terminal,
             "docker.open" => !settings.core_features.docker,
+            // AI off takes every agent command out of the palette; `features.toggleAgentSessions`
+            // is a Settings row, not one of these, so the switch stays reachable.
+            id if is_agent_command(id) => !settings.core_features.ai_chat,
             id if id.starts_with("vim.enter") => !settings.vim_mode,
             _ => false,
         }
@@ -137,18 +165,13 @@ impl Workbench {
                         && palette::COMMAND_ORDER.iter().filter(|other| **other != id).any(|other| {
                             cx.global::<keymap::CommandRegistry>().action(other).is_some_and(|other| other.partial_eq(action.as_ref()))
                         }));
-                let (mut label, category, mut description, icon) = match keymap::command_info(cx, &id) {
-                    Some(info) => (
-                        info.title.clone(),
-                        info.category.clone(),
-                        info.description.clone().unwrap_or_default(),
-                        info.icon.as_deref().and_then(IconName::from_name).unwrap_or(IconName::Bolt),
-                    ),
-                    None => {
-                        let (label, category, description, icon) = extra_command_info(&id)?;
-                        (label.into(), category.into(), description.into(), icon)
-                    }
-                };
+                let info = keymap::command_info(cx, &id)?;
+                let (mut label, category, mut description, icon) = (
+                    info.title.clone(),
+                    info.category.clone(),
+                    info.description.clone().unwrap_or_default(),
+                    info.icon.as_deref().and_then(IconName::from_name).unwrap_or(IconName::Bolt),
+                );
                 if let Some((palette_label, palette_description)) = keymap::palette_text(cx, &id).or_else(|| self.palette_text(&id, cx)) {
                     label = palette_label;
                     description = palette_description;
@@ -172,7 +195,7 @@ impl Workbench {
             })
             .collect();
         entries.extend(crate::extension_contributions::palette_entries(cx));
-        let settings = settings_ui::palette_setting_entries();
+        let settings = settings_ui::palette_setting_entries(cx);
         let delegate = CommandPaletteDelegate::new(entries, cx).with_settings(settings);
         let picker = cx.new(|cx| Picker::new(delegate, window, cx));
         self.open_modal(picker, window, cx);
