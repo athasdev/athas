@@ -127,6 +127,24 @@ pub fn register_file_set(key: impl Into<String>, title: impl Into<String>, files
     DiffTarget::FileSet { key, title: title.into() }
 }
 
+static PATCH_SETS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<model::FileDiff>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Keeps the files of a `git diff` patch (a pull request's) as a [`DiffTarget::FileSet`] under
+/// `key`, as [`register_file_set`] keeps buffers. Without the files' whole text, unchanged lines
+/// between hunks cannot unfold.
+pub fn register_patch_set(key: impl Into<String>, title: impl Into<String>, patch: &str) -> DiffTarget {
+    let key = key.into().replace('\n', " ");
+    if let Ok(mut sets) = PATCH_SETS.lock() {
+        sets.insert(key.clone(), std::sync::Arc::new(remote::parse_patch(patch)));
+    }
+    DiffTarget::FileSet { key, title: title.into() }
+}
+
+pub(crate) fn patch_set(key: &str) -> Option<std::sync::Arc<Vec<model::FileDiff>>> {
+    PATCH_SETS.lock().ok()?.get(key).cloned()
+}
+
 /// The files registered under `key`.
 pub fn file_set(key: &str) -> Option<std::sync::Arc<Vec<MemoryFile>>> {
     FILE_SETS.lock().ok()?.get(key).cloned()

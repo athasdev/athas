@@ -663,6 +663,13 @@ impl DiffView {
         }
     }
 
+    /// Where a pull request's file is in the project, for a diff read from its patch.
+    fn patch_file(&self, file: usize) -> Option<PathBuf> {
+        let DiffTarget::FileSet { key, .. } = &self.target else { return None };
+        crate::patch_set(key)?;
+        model::repo_path(&self.root, &self.files.get(file)?.path)
+    }
+
     fn open_file_at_commit(&self, file: usize, cx: &mut App) {
         let (Some(commit), Some(file)) = (self.commit_hash(), self.files.get(file)) else { return };
         crate::open_file_at_commit(cx, Some(&self.root), commit, &file.path);
@@ -1104,6 +1111,8 @@ impl DiffView {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file(index, None, cx)))
         } else if !deleted && self.commit_hash().is_some() {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file_at_commit(index, cx)))
+        } else if let Some(path) = self.patch_file(index).filter(|_| !deleted) {
+            Some(Rc::new(move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| workbench_api::open_file(cx, path.clone(), None)))
         } else {
             None
         };
@@ -1228,8 +1237,9 @@ impl DiffView {
     /// them from either end, `EXPAND_STEP` at a time. A click elsewhere on the row shows them all.
     fn render_gap(&self, file: usize, gap: usize, lines: u32, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let hunks = self.files.get(file).map_or(&[][..], |file| file.hunks());
+        let unfolds = self.files.get(file).is_some_and(|file| file.has_text());
         let context = hunks.get(gap).map(|hunk| hunk.context().to_string()).filter(|context| !context.is_empty());
-        let (down, up) = (gap > 0, gap < hunks.len());
+        let (down, up) = (unfolds && gap > 0, unfolds && gap < hunks.len());
         let step = model::EXPAND_STEP.min(lines);
         let track = self.track_hunk(None, cx);
         let expand = |id: &str, icon: IconName, tooltip: String, expand: Expand| {
@@ -1253,7 +1263,7 @@ impl DiffView {
             .bg(colors.surface)
             .text_size(typography::text_caption())
             .text_color(colors.subtle_foreground)
-            .hover(move |style| style.bg(accent).text_color(hover))
+            .when(unfolds, |this| this.hover(move |style| style.bg(accent).text_color(hover)))
             .child(
                 div()
                     .flex()
@@ -1266,8 +1276,10 @@ impl DiffView {
             )
             .child(div().flex_none().child(format!("{} unchanged {}", lines, if lines == 1 { "line" } else { "lines" })))
             .children(context.map(|context| div().flex_1().min_w_0().truncate().font_family(typography::MONO_FONT).text_color(colors.muted_foreground).child(context)))
-            .tooltip(ui::Tooltip::text(format!("Show all {lines} lines")))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(|folds| folds.expand(file, gap, Expand::All), cx)))
+            .when(unfolds, |this| {
+                this.tooltip(ui::Tooltip::text(format!("Show all {lines} lines")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(|folds| folds.expand(file, gap, Expand::All), cx)))
+            })
             .into_any_element()
     }
 

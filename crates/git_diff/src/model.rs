@@ -169,6 +169,11 @@ impl FileDiff {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 
+    /// Whether the whole text of either side is known, so unchanged lines can unfold.
+    pub fn has_text(&self) -> bool {
+        matches!(&self.content, FileContent::Text { old_text, new_text, .. } if old_text.is_some() || new_text.is_some())
+    }
+
     pub fn dir(&self) -> &str {
         self.path.rsplit_once('/').map_or("", |(dir, _)| dir)
     }
@@ -468,6 +473,28 @@ impl Folds {
     }
 }
 
+/// A path a diff names, inside the repository at `root`; `None` for one that is absolute, climbs
+/// out (`..`), names `.`, carries a drive letter or a NUL. A pull request's diff comes from
+/// someone else, so its paths are not trusted.
+pub fn repo_path(root: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
+    let normalized = path.replace('\\', "/");
+    if normalized.is_empty() || normalized.contains('\0') || normalized.starts_with('/') {
+        return None;
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let mut joined = root.to_path_buf();
+    for part in normalized.split('/').filter(|part| !part.is_empty()) {
+        if part == "." || part == ".." {
+            return None;
+        }
+        joined.push(part);
+    }
+    (joined != root).then_some(joined)
+}
+
 /// The unchanged lines before hunk `gap` (or after the last hunk when `gap == hunks.len()`):
 /// first old and new line and how many.
 pub fn gap_range(hunks: &[Hunk], gap: usize, old_total: u32, new_total: u32) -> Option<(u32, u32, u32)> {
@@ -560,8 +587,15 @@ pub fn build_rows(files: &[FileDiff], layout: Layout, folds: &Folds, multi_file:
         let new_total = new_text.as_ref().map_or(0, |lines| lines.len() as u32);
         let has_text = old_text.is_some() || new_text.is_some();
         for gap in 0..=hunks.len() {
-            // The folded lines before this hunk (or after the last), when the file text is known.
-            if has_text && let Some((old_from, new_from, lines)) = gap_range(hunks, gap, old_total, new_total) {
+            // Without the file's text, the lines before a hunk are only counted: a separator that
+            // cannot unfold. The lines after the last hunk cannot even be counted.
+            if !has_text {
+                if gap < hunks.len()
+                    && let Some((_, _, lines)) = gap_range(hunks, gap, 0, 0)
+                {
+                    rows.push(Row::Gap { file: file_index, gap, lines });
+                }
+            } else if let Some((old_from, new_from, lines)) = gap_range(hunks, gap, old_total, new_total) {
                 let push_context = |rows: &mut Vec<Row>, offsets: Range<u32>| {
                     for offset in offsets {
                         let text = new_text
@@ -793,6 +827,26 @@ mod tests {
     }
 
     #[test]
+    fn rejects_paths_leaving_the_repository() {
+        let root = std::path::Path::new("/repo");
+        assert_eq!(repo_path(root, "src/a.rs").as_deref(), Some(std::path::Path::new("/repo/src/a.rs")));
+        for bad in ["../etc/passwd", "a/../../b", "/etc/passwd", "C:/x", "./a", "a\0b", ""] {
+            assert!(repo_path(root, bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_patch_without_the_file_counts_its_gaps_between_hunks() {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -5,2 +5,2 @@\n a\n-b\n+B\n@@ -20,2 +20,2 @@\n c\n-d\n+D\n";
+        let files = crate::remote::parse_patch(patch);
+        assert!(!files[0].has_text());
+        let rows = build_rows(&files, Layout::Unified, &Folds::default(), false);
+        let gaps: Vec<_> = rows.iter().filter_map(|row| if let Row::Gap { gap, lines, .. } = row { Some((*gap, *lines)) } else { None }).collect();
+        assert_eq!(gaps, vec![(0, 4), (1, 13)]);
+        assert!(!matches!(rows.last(), Some(Row::Gap { .. })));
+    }
+
+    #[test]
     fn a_gap_unfolds_from_either_end_in_steps() {
         let lines = |rows: &[Row]| -> Vec<Option<u32>> {
             rows.iter()
@@ -852,7 +906,8 @@ mod tests {
                 (None, Some(Added)),
             ]
         );
-        assert!(rows.iter().all(|row| row.hunk() == Some(0)), "no gaps without the file text");
+        // Without the file text, the lines before the hunk are a separator that only counts them.
+        assert!(rows.iter().all(|row| matches!(row, Row::Gap { .. }) || row.hunk() == Some(0)));
     }
 
     #[test]
