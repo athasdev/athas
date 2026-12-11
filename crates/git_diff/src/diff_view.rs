@@ -2,7 +2,7 @@
 //! stash, two refs compared), unified or side by side, with hunk actions on working and staged
 //! diffs. After Athas's `git-diff-viewer`, `git-diff-header` and `git-diff-hunk-header`.
 
-use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use ui::scale::px;
 use gpui::{
@@ -14,13 +14,13 @@ use multibuffer::{Entry, Header, Multibuffer, Section, Tone};
 use regex::{Regex, RegexBuilder};
 use theme::{ActiveTheme, ThemeColors};
 use ui::{
-    Button, ButtonSize, ButtonTone, ButtonVariant, Icon, IconName, IconSize, InputAppearance, MenuEntry, MenuItem, OpenMenu, TextInput,
+    Button, ButtonSize, ButtonTone, ButtonVariant, IconName, InputAppearance, MenuEntry, MenuItem, OpenMenu, TextInput,
     TextInputEvent, typography,
 };
 
 use crate::{
     git::{self, HunkAction},
-    model::{self, Cell, FileContent, FileDiff, FileStatus, Folds, ImageSide, Layout, LineKind, Notice, Row},
+    model::{self, Cell, Expand, FileContent, FileDiff, FileStatus, Folds, ImageSide, Layout, LineKind, Notice, Row},
     selection::{TextPoint, TextSelection},
     target::DiffTarget,
     widgets::{diff_numbers, display_text, fill_message, status_badge, visible_whitespace},
@@ -136,8 +136,12 @@ pub struct DiffView {
     folds: Folds,
     rows: Vec<Row>,
     hunk_rows: Vec<usize>,
-    /// The hunk header row navigation last went to.
+    /// The first changed row of each hunk, where its actions show.
+    action_rows: Vec<usize>,
+    /// The first row of the hunk navigation last went to.
     current_hunk: Option<usize>,
+    /// The hunk under the pointer, which shows its actions.
+    hovered_hunk: Option<(usize, usize)>,
     multibuffer: Multibuffer<Self>,
     /// Each file's rows among `rows`.
     file_ranges: Vec<Range<usize>>,
@@ -242,7 +246,9 @@ impl DiffView {
             folds: Folds::default(),
             rows: Vec::new(),
             hunk_rows: Vec::new(),
+            action_rows: Vec::new(),
             current_hunk: None,
+            hovered_hunk: None,
             multibuffer: Multibuffer::new("git-diff", true, |this: &mut Self| &mut this.multibuffer, window, cx),
             file_ranges: Vec::new(),
             sides: Vec::new(),
@@ -406,6 +412,7 @@ impl DiffView {
         self.rows = model::build_rows(&self.files, self.layout, &self.folds, false);
         self.widest_line = widest_line(&self.rows);
         self.hunk_rows = model::hunk_rows(&self.rows);
+        self.action_rows = model::action_rows(&self.rows);
         self.file_ranges = (0..self.files.len()).map(|_| 0..0).collect();
         let mut start = 0;
         while start < self.rows.len() {
@@ -438,6 +445,9 @@ impl DiffView {
             readings.push((SharedString::from(format!("-{}", file.deletions)), Tone::Deleted));
         }
         let mut trailing = readings.clone();
+        if side == "staged:" {
+            readings.insert(0, ("Staged".into(), Tone::Subtle));
+        }
         if let Some(old) = &file.old_path {
             trailing.insert(0, (format!("from {old}").into(), Tone::Subtle));
         }
@@ -502,14 +512,12 @@ impl DiffView {
     }
 
     fn hunk_at(&self, row: usize) -> Option<(usize, usize)> {
-        match self.rows.get(row)? {
-            Row::Hunk { file, hunk } => Some((*file, *hunk)),
-            _ => None,
-        }
+        let row = self.rows.get(row)?;
+        Some((row.file(), row.hunk()?))
     }
 
     fn row_of_hunk(&self, (file, hunk): (usize, usize)) -> Option<usize> {
-        self.rows.iter().position(|row| *row == Row::Hunk { file, hunk })
+        self.hunk_rows.iter().copied().find(|&row| self.hunk_at(row) == Some((file, hunk)))
     }
 
     /// Moves to the next (or previous) hunk and scrolls it to the top.
@@ -531,14 +539,6 @@ impl DiffView {
         change(&mut self.folds);
         self.rebuild();
         cx.notify();
-    }
-
-    fn toggle_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
-        self.toggle(|folds| {
-            if !folds.collapsed_hunks.remove(&(file, hunk)) {
-                folds.collapsed_hunks.insert((file, hunk));
-            }
-        }, cx);
     }
 
     fn set_all_files_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
@@ -661,6 +661,13 @@ impl DiffView {
             DiffTarget::Commit { commit } | DiffTarget::CommitFile { commit, .. } => Some(commit),
             _ => None,
         }
+    }
+
+    /// Where a pull request's file is in the project, for a diff read from its patch.
+    fn patch_file(&self, file: usize) -> Option<PathBuf> {
+        let DiffTarget::FileSet { key, .. } = &self.target else { return None };
+        crate::patch_set(key)?;
+        model::repo_path(&self.root, &self.files.get(file)?.path)
     }
 
     fn open_file_at_commit(&self, file: usize, cx: &mut App) {
@@ -984,7 +991,9 @@ impl DiffView {
             detail = detail.child(div().font_family(typography::MONO_FONT).child(crate::target::short_hash(commit).to_string()));
         }
         if self.multi_file() {
-            detail = detail.child(format!("{} changed file{}", self.files.len(), if self.files.len() == 1 { "" } else { "s" }));
+            // A file staged and edited again is listed once in each group, and counted once.
+            let count = self.files.iter().map(|file| &file.path).collect::<HashSet<_>>().len();
+            detail = detail.child(format!("{count} changed file{}", if count == 1 { "" } else { "s" }));
         }
         let detail = detail.children(diff_numbers(additions, deletions, colors));
         Header {
@@ -1038,7 +1047,14 @@ impl DiffView {
 
     fn render_entry(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.multibuffer.entry(index) {
-            Some(Entry::Header(file)) => self.render_file_header(file, cx),
+            Some(Entry::Header(file)) => {
+                let mut header = self.render_file_header(file, cx);
+                if let Some(title) = self.group_title(file, cx) {
+                    header = div().flex().flex_col().w_full().child(title).child(header).into_any_element();
+                }
+                let header = self.multibuffer.separated(file, header, cx);
+                div().w_full().on_mouse_move(self.track_hunk(None, cx)).child(header).into_any_element()
+            }
             Some(Entry::Row(file, row)) => match self.file_ranges.get(file) {
                 Some(range) => self.render_row(range.start + row, cx),
                 None => div().into_any_element(),
@@ -1052,15 +1068,42 @@ impl DiffView {
         let Some(row) = self.rows.get(index).cloned() else { return div().into_any_element() };
         match row {
             Row::File { .. } => div().into_any_element(),
-            Row::Hunk { file, hunk } => self.render_hunk_header(index, file, hunk, &colors, cx),
             Row::Gap { file, gap, lines } => self.render_gap(file, gap, lines, &colors, cx),
-            Row::Line { file, cell, .. } => self.render_unified_line(index, file, &cell, &colors, cx),
-            Row::Split { file, left, right, .. } => self.render_split_line(index, file, left.as_ref(), right.as_ref(), &colors, cx),
+            Row::Line { file, hunk, cell } => self.render_unified_line(index, file, hunk, &cell, &colors, cx),
+            Row::Split { file, hunk, left, right } => self.render_split_line(index, file, hunk, left.as_ref(), right.as_ref(), &colors, cx),
             Row::Notice { file, notice } => self.render_notice(file, notice, &colors, cx),
         }
     }
 
     /// A file's multibuffer header; its name opens the file when the diff's new side is on disk.
+    fn group_title(&self, file: usize, cx: &App) -> Option<AnyElement> {
+        if !matches!(self.target, DiffTarget::WorkingTree { .. }) {
+            return None;
+        }
+        let staged = *self.sides.get(file)?;
+        if file > 0 && self.sides.get(file - 1) == Some(&staged) {
+            return None;
+        }
+        let colors = &cx.theme().colors;
+        let count = self.sides.iter().filter(|&&side| side == staged).count();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(28.))
+                .px(px(12.))
+                .bg(colors.background)
+                .font_family(typography::ui_font())
+                .text_size(typography::text_sm())
+                .font_weight(typography::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(if staged { "Staged Changes" } else { "Changes" })
+                .child(div().text_color(colors.subtle_foreground).child(count.to_string()))
+                .into_any_element(),
+        )
+    }
+
     fn render_file_header(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(file) = self.files.get(index) else { return div().into_any_element() };
         let deleted = file.status == model::FileStatus::Deleted;
@@ -1068,35 +1111,54 @@ impl DiffView {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file(index, None, cx)))
         } else if !deleted && self.commit_hash().is_some() {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file_at_commit(index, cx)))
+        } else if let Some(path) = self.patch_file(index).filter(|_| !deleted) {
+            Some(Rc::new(move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| workbench_api::open_file(cx, path.clone(), None)))
         } else {
             None
         };
-        self.multibuffer.render_header(index, Vec::new(), open, cx)
+        let mut actions = Vec::new();
+        // A rename with no edits has no hunk to stage or unstage; the file is the unit.
+        if let (DiffTarget::WorkingTree { .. }, Some(&staged)) = (&self.target, self.sides.get(index))
+            && file.hunks().is_empty()
+        {
+            let (id, icon, label, tone) =
+                if staged { ("unstage-file", IconName::Minus, "Unstage", ButtonTone::Danger) } else { ("stage-file", IconName::Plus, "Stage", ButtonTone::Success) };
+            actions.push(
+                Button::new(SharedString::from(format!("{id}-{index}")), label)
+                    .leading_icon(icon)
+                    .size(ButtonSize::XSmall)
+                    .variant(ButtonVariant::Ghost)
+                    .tone(tone)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.set_file_staged(index, !staged, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        self.multibuffer.render_header(index, actions, open, cx)
     }
 
-    fn render_hunk_header(&self, row: usize, file_index: usize, hunk_index: usize, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
-        let Some(file) = self.files.get(file_index) else { return div().into_any_element() };
-        let Some(hunk) = file.hunks().get(hunk_index) else { return div().into_any_element() };
-        let collapsed = self.folds.collapsed_hunks.contains(&(file_index, hunk_index));
-        let current = self.current_hunk == Some(row);
-        let (additions, deletions) = hunk.counts();
-        let (accent, hover) = (colors.accent, colors.foreground);
-        let range = format!("-{} +{}", hunk.old_start, hunk.new_start);
+    /// A hunk's actions, over the right end of its first changed row while the pointer is on
+    /// the hunk or navigation went to it: the hunk has no header of its own to carry them.
+    fn render_hunk_actions(&self, row: usize, file_index: usize, hunk_index: usize, tint: Option<Hsla>, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let current = self.current_hunk.and_then(|first| self.hunk_at(first)) == Some((file_index, hunk_index));
+        let shown = self.hovered_hunk == Some((file_index, hunk_index)) || current;
+        if !shown || self.action_rows.binary_search(&row).is_err() {
+            return None;
+        }
+        let file = self.files.get(file_index)?;
+        let hunk = file.hunks().get(hunk_index)?;
         let line = hunk.first_changed_line();
         let file_target = self.file_target(file_index);
-        let mut actions: Vec<AnyElement> = Vec::new();
-        let button = |id: &str, icon: IconName, label: &str| {
-            Button::new(SharedString::from(format!("{id}-{file_index}-{hunk_index}")), label.to_string())
-                .leading_icon(icon)
-                .size(ButtonSize::XSmall)
-                .variant(ButtonVariant::Ghost)
-                .disabled(self.busy)
+        let button = |id: &str, icon: IconName, tooltip: String| {
+            Button::icon(SharedString::from(format!("{id}-{file_index}-{hunk_index}")), icon).size(ButtonSize::XSmall).tooltip(tooltip).disabled(self.busy)
         };
+        let mut actions: Vec<AnyElement> = Vec::new();
         if git::allows(&file_target, file, HunkAction::Stage) {
             actions.push(
-                button("stage-hunk", IconName::Plus, "Stage")
-                    .tone(ButtonTone::Success)
-                    .tooltip("Stage hunk")
+                button("stage-hunk", IconName::Plus, "Stage hunk".into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.run_hunk_action(file_index, hunk_index, HunkAction::Stage, cx)
@@ -1106,9 +1168,7 @@ impl DiffView {
         }
         if git::allows(&file_target, file, HunkAction::Unstage) {
             actions.push(
-                button("unstage-hunk", IconName::Minus, "Unstage")
-                    .tone(ButtonTone::Danger)
-                    .tooltip("Unstage hunk")
+                button("unstage-hunk", IconName::Minus, "Unstage hunk".into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.run_hunk_action(file_index, hunk_index, HunkAction::Unstage, cx)
@@ -1118,7 +1178,7 @@ impl DiffView {
         }
         if git::allows(&file_target, file, HunkAction::Discard) {
             actions.push(
-                button("discard-hunk", IconName::ArrowCounterClockwise, "Discard")
+                button("discard-hunk", IconName::ArrowCounterClockwise, "Discard hunk".into())
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         let position = event.position();
@@ -1129,9 +1189,7 @@ impl DiffView {
         }
         if file.status != model::FileStatus::Deleted && matches!(file_target, DiffTarget::Working { .. } | DiffTarget::Staged { .. }) {
             actions.push(
-                Button::icon(SharedString::from(format!("open-hunk-{file_index}-{hunk_index}")), IconName::FileText)
-                    .size(ButtonSize::XSmall)
-                    .tooltip(format!("Open at line {line}"))
+                button("open-hunk", IconName::FileText, format!("Open at line {line}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_file(file_index, Some(line), cx);
@@ -1139,67 +1197,89 @@ impl DiffView {
                     .into_any_element(),
             );
         }
+        if actions.is_empty() {
+            return None;
+        }
+        // Opaque, in the line's own colour, so the code under it does not show through.
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right(px(8.))
+                .h(line_height())
+                .bg(colors.background)
+                .child(div().flex().items_center().h_full().px(px(2.)).when_some(tint, |this, tint| this.bg(tint)).children(actions))
+                .into_any_element(),
+        )
+    }
+
+    /// Which hunk the pointer is on, followed as it moves rather than as rows slide under it:
+    /// a scroll would otherwise flash each hunk's actions in turn.
+    fn track_hunk(&self, hunk: Option<(usize, usize)>, cx: &mut Context<Self>) -> impl Fn(&gpui::MouseMoveEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
+            if this.hovered_hunk != hunk {
+                this.hovered_hunk = hunk;
+                cx.notify();
+            }
+        })
+    }
+
+    /// A row of the diff: a row of a hunk shows the hunk's actions while the pointer is on it.
+    #[allow(clippy::too_many_arguments)]
+    fn hunk_row(&self, base: gpui::Div, row: usize, file: usize, hunk: Option<usize>, tint: Option<Hsla>, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        base.relative()
+            .on_mouse_move(self.track_hunk(hunk.map(|hunk| (file, hunk)), cx))
+            .children(hunk.and_then(|hunk| self.render_hunk_actions(row, file, hunk, tint, colors, cx)))
+            .into_any_element()
+    }
+
+    /// Unchanged lines still folded: how many, the code they lead into, and buttons that show
+    /// them from either end, `EXPAND_STEP` at a time. A click elsewhere on the row shows them all.
+    fn render_gap(&self, file: usize, gap: usize, lines: u32, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let hunks = self.files.get(file).map_or(&[][..], |file| file.hunks());
+        let unfolds = self.files.get(file).is_some_and(|file| file.has_text());
+        let context = hunks.get(gap).map(|hunk| hunk.context().to_string()).filter(|context| !context.is_empty());
+        let (down, up) = (unfolds && gap > 0, unfolds && gap < hunks.len());
+        let step = model::EXPAND_STEP.min(lines);
+        let track = self.track_hunk(None, cx);
+        let expand = |id: &str, icon: IconName, tooltip: String, expand: Expand| {
+            Button::icon(SharedString::from(format!("{id}-{file}-{gap}")), icon)
+                .size(ButtonSize::XSmall)
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle(|folds| folds.expand(file, gap, expand), cx)
+                }))
+        };
+        let (accent, hover) = (colors.accent, colors.foreground);
         div()
-            .id(SharedString::from(format!("hunk-{file_index}-{hunk_index}")))
+            .id(SharedString::from(format!("gap-{file}-{gap}")))
+            .on_mouse_move(track)
             .flex()
             .items_center()
-            .w_full()
-            .h(px(32.))
-            .pr(px(8.))
             .gap(px(8.))
-            .bg(if current { colors.selected } else { colors.surface })
-            .font_family(typography::MONO_FONT)
-            .text_size(typography::text_sm())
+            .w_full()
+            .h(px(28.))
+            .bg(colors.surface)
+            .text_size(typography::text_caption())
             .text_color(colors.subtle_foreground)
-            .hover(move |style| style.bg(accent).text_color(hover))
+            .when(unfolds, |this| this.hover(move |style| style.bg(accent).text_color(hover)))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .w(number_width())
+                    .items_center()
                     .justify_center()
-                    .child(Icon::new(if collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).size(IconSize::XSmall).color(colors.subtle_foreground)),
+                    .when(down, |this| this.child(expand("gap-down", IconName::ChevronDown, format!("Show {step} more below"), Expand::Down)))
+                    .when(up, |this| this.child(expand("gap-up", IconName::ChevronUp, format!("Show {step} more above"), Expand::Up))),
             )
-            .when(collapsed, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded(ui::metrics::radius_md())
-                        .bg(colors.accent)
-                        .text_color(colors.muted_foreground)
-                        .child(format!("{} hidden", hunk.lines.len())),
-                )
+            .child(div().flex_none().child(format!("{} unchanged {}", lines, if lines == 1 { "line" } else { "lines" })))
+            .children(context.map(|context| div().flex_1().min_w_0().truncate().font_family(typography::MONO_FONT).text_color(colors.muted_foreground).child(context)))
+            .when(unfolds, |this| {
+                this.tooltip(ui::Tooltip::text(format!("Show all {lines} lines")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(|folds| folds.expand(file, gap, Expand::All), cx)))
             })
-            .child(div().flex_none().child(range))
-            .child(div().flex_1().min_w_0().truncate().text_color(colors.muted_foreground).child(hunk.context().to_string()))
-            .children(diff_numbers(additions, deletions, colors))
-            .child(div().flex().flex_none().items_center().gap(px(2.)).font_family(typography::ui_font()).children(actions))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_hunk(file_index, hunk_index, cx)))
-            .into_any_element()
-    }
-
-    fn render_gap(&self, file: usize, gap: usize, lines: u32, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
-        let accent = colors.accent;
-        let hover = colors.foreground;
-        div()
-            .id(SharedString::from(format!("gap-{file}-{gap}")))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .h(px(24.))
-            .bg(colors.surface)
-            .text_size(typography::text_caption())
-            .text_color(colors.subtle_foreground)
-            .hover(move |style| style.bg(accent).text_color(hover))
-            .child(div().flex().flex_none().w(number_width()).justify_center().child(Icon::new(IconName::ChevronExpandY).size(IconSize::XSmall).color(colors.subtle_foreground)))
-            .child(format!("{} unchanged {}", lines, if lines == 1 { "line" } else { "lines" }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle(|folds| {
-                    folds.expanded_gaps.insert((file, gap));
-                }, cx)
-            }))
             .into_any_element()
     }
 
@@ -1227,12 +1307,17 @@ impl DiffView {
         self.target.is_editable() && self.files.get(file).is_some_and(|file| file.status != model::FileStatus::Deleted)
     }
 
-    fn line_colors(kind: LineKind, colors: &ThemeColors) -> (Option<Hsla>, Hsla, &'static str, Hsla) {
+    /// A line's fill, its changed words' fill and the colour of the bar that marks a change.
+    fn line_colors(kind: LineKind, colors: &ThemeColors) -> (Option<Hsla>, Hsla, Option<Hsla>) {
         match kind {
-            LineKind::Added => (Some(colors.git_added.opacity(0.12)), colors.git_added.opacity(0.32), "+", colors.git_added),
-            LineKind::Removed => (Some(colors.git_deleted.opacity(0.12)), colors.git_deleted.opacity(0.32), "-", colors.git_deleted),
-            _ => (None, colors.accent, " ", colors.subtle_foreground),
+            LineKind::Added => (Some(colors.git_added.opacity(0.12)), colors.git_added.opacity(0.32), Some(colors.git_added)),
+            LineKind::Removed => (Some(colors.git_deleted.opacity(0.12)), colors.git_deleted.opacity(0.32), Some(colors.git_deleted)),
+            _ => (None, colors.accent, None),
         }
+    }
+
+    fn change_bar(color: Option<Hsla>) -> gpui::Div {
+        div().flex_none().w(px(16.)).h_full().children(color.map(|color| div().w(px(3.)).h_full().bg(color)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1335,40 +1420,45 @@ impl DiffView {
             .text_color(colors.foreground)
     }
 
-    fn render_unified_line(&self, row: usize, file: usize, cell: &Cell, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
-        let (bg, word_bg, sign, sign_color) = Self::line_colors(cell.kind, colors);
+    fn render_unified_line(&self, row: usize, file: usize, hunk: Option<usize>, cell: &Cell, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        let (bg, word_bg, bar) = Self::line_colors(cell.kind, colors);
         let open_at = cell.new.or(cell.old);
-        Self::line_base(colors)
+        let line = Self::line_base(colors)
             .when_some(bg, |this, bg| this.bg(bg))
             .child(self.number(ElementId::NamedInteger("old".into(), row as u64), file, cell.old, open_at, colors, cx))
             .child(self.number(ElementId::NamedInteger("new".into(), row as u64), file, cell.new, open_at, colors, cx))
-            .child(div().flex_none().w(px(16.)).text_color(sign_color).child(sign))
-            .child(self.text(row, 0, cell, word_bg, self.find_ranges(row, 0), self.syntax_colors(file, cell, false, cx), colors, cx))
-            .into_any_element()
+            .child(Self::change_bar(bar))
+            .child(self.text(row, 0, cell, word_bg, self.find_ranges(row, 0), self.syntax_colors(file, cell, false, cx), colors, cx));
+        self.hunk_row(line, row, file, hunk, bg, colors, cx)
     }
 
-    fn render_split_line(&self, row: usize, file: usize, left: Option<&Cell>, right: Option<&Cell>, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn render_split_line(&self, row: usize, file: usize, hunk: Option<usize>, left: Option<&Cell>, right: Option<&Cell>, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let side = |this: &Self, id: &'static str, cell: Option<&Cell>, old_side: bool, cx: &mut Context<Self>| -> AnyElement {
             let half = div().flex().flex_1().min_w_0().h_full().items_center().overflow_hidden();
             match cell {
                 Some(cell) => {
-                    let (bg, word_bg, sign, sign_color) = Self::line_colors(cell.kind, colors);
+                    let (bg, word_bg, bar) = Self::line_colors(cell.kind, colors);
                     let number = if old_side { cell.old } else { cell.new };
                     let open_at = if old_side { None } else { cell.new };
                     half.when_some(bg, |this, bg| this.bg(bg))
                         .child(this.number(ElementId::NamedInteger(id.into(), row as u64), file, number, open_at, colors, cx))
-                        .child(div().flex_none().w(px(16.)).text_color(sign_color).child(if cell.kind == LineKind::Context { " " } else { sign }))
+                        .child(Self::change_bar(bar))
                         .child(this.text(row, if old_side { 0 } else { 1 }, cell, word_bg, this.find_ranges(row, if old_side { 0 } else { 1 }), this.syntax_colors(file, cell, old_side, cx), colors, cx))
                         .into_any_element()
                 }
                 None => half.bg(colors.surface.opacity(0.6)).into_any_element(),
             }
         };
-        Self::line_base(colors)
+        let line = Self::line_base(colors)
             .child(side(self, "left", left, true, cx))
             .child(div().flex_none().w(px(1.)).h_full().bg(colors.divider))
-            .child(side(self, "right", right, false, cx))
-            .into_any_element()
+            .child(side(self, "right", right, false, cx));
+        let tint = match right {
+            Some(cell) => Self::line_colors(cell.kind, colors).0,
+            None => Some(colors.surface.opacity(0.6)),
+        };
+        self.hunk_row(line, row, file, hunk, tint, colors, cx)
     }
 
     fn render_notice(&self, file: usize, notice: Notice, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -1377,6 +1467,7 @@ impl DiffView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .w_full()
                 .h(px(56.))
                 .text_size(typography::text_sm())
                 .text_color(colors.subtle_foreground)
@@ -1663,6 +1754,12 @@ impl Render for DiffView {
                         ui::Scrollbar::list("diff-scrollbar", &state),
                     )
                     .size_full()
+                    .id("diff-rows")
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !*hovered && this.hovered_hunk.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
                     // Over the list, so it hears the wheel before the list does and can keep a
                     // sideways swipe from also moving the list by its slight vertical part.
                     .child(div().absolute().top_0().left_0().size_full().on_scroll(cx.listener(Self::on_wheel)))
@@ -1758,7 +1855,7 @@ mod tests {
     #[test]
     fn finds_matches_with_the_search_options() {
         let rows = vec![
-            Row::Hunk { file: 0, hunk: 0 },
+            Row::Gap { file: 0, gap: 0, lines: 4 },
             Row::Line { file: 0, hunk: Some(0), cell: cell(LineKind::Removed, "let Value = value;") },
             Row::Split { file: 0, hunk: Some(0), left: Some(cell(LineKind::Context, "value")), right: Some(cell(LineKind::Context, "value")) },
             Row::Split { file: 0, hunk: Some(0), left: None, right: Some(cell(LineKind::Added, "values")) },
@@ -1794,7 +1891,7 @@ mod tests {
     #[test]
     fn the_widest_line_counts_tabs_as_drawn_and_both_sides_of_a_split() {
         let rows = vec![
-            Row::Hunk { file: 0, hunk: 0 },
+            Row::Gap { file: 0, gap: 0, lines: 4 },
             Row::Line { file: 0, hunk: Some(0), cell: cell(LineKind::Added, "\tlet a = 1;\r") },
             Row::Split { file: 0, hunk: Some(0), left: Some(cell(LineKind::Context, "short")), right: Some(cell(LineKind::Context, "a much longer right side")) },
         ];

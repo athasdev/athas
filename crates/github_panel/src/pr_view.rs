@@ -5,14 +5,13 @@
 use ui::TooltipExt as _;
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
-use crate::gh::{Label, PullRequestComment, PullRequestDetails, PullRequestFile};
+use crate::gh::{Label, PullRequestComment, PullRequestDetails};
 use chrono::Utc;
 use ui::scale::px;
 use gpui::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString,
-    Subscription, Window, div, list, prelude::*, relative,
+    Subscription, Window, div, prelude::*,
 };
-use multibuffer::{Entry, Header, Multibuffer, OpenHandler, Section};
 use theme::{ActiveTheme, ThemeColors};
 use ui::{
     Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, MenuEntry, MenuItem, MenuSize, OpenMenu, TextInput, TextInputEvent, WithScrollbar, metrics,
@@ -20,7 +19,6 @@ use ui::{
 };
 
 use crate::{
-    diff::{self, FileDiff, FileStatus, LineKind},
     editor::{self, AssigneePicker, ConfirmHost, Confirmation, EditorEvent, LabelPicker, MarkdownEditor, PickerEvent, Popover},
     markdown::{self, Block},
     menus::{self, MenuHost, below},
@@ -49,8 +47,8 @@ struct Page {
 }
 
 struct Changes {
-    files: Vec<PullRequestFile>,
-    diffs: Vec<FileDiff>,
+    /// The whole diff as GitHub sends it, which the diff view reads.
+    patch: String,
 }
 
 /// The card that opens in the activity for a review or a merge (`github-pr-inline-action.tsx`).
@@ -119,25 +117,13 @@ pub struct PullRequestView {
     changes: Option<Arc<Changes>>,
     changes_error: Option<SharedString>,
     loading_changes: bool,
-    /// Syntax colours per changed file, filled in the background once the diff is in, as the
-    /// Source Control diff fills its own.
-    syntax: Vec<git_diff::highlight::FileSyntax>,
-    /// Counts the colourings begun, so only the latest one's result is taken.
-    syntax_generation: usize,
     tab: Tab,
     show_all_checks: bool,
     busy: Option<&'static str>,
     notice: Option<(SharedString, Tone)>,
     open_menu: Option<OpenMenu>,
-    files: Multibuffer<Self>,
-    /// How far the diff is scrolled sideways, and the widest line it holds. The rows are items
-    /// of a virtual list, which scrolls one way only, so the lines slide under their numbers the
-    /// way the diff viewer's do.
-    diff_scroll_x: Pixels,
-    widest_line: usize,
-    /// The diff's width, read in `render` before the list lays out: reading a `ListState` from
-    /// inside a handler of its own is what the re-entrancy rule forbids.
-    diff_viewport: Rc<Cell<Pixels>>,
+    /// The Changes tab: the diff view Source Control uses, made once the diff is in.
+    diff: Option<Entity<git_diff::DiffView>>,
     current_user: Option<String>,
     metadata: Option<Arc<Metadata>>,
     metadata_error: Option<SharedString>,
@@ -216,7 +202,7 @@ pub(crate) fn repository_url(url: &str) -> String {
 }
 
 impl PullRequestView {
-    pub fn new(root: PathBuf, number: i64, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: PathBuf, number: i64, tab: Option<&str>, cx: &mut Context<Self>) -> Self {
         let page = store::get::<Page>(&page_key(&root, number), cx);
         let changes = store::get::<Changes>(&changes_key(&root, number), cx);
         let repository_url = page.as_ref().map(|page| page.repository_url.clone());
@@ -240,8 +226,6 @@ impl PullRequestView {
             changes,
             changes_error: None,
             loading_changes: false,
-            syntax: Vec::new(),
-            syntax_generation: 0,
             tab: match tab {
                 Some("files") => Tab::Changes,
                 Some("checks") => Tab::Checks,
@@ -251,10 +235,7 @@ impl PullRequestView {
             busy: None,
             notice: None,
             open_menu: None,
-            files: Multibuffer::new("pr-files", true, |this: &mut Self| &mut this.files, window, cx),
-            diff_scroll_x: px(0.),
-            widest_line: 0,
-            diff_viewport: Rc::new(Cell::new(px(0.))),
+            diff: None,
             current_user: None,
             metadata: None,
             metadata_error: None,
@@ -273,11 +254,7 @@ impl PullRequestView {
         };
         view.load(cx);
         view.load_metadata(cx);
-        // A diff kept from the last time this pull request was open is coloured too, so it does
-        // not sit there plain until a refresh.
-        if view.changes.is_some() {
-            view.highlight(cx);
-        }
+
         let user = store::current_user(cx);
         cx.spawn(async move |this, cx| {
             let user = user.await;
@@ -669,9 +646,8 @@ impl PullRequestView {
         store::fetch(
             cx,
             move |token| {
-                let files = crate::gh::github_get_pr_files(path.clone(), number, Some(token.clone()))?;
-                let diff = crate::gh::github_get_pr_diff(path, number, Some(token))?;
-                Ok(Changes { files, diffs: diff::parse(&diff) })
+                let patch = crate::gh::github_get_pr_diff(path, number, Some(token))?;
+                Ok(Changes { patch })
             },
             |this, result, cx| {
                 this.loading_changes = false;
@@ -679,37 +655,18 @@ impl PullRequestView {
                     Ok(changes) => {
                         let changes = Arc::new(changes);
                         store::put(changes_key(&this.root, this.number), changes.clone(), cx);
-                        this.widest_line = changes.diffs.iter().flat_map(|file| file.lines.iter()).map(|line| line.text.chars().count()).max().unwrap_or(0);
                         this.changes = Some(changes);
                         this.changes_error = None;
-                        this.highlight(cx);
+                        if let Some(diff) = &this.diff {
+                            this.register_patch();
+                            diff.update(cx, |diff, cx| diff.load(cx));
+                        }
                     }
                     Err(error) => this.changes_error = Some(error.into()),
                 }
                 cx.notify();
             },
         );
-    }
-
-    /// Colours the changed files' lines in the background. A pull request's diff carries only
-    /// the hunks, never the whole file, so each side is highlighted from the lines it shows --
-    /// the fallback the Source Control diff takes for a file too big to read whole.
-    fn highlight(&mut self, cx: &mut Context<Self>) {
-        self.syntax_generation += 1;
-        let generation = self.syntax_generation;
-        let Some(changes) = self.changes.clone() else { return };
-        let task = cx.background_spawn(async move { changes.diffs.iter().map(file_syntax).collect::<Vec<_>>() });
-        cx.spawn(async move |this, cx| {
-            let syntax = task.await;
-            this.update(cx, |this, cx| {
-                if this.syntax_generation == generation {
-                    this.syntax = syntax;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1372,8 +1329,8 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    fn render_changes(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
-        let Some(changes) = self.changes.clone() else {
+    fn render_changes(&mut self, colors: &ThemeColors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.changes.is_none() {
             return match &self.changes_error {
                 Some(error) => fill_message(
                     error.clone(),
@@ -1384,187 +1341,24 @@ impl PullRequestView {
                 .into_any_element(),
                 None => fill_message("Loading diff…", None, None, colors).into_any_element(),
             };
+        }
+        let diff = match &self.diff {
+            Some(diff) => diff.clone(),
+            None => {
+                let target = self.register_patch();
+                let root = self.root.clone();
+                let diff = cx.new(|cx| git_diff::DiffView::new(root, target, window, cx));
+                self.diff = Some(diff.clone());
+                diff
+            }
         };
-        if changes.diffs.is_empty() && changes.files.is_empty() {
-            return fill_message("No file changes", None, None, colors).into_any_element();
-        }
-        let count = changes.diffs.len();
-        let state = self.files.list().clone();
-        self.diff_viewport.set(state.viewport_bounds().size.width);
-        let body = ui::with_scrollbar(
-            list(state.clone(), cx.processor(|this, index: usize, _window, cx| this.render_file_entry(index, cx))).flex_1().size_full(),
-            ui::Scrollbar::list("pr-files-scrollbar", &state),
-        )
-        .size_full()
-        // A trackpad swipe or shift-wheel slides the lines under their numbers: the rows are
-        // items of a virtual list, so there is no box of their own to scroll.
-        .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_diff_wheel(event, window, cx)))
-        .into_any_element();
-        let sticky = self.files.sticky_section().map(|file| self.render_file_header(file, cx));
-        let header = Header {
-            icon: None,
-            title: div().child("Changed files").into_any_element(),
-            detail: Some(div().child(model::plural(count, "file")).into_any_element()),
-            actions: Vec::new(),
-        };
-        self.files.render(Some(header), body, sticky, None, cx)
+        div().size_full().min_h_0().child(diff).into_any_element()
     }
 
-    /// One section per changed file (`pr-files-panel`), kept in step with the loaded changes.
-    fn sync_file_sections(&mut self) {
-        let Some(changes) = self.changes.clone() else { return };
-        let sections = changes
-            .diffs
-            .iter()
-            .map(|file| {
-                let (additions, deletions) = file_counts(&changes, file);
-                let mut metadata = Vec::new();
-                if additions > 0 {
-                    metadata.push((SharedString::from(format!("+{additions}")), multibuffer::Tone::Added));
-                }
-                if deletions > 0 {
-                    metadata.push((SharedString::from(format!("-{deletions}")), multibuffer::Tone::Deleted));
-                }
-                let mut trailing = metadata.clone();
-                if let Some(old) = &file.old_path {
-                    trailing.insert(0, (format!("from {old}").into(), multibuffer::Tone::Subtle));
-                }
-                Section {
-                    key: file.path.clone().into(),
-                    path: file.path.clone().into(),
-                    icon_path: None,
-                    tone: match file.status {
-                        FileStatus::Added => multibuffer::Tone::Added,
-                        FileStatus::Deleted => multibuffer::Tone::Deleted,
-                        FileStatus::Renamed => multibuffer::Tone::Renamed,
-                        _ => multibuffer::Tone::Modified,
-                    },
-                    metadata,
-                    trailing,
-                    rows: if file.binary || file.lines.is_empty() { 1 } else { file.lines.len() },
-                }
-            })
-            .collect();
-        self.files.set_sections(sections, false);
-    }
-
-    fn render_file_entry(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        match self.files.entry(index) {
-            Some(Entry::Header(file)) => self.render_file_header(file, cx),
-            Some(Entry::Row(file, line)) => self.render_diff_row(file, line, cx),
-            _ => div().into_any_element(),
-        }
-    }
-
-    /// A changed file's header; its name opens the file in the project unless the pull request
-    /// deletes it.
-    fn render_file_header(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(file) = self.changes.as_ref().and_then(|changes| changes.diffs.get(index)) else { return div().into_any_element() };
-        let open: Option<OpenHandler<Self>> = (file.status != FileStatus::Deleted).then(|| {
-            let path = safe_repo_path(&self.root, &file.path);
-            Rc::new(move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| match &path {
-                Some(path) => workbench_api::open_file(cx, path.clone(), None),
-                None => {
-                    notifications::notify(cx, notifications::NotificationKind::Error, notifications::NotificationCategory::GitHub, "Invalid file path in diff.", None, None);
-                }
-            }) as OpenHandler<Self>
-        });
-        self.files.render_header(index, Vec::new(), open, cx)
-    }
-
-    fn render_diff_row(&self, file_index: usize, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let Some(file) = self.changes.as_ref().and_then(|changes| changes.diffs.get(file_index)) else { return div().into_any_element() };
-        let notice = |text: &str| div().flex().items_center().justify_center().h(px(56.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(text.to_string()).into_any_element();
-        if file.binary {
-            return notice("Binary file not shown");
-        }
-        let Some(line) = file.lines.get(index) else { return notice("No diff hunks available for this file.") };
-        let number = |value: Option<u32>| div().w(px(44.)).flex_none().pr(px(8.)).text_right().text_color(colors.subtle_foreground).children(value.map(|value| value.to_string()));
-        let (bg, sign, fg) = match line.kind {
-            LineKind::Added => (Some(colors.git_added.opacity(0.12)), "+", colors.foreground),
-            LineKind::Removed => (Some(colors.git_deleted.opacity(0.12)), "-", colors.foreground),
-            LineKind::Hunk => (Some(colors.info_soft), "", colors.subtle_foreground),
-            LineKind::Note => (None, "", colors.subtle_foreground),
-            LineKind::Context => (None, " ", colors.foreground),
-        };
-        let sign_color = match line.kind {
-            LineKind::Added => colors.git_added,
-            LineKind::Removed => colors.git_deleted,
-            _ => colors.subtle_foreground,
-        };
-        div()
-            .flex()
-            .items_center()
-            .h(px(20.))
-            .w_full()
-            .overflow_hidden()
-            .font_family(typography::MONO_FONT)
-            .text_size(typography::text_sm())
-            .line_height(relative(1.5))
-            .whitespace_nowrap()
-            .when_some(bg, |this, bg| this.bg(bg))
-            .child(number(line.old))
-            .child(number(line.new))
-            .child(div().w(px(16.)).flex_none().text_color(sign_color).child(sign))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(div().flex_none().relative().left(-self.diff_scroll_x).pr(px(16.)).text_color(fg).child(self.line_text(file_index, line, cx))),
-            )
-            .into_any_element()
-    }
-
-    /// How far the widest line runs past the text column, which is as far as it can slide.
-    fn diff_overhang(&self, window: &Window) -> Pixels {
-        let Some(viewport) = Some(self.diff_viewport.get()).filter(|width| *width > px(0.)) else { return px(0.) };
-        let text_system = window.text_system();
-        let size = typography::text_sm();
-        let column = text_system.advance(text_system.resolve_font(&gpui::font(typography::MONO_FONT)), size, 'm').map(|advance| advance.width).unwrap_or(size * 0.6);
-        // The two numbers, the sign and the row's own padding stand before the text.
-        let cell = viewport - px(120.);
-        (column * self.widest_line as f32 + px(16.) - cell).max(px(0.))
-    }
-
-    fn on_diff_wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(px(20.));
-        let sideways = if event.modifiers.shift && delta.x == px(0.) { delta.y } else if delta.x.abs() > delta.y.abs() { delta.x } else { return };
-        if sideways == px(0.) {
-            return;
-        }
-        let max = self.diff_overhang(window);
-        if max <= px(0.) {
-            return;
-        }
-        let next = (self.diff_scroll_x - sideways).clamp(px(0.), max);
-        if next != self.diff_scroll_x {
-            self.diff_scroll_x = next;
-            cx.stop_propagation();
-            cx.notify();
-        }
-    }
-
-    /// A diff line's text, in its language's colours. Tabs are drawn as four spaces, so the
-    /// spans move with them.
-    fn line_text(&self, file_index: usize, line: &crate::diff::DiffLine, cx: &App) -> AnyElement {
-        if line.text.is_empty() {
-            return div().child(" ").into_any_element();
-        }
-        let old_side = line.kind == LineKind::Removed;
-        let spans = self.syntax.get(file_index).and_then(|syntax| syntax.line(old_side, if old_side { line.old } else { line.new }));
-        let Some(spans) = spans.filter(|spans| !spans.is_empty()) else {
-            return div().child(line.text.replace('\t', "    ")).into_any_element();
-        };
-        // Each tab becomes four spaces, so every byte after it shifts by three.
-        let shift = |at: usize| at + line.text[..at.min(line.text.len())].matches('\t').count() * 3;
-        let theme = cx.theme();
-        let highlights: Vec<_> = spans
-            .iter()
-            .map(|(range, kind)| (shift(range.start)..shift(range.end), gpui::HighlightStyle { color: Some(kind.color(theme)), ..Default::default() }))
-            .collect();
-        gpui::StyledText::new(line.text.replace('\t', "    ")).with_highlights(highlights).into_any_element()
+    /// Hands the loaded diff to the diff view under this pull request's key.
+    fn register_patch(&self) -> git_diff::DiffTarget {
+        let patch = self.changes.as_ref().map_or("", |changes| changes.patch.as_str());
+        git_diff::register_patch_set(format!("pr|{}|{}", self.root.display(), self.number), "Changed files", patch)
     }
 
     fn render_notice(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1593,31 +1387,6 @@ impl PullRequestView {
                 .into_any_element(),
         )
     }
-}
-
-/// Both sides of one changed file, highlighted from the lines its hunks carry.
-fn file_syntax(file: &FileDiff) -> git_diff::highlight::FileSyntax {
-    use std::path::Path;
-    let side = |keep: fn(LineKind) -> bool, number: fn(&crate::diff::DiffLine) -> Option<u32>| -> Vec<(u32, &str)> {
-        file.lines.iter().filter(|line| keep(line.kind)).filter_map(|line| Some((number(line)?, line.text.as_str()))).collect()
-    };
-    let old = side(|kind| matches!(kind, LineKind::Context | LineKind::Removed), |line| line.old);
-    let new = side(|kind| matches!(kind, LineKind::Context | LineKind::Added), |line| line.new);
-    let old_path = file.old_path.as_deref().unwrap_or(&file.path);
-    git_diff::highlight::FileSyntax {
-        old: git_diff::highlight::highlight_lines(Path::new(old_path), &old),
-        new: git_diff::highlight::highlight_lines(Path::new(&file.path), &new),
-    }
-}
-
-/// GitHub's own counts when it reported the file, else the diff's.
-fn file_counts(changes: &Changes, file: &FileDiff) -> (usize, usize) {
-    changes
-        .files
-        .iter()
-        .find(|candidate| candidate.path == file.path)
-        .map(|candidate| (candidate.additions.max(0) as usize, candidate.deletions.max(0) as usize))
-        .unwrap_or_else(|| diff::counts(file))
 }
 
 /// A comment or a review with a body: its header row on the timeline, then the Markdown, or the
@@ -1682,7 +1451,6 @@ pub(crate) fn comment_item(
 
 impl Render for PullRequestView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_file_sections();
         let colors = cx.theme().colors.clone();
         let container = div()
             .id("pr-view")
@@ -1709,7 +1477,7 @@ impl Render for PullRequestView {
         };
         let content = match self.tab {
             Tab::Overview => self.render_overview(&page, &colors, window, cx),
-            Tab::Changes => self.render_changes(&colors, cx),
+            Tab::Changes => self.render_changes(&colors, window, cx),
             Tab::Checks => self.render_checks_tab(&page, &colors, window, cx),
         };
         container
@@ -1815,41 +1583,6 @@ impl PullRequestView {
     }
 }
 
-/// `resolveSafeRepoFilePath`: a diff's path inside the repository, or `None` for one that is
-/// absolute, climbs out (`..`), names `.`, carries a drive letter or a NUL.
-fn safe_repo_path(root: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
-    let normalized = path.replace('\\', "/");
-    if normalized.is_empty() || normalized.contains('\0') || normalized.starts_with('/') {
-        return None;
-    }
-    let bytes = normalized.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        return None;
-    }
-    let mut joined = root.to_path_buf();
-    for part in normalized.split('/').filter(|part| !part.is_empty()) {
-        if part == "." || part == ".." {
-            return None;
-        }
-        joined.push(part);
-    }
-    (joined != root).then_some(joined)
-}
-
-#[cfg(test)]
-mod safe_path_tests {
-    use std::path::Path;
-
-    #[test]
-    fn rejects_paths_leaving_the_repository() {
-        let root = Path::new("/repo");
-        assert_eq!(super::safe_repo_path(root, "src/a.rs").as_deref(), Some(Path::new("/repo/src/a.rs")));
-        for bad in ["../etc/passwd", "a/../../b", "/etc/passwd", "C:/x", "./a", "a\0b", ""] {
-            assert!(super::safe_repo_path(root, bad).is_none(), "{bad}");
-        }
-    }
-}
-
 impl PullRequestView {
     /// The author's login and the pull request's state, once loaded (detached title bars).
     pub(crate) fn chrome(&self) -> Option<(String, String, model::Tone)> {
@@ -1859,53 +1592,3 @@ impl PullRequestView {
     }
 }
 
-#[cfg(test)]
-mod syntax_tests {
-    use super::file_syntax;
-    use crate::diff::{DiffLine, FileDiff, FileStatus, LineKind};
-
-    fn line(kind: LineKind, old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
-        DiffLine { kind, old, new, text: text.to_string() }
-    }
-
-    /// A pull request's diff carries only its hunks, so the sides are highlighted from those
-    /// lines alone; each side still gets its own colours, the removed one in the old file's.
-    #[test]
-    fn a_changed_rust_file_gets_its_colours_from_the_hunk_lines() {
-        let file = FileDiff {
-            path: "src/main.rs".into(),
-            old_path: None,
-            status: FileStatus::Modified,
-            binary: false,
-            lines: vec![
-                line(LineKind::Hunk, None, None, "@@ -1,3 +1,3 @@"),
-                line(LineKind::Context, Some(1), Some(1), "fn main() {"),
-                line(LineKind::Removed, Some(2), None, "    let old = 1;"),
-                line(LineKind::Added, None, Some(2), "    let fresh = 2;"),
-                line(LineKind::Context, Some(3), Some(3), "}"),
-            ],
-        };
-        let syntax = file_syntax(&file);
-        let added = syntax.line(false, Some(2)).expect("the added line is coloured");
-        let removed = syntax.line(true, Some(2)).expect("the removed line is coloured");
-        assert!(!added.is_empty() && !removed.is_empty());
-        // `let` is a keyword on both sides, at the same place.
-        assert!(added.iter().any(|(range, _)| range.clone() == (4..7)), "{added:?}");
-        assert!(removed.iter().any(|(range, _)| range.clone() == (4..7)), "{removed:?}");
-        // A line the other side never had is absent from it.
-        assert!(syntax.line(true, Some(99)).is_none());
-    }
-
-    /// A file with no language of ours (and a binary one) colours nothing rather than failing.
-    #[test]
-    fn a_file_without_a_language_is_left_plain() {
-        let file = FileDiff {
-            path: "notes.unknownext".into(),
-            old_path: None,
-            status: FileStatus::Added,
-            binary: false,
-            lines: vec![line(LineKind::Added, None, Some(1), "just words")],
-        };
-        assert!(file_syntax(&file).line(false, Some(1)).is_none());
-    }
-}

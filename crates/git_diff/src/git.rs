@@ -151,6 +151,9 @@ pub fn load(root: &Path, target: &DiffTarget) -> Result<Vec<FileDiff>> {
 #[cfg(not(target_family = "wasm"))]
 /// The files of an in-memory set ([`crate::register_file_set`]), each diffed as two buffers.
 pub fn load_file_set(key: &str) -> Result<Vec<FileDiff>> {
+    if let Some(files) = crate::patch_set(key) {
+        return Ok(files.to_vec());
+    }
     let files = crate::file_set(key).ok_or_else(|| anyhow!("These changes are no longer available."))?;
     files
         .iter()
@@ -865,6 +868,9 @@ mod web {
 
     /// The files of an in-memory set, diffed in the browser by [`crate::line_diff`].
     pub fn load_file_set(key: &str) -> Result<Vec<FileDiff>> {
+        if let Some(files) = crate::patch_set(key) {
+            return Ok(files.to_vec());
+        }
         let files = crate::file_set(key).ok_or_else(|| anyhow!("These changes are no longer available."))?;
         Ok(files
             .iter()
