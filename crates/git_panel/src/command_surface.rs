@@ -54,7 +54,7 @@ impl GitPanel {
             self.row("Copy name", IconName::Copy, cx, move |panel, _, cx| panel.copy(copy_name.clone(), cx)),
             self.row("Remove remote…", IconName::Trash, cx, move |panel, window, cx| {
                 let position = window.mouse_position();
-                panel.confirm_remove_remote(doomed.clone(), position, window, cx)
+                panel.confirm_remove_remote(doomed.clone(), (position, gpui::Anchor::TopRight), window, cx)
             }),
         ];
         CommandList::new(name, rows).icon(IconName::Globe).placeholder("Search actions").empty("No matching action")
@@ -85,7 +85,7 @@ impl GitPanel {
             rows.push(self.row(format!("Delete from {remote}"), IconName::X, cx, move |panel, window, cx| {
                 let position = window.mouse_position();
                 let (doomed, remote) = (target.clone(), delete_remote.clone());
-                panel.confirm("delete-remote-tag", format!("Delete {doomed} from {remote}?"), "Delete", position, window, cx, move |panel, cx| {
+                panel.confirm("delete-remote-tag", format!("Delete {doomed} from {remote}?"), None, "Delete", (position, gpui::Anchor::TopRight), window, cx, move |panel, cx| {
                     panel.delete_remote_tag(doomed.clone(), remote.clone(), cx)
                 })
             }));
@@ -98,7 +98,7 @@ impl GitPanel {
         rows.push(self.row("Delete local tag", IconName::Trash, cx, move |panel, window, cx| {
             let position = window.mouse_position();
             let doomed = doomed.clone();
-            panel.confirm("delete-tag", format!("Delete tag \"{doomed}\"?"), "Delete", position, window, cx, move |panel, cx| {
+            panel.confirm("delete-tag", format!("Delete tag \"{doomed}\"?"), None, "Delete", (position, gpui::Anchor::TopRight), window, cx, move |panel, cx| {
                 panel.delete_tag(doomed.clone(), cx)
             })
         }));
