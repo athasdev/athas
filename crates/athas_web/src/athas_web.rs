@@ -10,6 +10,8 @@
 //! messages ([`Events`]).
 
 mod agents;
+#[cfg(any(target_family = "wasm", test))]
+mod billing;
 pub mod cloud;
 mod diffs;
 mod events;

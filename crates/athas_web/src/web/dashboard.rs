@@ -53,7 +53,8 @@ impl Global for Account {}
 
 pub(super) fn install(cx: &mut App) {
     let view = cx.new(|_| Dashboard::default());
-    cx.set_global(settings_ui::WebsiteAccountView(view.clone().into()));
+    let billing = cx.new(|_| super::billing::Billing::default());
+    cx.set_global(settings_ui::WebsiteAccountView { account: view.clone().into(), billing: billing.into() });
     cx.set_global(Account(view));
 }
 
@@ -63,6 +64,10 @@ pub(super) fn open_link(cx: &mut App) -> bool {
     };
     if !matches!(website_account(), Some(WebsiteAccount::SignedIn { .. })) {
         go_to_sign_in();
+        return true;
+    }
+    if crate::billing::is_billing_link(&path) {
+        super::billing::open(cx);
         return true;
     }
     workbench_api::open_settings(cx, Some("account"), None);
@@ -175,7 +180,7 @@ impl Render for Dashboard {
             widgets::row(
                 format!("Athas {plan}"),
                 credit.map(Into::into),
-                button("billing", "Plan & Billing", pages::BILLING),
+                Button::new("billing", "Billing & usage").variant(ButtonVariant::Outline).on_click(|_, _, cx| super::billing::open(cx)),
                 cx,
             ),
             widgets::row(

@@ -60,10 +60,49 @@
                     done(text);
                 }
             };
+            window.athasBillingData = async done => {
+                const read = async path => {
+                    try {
+                        const response = await fetch(path, {cache: "no-store"});
+                        if (response.ok) return await response.text();
+                    } catch {}
+                    return "";
+                };
+                done(...await Promise.all([
+                    read("/api/auth/subscription"),
+                    read("/api/ai/wallet"),
+                    read("/api/account/intelligence/usage?limit=100"),
+                ]));
+            };
+            window.athasBillingAction = async (method, path, body, external, done) => {
+                const tab = external && window.open("about:blank", "_blank");
+                if (external && !tab) {
+                    queueMicrotask(() => done("Allow pop-ups for Athas and try again."));
+                    return;
+                }
+                let error = "";
+                try {
+                    if (tab) tab.opener = null;
+                    const response = await fetch(path, {
+                        method, body, headers: {"Content-Type": "application/json"},
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || "Billing request failed.");
+                    if (tab) {
+                        const url = new URL(result.url);
+                        if (url.protocol !== "https:") throw new Error("Invalid billing link.");
+                        tab.location.replace(url);
+                    }
+                } catch (failure) {
+                    if (tab) tab.close();
+                    error = failure.message || "Could not reach billing. Try again.";
+                }
+                done(error);
+            };
             window.athasAccountPanel = (path, close) => {
                 if (!path.startsWith("/dashboard/")) return queueMicrotask(close);
                 const url = new URL(path, location.origin);
-                if (url.origin !== location.origin || !/^\/dashboard\/(settings\/[a-z]+|sessions(\/[\w-]+)?)$/.test(url.pathname)) {
+                if (url.origin !== location.origin || url.pathname === "/dashboard/settings/billing" || !/^\/dashboard\/(settings\/[a-z]+|sessions(\/[\w-]+)?)$/.test(url.pathname)) {
                     queueMicrotask(close);
                     return;
                 }

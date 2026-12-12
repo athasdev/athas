@@ -278,6 +278,7 @@ fn page_icon(page: &str) -> IconName {
     match page {
         "general" => IconName::Settings,
         "account" => IconName::UserCircle,
+        "billing" => IconName::CreditCard,
         "appearance" => IconName::PaintBrush,
         "notifications" => IconName::Bell,
         "editor" => IconName::CodeBlock,
@@ -292,12 +293,13 @@ fn page_icon(page: &str) -> IconName {
 }
 
 fn page_title(page: &str) -> &'static str {
+    if page == "billing" { return "Billing & usage"; }
     SETTINGS_PAGES.iter().find(|(id, _)| *id == page).map_or("Settings", |(_, title)| title)
 }
 
 /// The order the page list shows the pages in (`SETTINGS_NAVIGATION_ORDER`).
-const NAVIGATION_ORDER: [&str; 12] =
-    ["general", "appearance", "notifications", "keyboard", "editor", "file-explorer", "terminal", "git", "ai", "account", "team", "advanced"];
+const NAVIGATION_ORDER: [&str; 13] =
+    ["general", "appearance", "notifications", "keyboard", "editor", "file-explorer", "terminal", "git", "ai", "account", "billing", "team", "advanced"];
 
 /// Pages merged into others, with the page that took them in (`MERGED_SETTINGS_TABS`), so an
 /// old link, command or saved last page still opens.
@@ -315,6 +317,7 @@ const MERGED_PAGES: [(&str, &str); 8] = [
 /// The page id as `SETTINGS_PAGES` spells it, when `page` names one or a page merged into one
 /// (`resolveSettingsPage`).
 pub fn known_page(page: &str) -> Option<&'static str> {
+    if page == "billing" { return Some("billing"); }
     let page = MERGED_PAGES.iter().find(|(old, _)| *old == page).map_or(page, |(_, now)| now);
     SETTINGS_PAGES.iter().find(|(id, _)| *id == page).map(|(id, _)| *id)
 }
@@ -1603,9 +1606,10 @@ impl SettingsView {
                 }
                 vec![view.clone().into_any_element()]
             }
+            "billing" => cx.try_global::<WebsiteAccountView>().map(|view| vec![view.billing.clone().into_any_element()]).unwrap_or_default(),
             "account" => {
                 if let Some(view) = cx.try_global::<WebsiteAccountView>() {
-                    return vec![view.0.clone().into_any_element()];
+                    return vec![view.account.clone().into_any_element()];
                 }
                 let (account, sharing) = self.account.get_or_insert_with(|| {
                     (cx.new(account::AccountSettings::new), cx.new(collaboration::SharingSettings::new))
@@ -1621,7 +1625,10 @@ impl SettingsView {
     }
 }
 
-pub struct WebsiteAccountView(pub gpui::AnyView);
+pub struct WebsiteAccountView {
+    pub account: gpui::AnyView,
+    pub billing: gpui::AnyView,
+}
 impl gpui::Global for WebsiteAccountView {}
 
 impl SettingsView {
@@ -1630,6 +1637,9 @@ impl SettingsView {
         let team_access = account::AccountStore::global(cx)
             .and_then(|store| store.read(cx).subscription().cloned())
             .is_some_and(|subscription| subscription.enterprise.has_access || subscription.collaboration.as_ref().is_some_and(|team| team.enabled));
+        if self.page == "billing" && cx.try_global::<WebsiteAccountView>().is_none() {
+            self.page = "account";
+        }
         if self.page == "team" && !team_access {
             self.page = "general";
         }
@@ -1642,6 +1652,9 @@ impl SettingsView {
             .is_some_and(|subscription| subscription.enterprise.has_access || subscription.collaboration.as_ref().is_some_and(|team| team.enabled));
         let mut pages: Vec<(&'static str, &'static str)> =
             SETTINGS_PAGES.iter().copied().filter(|(id, _)| *id != "team" || team_access).collect();
+        if cx.try_global::<WebsiteAccountView>().is_some() {
+            pages.push(("billing", page_title("billing")));
+        }
         pages.sort_by_key(|(id, _)| NAVIGATION_ORDER.iter().position(|page| page == id).unwrap_or(NAVIGATION_ORDER.len()));
         pages
     }

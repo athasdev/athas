@@ -20,6 +20,7 @@ use workspace::StateStore;
 
 use crate::{Events, RemoteFs, Transport};
 
+mod billing;
 mod dashboard;
 
 const RETRY_DELAYS_MS: [i32; 5] = [500, 1000, 2000, 5000, 10_000];
@@ -796,7 +797,7 @@ fn reload_page() {
 }
 
 fn install_web_chrome(cx: &mut App) {
-    use crate::cloud::{WebsiteAccount, pages};
+    use crate::cloud::WebsiteAccount;
     use workbench::{BranchList, RepositoryEntry, RepositoryGate, WebChrome};
     let api = || crate::cloud::WebsiteApi::new(WebsiteFetch);
     // The web build keeps its own account, so point the avatars at that one instead of the
@@ -824,10 +825,10 @@ fn install_web_chrome(cx: &mut App) {
                 crate::cloud::repository_gate(website_account().as_ref())
                     .map(|(title, message, action)| RepositoryGate { title: title.into(), message: message.into(), action: action.into() })
             }),
-            gate_action: Rc::new(|_| match website_account() {
+            gate_action: Rc::new(|cx| match website_account() {
                 None | Some(WebsiteAccount::SignedOut) => go_to_sign_in(),
-                Some(WebsiteAccount::SignedIn { cloud_editor: false, .. }) => dashboard::panel(pages::BILLING),
-                Some(WebsiteAccount::SignedIn { .. }) => dashboard::panel(pages::INTEGRATIONS),
+                Some(WebsiteAccount::SignedIn { cloud_editor: false, .. }) => billing::open(cx),
+                Some(WebsiteAccount::SignedIn { .. }) => dashboard::panel(crate::cloud::pages::INTEGRATIONS),
             }),
             open_workspace: Rc::new(|_| {
                 CLOUD.with_borrow(|cloud| {
@@ -873,7 +874,7 @@ fn account_menu_entries() -> Vec<ui::MenuEntry> {
                     "open-github-repository" => item.icon(IconName::Github).on_select(|window, cx| window.dispatch_action(Box::new(workbench::OpenGithubRepository), cx)),
                     "stop-cloud-workspace" => item.icon(IconName::Stop).on_select(|_, cx| stop_cloud_workspace(cx)),
                     "account" => item.icon(IconName::User).on_select(account),
-                    "billing" => item.icon(IconName::CreditCard).on_select(|_, _| dashboard::panel(pages::BILLING)),
+                    "billing" => item.icon(IconName::CreditCard).on_select(|_, cx| billing::open(cx)),
                     "integrations" => item.icon(IconName::Github).on_select(|_, _| dashboard::panel(pages::INTEGRATIONS)),
                     "settings" => item.icon(IconName::Settings).on_select(|_, cx| workbench_api::open_settings(cx, None, None)),
                     "docs" => item.icon(IconName::BookOpen).external().on_select(|_, _| open_website_page(pages::DOCS)),
