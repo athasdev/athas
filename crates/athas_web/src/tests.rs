@@ -511,3 +511,19 @@ fn browser_transfers_round_trip_through_the_server() {
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
     std::fs::remove_dir_all(folder).ok();
 }
+
+#[test]
+fn workspace_http_results_accept_both_servers_and_preserve_errors() {
+    for body in [r#"{"value":{"entries":[]}}"#, r#"{"ok":true,"value":{"entries":[]}}"#] {
+        assert_eq!(call_response(200, body).unwrap(), serde_json::json!({"entries":[]}));
+    }
+    assert_eq!(call_response(200, r#"{"value":null}"#).unwrap(), Value::Null);
+    assert_eq!(call_response(200, r#"{"ok":true}"#).unwrap(), Value::Null);
+    assert!(call_response(200, "{}").is_err());
+    assert!(call_response(400, r#"{"value":{}}"#).is_err());
+    assert!(call_response(200, r#"{"ok":false}"#).is_err());
+    for status in [200, 409] {
+        let error = call_response(status, r#"{"error":{"code":"conflict","message":"changed"}}"#).unwrap_err();
+        assert_eq!(error, CallError::new("conflict", "changed"));
+    }
+}

@@ -66,7 +66,11 @@ impl GitRepository for RemoteGit {
 
     fn status(&self) -> Result<WorkingTree> {
         let status: protocol::Status = self.get("git.status", json!({}))?;
-        let stats: Vec<protocol::DiffStat> = serde_json::from_value(self.call("git.diffStats", json!({}))?["stats"].take())?;
+        let stats: Vec<protocol::DiffStat> = if self.transport.is_cloud() {
+            Vec::new()
+        } else {
+            serde_json::from_value(self.call("git.diffStats", json!({}))?["stats"].take())?
+        };
         Ok(WorkingTree {
             branch: status.branch,
             head: status.head,
@@ -97,6 +101,9 @@ impl GitRepository for RemoteGit {
     }
 
     fn stashes(&self) -> Result<Vec<Stash>> {
+        if self.transport.is_cloud() {
+            return Ok(Vec::new());
+        }
         let stashes: Vec<StashEntry> = serde_json::from_value(self.call("git.stashes", json!({}))?["stashes"].take())?;
         Ok(stashes.into_iter().map(|stash| Stash { index: stash.index, message: stash.message, date: stash.date }).collect())
     }

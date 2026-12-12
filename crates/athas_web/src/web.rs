@@ -13,7 +13,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use gpui::{App, AppContext as _, ApplicationHandle, WindowOptions};
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast as _, prelude::*};
-use web_protocol::{CallError, CallOutcome, CallRequest, ClientMessage, SOCKET_STOPPED, ServerMessage, WorkspaceInfo};
+use web_protocol::{CallError, CallRequest, ClientMessage, SOCKET_STOPPED, ServerMessage, WorkspaceInfo};
 use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 use workbench::{WebBackend, Workbench};
 use workspace::StateStore;
@@ -81,7 +81,7 @@ impl Server {
     }
 
     /// Retries once with a fresh token when the server refused the current one.
-    fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<String, CallError> {
+    fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), CallError> {
         match self.request_once(method, path, body) {
             Err(error) if error.code == "unauthorized" => match self.refresh.and_then(|refresh| refresh()) {
                 Some(token) => {
@@ -94,7 +94,7 @@ impl Server {
         }
     }
 
-    fn request_once(&self, method: &str, path: &str, body: Option<&str>) -> Result<String, CallError> {
+    fn request_once(&self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), CallError> {
         let unreachable = |error: JsValue| CallError::new("disconnected", format!("The workspace server could not be reached: {error:?}"));
         let xhr = web_sys::XmlHttpRequest::new().map_err(unreachable)?;
         xhr.open_with_async(method, &format!("{}{path}", self.base), false).map_err(unreachable)?;
@@ -104,15 +104,15 @@ impl Server {
         }
         xhr.send_with_opt_str(body).map_err(unreachable)?;
         match xhr.status().map_err(unreachable)? {
-            200 => Ok(xhr.response_text().ok().flatten().unwrap_or_default()),
             401 => Err(CallError::new("unauthorized", "The workspace server refused the token.")),
             0 => Err(CallError::new("disconnected", "The workspace server could not be reached.")),
+            status if status == 200 || path == "/call" => Ok((status, xhr.response_text().ok().flatten().unwrap_or_default())),
             status => Err(CallError::new("error", format!("The workspace server answered {status}."))),
         }
     }
 
     fn workspace(&self) -> Result<WorkspaceInfo, CallError> {
-        serde_json::from_str(&self.request("GET", "/workspace", None)?).map_err(|error| CallError::invalid(error.to_string()))
+        serde_json::from_str(&self.request("GET", "/workspace", None)?.1).map_err(|error| CallError::invalid(error.to_string()))
     }
 
     fn socket_url(&self) -> String {
@@ -122,14 +122,18 @@ impl Server {
 }
 
 impl Transport for Server {
+    fn is_cloud(&self) -> bool {
+        self.refresh.is_some()
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
         let params = match params {
             Value::Object(params) => params,
             _ => Map::new(),
         };
         let body = serde_json::to_string(&CallRequest { method: method.into(), params }).unwrap_or_default();
-        let answer = self.request("POST", "/call", Some(&body))?;
-        serde_json::from_str::<CallOutcome>(&answer).map_err(|error| CallError::invalid(error.to_string()))?.into_result()
+        let (status, answer) = self.request("POST", "/call", Some(&body))?;
+        crate::call_response(status, &answer)
     }
 
     /// Over the socket when it is up, so input keeps its order and nothing waits.
@@ -143,8 +147,7 @@ impl Transport for Server {
 /// The workspace socket: it authenticates with its first message, then carries file changes,
 /// terminal output and the calls nobody waits for. It reconnects after drops.
 struct Connection {
-    url: String,
-    token: String,
+    server: Arc<Server>,
     events: Arc<Events>,
     socket: Option<WebSocket>,
     ready: bool,
@@ -175,11 +178,11 @@ fn send_ping() {
 fn open_socket() {
     let opened = CONNECTION.with_borrow_mut(|connection| {
         let connection = connection.as_mut().filter(|connection| !connection.stopped)?;
-        let socket = WebSocket::new(&connection.url).ok()?;
+        let socket = WebSocket::new(&connection.server.socket_url()).ok()?;
         socket.set_binary_type(BinaryType::Arraybuffer);
         connection.socket = Some(socket.clone());
         connection.ready = false;
-        Some((socket, connection.token.clone()))
+        Some((socket, connection.server.token()))
     });
     let Some((socket, token)) = opened else {
         schedule_reconnect();
@@ -230,16 +233,30 @@ fn open_socket() {
 
     let current = socket.clone();
     let on_close = Closure::<dyn FnMut(CloseEvent)>::new(move |event: CloseEvent| {
-        let ours = CONNECTION.with_borrow_mut(|connection| {
-            let Some(connection) = connection.as_mut().filter(|connection| connection.socket.as_ref() == Some(&current)) else { return false };
+        current.set_onopen(None);
+        current.set_onmessage(None);
+        current.set_onclose(None);
+        let server = CONNECTION.with_borrow_mut(|connection| {
+            let connection = connection.as_mut().filter(|connection| connection.socket.as_ref() == Some(&current))?;
             connection.socket = None;
             connection.ready = false;
-            connection.stopped |= event.code() == SOCKET_STOPPED;
-            true
+            if connection.stopped {
+                return None;
+            }
+            connection.stopped = event.code() == SOCKET_STOPPED;
+            Some(connection.server.clone())
         });
-        if ours {
-            schedule_reconnect();
+        let Some(server) = server else { return };
+        if event.code() == SOCKET_STOPPED {
+            cloud_workspace_ended(None);
+            return;
         }
+        if event.code() == web_protocol::SOCKET_UNAUTHORIZED
+            && let Some(token) = server.refresh.and_then(|refresh| refresh())
+        {
+            server.set_token(token);
+        }
+        schedule_reconnect();
     });
     socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
     on_close.forget();
@@ -394,15 +411,17 @@ fn install_server(server: Server, info: WorkspaceInfo) -> (PathBuf, Arc<Server>,
     let fs = RemoteFs::new(root.clone(), transport.clone(), events.clone());
     let git = crate::discover(root.clone(), transport.clone());
     git_panel::set_discover(git.clone());
-    github_panel::relay::set_transport(Arc::new(crate::GitHubRelay::new(transport.clone())));
-    let services = Arc::new(crate::ServiceRelay::new(transport.clone()));
-    docker_view::relay::set_transport(services);
-    match transport.call("preview.base", serde_json::json!({})) {
-        Ok(answer) => {
-            let (base, preview_path, preview_root) = (server.base.clone(), answer["path"].as_str().unwrap_or_default().to_string(), root.clone());
-            browser_view::set_preview_address(Arc::new(move |file: &std::path::Path| crate::preview_address(&base, &preview_path, &preview_root, file)));
+    if !server.is_cloud() {
+        github_panel::relay::set_transport(Arc::new(crate::GitHubRelay::new(transport.clone())));
+        let services = Arc::new(crate::ServiceRelay::new(transport.clone()));
+        docker_view::relay::set_transport(services);
+        match transport.call("preview.base", serde_json::json!({})) {
+            Ok(answer) => {
+                let (base, preview_path, preview_root) = (server.base.clone(), answer["path"].as_str().unwrap_or_default().to_string(), root.clone());
+                browser_view::set_preview_address(Arc::new(move |file: &std::path::Path| crate::preview_address(&base, &preview_path, &preview_root, file)));
+            }
+            Err(error) => log(&format!("athas: no HTML previews: {}", error.message)),
         }
-        Err(error) => log(&format!("athas: no HTML previews: {}", error.message)),
     }
     git_diff::remote::set_remote(Arc::new(crate::RemoteDiffs::new(root.clone(), transport.clone())));
     search_panel::set_web_grep(Arc::new({
@@ -425,8 +444,7 @@ fn install_server(server: Server, info: WorkspaceInfo) -> (PathBuf, Arc<Server>,
     browser_view::set_web_files(fs.clone());
     workbench::set_web_backend(WebBackend { root: root.clone(), fs: fs.clone(), files: fs, git, terminal });
     CONNECTION.set(Some(Connection {
-        url: server.socket_url(),
-        token: server.token(),
+        server: server.clone(),
         events: events.clone(),
         socket: None,
         ready: false,
@@ -489,6 +507,9 @@ fn boot(cx: &mut App, backend: Option<(PathBuf, Arc<Server>, Arc<Events>)>) {
 
     let store: Rc<dyn StateStore> = Rc::new(BrowserStore);
     let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
+        if cloud_page {
+            window.on_next_frame(|window, cx| resume_cloud_workspace(window, cx));
+        }
         cx.new(|cx| {
             let mut workbench = Workbench::new(Some(store), window, cx);
             if let Some(root) = root {
@@ -504,7 +525,6 @@ fn boot(cx: &mut App, backend: Option<(PathBuf, Arc<Server>, Arc<Events>)>) {
     cx.activate(true);
     if cloud_page {
         install_web_chrome(cx);
-        resume_cloud_workspace(cx);
     }
 }
 
@@ -564,18 +584,20 @@ fn notify_cloud_error(message: String, cx: &mut App) {
 
 /// Picks up a cloud workspace that is starting or running, follows it until it runs and connects
 /// the workbench to it.
-fn resume_cloud_workspace(cx: &mut App) {
+fn resume_cloud_workspace(window: &mut gpui::Window, cx: &mut App) {
     let api = crate::cloud::WebsiteApi::new(WebsiteFetch);
-    match api.account() {
-        Ok(crate::cloud::WebsiteAccount::SignedIn { cloud_editor: true, .. }) => {}
-        Ok(_) => return,
-        Err(error) => {
-            log(&format!("athas: the website account could not be read: {error}"));
-            return;
-        }
+    if !matches!(website_account(), Some(crate::cloud::WebsiteAccount::SignedIn { cloud_editor: true, .. })) {
+        return;
     }
     let mut controller = crate::cloud::CloudController::new(api);
-    let Some((run, workspace)) = controller.begin_resume() else { return };
+    let Some((run, workspace)) = controller.begin_resume() else {
+        if let Some(error) = controller.state().error.clone() {
+            notify_cloud_error(error, cx);
+        } else {
+            window.dispatch_action(Box::new(workbench::OpenGithubRepository), cx);
+        }
+        return;
+    };
     let tokens = crate::cloud::TokenSource::new(workspace.id.clone());
     CLOUD.set(Some(Cloud { controller, tokens }));
     cx.spawn(async move |cx| {
@@ -599,8 +621,7 @@ fn resume_cloud_workspace(cx: &mut App) {
         };
         CLOUD.with_borrow_mut(|cloud| {
             if let Some(cloud) = cloud.as_mut() {
-                cloud.tokens = crate::cloud::TokenSource::new(ready.workspace.id.clone());
-                let _ = cloud.tokens.session(&cloud.controller.api);
+                cloud.tokens = crate::cloud::TokenSource::from_session(ready.session.clone());
             }
         });
         let server = Server { base: ready.session.base_url(), token: std::sync::Mutex::new(ready.session.token.clone()), refresh: Some(refresh_cloud_token) };
@@ -624,6 +645,10 @@ fn resume_cloud_workspace(cx: &mut App) {
         let (root, server, events) = install_server(server, info);
         cx.update(|cx| {
             workbench_api::set_web_files(cx, web_files(server.clone()));
+            let launcher_root = root.clone();
+            let transport = server.clone();
+            let launcher_events = events.clone();
+            lsp_client::init_with(cx, move || Box::new(crate::RemoteLauncher::new(launcher_root, transport, launcher_events)));
             keep_sending_input(server.clone(), events, cx);
             workbench_api::open_project(cx, root.to_string_lossy().into_owned());
             CLOUD.with_borrow_mut(|cloud| {
@@ -653,7 +678,6 @@ fn resume_cloud_workspace(cx: &mut App) {
 fn renew_socket(token: String) {
     CONNECTION.with_borrow_mut(|connection| {
         let Some(connection) = connection.as_mut() else { return };
-        connection.token = token.clone();
         if let Some(socket) = connection.socket.as_ref().filter(|_| connection.ready) {
             let _ = socket.send_with_str(&serde_json::to_string(&ClientMessage::Renew { token }).unwrap_or_default());
         }
@@ -882,11 +906,15 @@ fn stop_cloud_workspace(cx: &mut App) {
 /// Opens a repository at a branch in a cloud workspace (`openRepository`): the website starts it,
 /// and the page reloads to follow and connect to it as it does after any reload.
 fn open_cloud_repository(repo: &str, branch: &str, cx: &mut App) {
-    CLOUD.with_borrow_mut(|cloud| {
-        if let Some(cloud) = cloud.as_mut() {
-            cloud.controller.stop();
-        }
+    let error = CLOUD.with_borrow_mut(|cloud| {
+        let cloud = cloud.as_mut()?;
+        cloud.controller.stop();
+        cloud.controller.state().error.clone()
     });
+    if let Some(error) = error {
+        notify_cloud_error(error, cx);
+        return;
+    }
     let mut controller = crate::cloud::CloudController::new(crate::cloud::WebsiteApi::new(WebsiteFetch));
     let Some(run) = controller.begin_open() else { return };
     match controller.open_step(run, repo, branch) {

@@ -57,7 +57,12 @@ impl RemoteRepository for RemoteDiffs {
     }
 
     fn load(&self, target: &DiffTarget) -> Result<Vec<FileDiff>> {
-        let answer = self.call("git.patch", json!({ "target": target.format() }))?;
+        let answer = match target {
+            DiffTarget::Working { path } | DiffTarget::Staged { path } if self.transport.is_cloud() => {
+                self.call("git.diff", json!({ "path": path, "staged": matches!(target, DiffTarget::Staged { .. }) }))?
+            }
+            _ => self.call("git.patch", json!({ "target": target.format() }))?,
+        };
         Ok(parse_patch(answer["patch"].as_str().unwrap_or_default()))
     }
 

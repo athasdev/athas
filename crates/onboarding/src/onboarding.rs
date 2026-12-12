@@ -33,7 +33,7 @@ const LEGACY_STATE_KEY: &str = "product_onboarding_state_v1";
 /// Whether the welcome has been seen: finished here, or seen in the Tauri app before moving over
 /// (`resolveOnboardingContextFromState` shows it only while `lastSeenVersion` is missing).
 pub fn is_completed(cx: &App) -> bool {
-    completed_in(&settings::get(cx).extra)
+    cfg!(target_family = "wasm") || completed_in(&settings::get(cx).extra)
 }
 
 fn completed_in(extra: &std::collections::BTreeMap<String, Value>) -> bool {

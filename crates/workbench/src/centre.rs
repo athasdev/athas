@@ -1079,6 +1079,26 @@ impl Workbench {
     }
 
     fn no_tabs_state(&self, cx: &App) -> EmptyState {
+        if let Some(chrome) = crate::web_chrome::web_chrome(cx) {
+            if let Some(workspace) = (chrome.open_workspace)(cx) {
+                return EmptyState::new(workspace)
+                    .message("Choose a file from the sidebar or search the repository.")
+                    .action(
+                        Button::new("empty-quick-open", "Quick Open")
+                            .variant(ButtonVariant::Accent)
+                            .leading_icon(IconName::Search)
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(QuickOpen), cx)),
+                    );
+            }
+            return EmptyState::new("Open a cloud workspace")
+                .message("Choose a GitHub repository and branch to get started.")
+                .action(
+                    Button::new("empty-open-repository", "Open GitHub Repository")
+                        .variant(ButtonVariant::Accent)
+                        .leading_icon(IconName::Github)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenGithubRepository), cx)),
+                );
+        }
         let platform = self.platform;
         let ai = ai_enabled(cx);
         let quick_open = Button::new("empty-quick-open", "Quick Open")

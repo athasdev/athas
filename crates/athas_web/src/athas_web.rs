@@ -43,12 +43,32 @@ pub use terminal::{RemotePty, send_input, spawn_terminal};
 
 /// How the backends reach the workspace server.
 pub trait Transport: Send + Sync {
+    fn is_cloud(&self) -> bool {
+        false
+    }
+
     /// Runs one protocol method and waits for its answer.
     fn call(&self, method: &str, params: Value) -> Result<Value, CallError>;
     /// Runs a method whose answer nobody waits for, such as terminal input.
     fn notify(&self, method: &str, params: Value) {
         let _ = self.call(method, params);
     }
+}
+
+#[cfg(any(test, target_family = "wasm"))]
+fn call_response(status: u16, body: &str) -> Result<Value, CallError> {
+    let mut reply: Value = serde_json::from_str(body).map_err(|error| CallError::invalid(error.to_string()))?;
+    if let Some(error) = reply.get_mut("error").filter(|error| !error.is_null()) {
+        return Err(serde_json::from_value(error.take()).map_err(|error| CallError::invalid(error.to_string()))?);
+    }
+    if status != 200 || reply.get("ok").is_some_and(|ok| ok != true) {
+        return Err(CallError::new("error", format!("The workspace server answered {status}.")));
+    }
+    // Cloud sends {value}, athas-server sends {ok, value}.
+    if reply.get("value").is_none() && reply["ok"] != true {
+        return Err(CallError::invalid("Missing workspace result."));
+    }
+    Ok(reply["value"].take())
 }
 
 /// The protocol path of `path`, which must be inside `root`.
