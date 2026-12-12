@@ -323,47 +323,57 @@ impl Workbench {
         };
 
         let mut athas: Vec<AnyElement> = Vec::new();
-        match account::AccountStore::global(cx) {
-            Some(store) if store.read(cx).is_signed_in() => {
-                let (name, _) = store.read(cx).identity();
-                let plan = store.read(cx).plan_label();
-                athas.push(
-                    row("account-athas".into(), name, IconName::Sparkle, Some(plan.to_string()))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx)))
-                        .into_any_element(),
-                );
-            }
-            Some(store) => athas.push(
-                row("account-sign-in".into(), "Sign in to Athas".into(), IconName::SignIn, None)
-                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx)))
+        if let Some(chrome) = crate::web_chrome::web_chrome(cx) {
+            let name = (chrome.account_name)(cx).unwrap_or_else(|| "Account".into());
+            athas.push(
+                row("account-athas".into(), name, IconName::User, None)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx)))
                     .into_any_element(),
-            ),
-            None => {}
-        }
-        section(&mut rows, "Athas", athas);
+            );
+            section(&mut rows, "Athas", athas);
+        } else {
+            match account::AccountStore::global(cx) {
+                Some(store) if store.read(cx).is_signed_in() => {
+                    let (name, _) = store.read(cx).identity();
+                    let plan = store.read(cx).plan_label();
+                    athas.push(
+                        row("account-athas".into(), name, IconName::Sparkle, Some(plan.to_string()))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("account"), window, cx)))
+                            .into_any_element(),
+                    );
+                }
+                Some(store) => athas.push(
+                    row("account-sign-in".into(), "Sign in to Athas".into(), IconName::SignIn, None)
+                        .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx)))
+                        .into_any_element(),
+                ),
+                None => {}
+            }
+            section(&mut rows, "Athas", athas);
 
-        let mut github: Vec<AnyElement> = Vec::new();
-        match account::linked_accounts::github(cx) {
-            Some(linked) if linked.connected => {
-                let login = linked.login.unwrap_or_default();
-                let profile = if login.is_empty() { "https://github.com".to_string() } else { format!("https://github.com/{login}") };
-                let trailing = if login.is_empty() { "Connected".to_string() } else { login };
-                github.push(
-                    row("account-github".into(), "GitHub".into(), IconName::BrandGithub, Some(trailing))
-                        .on_click(move |_, _, cx| cx.open_outbound(&profile))
-                        .into_any_element(),
-                );
+            let mut github: Vec<AnyElement> = Vec::new();
+            match account::linked_accounts::github(cx) {
+                Some(linked) if linked.connected => {
+                    let login = linked.login.unwrap_or_default();
+                    let profile = if login.is_empty() { "https://github.com".to_string() } else { format!("https://github.com/{login}") };
+                    let trailing = if login.is_empty() { "Connected".to_string() } else { login };
+                    github.push(
+                        row("account-github".into(), "GitHub".into(), IconName::BrandGithub, Some(trailing))
+                            .on_click(move |_, _, cx| cx.open_outbound(&profile))
+                            .into_any_element(),
+                    );
+                }
+                _ => {
+                    let integrations = urls.integrations();
+                    github.push(
+                        row("account-github-connect".into(), "Connect GitHub".into(), IconName::BrandGithub, None)
+                            .on_click(move |_, _, cx| cx.open_outbound(&integrations))
+                            .into_any_element(),
+                    );
+                }
             }
-            _ => {
-                let integrations = urls.integrations();
-                github.push(
-                    row("account-github-connect".into(), "Connect GitHub".into(), IconName::BrandGithub, None)
-                        .on_click(move |_, _, cx| cx.open_outbound(&integrations))
-                        .into_any_element(),
-                );
-            }
+            section(&mut rows, "GitHub", github);
         }
-        section(&mut rows, "GitHub", github);
 
         let mut agent_rows: Vec<AnyElement> = Vec::new();
         let agents = crate::sidebar::installed_agents(cx);

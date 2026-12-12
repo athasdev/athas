@@ -39,7 +39,7 @@ const loader = `<script type="module">
         document.querySelector("main").remove();
     } catch (error) {
         console.error(error);
-        document.querySelector("main").innerHTML = 'Could not start Athas. <a href="/app/">Retry</a> or <a href="/dashboard/overview">open account overview</a>.';
+        document.querySelector("main").innerHTML = 'Could not start Athas. <a href="/app/">Retry</a>.';
     }
 </script>`;
 const page = html.replace(/<script type="module">[\s\S]*?<\/script>/,

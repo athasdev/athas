@@ -27,9 +27,65 @@
                 -webkit-user-select: none;
                 user-select: none;
             }
+            dialog {
+                color-scheme: light dark;
+                width: min(860px, 94vw);
+                height: min(820px, 92vh);
+                border: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+                border-radius: 14px;
+                padding: 0;
+                overflow: hidden;
+            }
+            dialog::backdrop { background: #0006; }
+            dialog[open] { display: flex; flex-direction: column; }
+            dialog form { padding: 6px 10px; text-align: right; }
+            dialog button { font: 500 13px system-ui; padding: 5px 10px; border: none; border-radius: 6px; }
+            dialog iframe { flex: 1; width: 100%; border: none; }
         </style>
     </head>
     <body>
+        <dialog aria-label="Account details">
+            <form method="dialog"><button autofocus>Done</button></form>
+        </dialog>
+        <script>
+            const dialog = document.querySelector("dialog");
+            window.athasAccountSummary = async done => {
+                let text = "";
+                try {
+                    const response = await fetch("/api/account/summary", {cache: "no-store"});
+                    if (response.ok) text = await response.text();
+                } catch {
+                    // The account view offers a retry when the summary is unavailable.
+                } finally {
+                    done(text);
+                }
+            };
+            window.athasAccountPanel = (path, close) => {
+                if (!path.startsWith("/dashboard/")) return queueMicrotask(close);
+                const url = new URL(path, location.origin);
+                if (url.origin !== location.origin || !/^\/dashboard\/(settings\/[a-z]+|sessions(\/[\w-]+)?)$/.test(url.pathname)) {
+                    queueMicrotask(close);
+                    return;
+                }
+                const frame = document.createElement("iframe");
+                frame.title = "Athas account";
+                frame.src = url.href;
+                frame.onload = () => {
+                    frame.contentWindow.addEventListener("keydown", event => {
+                        if (event.key === "Escape" && !event.defaultPrevented) dialog.close();
+                    });
+                };
+                dialog.onclose = () => {
+                    frame.remove();
+                    const current = new URL(location.href);
+                    current.searchParams.delete("panel");
+                    history.replaceState(history.state, "", current);
+                    close();
+                };
+                dialog.append(frame);
+                dialog.showModal();
+            };
+        </script>
         <script type="module">
             import init from "./athas_web.js";
             init();

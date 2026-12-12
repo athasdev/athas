@@ -21,7 +21,6 @@ pub const STARTING_POLL: Duration = Duration::from_secs(2);
 /// Pages of the website the web app links to; same-origin paths, since the app is served under
 /// `/app` on the website.
 pub mod pages {
-    pub const DASHBOARD: &str = "/dashboard/overview";
     pub const ACCOUNT: &str = "/dashboard/settings/account";
     pub const BILLING: &str = "/dashboard/settings/billing";
     pub const INTEGRATIONS: &str = "/dashboard/settings/integrations";
@@ -225,7 +224,7 @@ impl<F: Fetch> WebsiteApi<F> {
         };
         let plan = if subscription.get("status").and_then(Value::as_str) == Some("pro") { Plan::Pro } else { Plan::Free };
         let cloud_editor = subscription.get("capabilities").and_then(|capabilities| capabilities.get("cloudEditor")) == Some(&Value::Bool(true));
-        Ok(WebsiteAccount::SignedIn { user, plan, cloud_editor, github_connected: cloud_editor && self.github_connected() })
+        Ok(WebsiteAccount::SignedIn { user, plan, cloud_editor, github_connected: self.github_connected() })
     }
 
     pub fn sign_out(&self) -> Result<(), WebsiteApiError> {
@@ -624,7 +623,6 @@ pub fn account_menu_rows(account: Option<&WebsiteAccount>, phase: Phase) -> Vec<
             let plan = if *plan == Plan::Pro { "Pro" } else { "Free" };
             rows.push(AccountRow::Header { name: user.name.clone().unwrap_or_else(|| user.email.clone()), email: user.email.clone(), plan });
             groups.push(vec![
-                item("dashboard", "Dashboard"),
                 item("account", "Account"),
                 AccountRow::Item { id: "billing", label: "Plan & Billing".into(), trailing: Some(plan), disabled: false },
                 item("integrations", if *github_connected { "Integrations" } else { "Connect GitHub" }),
@@ -693,7 +691,7 @@ mod tests {
         assert_eq!(
             labels(&account_menu_rows(Some(&account), Phase::Stopping)),
             [
-                "[Me Pro]", "--", "Open GitHub Repository", "Stop Cloud Workspace -", "--", "Dashboard", "Account", "Plan & Billing (Pro)", "Connect GitHub", "--", "Settings",
+                "[Me Pro]", "--", "Open GitHub Repository", "Stop Cloud Workspace -", "--", "Account", "Plan & Billing (Pro)", "Connect GitHub", "--", "Settings",
                 "Documentation", "Community", "Keyboard Shortcuts", "--", "Sign Out"
             ]
         );
@@ -765,9 +763,10 @@ mod tests {
 
         let script = Script::default()
             .answer("/api/auth/me", 200, json!({ "user": { "id": 7, "email": "a@b.c" } }))
-            .answer("/api/auth/subscription", 200, json!({ "status": "free" }));
+            .answer("/api/auth/subscription", 200, json!({ "status": "free" }))
+            .answer("/api/integrations/github", 200, json!({ "connected": true }));
         let WebsiteAccount::SignedIn { plan, cloud_editor, github_connected, .. } = WebsiteApi::new(&script).account().unwrap() else { panic!() };
-        assert_eq!((plan, cloud_editor, github_connected), (Plan::Free, false, false));
+        assert_eq!((plan, cloud_editor, github_connected), (Plan::Free, false, true));
     }
 
     #[test]

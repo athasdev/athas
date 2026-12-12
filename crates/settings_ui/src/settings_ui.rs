@@ -1604,6 +1604,9 @@ impl SettingsView {
                 vec![view.clone().into_any_element()]
             }
             "account" => {
+                if let Some(view) = cx.try_global::<WebsiteAccountView>() {
+                    return vec![view.0.clone().into_any_element()];
+                }
                 let (account, sharing) = self.account.get_or_insert_with(|| {
                     (cx.new(account::AccountSettings::new), cx.new(collaboration::SharingSettings::new))
                 });
@@ -1617,6 +1620,9 @@ impl SettingsView {
         }
     }
 }
+
+pub struct WebsiteAccountView(pub gpui::AnyView);
+impl gpui::Global for WebsiteAccountView {}
 
 impl SettingsView {
     /// Pages a plan takes away cannot stay in front of the user.

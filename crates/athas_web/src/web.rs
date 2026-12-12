@@ -20,6 +20,8 @@ use workspace::StateStore;
 
 use crate::{Events, RemoteFs, Transport};
 
+mod dashboard;
+
 const RETRY_DELAYS_MS: [i32; 5] = [500, 1000, 2000, 5000, 10_000];
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 const INPUT_INTERVAL: Duration = Duration::from_millis(8);
@@ -586,6 +588,7 @@ fn notify_cloud_error(message: String, cx: &mut App) {
 /// the workbench to it.
 fn resume_cloud_workspace(window: &mut gpui::Window, cx: &mut App) {
     let api = crate::cloud::WebsiteApi::new(WebsiteFetch);
+    let viewing_account = dashboard::open_link(cx);
     if !matches!(website_account(), Some(crate::cloud::WebsiteAccount::SignedIn { cloud_editor: true, .. })) {
         return;
     }
@@ -593,7 +596,7 @@ fn resume_cloud_workspace(window: &mut gpui::Window, cx: &mut App) {
     let Some((run, workspace)) = controller.begin_resume() else {
         if let Some(error) = controller.state().error.clone() {
             notify_cloud_error(error, cx);
-        } else {
+        } else if !viewing_account {
             window.dispatch_action(Box::new(workbench::OpenGithubRepository), cx);
         }
         return;
@@ -808,6 +811,7 @@ fn install_web_chrome(cx: &mut App) {
         }),
         _ => None,
     });
+    dashboard::install(cx);
     workbench::set_web_chrome(
         cx,
         WebChrome {
@@ -822,8 +826,8 @@ fn install_web_chrome(cx: &mut App) {
             }),
             gate_action: Rc::new(|_| match website_account() {
                 None | Some(WebsiteAccount::SignedOut) => go_to_sign_in(),
-                Some(WebsiteAccount::SignedIn { cloud_editor: false, .. }) => open_website_page(pages::BILLING),
-                Some(WebsiteAccount::SignedIn { .. }) => open_website_page(pages::INTEGRATIONS),
+                Some(WebsiteAccount::SignedIn { cloud_editor: false, .. }) => dashboard::panel(pages::BILLING),
+                Some(WebsiteAccount::SignedIn { .. }) => dashboard::panel(pages::INTEGRATIONS),
             }),
             open_workspace: Rc::new(|_| {
                 CLOUD.with_borrow(|cloud| {
@@ -853,12 +857,12 @@ fn install_web_chrome(cx: &mut App) {
 fn account_menu_entries() -> Vec<ui::MenuEntry> {
     use crate::cloud::{AccountRow, pages};
     use ui::{IconName, MenuEntry, MenuItem};
-    let page = |path: &'static str| move |_: &mut gpui::Window, _: &mut App| open_website_page(path);
+    let account = |_: &mut gpui::Window, cx: &mut App| workbench_api::open_settings(cx, Some("account"), None);
     crate::cloud::account_menu_rows(website_account().as_ref(), cloud_phase())
         .into_iter()
         .map(|row| match row {
             AccountRow::Separator => MenuEntry::Separator,
-            AccountRow::Header { name, email, plan } => MenuItem::new(name).description(email).icon(IconName::User).trailing_text(plan).on_select(page(pages::ACCOUNT)).into(),
+            AccountRow::Header { name, email, plan } => MenuItem::new(name).description(email).icon(IconName::User).trailing_text(plan).on_select(account).into(),
             AccountRow::Item { id, label, trailing, disabled } => {
                 let item = MenuItem::new(label).disabled(disabled);
                 let item = match trailing {
@@ -868,12 +872,11 @@ fn account_menu_entries() -> Vec<ui::MenuEntry> {
                 match id {
                     "open-github-repository" => item.icon(IconName::Github).on_select(|window, cx| window.dispatch_action(Box::new(workbench::OpenGithubRepository), cx)),
                     "stop-cloud-workspace" => item.icon(IconName::Stop).on_select(|_, cx| stop_cloud_workspace(cx)),
-                    "dashboard" => item.icon(IconName::House).external().on_select(page(pages::DASHBOARD)),
-                    "account" => item.icon(IconName::User).external().on_select(page(pages::ACCOUNT)),
-                    "billing" => item.icon(IconName::CreditCard).external().on_select(page(pages::BILLING)),
-                    "integrations" => item.icon(IconName::Github).external().on_select(page(pages::INTEGRATIONS)),
+                    "account" => item.icon(IconName::User).on_select(account),
+                    "billing" => item.icon(IconName::CreditCard).on_select(|_, _| dashboard::panel(pages::BILLING)),
+                    "integrations" => item.icon(IconName::Github).on_select(|_, _| dashboard::panel(pages::INTEGRATIONS)),
                     "settings" => item.icon(IconName::Settings).on_select(|_, cx| workbench_api::open_settings(cx, None, None)),
-                    "docs" => item.icon(IconName::BookOpen).external().on_select(page(pages::DOCS)),
+                    "docs" => item.icon(IconName::BookOpen).external().on_select(|_, _| open_website_page(pages::DOCS)),
                     "community" => item.icon(IconName::ChatBubbleText).external().on_select(|_, cx| cx.open_url(account::service_urls::COMMUNITY_URL)),
                     "shortcuts" => item.icon(IconName::Keyboard).on_select(|window, cx| window.dispatch_action(Box::new(workbench::ShowShortcuts), cx)),
                     "sign-in" => item.icon(IconName::SignIn).on_select(|_, _| go_to_sign_in()),
