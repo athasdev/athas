@@ -1,0 +1,44 @@
+name: Deploy Web App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "assets/**"
+      - "extensions/**"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "scripts/build-web.sh"
+      - "web/**"
+      - ".github/workflows/deploy-web-app.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-app
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'athasdev/athas'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web-release
+          cache-directories: target/tools
+      - name: Build the GPUI workbench
+        run: CARGO_BUILD_JOBS=3 scripts/build-web.sh --release
+      - name: Package the browser app
+        run: node web/package.mjs
+      - name: Deploy to Cloudflare
+        working-directory: web
+        run: npx --yes wrangler@4.149.0 deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

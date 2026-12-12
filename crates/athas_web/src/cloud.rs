@@ -21,7 +21,7 @@ pub const STARTING_POLL: Duration = Duration::from_secs(2);
 /// Pages of the website the web app links to; same-origin paths, since the app is served under
 /// `/app` on the website.
 pub mod pages {
-    pub const DASHBOARD: &str = "/dashboard";
+    pub const DASHBOARD: &str = "/dashboard/overview";
     pub const ACCOUNT: &str = "/dashboard/settings/account";
     pub const BILLING: &str = "/dashboard/settings/billing";
     pub const INTEGRATIONS: &str = "/dashboard/settings/integrations";

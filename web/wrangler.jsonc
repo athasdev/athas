@@ -1,0 +1,14 @@
+{
+  "name": "athas-web-app",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "../target/web/site",
+    "html_handling": "auto-trailing-slash"
+  },
+  "routes": [
+    { "pattern": "athas.dev/app", "zone_name": "athas.dev" },
+    { "pattern": "athas.dev/app/*", "zone_name": "athas.dev" }
+  ],
+  "workers_dev": false,
+  "preview_urls": false
+}
