@@ -249,7 +249,14 @@ jobs:
               '{version: $v, bundle: {resources: {($cli): "athas-cli.exe"}, windows: {wix: {version: $msi}}}}')"
           else
             bundles="deb,rpm,appimage"
-            extra="$(jq -nc --arg v "$VERSION" '{version: $v}')"
+            # athas-cli goes next to /usr/bin/athas, where the "Install the athas command" button
+            # looks for it. Not in the AppImage: it runs from a mount that goes away when Athas
+            # quits, so a command linked into it would break.
+            cli="$CARGO_TARGET_DIR/${{ matrix.target }}/release/athas-cli"
+            [ -z "${{ matrix.target }}" ] && cli="$CARGO_TARGET_DIR/release/athas-cli"
+            test -x "$cli"
+            extra="$(jq -nc --arg v "$VERSION" --arg cli "$cli" \
+              '{version: $v, bundle: {linux: {deb: {files: {"/usr/bin/athas-cli": $cli}}, rpm: {files: {"/usr/bin/athas-cli": $cli}}}}}')"
           fi
           args=(bundle --bundles "$bundles" --config "$extra")
           if [ -n "${TAURI_WINDOWS_SIGNING:-}" ]; then args+=(--config "$TAURI_WINDOWS_SIGNING"); fi
