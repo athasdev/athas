@@ -12,12 +12,10 @@ pub fn read() -> SystemAccessibility {
         if workspace.is_null() {
             return SystemAccessibility::default();
         }
-        let reduce_transparency: Bool = msg_send![workspace, accessibilityDisplayShouldReduceTransparency];
         let increase_contrast: Bool = msg_send![workspace, accessibilityDisplayShouldIncreaseContrast];
         let differentiate_without_color: Bool = msg_send![workspace, accessibilityDisplayShouldDifferentiateWithoutColor];
         let reduce_motion: Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
         SystemAccessibility {
-            reduce_transparency: reduce_transparency.as_bool(),
             increase_contrast: increase_contrast.as_bool(),
             differentiate_without_color: differentiate_without_color.as_bool(),
             reduce_motion: reduce_motion.as_bool(),

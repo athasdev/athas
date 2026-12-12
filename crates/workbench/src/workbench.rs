@@ -320,7 +320,6 @@ pub fn reload_keymap(cx: &mut App) {
 /// Applies the theme the settings ask for: the light or dark one of the system's appearance
 /// while syncing with the system, otherwise the chosen theme.
 pub fn apply_theme(appearance: Appearance, cx: &mut App) {
-    sync_glass(cx);
     let settings = settings::get(cx);
     let id = if settings.sync_system_theme {
         match appearance {
@@ -335,29 +334,6 @@ pub fn apply_theme(appearance: Appearance, cx: &mut App) {
     let target = theme::registry(cx).get(&id).map_or(appearance, |theme| theme.appearance);
     // Includes the themes installed extensions contribute.
     extensions::init_theme(cx, Some(&id), target, accent);
-}
-
-/// Window transparency as the settings and the system ask for it (`syncEffectiveWindowTransparency`):
-/// the Glass setting, unless the system reduces transparency, on macOS and Windows.
-pub fn sync_glass(cx: &mut App) -> bool {
-    let requested = cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).window_transparency);
-    let platform = matches!(Platform::current(), Platform::Mac | Platform::Windows);
-    // A launch that follows one which never quit opens opaque, whatever the setting says: a
-    // blurred window is drawn through the compositor, and that is what the crash reports from
-    // older integrated graphics name (#854). The setting is left alone, so the next clean start
-    // has glass back.
-    let on = requested && platform && !theme::accessibility(cx).reduce_transparency && !glass_withheld();
-    theme::set_glass(cx, on)
-}
-
-/// Whether glass is being held back after a launch that did not finish.
-pub fn glass_withheld() -> bool {
-    paths::safe_start::recovering()
-}
-
-/// The window's material: the desktop blurred through it with glass on, else opaque.
-pub fn background_appearance(cx: &App) -> gpui::WindowBackgroundAppearance {
-    if theme::glass(cx) { gpui::WindowBackgroundAppearance::Blurred } else { gpui::WindowBackgroundAppearance::Opaque }
 }
 
 pub fn apply_ui_settings(cx: &mut App) {
@@ -659,19 +635,12 @@ impl Workbench {
         // Another window of the tab group may have changed while this one was behind it.
         windows::set_front_window(window.window_handle().window_id(), cx);
         windows::set_toast_window(window.window_handle().window_id(), cx);
-        window.set_background_appearance(background_appearance(cx));
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 if theme::refresh_accessibility(cx) {
                     let appearance = if this.follow_system_appearance { appearance_of(window.appearance()) } else { cx.theme().appearance };
                     apply_theme(appearance, cx);
-                    cx.defer(|cx| {
-                        let appearance = background_appearance(cx);
-                        for handle in cx.windows() {
-                            handle.update(cx, |_, window, _| window.set_background_appearance(appearance)).ok();
-                        }
-                        cx.refresh_windows();
-                    });
+                    cx.refresh_windows();
                 }
                 windows::set_front_window(window.window_handle().window_id(), cx);
                 windows::set_toast_window(window.window_handle().window_id(), cx);
@@ -740,9 +709,7 @@ impl Workbench {
                 cx.theme().appearance
             };
             let before = cx.theme().id.clone();
-            let glass_before = theme::glass(cx);
             apply_theme(appearance, cx);
-            window.set_background_appearance(background_appearance(cx));
             apply_ui_settings(cx);
             if !this.tool_available(this.state.layout.sidebar_view, cx) {
                 this.state.layout.sidebar_view = SidebarView::Files;
@@ -753,7 +720,7 @@ impl Workbench {
             if cx.try_global::<keymap::ActiveKeymap>().is_some_and(|active| active.preset != preset) {
                 reload_keymap(cx);
             }
-            if cx.theme().id != before || theme::glass(cx) != glass_before {
+            if cx.theme().id != before {
                 cx.refresh_windows();
             }
             cx.notify();
@@ -2933,13 +2900,6 @@ impl Render for Workbench {
         self.publish_editor_index(window, cx);
         let theme = cx.theme().clone();
         let narrow = Self::is_narrow(window);
-        let fade_plane = if narrow && (self.sidebar_overlay_open || self.secondary.is_some()) {
-            theme.colors.surface
-        } else {
-            // The sidebar and the secondary column are on the window plane, beside the rail.
-            theme.colors.window
-        };
-        ui::set_sidebar_fade_plane(cx, fade_plane);
         // A full-screen editor group takes the whole workbench, sidebars included.
         let pane_fullscreen = self
             .fullscreen_group
@@ -3199,7 +3159,7 @@ impl Render for Workbench {
                 }
             })
             .overflow_hidden()
-            .bg(theme.colors.window)
+            .bg(theme.colors.surface)
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(theme.colors.foreground)

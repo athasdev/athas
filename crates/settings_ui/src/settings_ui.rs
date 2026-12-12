@@ -1767,7 +1767,7 @@ impl SettingsView {
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(narrow, |this| this.w_full())
-            .when(!narrow && in_window, |this| this.w(px(208.)).h_full().bg(colors.window))
+            .when(!narrow && in_window, |this| this.w(px(208.)).h_full().bg(colors.surface))
             // In the workbench the pane around it sets the surface and the width.
             .when(!in_window, |this| this.size_full().min_h_0())
             .when(!in_window, |this| {

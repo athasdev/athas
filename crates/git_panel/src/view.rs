@@ -307,7 +307,7 @@ impl GitPanel {
             .pb(px(8.))
             .gap(px(2.))
             .children(rows);
-        ui::faded_scroll(list, &self.history_scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
+        ui::faded_scroll(list, &self.history_scroll, ui::plane_color(ui::Plane::Page, cx)).flex_1().into_any_element()
     }
 
     /// The Changes buttons: the filter behind its button, then Compare.
@@ -1167,8 +1167,6 @@ impl Render for GitPanel {
         div()
             .id("git-panel")
             .track_focus(&self.focus_handle)
-            // No fill of its own: it sits on the sidebar like the other tools. A surface fill
-            // made it a darker box than Files with glass on, where surface is the more opaque.
             .flex()
             .flex_col()
             .flex_1()

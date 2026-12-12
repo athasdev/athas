@@ -221,7 +221,7 @@ impl RenderOnce for SidebarListItem {
         };
         let has_hover_trailing = self.hover_trailing.is_some();
         let outline = self.active && theme::accessibility(cx).differentiate_without_color;
-        let raised_pill = self.on_page && !theme::glass(cx);
+        let raised_pill = self.on_page;
         let hover_fill = settings::sidebar_fills_on_hover(cx);
         let fill = sidebar_hover_fill(cx);
 
@@ -357,7 +357,6 @@ pub fn sidebar_hover_fill(cx: &App) -> gpui::Hsla {
 pub fn sidebar_row<E: Styled + InteractiveElement>(row: E, active: bool, emphasized: bool, cx: &App) -> E {
     let theme = cx.theme();
     let colors = &theme.colors;
-    let raised_pill = !theme::glass(cx);
     let foreground = colors.foreground;
     if !active {
         let row = row.text_color(colors.muted_foreground);
@@ -368,12 +367,8 @@ pub fn sidebar_row<E: Styled + InteractiveElement>(row: E, active: bool, emphasi
         return row.hover(move |style| style.text_color(foreground));
     }
     let row = row.text_color(foreground);
-    match (emphasized, raised_pill) {
-        (true, true) => row.bg(colors.selected_emphasized).shadow(theme.shadows.raised_inset.clone()),
-        (true, false) => row.bg(colors.selected_emphasized),
-        (false, true) => row.bg(colors.raised).shadow(theme.shadows.raised_inset.clone()),
-        (false, false) => row.bg(colors.selected),
-    }
+    let fill = if emphasized { colors.selected_emphasized } else { colors.raised };
+    row.bg(fill).shadow(theme.shadows.raised_inset.clone())
 }
 
 /// A list's quiet title, such as "Sessions", with its actions at the end.

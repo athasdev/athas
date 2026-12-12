@@ -107,21 +107,6 @@ struct KeyBinders(Vec<(&'static str, fn(&mut gpui::App))>);
 
 impl gpui::Global for KeyBinders {}
 
-#[derive(Clone, Copy, Default)]
-pub struct SidebarFadePlane(pub gpui::Hsla);
-
-impl gpui::Global for SidebarFadePlane {}
-
-pub fn set_sidebar_fade_plane(cx: &mut gpui::App, color: gpui::Hsla) {
-    cx.default_global::<SidebarFadePlane>().0 = color;
-}
-
-pub fn sidebar_fade_plane(cx: &gpui::App) -> gpui::Hsla {
-    cx.try_global::<SidebarFadePlane>()
-        .map(|plane| plane.0)
-        .unwrap_or_else(|| theme::ActiveTheme::theme(cx).colors.background)
-}
-
 /// Binds a crate's keys the first time it asks, and again whenever the keymap reloads.
 pub fn bind_keys_once(cx: &mut gpui::App, owner: &'static str, bind: fn(&mut gpui::App)) {
     let binders = cx.default_global::<KeyBinders>();

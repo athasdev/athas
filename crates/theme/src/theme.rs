@@ -7,7 +7,6 @@
 
 mod accessibility;
 mod color;
-mod glass;
 pub mod theme_file;
 
 use std::{
@@ -20,7 +19,6 @@ use serde::{Deserialize, Serialize};
 
 pub use accessibility::{SystemAccessibility, accessibility, refresh_accessibility, set_accessibility_reader};
 pub use color::{mix, parse_color, with_alpha};
-pub use glass::{activate, glass, options, set_glass};
 use theme_file::{ThemeData, normalize_theme_colors};
 use color::{TRANSPARENT, black, readable_on, white};
 
@@ -60,9 +58,6 @@ struct ThemeVariantFile {
 /// The planes of the workbench, from recessed to floating, and the tokens drawn on them.
 #[derive(Clone, Debug)]
 pub struct ThemeColors {
-    /// The window plane the workbench sits on: the surface, or a light tint of it over the
-    /// desktop with window transparency on.
-    pub window: Hsla,
     /// Chrome: the page around the workbench island, with the rail and the sidebar on it.
     pub surface: Hsla,
     /// Content: the editor and document areas.
@@ -237,7 +232,6 @@ impl Theme {
             .collect();
 
         let colors = ThemeColors {
-            window: surface.into(),
             surface: surface.into(),
             background: background.into(),
             raised: raised.into(),
@@ -465,6 +459,14 @@ fn log_error(error: &anyhow::Error) {
 pub struct GlobalTheme(pub Arc<Theme>);
 
 impl Global for GlobalTheme {}
+
+pub fn options(system_accent: Option<Rgba>, cx: &App) -> ThemeOptions {
+    ThemeOptions { system_accent, increase_contrast: accessibility(cx).increase_contrast }
+}
+
+pub fn activate(theme: Arc<Theme>, cx: &mut App) {
+    cx.set_global(GlobalTheme(theme));
+}
 
 pub trait ActiveTheme {
     fn theme(&self) -> &Arc<Theme>;

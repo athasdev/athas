@@ -119,15 +119,11 @@ impl FadePlane {
 }
 
 /// The colour a scrolling area fades into, by the plane it sits on.
-///
-/// `Page` is the chrome the sidebar and its panels sit on, which is not always the same colour:
-/// the workbench publishes it ([`crate::sidebar_fade_plane`]), because a sidebar sliding over
-/// the content in a narrow window is over a different grey than one docked beside it.
 pub fn plane_color(plane: crate::Plane, cx: &gpui::App) -> Hsla {
     let colors = &theme::ActiveTheme::theme(cx).colors;
     match plane {
         crate::Plane::Content => colors.background,
-        crate::Plane::Page => crate::sidebar_fade_plane(cx),
+        crate::Plane::Page => colors.surface,
         crate::Plane::Overlay => colors.overlay,
     }
 }

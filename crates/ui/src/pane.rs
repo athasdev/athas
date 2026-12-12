@@ -25,7 +25,7 @@ pub fn island(cx: &App) -> Div {
 
 /// The workbench's inner frame: the sidebar and the centre share one surface inside the window
 /// chrome, as a single rounded panel with a hairline border. The window around it (the activity
-/// bar, the title strip) stays on `colors.window`.
+/// bar, the title strip) stays on `colors.surface`.
 pub fn shell(cx: &App, border_width: gpui::Pixels) -> Div {
     let theme = cx.theme();
     div()

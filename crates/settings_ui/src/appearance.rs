@@ -1,6 +1,6 @@
 //! The appearance picker at the top of Appearance > Theme, also the welcome's first step
-//! (`appearance/appearance-choices.tsx`, `theme-previews.tsx`): the color scheme and interface
-//! style as two segmented controls, and the themes as a tight grid of swatches, each drawn in the
+//! (`appearance/appearance-choices.tsx`, `theme-previews.tsx`): the color scheme as a
+//! segmented control, and the themes as a tight grid of swatches, each drawn in the
 //! theme's own editor colors.
 
 use std::cell::RefCell;
@@ -275,20 +275,8 @@ pub fn theme_choices(cx: &App) -> AnyElement {
             set_scheme(scheme, cx);
         }
     });
-    let styles = Tabs::new(
-        "appearance-style",
-        vec![TabsTrigger::new("classic", "Classic"), TabsTrigger::new("glass", "Glass")],
-        if settings.window_transparency { "glass" } else { "classic" },
-    )
-    .size(ui::TabsSize::Medium)
-    .on_change(|value, _, cx| {
-        let glass = value.as_ref() == "glass";
-        settings::update(cx, |settings| settings.window_transparency = glass);
-    });
 
-    let mut rows = vec![
-        div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(schemes).child(styles).into_any_element(),
-    ];
+    let mut rows = vec![schemes.into_any_element()];
     if settings.sync_system_theme {
         rows.push(theme_grid(Some((IconName::Sun, "Light")), "autoThemeLight", false, cx));
         rows.push(theme_grid(Some((IconName::Moon, "Dark")), "autoThemeDark", true, cx));

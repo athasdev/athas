@@ -112,8 +112,6 @@ impl DetachedContent {
         }
     }
 
-    /// Workbench windows sit on the window plane, see-through with glass; the others are one
-    /// opaque document (`plane` of `DetachedWindowShell`).
     /// Whether the view runs to the window's top and the title bar is only an invisible drag
     /// strip over it (Settings, whose sidebar sits under the traffic lights).
     pub fn overlays_title_bar(&self) -> bool {
@@ -337,9 +335,7 @@ impl DetachedWindow {
         };
         window.focus(&focus, cx);
         window.set_window_title(&content.window_title());
-        window.set_background_appearance(Self::background(&content, cx));
-        subscriptions.push(cx.observe_global_in::<settings::SettingsStore>(window, |this, window, cx| {
-            window.set_background_appearance(Self::background(&this.content, cx));
+        subscriptions.push(cx.observe_global_in::<settings::SettingsStore>(window, |_, _, cx| {
             ui::scale::set_zoom(ui::scale::from_setting(settings::get(cx).zoom_level), cx);
             cx.notify();
         }));
@@ -399,10 +395,6 @@ impl DetachedWindow {
     /// Draws the window chrome of another platform, for previews.
     pub fn set_platform(&mut self, platform: Platform) {
         self.platform = platform;
-    }
-
-    fn background(content: &DetachedContent, cx: &App) -> gpui::WindowBackgroundAppearance {
-        if content.on_window_plane() { crate::background_appearance(cx) } else { gpui::WindowBackgroundAppearance::Opaque }
     }
 
     fn render_title_bar(&self, maximized: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -533,7 +525,7 @@ impl Render for DetachedWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(if plane { colors.window } else { colors.background })
+            .bg(if plane { colors.surface } else { colors.background })
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(colors.foreground)

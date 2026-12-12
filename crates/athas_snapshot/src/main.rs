@@ -615,13 +615,12 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// `ATHAS_SNAPSHOT_ACCESSIBILITY=increase-contrast,reduce-transparency,differentiate-without-color,reduce-motion`
+/// `ATHAS_SNAPSHOT_ACCESSIBILITY=increase-contrast,differentiate-without-color,reduce-motion`
 /// stands in for the system's accessibility display options.
 fn snapshot_accessibility() -> theme::SystemAccessibility {
     let options = std::env::var("ATHAS_SNAPSHOT_ACCESSIBILITY").unwrap_or_default();
     let has = |name: &str| options.split(',').any(|option| option.trim() == name);
     theme::SystemAccessibility {
-        reduce_transparency: has("reduce-transparency"),
         increase_contrast: has("increase-contrast"),
         differentiate_without_color: has("differentiate-without-color"),
         reduce_motion: has("reduce-motion"),

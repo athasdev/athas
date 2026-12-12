@@ -184,7 +184,6 @@ pub static SETTING_DEFS: &[SettingDef] = &[
     SettingDef { tab: "account", section: Some("Shared Items"), label: "Shared Items", description: Some("Manage shared links, visibility, and live updates"), key: None, kind: SettingKind::View },
     SettingDef { tab: "team", section: Some("Integration Allowlist"), label: "Integration Allowlist", description: Some("Approved integration IDs for enterprise-managed environments"), key: None, kind: SettingKind::View },
     SettingDef { tab: "appearance", section: Some("Theme"), label: "Color Scheme", description: Some("Follow the OS appearance, or always use a light or dark theme"), key: None, kind: SettingKind::View },
-    SettingDef { tab: "appearance", section: Some("Theme"), label: "Interface Style", description: Some("Classic opaque windows or glass with translucent chrome"), key: None, kind: SettingKind::View },
     SettingDef { tab: "appearance", section: Some("Theme"), label: "Theme", description: Some("Color theme for the current scheme"), key: None, kind: SettingKind::View },
     SettingDef { tab: "appearance", section: Some("Theme"), label: "Light Theme", description: Some("Theme to use while the operating system is in light appearance"), key: None, kind: SettingKind::View },
     SettingDef { tab: "appearance", section: Some("Theme"), label: "Dark Theme", description: Some("Theme to use while the operating system is in dark appearance"), key: None, kind: SettingKind::View },

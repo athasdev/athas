@@ -215,8 +215,6 @@ pub struct Settings {
     pub native_menu_bar: bool,
     #[serde(rename = "compactMenuBar")]
     pub compact_menu_bar: bool,
-    #[serde(rename = "windowTransparency")]
-    pub window_transparency: bool,
     #[serde(rename = "openFoldersInNewWindow")]
     pub open_folders_in_new_window: bool,
     #[serde(rename = "aiProviderId")]
@@ -506,7 +504,6 @@ impl Default for Settings {
             auto_theme_dark: "athas-dark".into(),
             native_menu_bar: false,
             compact_menu_bar: true,
-            window_transparency: false,
             open_folders_in_new_window: true,
             ai_provider_id: "athas".into(),
             ai_model_id: "auto".into(),

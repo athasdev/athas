@@ -16,9 +16,6 @@ use crate::{Drag, Workbench};
 /// A tool that floats over the centre in a narrow window: the sidebar, or the secondary column. It lies
 /// inside the shell, flush with its edges, so the title row and its sidebar toggle stay above it
 /// and take their own clicks (#817), and a press on the backdrop behind it puts it away.
-///
-/// Solid even with glass on, and with a shadow: it floats over the centre, not the desktop, and a
-/// see-through surface showed the editor's text under the tool.
 pub(crate) fn narrow_overlay(
     id: &'static str,
     width: Pixels,

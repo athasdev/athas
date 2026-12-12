@@ -6640,8 +6640,6 @@ name = "paths"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
- "libc",
- "tempfile",
 ]
 
 [[package]]

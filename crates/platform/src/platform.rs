@@ -107,9 +107,6 @@ pub fn startup(argv: &[String]) -> Startup {
     if !requests.is_empty() {
         sender.unbounded_send(OpenEvent::Requests(requests)).ok();
     }
-    // This copy is the one that will draw: note the launch, so the next one knows whether this
-    // one finished.
-    paths::safe_start::begin();
     Startup::Primary(Primary { sender, receiver })
 }
 
@@ -186,7 +183,6 @@ impl Primary {
             }
             window_state::flush(cx);
             windows::flush(cx);
-            paths::safe_start::finished();
             async {}
         })
         .detach();
@@ -204,11 +200,6 @@ impl Primary {
         .detach();
         #[cfg(feature = "dev-bridge")]
         dev_bridge::start(cx);
-        // The launch before this one never quit, so the window is opaque this time. Say so once,
-        // rather than leave a setting looking as though it stopped working.
-        if paths::safe_start::recovering() {
-            notifications::info(cx, "Athas closed unexpectedly last time, so the window is opaque this run. Glass comes back at the next clean start.");
-        }
         updater::start_background_checks(cx);
         true
     }

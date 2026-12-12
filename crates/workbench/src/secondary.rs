@@ -94,7 +94,7 @@ pub(crate) fn list(id: &'static str, rows: Vec<AnyElement>, empty: EmptyState, s
         .pb(px(8.))
         .gap(px(2.))
         .children(rows);
-    ui::faded_scroll(body, scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
+    ui::faded_scroll(body, scroll, ui::plane_color(ui::Plane::Page, cx)).flex_1().into_any_element()
 }
 
 fn heading(label: impl Into<gpui::SharedString>, colour: gpui::Hsla) -> AnyElement {
