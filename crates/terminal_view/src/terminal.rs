@@ -540,9 +540,11 @@ impl Terminal {
         (line >= -(term.grid().history_size() as i64) && line < term.screen_lines() as i64).then_some(Line(line as i32))
     }
 
-    /// The text from the start of the last command's output to the next prompt
-    /// (`getLastCommandOutput`); `None` without shell integration.
-    pub fn last_command_output(&self) -> Option<String> {
+    pub fn selection_or_last_command_output(&self) -> Option<String> {
+        if let Some(text) = self.selection_text() {
+            return Some(text);
+        }
+
         let marks = &self.commands;
         let index = marks.commands.iter().rposition(|command| command.output.is_some())?;
         let command = &marks.commands[index];
@@ -890,6 +892,31 @@ mod tests {
         let mut marks = ShellMarks::default();
         parser.advance(&mut marks, bytes);
         marks.marks
+    }
+
+    #[test]
+    fn copy_prefers_selected_cells_over_command_output() {
+        struct TestPty;
+        impl Pty for TestPty {
+            fn resize(&self, _: PtySize) {}
+            fn foreground_process_name(&self) -> Option<String> {
+                None
+            }
+        }
+
+        let (mut terminal, _events) =
+            Terminal::spawn_configured(String::new(), PathBuf::new(), TermOptions::default(), crate::colors::test_palette(), |_, _| {
+                Ok(Box::new(TestPty))
+            })
+            .unwrap();
+        terminal.write_output(b"first line\r\nsecond line\r\n");
+        terminal.commands.record(&ShellMark::CommandStarted, 0);
+        terminal.commands.record(&ShellMark::PromptStarted, 2);
+        terminal.start_selection(AlacPoint::new(Line(1), Column(0)), Side::Left, SelectionType::Simple);
+        terminal.update_selection(AlacPoint::new(Line(1), Column(5)), Side::Right);
+        assert_eq!(terminal.selection_or_last_command_output().as_deref(), Some("second"));
+        terminal.clear_selection();
+        assert_eq!(terminal.selection_or_last_command_output().as_deref(), Some("first line\nsecond line"));
     }
 
     #[cfg(unix)]
