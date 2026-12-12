@@ -100,7 +100,7 @@ jobs:
         run: cargo check --locked -p athas
 
       - name: Test Windows window restoration
-        run: cargo test --locked -p platform --lib -- windows::tests::
+        run: cargo test --locked -p platform --lib -- windows::tests
 
   wasm:
     name: Check the web build (wasm)
