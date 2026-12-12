@@ -1,7 +1,11 @@
 //! A diff as the view draws it, worked out without touching git or the UI: files, hunks, the
 //! rows of the unified and split layouts, word highlights and the patches hunk actions apply.
 
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 /// Diffs longer than this many lines are cut, as Athas does, to keep the view responsive.
 pub const MAX_LINES: usize = 20_000;
@@ -255,9 +259,15 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 /// Comparing more token pairs than this falls back to trimming the common start and end.
 const MAX_WORD_PAIRS: usize = 40_000;
 
+/// Lines longer than this get no word highlights: comparing them costs more than it shows.
+const MAX_WORD_DIFF_LENGTH: usize = 1000;
+
 /// The byte ranges that differ between a removed line and the added line that replaced it.
 /// Lines with nothing in common get no highlights: the whole line is the change.
 pub fn word_changes(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    if old.len() > MAX_WORD_DIFF_LENGTH || new.len() > MAX_WORD_DIFF_LENGTH {
+        return (Vec::new(), Vec::new());
+    }
     let (old_tokens, new_tokens) = (tokens(old), tokens(new));
     let text = |source: &str, range: &Range<usize>| source[range.clone()].to_string();
     let old_words: Vec<String> = old_tokens.iter().map(|range| text(old, range)).collect();
@@ -316,7 +326,21 @@ pub fn word_changes(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize
     if shared == 0 {
         return (Vec::new(), Vec::new());
     }
-    (changed_ranges(&old_tokens, &old_same), changed_ranges(&new_tokens, &new_same))
+    (join_close(changed_ranges(&old_tokens, &old_same), old), join_close(changed_ranges(&new_tokens, &new_same), new))
+}
+
+/// Changed ranges parted only by a separator (`, `, `.`, a space) become one, so `f(a, b)` →
+/// `f(c, d)` reads as one change rather than a string of fragments.
+fn join_close(ranges: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
+    let separator = |between: &str| between.chars().count() <= 2 && !between.chars().any(char::is_alphanumeric);
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match out.last_mut() {
+            Some(last) if separator(&text[last.end..range.start]) => last.end = range.end,
+            _ => out.push(range),
+        }
+    }
+    out
 }
 
 /// Adjacent changed tokens merged into ranges.
@@ -380,8 +404,7 @@ pub enum Notice {
 pub enum Row {
     /// A file's header in a multi-file diff.
     File { file: usize },
-    Hunk { file: usize, hunk: usize },
-    /// Unchanged lines folded away; `gap` counts from 0 before the first hunk.
+    /// Unchanged lines still folded away; `gap` counts from 0 before the first hunk.
     Gap { file: usize, gap: usize, lines: u32 },
     Line { file: usize, hunk: Option<usize>, cell: Cell },
     Split { file: usize, hunk: Option<usize>, left: Option<Cell>, right: Option<Cell> },
@@ -392,11 +415,17 @@ impl Row {
     pub fn file(&self) -> usize {
         match self {
             Row::File { file }
-            | Row::Hunk { file, .. }
             | Row::Gap { file, .. }
             | Row::Line { file, .. }
             | Row::Split { file, .. }
             | Row::Notice { file, .. } => *file,
+        }
+    }
+
+    pub fn hunk(&self) -> Option<usize> {
+        match self {
+            Row::Line { hunk, .. } | Row::Split { hunk, .. } => *hunk,
+            _ => None,
         }
     }
 }
@@ -405,8 +434,38 @@ impl Row {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folds {
     pub collapsed_files: HashSet<usize>,
-    pub collapsed_hunks: HashSet<(usize, usize)>,
-    pub expanded_gaps: HashSet<(usize, usize)>,
+    pub revealed: HashMap<(usize, usize), Reveal>,
+}
+
+/// How many unchanged lines of a gap are shown: `top` continue the hunk above it, `bottom` lead
+/// into the hunk below.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reveal {
+    pub top: u32,
+    pub bottom: u32,
+}
+
+/// The lines one press of a gap's expand button shows.
+pub const EXPAND_STEP: u32 = 100;
+/// A gap hiding no more lines than this is shown instead: a fold costs a row of its own.
+const FOLD_THRESHOLD: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expand {
+    Up,
+    Down,
+    All,
+}
+
+impl Folds {
+    pub fn expand(&mut self, file: usize, gap: usize, expand: Expand) {
+        let reveal = self.revealed.entry((file, gap)).or_default();
+        match expand {
+            Expand::Up => reveal.bottom = reveal.bottom.saturating_add(EXPAND_STEP),
+            Expand::Down => reveal.top = reveal.top.saturating_add(EXPAND_STEP),
+            Expand::All => reveal.top = u32::MAX,
+        }
+    }
 }
 
 /// The unchanged lines before hunk `gap` (or after the last hunk when `gap == hunks.len()`):
@@ -503,24 +562,29 @@ pub fn build_rows(files: &[FileDiff], layout: Layout, folds: &Folds, multi_file:
         for gap in 0..=hunks.len() {
             // The folded lines before this hunk (or after the last), when the file text is known.
             if has_text && let Some((old_from, new_from, lines)) = gap_range(hunks, gap, old_total, new_total) {
-                if folds.expanded_gaps.contains(&(file_index, gap)) {
-                    for offset in 0..lines {
+                let push_context = |rows: &mut Vec<Row>, offsets: Range<u32>| {
+                    for offset in offsets {
                         let text = new_text
                             .as_ref()
                             .and_then(|text| text.get((new_from + offset - 1) as usize))
                             .or_else(|| old_text.as_ref().and_then(|text| text.get((old_from + offset - 1) as usize)))
                             .map_or("", String::as_str);
-                        push_cell(&mut rows, layout, file_index, None, context_cell(text, old_from + offset, new_from + offset));
+                        push_cell(rows, layout, file_index, None, context_cell(text, old_from + offset, new_from + offset));
                     }
+                };
+                let reveal = folds.revealed.get(&(file_index, gap)).copied().unwrap_or_default();
+                let top = reveal.top.min(lines);
+                let bottom = reveal.bottom.min(lines - top);
+                let hidden = lines - top - bottom;
+                if hidden <= FOLD_THRESHOLD {
+                    push_context(&mut rows, 0..lines);
                 } else {
-                    rows.push(Row::Gap { file: file_index, gap, lines });
+                    push_context(&mut rows, 0..top);
+                    rows.push(Row::Gap { file: file_index, gap, lines: hidden });
+                    push_context(&mut rows, lines - bottom..lines);
                 }
             }
             let Some(hunk) = hunks.get(gap) else { break };
-            rows.push(Row::Hunk { file: file_index, hunk: gap });
-            if folds.collapsed_hunks.contains(&(file_index, gap)) {
-                continue;
-            }
             push_hunk(&mut rows, layout, file_index, gap, hunk);
         }
         if file.truncated {
@@ -569,9 +633,38 @@ fn push_hunk(rows: &mut Vec<Row>, layout: Layout, file: usize, hunk_index: usize
     }
 }
 
-/// Where each hunk header sits among the rows, in order: what hunk navigation steps through.
+/// The first row of each hunk, in order: what hunk navigation steps through.
 pub fn hunk_rows(rows: &[Row]) -> Vec<usize> {
-    rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Hunk { .. })).map(|(index, _)| index).collect()
+    let mut previous = None;
+    let mut out = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let hunk = row.hunk().map(|hunk| (row.file(), hunk));
+        if hunk.is_some() && hunk != previous {
+            out.push(index);
+        }
+        previous = hunk;
+    }
+    out
+}
+
+/// The first changed row of each hunk, in order.
+pub fn action_rows(rows: &[Row]) -> Vec<usize> {
+    let changed = |cell: &Option<Cell>| cell.as_ref().is_some_and(|cell| matches!(cell.kind, LineKind::Added | LineKind::Removed));
+    let mut seen = None;
+    let mut out = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let is_change = match row {
+            Row::Line { cell, .. } => matches!(cell.kind, LineKind::Added | LineKind::Removed),
+            Row::Split { left, right, .. } => changed(left) || changed(right),
+            _ => false,
+        };
+        let hunk = row.hunk().map(|hunk| (row.file(), hunk));
+        if is_change && hunk.is_some() && hunk != seen {
+            out.push(index);
+            seen = hunk;
+        }
+    }
+    out
 }
 
 /// The hunk row after (or before) `from`, wrapping around.
@@ -671,31 +764,69 @@ mod tests {
         let (old, new) = word_changes("naïve café", "naïve cafés");
         assert_eq!((old.len(), new.len()), (1, 1));
         assert_eq!(&"naïve cafés"[new[0].clone()], "cafés");
+
+        // Changes one character apart read as one.
+        let (old, new) = word_changes("call(alpha, beta) + rest", "call(gamma, delta) + rest");
+        assert_eq!(&"call(alpha, beta) + rest"[old[0].clone()], "alpha, beta");
+        assert_eq!(&"call(gamma, delta) + rest"[new[0].clone()], "gamma, delta");
+
+        let long = "x ".repeat(600);
+        assert_eq!(word_changes(&format!("{long}a"), &format!("{long}b")), (Vec::new(), Vec::new()));
     }
 
     #[test]
     fn builds_unified_rows_with_folded_gaps() {
         let files = vec![text_file(vec![sample_hunk()], 10, 11)];
         let rows = build_rows(&files, Layout::Unified, &Folds::default(), false);
-        assert_eq!(rows[0], Row::Gap { file: 0, gap: 0, lines: 1 });
-        assert_eq!(rows[1], Row::Hunk { file: 0, hunk: 0 });
+        let Row::Line { cell, hunk: None, .. } = &rows[0] else { panic!("a one-line gap is shown, not folded: {:?}", rows[0]) };
+        assert_eq!((&*cell.text, cell.old, cell.new), ("line 1", Some(1), Some(1)));
         let lines: Vec<LineKind> = rows.iter().filter_map(|row| match row {
-            Row::Line { cell, .. } => Some(cell.kind),
+            Row::Line { hunk: Some(_), cell, .. } => Some(cell.kind),
             _ => None,
         }).collect();
         assert_eq!(lines.len(), 6, "the no-newline note is not a row");
         assert_eq!(rows.last(), Some(&Row::Gap { file: 0, gap: 1, lines: 6 }));
-        let Row::Line { cell, .. } = &rows[3] else { panic!() };
+        assert_eq!(hunk_rows(&rows), vec![1]);
+        assert_eq!(action_rows(&rows), vec![2]);
+        let Row::Line { cell, .. } = &rows[2] else { panic!() };
         assert_eq!(cell.words, vec![12..21]);
+    }
+
+    #[test]
+    fn a_gap_unfolds_from_either_end_in_steps() {
+        let lines = |rows: &[Row]| -> Vec<Option<u32>> {
+            rows.iter()
+                .map(|row| match row {
+                    Row::Line { hunk: None, cell, .. } => cell.new,
+                    Row::Gap { lines, .. } => Some(1000 + lines),
+                    _ => None,
+                })
+                .collect()
+        };
+        let hunk = |start: u32| Hunk {
+            header: format!("@@ -{start},1 +{start},1 @@"),
+            old_start: start,
+            old_lines: 1,
+            new_start: start,
+            new_lines: 1,
+            lines: vec![line(LineKind::Removed, Some(start), None, "a"), line(LineKind::Added, None, Some(start), "b")],
+        };
+        let files = vec![text_file(vec![hunk(1), hunk(300)], 300, 300)];
+        let gap = |folds: &Folds| build_rows(&files, Layout::Unified, folds, false).into_iter().skip(2).take_while(|row| row.hunk().is_none()).collect::<Vec<_>>();
 
         let mut folds = Folds::default();
-        folds.expanded_gaps.insert((0, 0));
-        folds.collapsed_hunks.insert((0, 0));
-        let rows = build_rows(&files, Layout::Unified, &folds, false);
-        let Row::Line { cell, hunk: None, .. } = &rows[0] else { panic!("{:?}", rows[0]) };
-        assert_eq!((&*cell.text, cell.old, cell.new), ("line 1", Some(1), Some(1)));
-        assert_eq!(rows[1], Row::Hunk { file: 0, hunk: 0 });
-        assert_eq!(rows[2], Row::Gap { file: 0, gap: 1, lines: 6 });
+        assert_eq!(lines(&gap(&folds)), [Some(1298)]);
+        folds.expand(0, 1, Expand::Down);
+        folds.expand(0, 1, Expand::Up);
+        let rows = gap(&folds);
+        assert_eq!(rows.len(), 201);
+        assert_eq!(lines(&rows)[..2], [Some(2), Some(3)]);
+        assert_eq!(lines(&rows)[100], Some(1098));
+        assert_eq!(lines(&rows)[200], Some(299));
+        folds.expand(0, 1, Expand::Down);
+        assert_eq!(gap(&folds).len(), 298, "a last hidden line is shown rather than folded");
+        folds.expand(0, 1, Expand::All);
+        assert!(gap(&folds).iter().all(|row| matches!(row, Row::Line { .. })));
     }
 
     #[test]
@@ -721,7 +852,7 @@ mod tests {
                 (None, Some(Added)),
             ]
         );
-        assert_eq!(rows[0], Row::Hunk { file: 0, hunk: 0 }, "no gaps without the file text");
+        assert!(rows.iter().all(|row| row.hunk() == Some(0)), "no gaps without the file text");
     }
 
     #[test]
