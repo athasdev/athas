@@ -144,7 +144,7 @@ fn string_or_none(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(String::from)
 }
 
-fn parse_user(value: Option<&Value>) -> Option<WebsiteUser> {
+pub(crate) fn parse_user(value: Option<&Value>) -> Option<WebsiteUser> {
     let user = value?.as_object()?;
     Some(WebsiteUser {
         id: user.get("id")?.as_f64().map(|id| id as i64)?,

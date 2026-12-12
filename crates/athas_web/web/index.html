@@ -49,6 +49,53 @@
         </dialog>
         <script>
             const dialog = document.querySelector("dialog");
+            window.athasAccountRequest = async (method, path, body, done) => {
+                let text = "", error = "";
+                try {
+                    const response = await fetch(path, {
+                        method, cache: "no-store",
+                        ...(body ? {body, headers: {"Content-Type": "application/json"}} : {}),
+                    });
+                    const result = await response.json();
+                    if (!response.ok) error = result.error || "Could not update your account.";
+                    else text = JSON.stringify(result);
+                } catch {
+                    error = "Could not reach Athas. Please try again.";
+                }
+                done(text, error);
+            };
+            const panel = new URLSearchParams(location.search).get("panel");
+            if (panel?.startsWith("/dashboard/settings/integrations?")) {
+                const key = sessionStorage.getItem("athas.github.return");
+                if (key) {
+                    sessionStorage.removeItem("athas.github.return");
+                    const channel = new BroadcastChannel(key);
+                    channel.postMessage(new URL(panel, location.origin).searchParams.has("error"));
+                    channel.close();
+                    window.close();
+                }
+            }
+            window.athasConnectGithub = done => {
+                const tab = window.open("about:blank", "_blank");
+                if (!tab) return queueMicrotask(() => done("Allow pop-ups to connect GitHub."));
+                tab.opener = null;
+                const key = crypto.randomUUID();
+                const channel = new BroadcastChannel(key);
+                tab.sessionStorage.setItem("athas.github.return", key);
+                let finished = false;
+                const finish = message => {
+                    if (finished) return;
+                    finished = true;
+                    clearInterval(timer);
+                    channel.close();
+                    done(message);
+                };
+                const timer = setInterval(() => {
+                    if (tab.closed) finish("");
+                }, 1000);
+                channel.onmessage = event => finish(event.data ? "GitHub authorization was not completed." : "");
+                tab.location.replace("/api/integrations/github/connect");
+            };
             window.athasAccountSummary = async done => {
                 let text = "";
                 try {
@@ -102,7 +149,7 @@
             window.athasAccountPanel = (path, close) => {
                 if (!path.startsWith("/dashboard/")) return queueMicrotask(close);
                 const url = new URL(path, location.origin);
-                if (url.origin !== location.origin || url.pathname === "/dashboard/settings/billing" || !/^\/dashboard\/(settings\/[a-z]+|sessions(\/[\w-]+)?)$/.test(url.pathname)) {
+                if (url.origin !== location.origin || /^\/dashboard\/settings\/(account|profile|billing|integrations)$/.test(url.pathname) || !/^\/dashboard\/(settings\/[a-z]+|sessions(\/[\w-]+)?)$/.test(url.pathname)) {
                     queueMicrotask(close);
                     return;
                 }

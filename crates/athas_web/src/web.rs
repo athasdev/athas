@@ -22,6 +22,8 @@ use crate::{Events, RemoteFs, Transport};
 
 mod billing;
 mod dashboard;
+mod integrations;
+mod profile;
 
 const RETRY_DELAYS_MS: [i32; 5] = [500, 1000, 2000, 5000, 10_000];
 const PING_INTERVAL: Duration = Duration::from_secs(25);
@@ -828,7 +830,7 @@ fn install_web_chrome(cx: &mut App) {
             gate_action: Rc::new(|cx| match website_account() {
                 None | Some(WebsiteAccount::SignedOut) => go_to_sign_in(),
                 Some(WebsiteAccount::SignedIn { cloud_editor: false, .. }) => billing::open(cx),
-                Some(WebsiteAccount::SignedIn { .. }) => dashboard::panel(crate::cloud::pages::INTEGRATIONS),
+                Some(WebsiteAccount::SignedIn { .. }) => integrations::open(cx),
             }),
             open_workspace: Rc::new(|_| {
                 CLOUD.with_borrow(|cloud| {
@@ -875,7 +877,7 @@ fn account_menu_entries() -> Vec<ui::MenuEntry> {
                     "stop-cloud-workspace" => item.icon(IconName::Stop).on_select(|_, cx| stop_cloud_workspace(cx)),
                     "account" => item.icon(IconName::User).on_select(account),
                     "billing" => item.icon(IconName::CreditCard).on_select(|_, cx| billing::open(cx)),
-                    "integrations" => item.icon(IconName::Github).on_select(|_, _| dashboard::panel(pages::INTEGRATIONS)),
+                    "integrations" => item.icon(IconName::Github).on_select(|_, cx| integrations::open(cx)),
                     "settings" => item.icon(IconName::Settings).on_select(|_, cx| workbench_api::open_settings(cx, None, None)),
                     "docs" => item.icon(IconName::BookOpen).external().on_select(|_, _| open_website_page(pages::DOCS)),
                     "community" => item.icon(IconName::ChatBubbleText).external().on_select(|_, cx| cx.open_url(account::service_urls::COMMUNITY_URL)),
