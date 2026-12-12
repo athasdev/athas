@@ -7,6 +7,13 @@
   "icon": "ChatBubbleText"
  },
  {
+  "id": "agent.newSessionFolder",
+  "title": "New Session Folder",
+  "category": "Agent",
+  "description": "Group sessions in the sidebar under a folder",
+  "icon": "FolderPlus"
+ },
+ {
   "id": "ai.cycleAgentMode",
   "title": "AI: Cycle Agent Mode",
   "category": "AI",
@@ -74,6 +81,13 @@
   "category": "AI",
   "description": "Add MCP servers, agents, skills and extensions",
   "icon": "PuzzlePiece"
+ },
+ {
+  "id": "ai.openMemory",
+  "title": "AI: Memory",
+  "category": "AI",
+  "description": "Manage personal and project memories and choose which agents can use them",
+  "icon": "Brain"
  },
  {
   "id": "ai.openSkills",
@@ -172,13 +186,6 @@
   "category": "AI",
   "description": "Open a terminal in the agent session's project",
   "icon": "Terminal"
- },
- {
-  "id": "ai.toggleFollowAgent",
-  "title": "AI: Toggle Follow Agent",
-  "category": "AI",
-  "description": "Open the files the agent works in while its turn runs",
-  "icon": "Crosshair"
  },
  {
   "id": "ai.toggleSessionDetails",

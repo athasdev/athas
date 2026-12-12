@@ -211,6 +211,7 @@ dependencies = [
  "flate2",
  "futures",
  "git_diff",
+ "git_panel",
  "github_panel",
  "gpui-pre",
  "ignore",

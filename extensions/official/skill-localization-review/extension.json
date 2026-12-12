@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.localization-review",
+  "name": "localization-review",
+  "displayName": "Localization Review",
+  "description": "Review translated UI for pluralization, interpolation and directionality.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.localization-review",
+        "name": "Localization Review",
+        "description": "Review translated UI for pluralization, interpolation and directionality.",
+        "path": "SKILL.md",
+        "tags": [
+          "i18n",
+          "l10n",
+          "rtl"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

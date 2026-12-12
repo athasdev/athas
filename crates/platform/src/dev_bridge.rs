@@ -146,6 +146,28 @@ async fn run(window: Option<u64>, command: DevCommand, cx: &mut AsyncApp) -> Res
             })
             .await
         }
+        DevCommand::Drag { from, to, hold } => {
+            input(handle?, cx, move |window, cx| {
+                let (from, to) = (resolve(&from, window, cx)?, resolve(&to, window, cx)?);
+                press(window, cx, from);
+                carry(window, cx, from, to);
+                if !hold {
+                    release(window, cx, to);
+                }
+                Ok(())
+            })
+            .await
+        }
+        DevCommand::Drop { target } => {
+            input(handle?, cx, move |window, cx| {
+                let to = resolve(&target, window, cx)?;
+                let from = cx.default_global::<Marks>().pointer.unwrap_or(to);
+                carry(window, cx, from, to);
+                release(window, cx, to);
+                Ok(())
+            })
+            .await
+        }
         DevCommand::Scroll { x, y, down } => {
             input(handle?, cx, move |window, cx| {
                 let position = point(px(x), px(y));
@@ -380,6 +402,36 @@ fn click(window: &mut Window, cx: &mut App, position: Point<Pixels>, button: But
         window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false }), cx);
         window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }), cx);
     }
+}
+
+/// How many moves a drag is carried out in: GPUI starts a drag once the pointer has passed its
+/// threshold, and the elements on the way see each move, as they would under a real pointer.
+const DRAG_STEPS: usize = 8;
+
+fn press(window: &mut Window, cx: &mut App, position: Point<Pixels>) {
+    hover(window, cx, position);
+    let marks = cx.default_global::<Marks>();
+    marks.clicked = Some(Instant::now());
+    marks.caption = None;
+    let event = MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false };
+    window.dispatch_event(PlatformInput::MouseDown(event), cx);
+}
+
+/// Moves the pointer from one point to another with the button down, in several steps.
+fn carry(window: &mut Window, cx: &mut App, from: Point<Pixels>, to: Point<Pixels>) {
+    for step in 1..=DRAG_STEPS {
+        let part = step as f32 / DRAG_STEPS as f32;
+        let position = from + (to - from) * part;
+        cx.default_global::<Marks>().pointer = Some(position);
+        let event = MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() };
+        window.dispatch_event(PlatformInput::MouseMove(event), cx);
+    }
+}
+
+fn release(window: &mut Window, cx: &mut App, position: Point<Pixels>) {
+    cx.default_global::<Marks>().pointer = Some(position);
+    let event = MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 };
+    window.dispatch_event(PlatformInput::MouseUp(event), cx);
 }
 
 fn typed(character: char) -> Keystroke {

@@ -1,8 +1,8 @@
 //! Small pieces the catalog and the detail page share: extension icons, badges, progress.
 
-use extensions::{CatalogEntry, ExtensionIcon, ExtensionKind, ExtensionStatus, Operation};
+use extensions::{CatalogEntry, ExtensionKind, ExtensionStatus, Operation};
 use ui::scale::px;
-use gpui::{AnyElement, IntoElement, Pixels, div, img, prelude::*, relative, svg};
+use gpui::{AnyElement, IntoElement, Pixels, div, prelude::*, relative};
 use theme::ThemeColors;
 use ui::{Icon, IconName, IconSize, metrics};
 
@@ -23,11 +23,7 @@ pub(crate) fn kind_icon(kind: ExtensionKind) -> IconName {
 pub(crate) fn extension_icon(entry: &CatalogEntry, size: Pixels, colors: &ThemeColors) -> AnyElement {
     let glyph = size * 0.6;
     let inner: AnyElement = match &entry.icon {
-        Some(ExtensionIcon::Embedded { path, monochrome: true }) => {
-            svg().path(path.clone()).size(glyph).text_color(colors.foreground).into_any_element()
-        }
-        Some(ExtensionIcon::Embedded { path, monochrome: false }) => img(path.clone()).size(glyph).into_any_element(),
-        Some(ExtensionIcon::Remote(url)) => img(url.clone()).size(glyph).into_any_element(),
+        Some(icon) => icon.render(glyph, colors.foreground),
         None => Icon::new(kind_icon(entry.kind)).size(IconSize::Custom(glyph)).color(colors.muted_foreground).into_any_element(),
     };
     div()
@@ -65,18 +61,40 @@ pub(crate) fn badge(label: &'static str, tone: Tone, _colors: &ThemeColors) -> i
     })
 }
 
+pub(crate) fn version_label(entry: &CatalogEntry, status: &ExtensionStatus) -> String {
+    let mut label = entry.manifest.publisher.clone();
+    let catalog = match entry.manifest.agents().next() {
+        Some(agent) => agent.install_version(),
+        None => Some(entry.manifest.version.as_str()),
+    };
+    if let Some(version) = status.installed_version.as_deref().or(catalog) {
+        let source = if status.installed && status.installed_version.is_none() { "Catalog " } else { "" };
+        label.push_str(&format!(" · {source}v{version}"));
+    } else if status.external {
+        label.push_str(" · Installed outside Athas");
+    }
+    if let Some(update) = &status.update_version {
+        label.push_str(&format!(" → v{update}"));
+    }
+    label
+}
+
 /// The badge a catalog row shows for an extension's state, if any.
 pub(crate) fn status_badge(status: &ExtensionStatus, colors: &ThemeColors) -> Option<AnyElement> {
     let (label, tone) = if status.error.is_some() {
         ("Failed", Tone::Danger)
-    } else if status.update_available {
+    } else if status.can_update() {
         ("Update", Tone::Accent)
     } else if status.installed && !status.enabled {
         ("Disabled", Tone::Neutral)
+    } else if status.external {
+        ("Local", Tone::Neutral)
     } else if status.installed {
         ("Installed", Tone::Success)
     } else if status.blocked {
         ("Blocked", Tone::Warning)
+    } else if status.unavailable.is_some() {
+        ("Unavailable", Tone::Neutral)
     } else {
         return None;
     };

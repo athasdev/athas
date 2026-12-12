@@ -1,15 +1,13 @@
 //! The content of Settings > AI: the model and provider, API keys (kept in the keychain), the
 //! custom endpoint and Ollama with model discovery, tab completion, the built-in agent's default
-//! mode and rules, notifications, MCP servers (secrets in the keychain), installable agents and
+//! mode and rules, MCP servers (secrets in the keychain), installable agents and
 //! skills.
 //!
 //! # Mounting (settings_ui)
 //!
 //! Keep one `cx.new(|cx| AiSettingsView::new(window, cx))` and push it after the "ai" page's rows,
 //! as the keyboard page pushes its shortcut list; it draws its own sections in the page's style
-//! and does not scroll by itself. The placeholder `SettingKind::Action` rows of the "ai" tab in
-//! `settings/src/schema.rs` (provider, model, keys, custom endpoint, suggestions model) are what
-//! this view replaces, so the page can hide them.
+//! and does not scroll by itself. The schema indexes these sections as `SettingKind::View`.
 //!
 //! Ported from Athas's `features/settings/components/tabs/ai-settings*.tsx`,
 //! `features/ai/customize/*` and `services/mcp-server-secrets.ts`.
@@ -36,6 +34,7 @@ use ui::{
 use crate::{
     agent_registry::{AgentRegistry, CatalogAgent, InstallState, Operation},
     builtin::prompt::Mode,
+    provider_key_dialog::{ProviderKeyChanged, keyed_providers},
     composer::{Composer, ComposerEvent},
 };
 
@@ -49,9 +48,9 @@ pub enum KeyStatus {
     Missing,
 }
 
-enum OllamaModels {
+enum ModelList {
     Idle,
-    Loading,
+    Loading { _task: Task<()> },
     Loaded(Vec<RemoteModel>),
     Failed(String),
 }
@@ -154,9 +153,9 @@ pub struct AiSettingsView {
     custom_model: Entity<TextInput>,
     ollama_url: Entity<TextInput>,
     litellm_url: Entity<TextInput>,
-    ollama: OllamaModels,
+    ollama: ModelList,
     /// The models each provider's `/models` lists, fetched when its model picker first shows.
-    remote_models: HashMap<String, OllamaModels>,
+    remote_models: HashMap<String, ModelList>,
     /// Whether model pickers ask providers for their lists; off for headless renders and tests.
     fetch_remote: bool,
     rules: Entity<Composer>,
@@ -186,6 +185,7 @@ pub struct AiSettingsView {
     reveal_scroll: std::rc::Rc<std::cell::Cell<bool>>,
     /// The settings page's scroll, which a reveal moves.
     page_scroll: Option<gpui::ScrollHandle>,
+    section_target: Option<&'static str>,
     installing_skills: HashSet<String>,
     /// Codex's own skills for Integrations > Skills > Personal; `None` until listed.
     codex_skills: Option<Vec<crate::codex::CodexSkill>>,
@@ -217,14 +217,6 @@ fn update_settings(cx: &mut App, change: impl FnOnce(&mut settings::Settings)) {
 fn model_icons(provider: &str) -> Box<dyn Fn(&str) -> IconName> {
     let provider = provider.to_string();
     Box::new(move |model| crate::model_vendor::model_icon(&provider, model))
-}
-
-/// Providers that take an API key, extensions' last.
-fn keyed_providers() -> impl Iterator<Item = &'static catalog::Provider> {
-    catalog::PROVIDERS
-        .iter()
-        .filter(|provider| provider.requires_api_key || matches!(provider.id, catalog::CUSTOM | catalog::LITELLM))
-        .chain(ai_providers::external_providers().into_iter().filter(|provider| provider.requires_api_key))
 }
 
 fn catalog_mcp_servers(cx: &App) -> Vec<extensions::manifest::McpServerContribution> {
@@ -310,7 +302,7 @@ impl AiSettingsView {
             rules.set_text(current.ai_user_rules.clone(), cx);
         });
         let registry = AgentRegistry::global(cx);
-        let integration_query = cx.new(|cx| TextInput::new(window, cx).placeholder(Integration::Mcp.placeholder()).appearance(ui::InputAppearance::Bare));
+        let integration_query = cx.new(|cx| TextInput::new(window, cx).placeholder(Integration::Mcp.placeholder()).appearance(ui::InputAppearance::Search).leading_icon(IconName::Search));
         let mut subscriptions = vec![
             cx.subscribe(&integration_query, |_, input, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed(_) => cx.notify(),
@@ -318,9 +310,19 @@ impl AiSettingsView {
                 _ => {}
             }),
             cx.observe(&registry, |_, _, cx| cx.notify()),
+            cx.observe_global::<ProviderKeyChanged>(|this, cx| {
+                let provider = cx.global::<ProviderKeyChanged>().0;
+                this.remote_models.remove(provider);
+                if provider == catalog::OLLAMA {
+                    this.discover_ollama(cx);
+                }
+                this.load_keys(cx);
+                cx.notify();
+            }),
             cx.subscribe(&key_input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Confirmed => this.save_key(cx),
                 TextInputEvent::Cancelled => {
+                    this.key_input.update(cx, |input, cx| input.set_text("", cx));
                     this.editing_key = None;
                     cx.notify();
                 }
@@ -386,7 +388,7 @@ impl AiSettingsView {
             custom_model,
             ollama_url,
             litellm_url,
-            ollama: OllamaModels::Idle,
+            ollama: ModelList::Idle,
             remote_models: HashMap::new(),
             fetch_remote: false,
             rules,
@@ -407,6 +409,7 @@ impl AiSettingsView {
             revealed: None,
             reveal_scroll: std::rc::Rc::default(),
             page_scroll: None,
+            section_target: None,
             integration_query,
             installing_skills: HashSet::new(),
             codex_skills: None,
@@ -481,29 +484,21 @@ impl AiSettingsView {
             cx.notify();
             return;
         }
-        // Every key is checked before it is kept (`saveApiKey` → `validateApiKey`); an Ollama key
-        // against Ollama Cloud.
-        let ollama_base = settings(cx).ollama_base_url;
+        let Some(entry) = keyed_providers().find(|entry| entry.id == provider) else {
+            self.notice = Some("Provider unavailable".into());
+            cx.notify();
+            return;
+        };
         let litellm_base = settings(cx).litellm_base_url;
         cx.spawn(async move |this, cx| {
-            let valid = if ai_providers::external::external_provider(provider).is_some() {
-                ai_providers::external::validate_api_key(provider, &key).await != Some(false)
-            } else if provider == catalog::OLLAMA {
-                ai_providers::connection::validate_ollama_key(&ollama_base, &key).await
-            } else if provider == catalog::LITELLM {
-                ai_providers::litellm::validate_key(&litellm_base, &key).await.unwrap_or(false)
-            } else if let Some(entry) = catalog::provider(provider).filter(|entry| !entry.url.is_empty()) {
-                crate::provider_key_dialog::validate_key(entry, &key).await.unwrap_or(false)
-            } else {
-                true
-            };
+            let valid = crate::provider_key_dialog::validate_key(entry, &key, &litellm_base).await;
             this.update(cx, |this, cx| {
-                if valid {
-                    this.write_secret(provider, Some(key), cx);
-                } else {
-                    this.notice = Some("That key did not work".to_string());
-                    cx.notify();
+                match valid {
+                    Ok(true) => this.write_secret(provider, Some(key), cx),
+                    Ok(false) => this.notice = Some(format!("{} rejected the key", entry.name)),
+                    Err(_) => this.notice = Some(format!("Could not reach {} to check the key", entry.name)),
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -528,8 +523,10 @@ impl AiSettingsView {
                 .await;
             this.update(cx, |this, cx| {
                 this.notice = result.err();
-                this.remote_models.remove(provider);
-                this.load_keys(cx);
+                if this.notice.is_none() {
+                    cx.set_global(ProviderKeyChanged(provider));
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -541,8 +538,8 @@ impl AiSettingsView {
     fn model_status_entries(&self, provider: &str, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let state = if provider == catalog::OLLAMA { Some(&self.ollama) } else { self.remote_models.get(provider) };
         match state {
-            Some(OllamaModels::Loading) => vec![MenuEntry::Item(MenuItem::new("Loading…").disabled(true).hidden_while_searching())],
-            Some(OllamaModels::Failed(error)) => {
+            Some(ModelList::Loading { .. }) => vec![MenuEntry::Item(MenuItem::new("Loading…").disabled(true).hidden_while_searching())],
+            Some(ModelList::Failed(error)) => {
                 let view = cx.entity();
                 let provider = provider.to_string();
                 vec![MenuEntry::Item(MenuItem::new(error.clone()).icon(IconName::Warning).trailing_text("Retry").hidden_while_searching().keep_open().on_select(move |_, cx| {
@@ -585,8 +582,8 @@ impl AiSettingsView {
         provider_settings.provider_id = provider.to_string();
         let store = self.secrets.clone();
         let provider = provider.to_string();
-        self.remote_models.insert(provider.clone(), OllamaModels::Loading);
-        cx.spawn(async move |this, cx| {
+        let id = provider.clone();
+        let task = cx.spawn(async move |this, cx| {
             let connection = cx.background_spawn(async move { ai_providers::Connection::resolve(&provider_settings, store.as_ref()) }).await;
             let result = match connection {
                 Ok(connection) => connection.list_models().await.map(|models| ai_providers::chat_models(&provider, models)).map_err(|error| error.message),
@@ -594,22 +591,21 @@ impl AiSettingsView {
             };
             this.update(cx, |this, cx| {
                 this.remote_models.insert(provider, match result {
-                    Ok(models) => OllamaModels::Loaded(models),
-                    Err(error) => OllamaModels::Failed(error),
+                    Ok(models) => ModelList::Loaded(models),
+                    Err(error) => ModelList::Failed(error),
                 });
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.remote_models.insert(id, ModelList::Loading { _task: task });
     }
 
     /// Asks the LiteLLM proxy which chat models it serves (`/model/info`), with the saved key.
     fn discover_litellm(&mut self, cx: &mut Context<Self>) {
         let base = settings(cx).litellm_base_url;
         let store = self.secrets.clone();
-        self.remote_models.insert(catalog::LITELLM.to_string(), OllamaModels::Loading);
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let key = cx
                 .background_spawn(async move { catalog::provider(catalog::LITELLM).and_then(|provider| secrets::api_key(store.as_ref(), provider)) })
                 .await;
@@ -617,36 +613,36 @@ impl AiSettingsView {
             let shown = catalog::normalize_litellm_base_url(&base);
             this.update(cx, |this, cx| {
                 this.remote_models.insert(catalog::LITELLM.to_string(), match result {
-                    Ok(models) => OllamaModels::Loaded(ai_providers::litellm::remote_models(&models)),
-                    Err(error) => OllamaModels::Failed(format!("The LiteLLM proxy is not answering at {shown}: {}", error.message)),
+                    Ok(models) => ModelList::Loaded(ai_providers::litellm::remote_models(&models)),
+                    Err(error) => ModelList::Failed(format!("The LiteLLM proxy is not answering at {shown}: {}", error.message)),
                 });
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.remote_models.insert(catalog::LITELLM.to_string(), ModelList::Loading { _task: task });
         cx.notify();
     }
 
     /// Asks the Ollama server which models it has pulled.
     pub fn discover_ollama(&mut self, cx: &mut Context<Self>) {
         let base = settings(cx).ollama_base_url;
-        let key = ai_providers::catalog::provider(ai_providers::catalog::OLLAMA)
-            .filter(|_| std::env::var_os("ATHAS_AGENT_FIXTURE").is_none())
-            .and_then(|provider| ai_providers::secrets::api_key(&KeychainRef, provider));
-        self.ollama = OllamaModels::Loading;
-        cx.spawn(async move |this, cx| {
+        let store = self.secrets.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let key = cx.background_spawn(async move {
+                catalog::provider(catalog::OLLAMA).and_then(|provider| secrets::api_key(store.as_ref(), provider))
+            }).await;
             let result = ai_providers::discover_ollama_models(&base, key.as_deref()).await;
             this.update(cx, |this, cx| {
                 this.ollama = match result {
-                    Ok(models) => OllamaModels::Loaded(models),
-                    Err(error) => OllamaModels::Failed(format!("Ollama is not answering at {base}: {}", error.message)),
+                    Ok(models) => ModelList::Loaded(models),
+                    Err(error) => ModelList::Failed(format!("Ollama is not answering at {base}: {}", error.message)),
                 };
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.ollama = ModelList::Loading { _task: task };
         cx.notify();
     }
 
@@ -658,23 +654,19 @@ impl AiSettingsView {
     }
 
     /// The models to pick from for `provider`: the catalog's, or Ollama's pulled ones.
-    fn models_for(&self, provider: &str, cx: &App) -> Vec<(String, String)> {
-        if catalog::provider(provider).is_none()
-            && let Some(extension) = crate::extension_hooks::extension_providers(cx).into_iter().find(|extension| extension.id == provider)
-        {
-            return extension.models;
-        }
+    fn models_for(&self, entry: &catalog::Provider) -> Vec<(String, String)> {
+        let provider = entry.id;
         if provider == catalog::OLLAMA
-            && let OllamaModels::Loaded(models) = &self.ollama
+            && let ModelList::Loaded(models) = &self.ollama
         {
             return models.iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         }
-        if let Some(OllamaModels::Loaded(models)) = self.remote_models.get(provider)
+        if let Some(ModelList::Loaded(models)) = self.remote_models.get(provider)
             && !models.is_empty()
         {
             return models.iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         }
-        catalog::provider(provider).map(|provider| provider.models.iter().map(|model| (model.id.to_string(), model.name.to_string())).collect()).unwrap_or_default()
+        crate::intelligence::model_choices(entry)
     }
 
     fn show_menu(&mut self, key: &str, entries: Vec<MenuEntry>, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -934,40 +926,7 @@ impl SecretStore for KeychainRef {
 }
 
 fn row(label: impl Into<SharedString>, description: Option<SharedString>, control: impl IntoElement, first: bool, cx: &App) -> AnyElement {
-    let colors = &cx.theme().colors;
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(24.))
-        .min_h(px(44.))
-        .py(px(10.))
-        .px(px(12.))
-        .when(!first, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(label.into()))
-                .children(description.map(|description| div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(description))),
-        )
-        .child(div().flex().flex_none().items_center().gap(px(6.)).child(control))
-        .into_any_element()
-}
-
-fn section(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let colors = &cx.theme().colors;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().px(px(12.)).text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child(title))
-        .child(div().flex().flex_col().rounded(metrics::radius_lg()).bg(colors.raised).shadow(cx.theme().shadows.raised.clone()).overflow_hidden().children(rows))
-        .into_any_element()
+    row_with_label(label.into(), description, control, first, cx)
 }
 
 fn caption(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
@@ -976,9 +935,8 @@ fn caption(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
 
 impl AiSettingsView {
     fn model_rows(&mut self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let extension_providers = crate::extension_hooks::extension_providers(cx);
-        let mut providers: Vec<(String, String)> = catalog::PROVIDERS.iter().map(|provider| (provider.id.to_string(), provider.name.to_string())).collect();
-        providers.extend(extension_providers.iter().filter(|provider| catalog::provider(&provider.id).is_none()).map(|provider| (provider.id.clone(), provider.name.clone())));
+        let catalog: Vec<_> = crate::intelligence::providers().collect();
+        let providers: Vec<_> = catalog.iter().map(|provider| (provider.id.to_string(), provider.name.to_string())).collect();
         let provider_name = providers.iter().find(|(id, _)| *id == current.ai_provider_id).map_or(current.ai_provider_id.clone(), |(_, name)| name.clone());
         let provider_picker = self.picker(
             "ai-provider",
@@ -988,7 +946,7 @@ impl AiSettingsView {
             |settings, value| {
                 crate::intelligence::set_default_auto(settings, false);
                 if settings.ai_provider_id != value {
-                    settings.ai_model_id = catalog::provider(&value).and_then(|provider| provider.models.first()).map(|model| model.id.to_string()).unwrap_or_default();
+                    settings.ai_model_id = crate::intelligence::providers().find(|provider| provider.id == value).and_then(|provider| provider.models.first()).map(|model| model.id.to_string()).unwrap_or_default();
                 }
                 settings.ai_provider_id = value;
             },
@@ -1024,17 +982,21 @@ impl AiSettingsView {
                 let hint: SharedString = if ai_providers::local::is_local_endpoint_url(&shown) { "Your LiteLLM proxy; its models come from /model/info".into() } else { "Runs outside your local network".into() };
                 rows.push(row("Server address", Some(hint), div().w(px(280.)).child(self.litellm_url.clone()), false, cx));
             }
-            self.fetch_models(&current.ai_provider_id.clone(), cx);
-            let models = self.models_for(&current.ai_provider_id, cx);
+            if current.ai_provider_id == catalog::OLLAMA && self.fetch_remote && matches!(self.ollama, ModelList::Idle) {
+                self.discover_ollama(cx);
+            } else {
+                self.fetch_models(&current.ai_provider_id, cx);
+            }
+            let models = catalog.iter().find(|entry| entry.id == current.ai_provider_id).map(|entry| self.models_for(entry)).unwrap_or_default();
             let label = models.iter().find(|(id, _)| *id == current.ai_model_id).map_or_else(
                 || if current.ai_model_id.is_empty() { "Choose a model".to_string() } else { current.ai_model_id.clone() },
                 |(_, name)| name.clone(),
             );
             let description = (current.ai_provider_id == catalog::OLLAMA).then(|| match &self.ollama {
-                OllamaModels::Loaded(models) => SharedString::from(format!("{} models pulled", models.len())),
-                OllamaModels::Loading => "Asking Ollama…".into(),
-                OllamaModels::Failed(error) => error.clone().into(),
-                OllamaModels::Idle => "Find the models Ollama has pulled".into(),
+                ModelList::Loaded(models) => SharedString::from(format!("{} models pulled", models.len())),
+                ModelList::Loading { .. } => "Asking Ollama…".into(),
+                ModelList::Failed(error) => error.clone().into(),
+                ModelList::Idle => "Find the models Ollama has pulled".into(),
             });
             let picker = self.picker("ai-model", label, models, current.ai_model_id.clone(), |settings, value| {
                 crate::intelligence::set_default_auto(settings, false);
@@ -1081,7 +1043,7 @@ impl AiSettingsView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .children(usage.as_ref().map(|usage| {
                     let tone = match usage.level {
                         crate::hosted_usage::Level::Exhausted => ui::ProgressTone::Error,
@@ -1097,13 +1059,13 @@ impl AiSettingsView {
             Button::new("athas-upgrade", "Upgrade").variant(ButtonVariant::Accent).size(ButtonSize::Small).on_click(move |_, _, cx| cx.open_outbound(&pricing)).into_any_element()
         };
         let plan_description = if intelligence { usage.as_ref().map(crate::hosted_usage::describe_included_credit) } else { Some("Pro includes Athas credit every month".to_string()) };
-        let plan_control = div().flex().items_center().gap(px(8.)).child(plan_badge).child(plan_control);
+        let plan_control = div().flex().items_center().gap(metrics::space_md()).child(plan_badge).child(plan_control);
         let mut rows = vec![row("Plan", plan_description.map(SharedString::from), plan_control, true, cx)];
         let balance = usage.as_ref().and_then(|usage| usage.wallet_balance_cents).or_else(|| credits.as_ref().and_then(|credits| credits.wallet_balance_cents)).map(crate::hosted_usage::format_cents);
         let balance_control = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .children(balance.map(|balance| div().text_size(typography::text_sm()).text_color(cx.theme().colors.foreground).child(balance)))
             .child(Button::new("athas-add-credit", "Add Credit").variant(ButtonVariant::Outline).size(ButtonSize::Small).on_click(move |_, _, cx| cx.open_outbound(&billing)));
         let rate = crate::hosted_usage::usage_rate(credits.as_ref().and_then(|credits| credits.usage_markup));
@@ -1136,7 +1098,7 @@ impl AiSettingsView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .child(div().w(px(260.)).child(self.key_input.clone()))
                         .child(Button::new(("key-save", index), "Save").variant(ButtonVariant::Accent).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_key(cx))))
                         .into_any_element()
@@ -1145,7 +1107,7 @@ impl AiSettingsView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .when_some(provider.key_url, |this, url| {
                             this.child(Button::icon(("key-url", index), IconName::OpenExternal).size(ButtonSize::Small).tooltip("Create a key").on_click(move |_, _, cx| cx.open_outbound(url)))
                         })
@@ -1164,7 +1126,7 @@ impl AiSettingsView {
                 let label = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(provider.name)
                     .when(matches!(status, KeyStatus::Saved(_) | KeyStatus::Environment(_)), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)));
                 row_with_label(label, Some(description), control, index == 0, cx)
@@ -1174,7 +1136,7 @@ impl AiSettingsView {
 
     /// "Other features": a model per feature, folded away until asked for
     /// (`settings/components/ai/feature-models-section.tsx`).
-    fn feature_rows(&self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn feature_rows(&self, current: &settings::Settings, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let count = crate::intelligence::override_count(current);
         let open = self.features_open.unwrap_or(count > 0);
         let toggle = Button::new("features-toggle", if open { "Hide" } else { "Show" })
@@ -1187,9 +1149,11 @@ impl AiSettingsView {
             }));
         let description: SharedString = if count > 0 { format!("{count} with their own model").into() } else { "All use the default model".into() };
         let mut rows = vec![row("Models per feature", Some(description), toggle, true, cx)];
-        if !open {
+        let amount = ui::disclosure_frame("feature-models", open, window, cx);
+        if amount <= 0. {
             return rows;
         }
+        let mut details = Vec::new();
         if let Some(sync) = crate::intelligence_sync::global(cx).filter(|sync| sync.read(cx).is_signed_in()) {
             let (scope_name, scopes, error, can_edit) = {
                 let sync = sync.read(cx);
@@ -1216,7 +1180,7 @@ impl AiSettingsView {
                         .collect();
                     this.show_menu("feature-scope", entries, event, window, cx);
                 }));
-            rows.push(row("Scope", Some(description), picker, false, cx));
+            details.push(row("Scope", Some(description), picker, false, cx));
             if let Some(error) = error {
                 let sync = crate::intelligence_sync::global(cx);
                 let reload = Button::new("feature-sync-reload", "Reload saved settings").variant(ButtonVariant::Default).size(ButtonSize::Small).on_click(move |_, _, cx| {
@@ -1224,10 +1188,10 @@ impl AiSettingsView {
                         sync.update(cx, |sync, cx| sync.refresh(true, cx));
                     }
                 });
-                rows.push(row("Couldn't sync", Some(error.into()), reload, false, cx));
+                details.push(row("Couldn't sync", Some(error.into()), reload, false, cx));
             }
         }
-        let choices = self.model_choices(cx);
+        let choices = std::rc::Rc::new(self.model_choices());
         for (index, (task, label)) in crate::intelligence::TASK_OVERRIDES.iter().enumerate() {
             let name = crate::intelligence::connection_label(current, task, &choices);
             let connection = crate::intelligence::task_connection(current, task);
@@ -1243,6 +1207,7 @@ impl AiSettingsView {
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Small)
                 .tooltip(tooltip)
+                .disabled(!crate::intelligence_sync::can_edit(cx))
                 .trailing_icon(IconName::ChevronDown);
             if let Some((provider, model)) = &connection {
                 picker = picker.leading_icon(crate::model_vendor::model_icon(provider, model));
@@ -1255,34 +1220,22 @@ impl AiSettingsView {
                         this.open_menu = Some(menu.searchable("Select a model…", "No matching models", cx));
                     }
                 }));
-            rows.push(row(*label, None, picker, false, cx));
+            details.push(row(*label, None, picker, false, cx));
         }
+        let body = div().flex().flex_col().children(details);
+        rows.extend(ui::disclosure_body("feature-models", amount, body, window, cx));
         rows
     }
 
     /// Every model a model menu can offer, as (`provider::model`, "Provider · Model"), with the
     /// models discovered on Ollama and the extensions' providers.
-    fn model_choices(&self, cx: &App) -> Vec<(String, String)> {
-        let mut choices: Vec<(String, String)> = Vec::new();
-        let extension_providers = crate::extension_hooks::extension_providers(cx);
-        let providers = catalog::PROVIDERS
-            .iter()
-            .filter(|provider| provider.id != catalog::CUSTOM)
-            .map(|provider| (provider.id.to_string(), provider.name.to_string()))
-            .chain(extension_providers.iter().filter(|provider| catalog::provider(&provider.id).is_none()).map(|provider| (provider.id.clone(), provider.name.clone())));
-        for (provider_id, provider_name) in providers {
-            for (model_id, model_name) in self.models_for(&provider_id, cx) {
-                choices.push((format!("{provider_id}::{model_id}"), format!("{provider_name} · {model_name}")));
-            }
-        }
-        choices
+    fn model_choices(&self) -> Vec<(String, String)> {
+        crate::intelligence::choices_with(|provider| self.models_for(provider))
     }
 
     fn is_connected(&self, provider: &str) -> bool {
-        match catalog::provider(provider) {
-            Some(known) => known.id == catalog::ATHAS || !known.requires_api_key || self.key_status(provider) != KeyStatus::Missing,
-            None => true,
-        }
+        catalog::provider(provider).or_else(|| ai_providers::external::external_provider(provider))
+            .is_some_and(|known| known.id == catalog::ATHAS || !known.requires_api_key || self.key_status(provider) != KeyStatus::Missing)
     }
 
     /// Buttons extensions add for the providers they register.
@@ -1304,21 +1257,21 @@ impl AiSettingsView {
 
     fn ollama_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status: SharedString = match &self.ollama {
-            OllamaModels::Idle => "Find the models this server has pulled".into(),
-            OllamaModels::Loading => "Asking Ollama…".into(),
-            OllamaModels::Loaded(models) if models.is_empty() => "No models yet. Pull one with `ollama pull qwen3:8b`.".into(),
-            OllamaModels::Loaded(models) => {
+            ModelList::Idle => "Find the models this server has pulled".into(),
+            ModelList::Loading { .. } => "Asking Ollama…".into(),
+            ModelList::Loaded(models) if models.is_empty() => "No models yet. Pull one with `ollama pull qwen3:8b`.".into(),
+            ModelList::Loaded(models) => {
                 let names: Vec<&str> = models.iter().take(4).map(|model| model.name.as_str()).collect();
                 let more = models.len().saturating_sub(names.len());
                 if more > 0 { format!("{} and {more} more", names.join(", ")).into() } else { names.join(", ").into() }
             }
-            OllamaModels::Failed(error) => error.clone().into(),
+            ModelList::Failed(error) => error.clone().into(),
         };
         let base = catalog::normalize_ollama_base_url(&settings(cx).ollama_base_url);
         let cloud = base.contains("://ollama.com") || base.contains(".ollama.com");
         let address_hint: Option<SharedString> = match &self.ollama {
-            OllamaModels::Failed(_) if cloud => Some("Could not reach Ollama Cloud. Check your key and connection.".into()),
-            OllamaModels::Failed(_) => Some("Could not connect. Is Ollama running at this address?".into()),
+            ModelList::Failed(_) if cloud => Some("Could not reach Ollama Cloud. Check your key and connection.".into()),
+            ModelList::Failed(_) => Some("Could not connect. Is Ollama running at this address?".into()),
             _ if cloud || ai_providers::local::is_local_endpoint_url(&base) => None,
             _ => Some("Runs outside your local network".into()),
         };
@@ -1355,7 +1308,7 @@ impl AiSettingsView {
             picker = picker.leading_icon(crate::model_vendor::model_icon(provider, if model_id.is_empty() { "auto" } else { model_id }));
         }
         let picker = picker.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            let choices = this.model_choices(cx);
+            let choices = this.model_choices();
             let entries = crate::intelligence::completion_entries(&settings(cx), &choices, |provider| this.is_connected(provider));
             this.show_menu("ac-model", entries, event, window, cx);
             if let Some(menu) = this.open_menu.take() {
@@ -1365,14 +1318,14 @@ impl AiSettingsView {
         let label = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child("Model")
             .when(enabled && !model.resolved, |this| this.child(ui::Badge::new("Off until chosen").tone(ui::Tone::Warning)));
         vec![
             row(
                 "Tab completion",
                 Some(if allowed { "Ghost text at the cursor, accepted with Tab".into() } else { "Turned off by your organization".into() }),
-                Switch::new("ai-completion", enabled).disabled(!allowed).on_change(|enabled, _, cx| update_settings(cx, |settings| settings.ai_completion = enabled)),
+                Switch::new("ai-completion", enabled).label("Tab completion").disabled(!allowed).on_change(|enabled, _, cx| update_settings(cx, |settings| settings.ai_completion = enabled)),
                 true,
                 cx,
             ),
@@ -1392,7 +1345,7 @@ impl AiSettingsView {
                 .relative()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .py(px(10.))
                 .px(px(12.))
                 .child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
@@ -1405,7 +1358,7 @@ impl AiSettingsView {
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .child(div().text_size(typography::text_sm()).child("User rules"))
                                 .child(caption("Instructions for Athas's built-in agent across projects. External agents use their own configuration.", cx)),
                         )
@@ -1415,32 +1368,6 @@ impl AiSettingsView {
                 )
                 .child(div().min_h(px(72.)).p(px(8.)).rounded(metrics::radius_lg()).border_1().border_color(colors.border).bg(colors.field).child(self.rules.clone()))
                 .into_any_element(),
-        ]
-    }
-
-    fn notification_rows(&self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            row(
-                "Agent needs you",
-                Some("When an agent asks for approval, an answer or a sign-in".into()),
-                Switch::new("ai-notify", current.ai_agent_notifications).on_change(|value, _, cx| update_settings(cx, |settings| settings.ai_agent_notifications = value)),
-                true,
-                cx,
-            ),
-            row(
-                "Agent finished",
-                None,
-                Switch::new("ai-notify-finish", current.ai_agent_finish_notifications).on_change(|value, _, cx| update_settings(cx, |settings| settings.ai_agent_finish_notifications = value)),
-                false,
-                cx,
-            ),
-            row(
-                "Sound",
-                None,
-                Switch::new("ai-notify-sound", current.ai_agent_notification_sound).on_change(|value, _, cx| update_settings(cx, |settings| settings.ai_agent_notification_sound = value)),
-                false,
-                cx,
-            ),
         ]
     }
 
@@ -1468,12 +1395,12 @@ impl AiSettingsView {
                 let control = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(Button::new(("mcp-edit", index), "Edit").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_mcp_editor(Some(edit_server.clone()), window, cx)
                     })))
                     .child(Button::icon(("mcp-remove", index), IconName::Trash).size(ButtonSize::Small).tooltip("Remove").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_mcp(remove_id.clone(), cx))))
-                    .child(Switch::new(("mcp-enabled", index), server.enabled).on_change(move |enabled, _, cx| Self::toggle_mcp(toggle_id.clone(), enabled, cx)));
+                    .child(Switch::new(("mcp-enabled", index), server.enabled).label(server.name.clone()).on_change(move |enabled, _, cx| Self::toggle_mcp(toggle_id.clone(), enabled, cx)));
                 let element = row(server.name.clone(), Some(target.trim().to_string().into()), control, index == 0, cx);
                 self.revealed_row(&server.id, element, cx)
             })
@@ -1621,11 +1548,11 @@ impl AiSettingsView {
         let rows = if header { &editor.headers } else { &editor.env };
         let colors = cx.theme().colors.clone();
         let mono = |input: &Entity<TextInput>| div().flex_1().min_w_0().font_family(typography::MONO_FONT).child(input.clone());
-        let list = div().flex().flex_col().gap(px(8.)).children(rows.iter().enumerate().map(|(index, entry)| {
+        let list = div().flex().flex_col().gap(metrics::space_md()).children(rows.iter().enumerate().map(|(index, entry)| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(mono(&entry.name))
                 .child(div().flex_1().min_w_0().child(entry.value.clone()))
                 .child(Button::icon(("mcp-value-remove", index), IconName::Trash).tone(ButtonTone::Danger).tooltip("Remove").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1641,7 +1568,7 @@ impl AiSettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(label))
             .when(!rows.is_empty(), |this| this.child(list))
             .child(div().flex().child(Button::new("mcp-value-add", add_label).variant(ButtonVariant::Ghost).leading_icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1923,11 +1850,12 @@ impl AiSettingsView {
         let models = &connection.models;
         let model_label = match &self.codex.model {
             Some(id) => models.iter().find(|model| &model.id == id).map_or_else(|| id.clone(), |model| model.name.clone()),
-            None => "Codex default".to_string(),
+            None => models.iter().find(|model| model.is_default).map_or_else(|| crate::codex::NAME.to_string(), |model| model.name.clone()),
         };
-        let mut model_choices = vec![(String::new(), "Codex default".to_string())];
+        let default_label = models.iter().find(|model| model.is_default).map_or_else(|| "Default".to_string(), |model| format!("{} (Default)", model.name));
+        let mut model_choices = vec![(String::new(), default_label)];
         model_choices.extend(models.iter().map(|model| (model.id.clone(), model.name.clone())));
-        let model_picker = self.codex_choice("codex-model", model_label, model_choices, self.codex.model.clone().unwrap_or_default(), false, true, |this, value| {
+        let model_picker = self.codex_choice("codex-model", model_label, model_choices, self.codex.model.clone().unwrap_or_default(), models.is_empty(), true, |this, value| {
             let model_id = (!value.is_empty()).then_some(value);
             let model = this.codex_connection.models.iter().find(|model| match &model_id {
                 Some(id) => &model.id == id,
@@ -1955,30 +1883,37 @@ impl AiSettingsView {
         let capability_badges = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child(ui::Badge::new(format!("{} threads", capabilities.threads)))
             .child(ui::Badge::new(format!("{} skills", capabilities.skills)))
             .child(ui::Badge::new(format!("{} MCP", capabilities.mcp)));
 
-        let account = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(Button::new("codex-sign-in", "Sign in").variant(ButtonVariant::Outline).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_to_codex(cx))))
-            .child(Button::new("codex-sign-out", "Sign out").variant(ButtonVariant::Outline).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_out_of_codex(cx))));
+        let signed_in = status.account.as_ref().is_some_and(|value| !value.is_null());
+        let account = if signed_in {
+            Button::new("codex-sign-out", "Sign out").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_out_of_codex(cx)))
+        } else {
+            Button::new("codex-sign-in", "Sign in").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_to_codex(cx)))
+        }
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Small)
+        .disabled(!installed || busy);
 
         vec![
-            row("Codex CLI", Some(description), div().flex().items_center().gap(px(8.)).child(badge).children(update_button).child(connect), true, cx),
+            row("Codex CLI", Some(description), div().flex().items_center().gap(metrics::space_md()).child(badge).children(update_button).child(connect), true, cx),
             row("Model", None, model_picker, false, cx),
             row("Reasoning", None, effort_picker, false, cx),
             row("Workspace Access", None, sandbox_picker, false, cx),
             row("Approvals", None, approval_picker, false, cx),
-            row("Capabilities", connection.catalog_error.clone().map(SharedString::from), capability_badges, false, cx),
+            row("Capabilities", connection.catalog_error.clone().map(SharedString::from), if status.initialized {
+                capability_badges
+            } else {
+                caption("Connect to load capabilities", cx)
+            }, false, cx),
             row("Account", status.account_label().map(SharedString::from), account, false, cx),
         ]
     }
 
-    fn agents_rows(&self, query: &str, installed_only: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn agents_rows(&self, current: &settings::Settings, query: &str, installed_only: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let registry = self.registry.read(cx);
         let tools = registry.tools().clone();
         let agents: Vec<_> = registry
@@ -2007,7 +1942,7 @@ impl AiSettingsView {
                 let colors = cx.theme().colors.clone();
                 let id = agent.id.clone();
                 let registry = self.registry.clone();
-                let missing = agent.install.as_ref().and_then(|install| tools.missing_for(&install.runtime));
+                let issue = agent.install_issue(&tools, current);
                 let description: SharedString = if let Some(error) = &error {
                     error.clone().into()
                 } else {
@@ -2015,10 +1950,7 @@ impl AiSettingsView {
                         InstallState::Managed { version, update: Some(update) } => format!("Installed {} · {update} available", version.as_deref().unwrap_or("")).into(),
                         InstallState::Managed { version, .. } => format!("Installed{}", version.as_deref().map(|version| format!(" · {version}")).unwrap_or_default()).into(),
                         InstallState::External(path) => format!("Found at {}", path.display()).into(),
-                        InstallState::NotInstalled => agent
-                            .unavailable
-                            .clone()
-                            .or_else(|| missing.map(|missing| format!("{missing} to install")))
+                        InstallState::NotInstalled => issue.clone()
                             .or_else(|| agent.description.clone())
                             .unwrap_or_else(|| "Not installed".into())
                             .into(),
@@ -2028,14 +1960,13 @@ impl AiSettingsView {
                     (Some(Operation::Installing), _) => caption("Installing…", cx).into_any_element(),
                     (Some(Operation::Uninstalling), _) => caption("Removing…", cx).into_any_element(),
                     (None, InstallState::Managed { update, .. }) => {
-                        let (update_registry, update_id) = (registry.clone(), id.clone());
+                        let wanted = agent.clone();
                         div()
                             .flex()
-                            .gap(px(6.))
-                            .when(update.is_some(), |this| {
-                                this.child(Button::new(("agent-update", index), "Update").variant(ButtonVariant::Default).size(ButtonSize::Small).on_click(move |_, _, cx| {
-                                    update_registry.update(cx, |registry, cx| registry.install(&update_id, cx));
-                                }))
+                            .gap(metrics::space())
+                            .when(update.is_some() && issue.is_none(), |this| {
+                                this.child(Button::new(("agent-update", index), "Update").variant(ButtonVariant::Default).size(ButtonSize::Small)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&wanted, window, cx))))
                             })
                             .child(Button::new(("agent-uninstall", index), "Uninstall").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| {
                                 registry.update(cx, |registry, cx| registry.uninstall(&id, cx));
@@ -2047,9 +1978,9 @@ impl AiSettingsView {
                     (None, InstallState::External(_)) => div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .child(caption("Installed outside this app", cx))
-                        .when(agent.install.is_some() && agent.unavailable.is_none() && missing.is_none(), |this| {
+                        .when(issue.is_none(), |this| {
                             let adopted = agent.clone();
                             this.child(Button::new(("agent-adopt", index), "Install here").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(
                                 cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&adopted, window, cx)),
@@ -2062,7 +1993,7 @@ impl AiSettingsView {
                             .variant(ButtonVariant::Default)
                             .size(ButtonSize::Small)
                             .leading_icon(IconName::Download)
-                            .disabled(agent.unavailable.is_some() || missing.is_some() || agent.install.is_none())
+                            .disabled(issue.is_some())
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&wanted, window, cx)))
                             .into_any_element()
                     }
@@ -2070,7 +2001,8 @@ impl AiSettingsView {
                 let label = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
+                    .child(crate::model_vendor::agent_mark(&agent.id, metrics::space_xl(), colors.muted_foreground))
                     .child(agent.name.clone())
                     .when(state.is_installed(), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)))
                     .when(agent.source == crate::agent_registry::Source::Local, |this| this.child(caption("Local", cx)));
@@ -2082,8 +2014,29 @@ impl AiSettingsView {
 }
 
 impl AiSettingsView {
-    /// Shows one Integrations kind (`mcp`, `agents`, `skills`, `extensions`), its installed
-    /// view or its catalog; for previews.
+    pub fn show_section(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        let target = match section {
+            "Custom endpoint" => "Default model",
+            "Other features" => {
+                self.features_open = Some(true);
+                section
+            }
+            "MCP Servers" | "Agents" | "Skills" => {
+                let kind = match section {
+                    "Agents" => Integration::Agents,
+                    "Skills" => Integration::Skills,
+                    _ => Integration::Mcp,
+                };
+                self.show_integration(kind.id(), kind != Integration::Agents, cx);
+                self.integration_query.update(cx, |input, cx| input.set_text("", cx));
+                "Integrations"
+            }
+            _ => section,
+        };
+        self.section_target = Some(target);
+        cx.notify();
+    }
+
     pub fn show_integration(&mut self, kind: &str, installed: bool, cx: &mut Context<Self>) {
         let Some(kind) = Integration::ALL.into_iter().find(|candidate| candidate.id() == kind) else { return };
         self.set_integration(kind, cx);
@@ -2196,8 +2149,7 @@ impl AiSettingsView {
 
     /// Settings > Integrations: MCP servers, agents and skills for the agents, extensions for the
     /// editor, each with its catalog and what is installed, filtered by one search.
-    fn render_integrations(&mut self, current: &settings::Settings, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
+    fn render_integrations(&mut self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let kind = self.integration;
         let installed = self.integration_installed.contains(&kind);
         let query = self.integration_query.read(cx).text().to_string();
@@ -2207,7 +2159,7 @@ impl AiSettingsView {
                 let rows = self.mcp_catalog_rows(current, &query, cx);
                 if rows.is_empty() { vec![row(if query.trim().is_empty() { "No MCP servers to add" } else { "No MCP servers match" }, None, div(), true, cx)] } else { rows }
             }
-            Integration::Agents => self.agents_rows(&query, installed, cx),
+            Integration::Agents => self.agents_rows(current, &query, installed, cx),
             Integration::Skills if installed => self.personal_skill_rows(current, &query, cx),
             Integration::Skills => self.catalog_skill_rows(current, &query, cx),
             Integration::Extensions => self.extension_rows(current, &query, installed, cx),
@@ -2219,8 +2171,8 @@ impl AiSettingsView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.))
-            .child(ui::Tabs::new("integration-kinds", sections, kind.id()).size(ui::TabsSize::Medium).natural().on_change({
+            .gap(metrics::space_lg())
+            .child(ui::Tabs::new("integration-kinds", sections, kind.id()).size(ui::TabsSize::Medium).wrap().on_change({
                 let this = cx.weak_entity();
                 move |value, _, cx| {
                     if let Some(kind) = Integration::ALL.into_iter().find(|kind| kind.id() == value.as_ref()) {
@@ -2232,8 +2184,8 @@ impl AiSettingsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(div().w(px(224.)).child(ui::InputGroup::new(self.integration_query.clone()).start(Icon::new(IconName::Search).size(IconSize::Small).color(colors.subtle_foreground))))
+                    .gap(metrics::space_md())
+                    .child(div().w(px(224.)).child(self.integration_query.clone()))
                     .child(Button::icon("integrations-refresh", IconName::ArrowClockwise).size(ButtonSize::Small).tooltip("Refresh").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_integrations(cx))))
                     .child(
                         Button::new("integrations-add", "Add")
@@ -2248,7 +2200,7 @@ impl AiSettingsView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .child(caption(kind.description(), cx))
             .child(ui::Tabs::new("integration-view", tabs, if installed { "installed" } else { "catalog" }).size(ui::TabsSize::Medium).natural().on_change({
                 let this = cx.weak_entity();
@@ -2264,7 +2216,8 @@ impl AiSettingsView {
                     .ok();
                 }
             }));
-        div().flex().flex_col().gap(px(12.)).child(toolbar).child(view_row).child(section("Integrations", rows, cx)).into_any_element()
+        let header = div().flex().flex_col().p(metrics::space_lg()).gap(metrics::space_md()).child(toolbar).child(view_row);
+        std::iter::once(header.into_any_element()).chain(rows).collect()
     }
 
     fn personal_skill_rows(&mut self, current: &settings::Settings, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2279,7 +2232,7 @@ impl AiSettingsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(Button::new("skills-browse", "Browse the catalog").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.integration_installed.remove(&Integration::Skills);
                         cx.notify();
@@ -2306,7 +2259,7 @@ impl AiSettingsView {
                 let control = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .when(edited, |this| this.child(ui::Badge::new("Edited")))
                     .child(self.skill_actions(("skill-actions", index), skill.clone(), marketplace, cx));
                 row(skill.title.clone(), Some(preview.into()), control, index == 0, cx)
@@ -2347,7 +2300,7 @@ impl AiSettingsView {
                 let control = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .when(!skill.enabled, |this| this.child(ui::Badge::new("Off")))
                     .child(ui::Badge::new("Codex").tone(ui::Tone::Neutral));
                 row(skill.name.clone(), Some(description.into()), control, false, cx)
@@ -2489,7 +2442,7 @@ impl AiSettingsView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .when(update, |this| this.child(ui::Badge::new("Update").tone(ui::Tone::Accent)))
                         .when(busy, |this| this.child(caption("Updating…", cx)))
                         .child(self.skill_actions(("catalog-skill-actions", index), installed.clone(), Some(skill.clone()), cx))
@@ -2519,7 +2472,7 @@ impl AiSettingsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(div().w(px(112.)).child(input.clone()))
                     .child(
                         Button::new("clear-history-confirm", "Clear All")
@@ -2623,8 +2576,8 @@ impl AiSettingsView {
                 } else if status.installed {
                     div()
                         .flex()
-                        .gap(px(6.))
-                        .when(status.update_available, |this| {
+                        .gap(metrics::space())
+                        .when(status.can_update(), |this| {
                             let id = id.clone();
                             this.child(Button::new(("extension-update", index), "Update").variant(ButtonVariant::Default).size(ButtonSize::Small).on_click(move |_, _, cx| {
                                 extensions::install(&id, cx).detach();
@@ -2656,7 +2609,7 @@ fn row_with_label(label: impl IntoElement, description: Option<SharedString>, co
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(24.))
+        .gap(metrics::space_2xl())
         .min_h(px(44.))
         .py(px(10.))
         .px(px(12.))
@@ -2667,11 +2620,11 @@ fn row_with_label(label: impl IntoElement, description: Option<SharedString>, co
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(label))
-                .children(description.map(|description| div().truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(description))),
+                .children(description.map(|description| div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description))),
         )
-        .child(div().flex().flex_none().items_center().gap(px(6.)).child(control))
+        .child(div().flex().flex_none().items_center().gap(metrics::space()).child(control))
         .into_any_element()
 }
 
@@ -2688,13 +2641,28 @@ impl Render for AiSettingsView {
         let extension_actions = self.extension_action_rows(cx);
         let ollama = self.ollama_rows(cx);
         let completion = self.completion_rows(&current, cx);
-        let features = self.feature_rows(&current, cx);
+        let features = self.feature_rows(&current, window, cx);
         let agent = self.agent_rows(&current, cx);
-        let notifications = self.notification_rows(&current, cx);
         let allowed = self.allowed_rows(cx);
         let codex = self.codex_rows(cx);
         let history = vec![self.clear_history_row(cx)];
         let integrations = self.render_integrations(&current, cx);
+        let target = self.section_target.take();
+        let radius = metrics::island_radius() + gpui::px(current.shell_border_width as f32);
+        let section = |title: &'static str, rows, cx: &App| {
+            let block = ui::settings_section(Some(title), rows, radius, false, cx);
+            block.when(target == Some(title), |block| {
+                let scroll = self.page_scroll.clone();
+                block.relative().child(gpui::canvas(move |bounds, window, _| {
+                    if let Some(scroll) = &scroll {
+                        let offset = scroll.offset();
+                        let y = offset.y + scroll.bounds().top() - bounds.top() + metrics::space_2xl();
+                        scroll.set_offset(gpui::point(offset.x, y.min(px(0.))));
+                        window.refresh();
+                    }
+                }, |_, _, _, _| {}).absolute().inset_0())
+            })
+        };
         let mcp_dialog = self.mcp_editor.as_ref().map(|editor| self.render_mcp_editor(editor, window, cx));
         div()
             .id("ai-settings")
@@ -2702,7 +2670,7 @@ impl Render for AiSettingsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(metrics::space_2xl())
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when_some(self.notice.clone(), |this, notice| {
@@ -2710,7 +2678,7 @@ impl Render for AiSettingsView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .px(px(12.))
                         .py(px(8.))
                         .rounded(metrics::radius_lg())
@@ -2728,8 +2696,7 @@ impl Render for AiSettingsView {
             .child(section("Ollama", ollama, cx))
             .child(section("Suggestions", completion, cx))
             .child(section("Athas Agent", agent, cx))
-            .child(section("Notifications", notifications, cx))
-            .child(integrations)
+            .child(section("Integrations", integrations, cx))
             .child(section("Allowed Commands", allowed, cx))
             .child(section("Codex", codex, cx))
             .child(section("Chat history", history, cx))

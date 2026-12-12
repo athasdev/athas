@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.repository-tour",
+  "name": "repository-tour",
+  "displayName": "Repository Tour",
+  "description": "Map a new codebase through its entry points and one complete feature.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.repository-tour",
+        "name": "Repository Tour",
+        "description": "Map a new codebase through its entry points and one complete feature.",
+        "path": "SKILL.md",
+        "tags": [
+          "onboarding",
+          "architecture",
+          "navigation"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

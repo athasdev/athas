@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.dependency-upgrade",
+  "name": "dependency-upgrade",
+  "displayName": "Dependency Upgrade",
+  "description": "Upgrade a dependency while isolating compatibility changes.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.dependency-upgrade",
+        "name": "Dependency Upgrade",
+        "description": "Upgrade a dependency while isolating compatibility changes.",
+        "path": "SKILL.md",
+        "tags": [
+          "packages",
+          "semver",
+          "lockfile"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

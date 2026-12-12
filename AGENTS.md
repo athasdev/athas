@@ -79,6 +79,7 @@ target/debug/athas-cli dev windows                        # which window, projec
 target/debug/athas-cli dev screenshot out.png --clip 0,0,520,420
 target/debug/athas-cli dev describe --role button         # the controls: name, place, reachable
 target/debug/athas-cli dev click --name "Open project…"   # or click 171,20; also hover, scroll, key, type
+target/debug/athas-cli dev drag 170,198 170,96            # press, carry, let go; --hold keeps it down, `drop` lets go
 target/debug/athas-cli dev command workbench.toggleDiagnostics
 target/debug/athas-cli dev a11y                           # the accessibility tree a screen reader gets
 target/debug/athas-cli dev wait --stable                  # until the window stops changing
@@ -101,8 +102,11 @@ beside it: look at both. Keep captures under
 What counts as having checked a change:
 
 - `dev windows` first: the project is the one you mean, and `commit` is the build you mean.
-- The step under test is done with real input (`click`, `key`, `type`). `dev command` gets the
-  window into position; it does not prove what a click does.
+- The step under test is done with real input (`click`, `key`, `type`, `drag`). `dev command`
+  gets the window into position; it does not prove what a click does.
+- A drag is carried out with the pointer down, so `drag … --hold` and a screenshot catch what
+  the drop would land in; `drop` then lets go. Read the row's place from `describe` immediately
+  before the drag: a list that sorts by recency moves under you.
 - The same steps before the change and after it. For a bug, see it fail first.
 - Look at every image you report on, and say what was real input, what was a shortcut, and what
   you did not check.

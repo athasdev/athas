@@ -56,6 +56,81 @@
    "monochromeIcon": true
   },
   {
+   "path": "agents/auggie",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.auggie",
+    "name": "Auggie CLI",
+    "displayName": "Auggie CLI",
+    "description": "Use Augment’s codebase index to follow references across a large repository.",
+    "version": "1.0.0",
+    "publisher": "Augment Code",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "auggie",
+      "name": "Auggie CLI",
+      "binaryName": "auggie",
+      "description": "Use Augment’s codebase index to follow references across a large repository.",
+      "args": [
+       "--acp"
+      ],
+      "envVars": {
+       "AUGMENT_DISABLE_AUTO_UPDATE": "1"
+      },
+      "install": {
+       "runtime": "node",
+       "package": "@augmentcode/auggie",
+       "version": "0.37.0",
+       "command": "auggie"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/augmentcode/auggie"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.auggie.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/bob",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.bob",
+    "name": "IBM Bob",
+    "displayName": "IBM Bob",
+    "description": "Run IBM Bob Shell for code analysis, modernization and implementation tasks.",
+    "version": "1.0.0",
+    "publisher": "IBM",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "bob",
+      "name": "IBM Bob",
+      "binaryName": "bob",
+      "description": "Run IBM Bob Shell for code analysis, modernization and implementation tasks.",
+      "args": [
+       "acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@ibm/bob",
+       "version": "2.1.0",
+       "command": "bob"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.bob.svg",
+   "monochromeIcon": true
+  },
+  {
    "path": "agents/claude-acp",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -85,6 +160,114 @@
     ]
    },
    "icon": "extensions/icons/athas.agent.claude-acp.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/cline",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.cline",
+    "name": "Cline",
+    "displayName": "Cline",
+    "description": "Let Cline edit files and run project commands through its CLI.",
+    "version": "1.0.0",
+    "publisher": "Cline",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "cline",
+      "name": "Cline",
+      "binaryName": "cline",
+      "description": "Let Cline edit files and run project commands through its CLI.",
+      "args": [
+       "--acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "cline",
+       "version": "3.0.76",
+       "command": "cline"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/cline/cline"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.cline.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/codebuddy-code",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.codebuddy-code",
+    "name": "CodeBuddy Code",
+    "displayName": "CodeBuddy Code",
+    "description": "Read, edit and test a project with Tencent’s CodeBuddy CLI.",
+    "version": "1.0.0",
+    "publisher": "Tencent",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "codebuddy-code",
+      "name": "CodeBuddy Code",
+      "binaryName": "codebuddy",
+      "description": "Read, edit and test a project with Tencent’s CodeBuddy CLI.",
+      "args": [
+       "--acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@tencent-ai/codebuddy-code",
+       "version": "2.191.0",
+       "command": "codebuddy"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.codebuddy-code.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/codex-acp",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.codex-acp",
+    "name": "Codex ACP",
+    "displayName": "Codex ACP",
+    "description": "Connect OpenAI Codex through the community ACP adapter alongside native Codex sessions.",
+    "version": "1.0.0",
+    "publisher": "Agent Client Protocol",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "codex-acp",
+      "name": "Codex ACP",
+      "binaryName": "codex-acp",
+      "description": "Connect OpenAI Codex through the community ACP adapter alongside native Codex sessions.",
+      "args": [],
+      "install": {
+       "runtime": "node",
+       "package": "@agentclientprotocol/codex-acp",
+       "version": "2.14.1",
+       "command": "codex-acp"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/agentclientprotocol/codex-acp"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.codex-acp.svg",
    "monochromeIcon": true
   },
   {
@@ -135,6 +318,154 @@
     ]
    },
    "icon": "extensions/icons/athas.agent.cursor.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/deepagents",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.deepagents",
+    "name": "Deep Agents",
+    "displayName": "Deep Agents",
+    "description": "Plan multi-step tasks and delegate subtasks with LangChain’s Deep Agents.",
+    "version": "1.0.0",
+    "publisher": "LangChain",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "deepagents",
+      "name": "Deep Agents",
+      "binaryName": "deepagents-acp",
+      "description": "Plan multi-step tasks and delegate subtasks with LangChain’s Deep Agents.",
+      "args": [],
+      "install": {
+       "runtime": "node",
+       "package": "deepagents-acp",
+       "version": "0.1.7",
+       "command": "deepagents-acp"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/langchain-ai/deepagentsjs"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.deepagents.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/dimcode",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.dimcode",
+    "name": "DimCode",
+    "displayName": "DimCode",
+    "description": "Work across model providers with the DimCode terminal assistant.",
+    "version": "1.0.0",
+    "publisher": "DimCode",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "dimcode",
+      "name": "DimCode",
+      "binaryName": "dimcode",
+      "description": "Work across model providers with the DimCode terminal assistant.",
+      "args": [
+       "acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "dimcode",
+       "version": "0.5.38",
+       "command": "dimcode"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.dimcode.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/dirac",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.dirac",
+    "name": "Dirac",
+    "displayName": "Dirac",
+    "description": "Apply hash-anchored edits and run development tasks through Dirac CLI.",
+    "version": "1.0.0",
+    "publisher": "Dirac",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "dirac",
+      "name": "Dirac",
+      "binaryName": "dirac",
+      "description": "Apply hash-anchored edits and run development tasks through Dirac CLI.",
+      "args": [
+       "--acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "dirac-cli",
+       "version": "0.6.6",
+       "command": "dirac"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/dirac-run/dirac"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.dirac.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/factory-droid",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.factory-droid",
+    "name": "Factory Droid",
+    "displayName": "Factory Droid",
+    "description": "Connect Factory’s Droid CLI to an interactive development session.",
+    "version": "1.0.0",
+    "publisher": "Factory",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "factory-droid",
+      "name": "Factory Droid",
+      "binaryName": "droid",
+      "description": "Connect Factory’s Droid CLI to an interactive development session.",
+      "args": [
+       "exec",
+       "--output-format",
+       "acp-daemon"
+      ],
+      "envVars": {
+       "DROID_DISABLE_AUTO_UPDATE": "true",
+       "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+      },
+      "install": {
+       "runtime": "node",
+       "package": "droid",
+       "version": "1.33.0",
+       "command": "droid"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.factory-droid.svg",
    "monochromeIcon": true
   },
   {
@@ -206,6 +537,115 @@
    "monochromeIcon": false
   },
   {
+   "path": "agents/glm-acp-agent",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.glm-acp-agent",
+    "name": "GLM Agent",
+    "displayName": "GLM Agent",
+    "description": "Use a GLM Coding Plan with the community ACP adapter for Z.ai models.",
+    "version": "1.0.0",
+    "publisher": "Stefan de Vogelaere",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "glm-acp-agent",
+      "name": "GLM Agent",
+      "binaryName": "glm-acp-agent",
+      "description": "Use a GLM Coding Plan with the community ACP adapter for Z.ai models.",
+      "args": [],
+      "install": {
+       "runtime": "node",
+       "package": "glm-acp-agent",
+       "version": "1.21.0",
+       "command": "glm-acp-agent"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/stefandevo/glm-acp-agent"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.glm-acp-agent.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/grok-build",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.grok-build",
+    "name": "Grok Build",
+    "displayName": "Grok Build",
+    "description": "Use Grok’s command-line coding agent over its stdio connection.",
+    "version": "1.0.0",
+    "publisher": "xAI",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "grok-build",
+      "name": "Grok Build",
+      "binaryName": "grok",
+      "description": "Use Grok’s command-line coding agent over its stdio connection.",
+      "args": [
+       "agent",
+       "stdio"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@xai-official/grok",
+       "version": "1.0.112",
+       "command": "grok"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.grok-build.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/kilo",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.kilo",
+    "name": "Kilo Code",
+    "displayName": "Kilo Code",
+    "description": "Generate and revise code with the open-source Kilo CLI.",
+    "version": "1.0.0",
+    "publisher": "Kilo",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "kilo",
+      "name": "Kilo Code",
+      "binaryName": "kilo",
+      "description": "Generate and revise code with the open-source Kilo CLI.",
+      "args": [
+       "acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@kilocode/cli",
+       "version": "7.8.32",
+       "command": "kilo"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/Kilo-Org/kilocode"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.kilo.svg",
+   "monochromeIcon": true
+  },
+  {
    "path": "agents/kimi-cli",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -248,6 +688,78 @@
    "monochromeIcon": false
   },
   {
+   "path": "agents/minimax-code",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.minimax-code",
+    "name": "MiniMax Code",
+    "displayName": "MiniMax Code",
+    "description": "Launch MiniMax Code through its dedicated ACP launcher.",
+    "version": "1.0.0",
+    "publisher": "MiniMax",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "minimax-code",
+      "name": "MiniMax Code",
+      "binaryName": "code-acp",
+      "description": "Launch MiniMax Code through its dedicated ACP launcher.",
+      "args": [
+       "acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@minimax-ai/code-acp",
+       "version": "0.8.8",
+       "command": "code-acp"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.minimax-code.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/nova",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.nova",
+    "name": "Nova",
+    "displayName": "Nova",
+    "description": "Work on implementation tasks with the Compass AI development assistant.",
+    "version": "1.0.0",
+    "publisher": "Compass AI",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "nova",
+      "name": "Nova",
+      "binaryName": "nova",
+      "description": "Work on implementation tasks with the Compass AI development assistant.",
+      "args": [
+       "acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@compass-ai/nova",
+       "version": "1.1.70",
+       "command": "nova"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/Compass-Agentic-Platform/nova"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.nova.svg",
+   "monochromeIcon": true
+  },
+  {
    "path": "agents/opencode",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -280,6 +792,76 @@
    },
    "icon": "extensions/icons/athas.agent.opencode.svg",
    "monochromeIcon": false
+  },
+  {
+   "path": "agents/pi-acp",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.pi-acp",
+    "name": "Pi ACP",
+    "displayName": "Pi ACP",
+    "description": "Connect the Pi coding agent using its community ACP adapter.",
+    "version": "1.0.0",
+    "publisher": "svkozak",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "pi-acp",
+      "name": "Pi ACP",
+      "binaryName": "pi-acp",
+      "description": "Connect the Pi coding agent using its community ACP adapter.",
+      "args": [],
+      "install": {
+       "runtime": "node",
+       "package": "pi-acp",
+       "version": "0.0.36",
+       "command": "pi-acp"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/svkozak/pi-acp"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.pi-acp.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "agents/qoder",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.qoder",
+    "name": "Qoder CLI",
+    "displayName": "Qoder CLI",
+    "description": "Explore repositories and implement changes with Qoder’s command-line agent.",
+    "version": "1.0.0",
+    "publisher": "Qoder",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "qoder",
+      "name": "Qoder CLI",
+      "binaryName": "qoder",
+      "description": "Explore repositories and implement changes with Qoder’s command-line agent.",
+      "args": [
+       "--acp"
+      ],
+      "install": {
+       "runtime": "node",
+       "package": "@qoder-ai/qodercli",
+       "version": "1.1.111",
+       "command": "qoder"
+      }
+     }
+    ]
+   },
+   "icon": "extensions/icons/athas.agent.qoder.svg",
+   "monochromeIcon": true
   },
   {
    "path": "agents/qwen-code",
@@ -315,6 +897,42 @@
    },
    "icon": "extensions/icons/athas.agent.qwen-code.svg",
    "monochromeIcon": false
+  },
+  {
+   "path": "agents/sigit",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.agent.sigit",
+    "name": "siGit Code",
+    "displayName": "siGit Code",
+    "description": "Run a local-first coding session with optional on-device model inference.",
+    "version": "1.0.0",
+    "publisher": "siGit",
+    "categories": [
+     "Agent"
+    ],
+    "agents": [
+     {
+      "id": "sigit",
+      "name": "siGit Code",
+      "binaryName": "sigit",
+      "description": "Run a local-first coding session with optional on-device model inference.",
+      "args": [],
+      "install": {
+       "runtime": "node",
+       "package": "@smbcloud/sigit",
+       "version": "1.7.11",
+       "command": "sigit"
+      }
+     }
+    ],
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/getsigit/sigit"
+    }
+   },
+   "icon": "extensions/icons/athas.agent.sigit.svg",
+   "monochromeIcon": true
   },
   {
    "path": "astro",
@@ -3979,6 +4597,162 @@
    "monochromeIcon": false
   },
   {
+   "path": "skills/accessibility-audit",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.accessibility-audit",
+    "name": "accessibility-audit",
+    "displayName": "Accessibility Audit",
+    "description": "Check focus order, screen reader names and keyboard access in a complete user flow.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.accessibility-audit",
+       "name": "Accessibility Audit",
+       "description": "Check focus order, screen reader names and keyboard access in a complete user flow.",
+       "path": "SKILL.md",
+       "tags": [
+        "a11y",
+        "keyboard",
+        "wcag"
+       ],
+       "content": "---\nname: accessibility-audit\ndescription: Check focus order, screen reader names and keyboard access in a complete user flow.\n---\n\n# Accessibility Audit\n\n1. Map the primary task from entry to completion, including cancellation and validation errors.\n2. Traverse it using only the keyboard. Record missing focus indicators, traps, unreachable controls and where focus returns after dismissal.\n3. Inspect the accessibility tree for duplicate IDs, missing names, roles and state changes. Check zoom, contrast and reduced motion where supported.\n4. Report each blocker with its control, reproduction and expected behavior. Retest fixes with the same input and distinguish tree inspection from screen reader testing.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.accessibility-audit.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/api-contract",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.api-contract",
+    "name": "api-contract",
+    "displayName": "API Contract Review",
+    "description": "Compare producer and consumer behavior for an API change.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.api-contract",
+       "name": "API Contract Review",
+       "description": "Compare producer and consumer behavior for an API change.",
+       "path": "SKILL.md",
+       "tags": [
+        "rest",
+        "graphql",
+        "compatibility"
+       ],
+       "content": "---\nname: api-contract\ndescription: Compare producer and consumer behavior for an API change.\n---\n\n# API Contract Review\n\n1. Locate the schema, handler, generated clients and representative callers. Capture before and after request and response examples with synthetic data.\n2. Check required fields, missing versus null, unknown enum values, pagination and error payloads.\n3. Trace old clients against the new server and new clients against the old server. Identify the safe rollout order.\n4. Add contract tests for incompatible edges when implementation is requested. Return a compatibility table and migration notes.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.api-contract.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/async-review",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.async-review",
+    "name": "async-review",
+    "displayName": "Async Review",
+    "description": "Check asynchronous state transitions for races and stale results.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.async-review",
+       "name": "Async Review",
+       "description": "Check asynchronous state transitions for races and stale results.",
+       "path": "SKILL.md",
+       "tags": [
+        "concurrency",
+        "cancellation",
+        "rust"
+       ],
+       "content": "---\nname: async-review\ndescription: Check asynchronous state transitions for races and stale results.\n---\n\n# Async Review\n\n1. Map tasks, ownership, shared state and cancellation points. Mark each point where execution can yield or re-enter a callback.\n2. Walk through two overlapping requests finishing out of order, cancellation during a write and closing the owner mid-request.\n3. Check which result may commit and who releases resources on each path. Prefer an existing cancellation or generation mechanism.\n4. Create a deterministic ordering test with controlled completions. Show how the final state and cleanup match the contract.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.async-review.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/ci-triage",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.ci-triage",
+    "name": "ci-triage",
+    "displayName": "CI Triage",
+    "description": "Trace a failed pipeline to its first actionable error and reproduce it locally.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.ci-triage",
+       "name": "CI Triage",
+       "description": "Trace a failed pipeline to its first actionable error and reproduce it locally.",
+       "path": "SKILL.md",
+       "tags": [
+        "build",
+        "pipelines",
+        "github-actions"
+       ],
+       "content": "---\nname: ci-triage\ndescription: Trace a failed pipeline to its first actionable error and reproduce it locally.\n---\n\n# CI Triage\n\n1. Identify the failed job, commit, toolchain, runner and exact command. Separate cancellation and skipped jobs from failures.\n2. Find the earliest causal diagnostic in the log. Compare the same job on a recent successful run for dependency or environment drift.\n3. Reproduce with the locked dependencies and matching flags. Reduce to the smallest failing command without bypassing checks.\n4. Verify a proposed repair with the narrow command and the original job command. Distinguish local evidence from remote CI status.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.ci-triage.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "skills/code-review",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -4014,6 +4788,45 @@
     }
    },
    "icon": "extensions/icons/athas.skill.code-review.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/database-migration",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.database-migration",
+    "name": "database-migration",
+    "displayName": "Database Migration",
+    "description": "Plan an incremental schema change with validation and recovery steps.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.database-migration",
+       "name": "Database Migration",
+       "description": "Plan an incremental schema change with validation and recovery steps.",
+       "path": "SKILL.md",
+       "tags": [
+        "sql",
+        "schema",
+        "backfill"
+       ],
+       "content": "---\nname: database-migration\ndescription: Plan an incremental schema change with validation and recovery steps.\n---\n\n# Database Migration\n\n1. Inspect the current schema, migration conventions, data volume estimates and all writers and readers.\n2. Separate additive schema work, compatible application changes, resumable backfill and eventual cleanup. Identify locks and transaction boundaries.\n3. Specify checks for nulls, duplicates, record counts and consistency during mixed-version operation. Include pause and resume criteria.\n4. Test on a disposable database with representative old rows. Report recovery options for each stage and flag any irreversible transformation before execution.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.database-migration.svg",
    "monochromeIcon": false
   },
   {
@@ -4055,6 +4868,84 @@
    "monochromeIcon": false
   },
   {
+   "path": "skills/dependency-upgrade",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.dependency-upgrade",
+    "name": "dependency-upgrade",
+    "displayName": "Dependency Upgrade",
+    "description": "Upgrade a dependency while isolating compatibility changes.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.dependency-upgrade",
+       "name": "Dependency Upgrade",
+       "description": "Upgrade a dependency while isolating compatibility changes.",
+       "path": "SKILL.md",
+       "tags": [
+        "packages",
+        "semver",
+        "lockfile"
+       ],
+       "content": "---\nname: dependency-upgrade\ndescription: Upgrade a dependency while isolating compatibility changes.\n---\n\n# Dependency Upgrade\n\n1. Identify the owning manifest, workspace constraints, lockfile and all direct users. Establish a passing baseline or record existing failures.\n2. Read the target release notes for breaking changes, runtime requirements and migrations. Choose the smallest version range that meets the request.\n3. Use the project package manager and inspect transitive changes. Keep unrelated upgrades out of the diff.\n4. Run affected builds and tests including optional features used in CI. Summarize required caller changes and rollback steps.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.dependency-upgrade.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/design-system-audit",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.design-system-audit",
+    "name": "design-system-audit",
+    "displayName": "Design System Audit",
+    "description": "Unify repeated controls and styles using the project’s shared design system.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.design-system-audit",
+       "name": "Design System Audit",
+       "description": "Unify repeated controls and styles using the project’s shared design system.",
+       "path": "SKILL.md",
+       "tags": [
+        "ui",
+        "components",
+        "tokens"
+       ],
+       "content": "---\nname: design-system-audit\ndescription: Unify repeated controls and styles using the project’s shared design system.\n---\n\n# Design System Audit\n\n1. Find the shared component catalog, tokens and two representative uses of the control.\n2. Compare dimensions, spacing, keyboard behavior, focus rings and disabled states. Separate accidental differences from intentional variants.\n3. Replace local copies with the shared component. Extend its API only when the missing behavior has a clear purpose across callers.\n4. Compare light and dark states before and after. List remaining exceptions and the caller that requires each.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.design-system-audit.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "skills/discernment-nudge",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -4090,6 +4981,123 @@
     }
    },
    "icon": "extensions/icons/anthropic.skill.discernment-nudge.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/docs-refresh",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.docs-refresh",
+    "name": "docs-refresh",
+    "displayName": "Documentation Refresh",
+    "description": "Update documentation against the behavior of the current build.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.docs-refresh",
+       "name": "Documentation Refresh",
+       "description": "Update documentation against the behavior of the current build.",
+       "path": "SKILL.md",
+       "tags": [
+        "readme",
+        "examples",
+        "guides"
+       ],
+       "content": "---\nname: docs-refresh\ndescription: Update documentation against the behavior of the current build.\n---\n\n# Documentation Refresh\n\n1. Identify the intended reader and task. Trace each instruction to a command, configuration key or screen in the current implementation.\n2. Run safe examples in an isolated directory using placeholder data. Record prerequisites, success signals and common failure modes.\n3. Rewrite the shortest complete path first. Link to the canonical reference for shared details and remove stale duplicates.\n4. Validate links, flags and code blocks. List any examples that require credentials or an unavailable platform.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.docs-refresh.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/end-to-end-tests",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.end-to-end-tests",
+    "name": "end-to-end-tests",
+    "displayName": "End-to-End Tests",
+    "description": "Build a repeatable test for a critical user journey using existing tooling.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.end-to-end-tests",
+       "name": "End-to-End Tests",
+       "description": "Build a repeatable test for a critical user journey using existing tooling.",
+       "path": "SKILL.md",
+       "tags": [
+        "e2e",
+        "browser",
+        "playwright"
+       ],
+       "content": "---\nname: end-to-end-tests\ndescription: Build a repeatable test for a critical user journey using existing tooling.\n---\n\n# End-to-End Tests\n\n1. Select one user goal and identify the visible success signal. Use an isolated test account or local fixture.\n2. Use accessible names and roles for interactions. Wait for observable state transitions and keep setup independent of prior tests.\n3. Exercise the primary path and a realistic recovery path. Assert persistence by reopening the view when relevant.\n4. Run the test twice from a clean fixture. On failure retain the last observable step and a sanitized trace.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.end-to-end-tests.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/flaky-tests",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.flaky-tests",
+    "name": "flaky-tests",
+    "displayName": "Flaky Tests",
+    "description": "Isolate intermittent test failures caused by timing, order or shared resources.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.flaky-tests",
+       "name": "Flaky Tests",
+       "description": "Isolate intermittent test failures caused by timing, order or shared resources.",
+       "path": "SKILL.md",
+       "tags": [
+        "ci",
+        "testing",
+        "concurrency"
+       ],
+       "content": "---\nname: flaky-tests\ndescription: Isolate intermittent test failures caused by timing, order or shared resources.\n---\n\n# Flaky Tests\n\n1. Preserve the first failing log, test seed, worker count and environment. Establish a bounded repeat count.\n2. Compare isolated and suite runs, then vary one factor at a time such as test order, clock or parallelism.\n3. Look for unfinished tasks, reused paths, shared ports and waits tied to elapsed time. Replace arbitrary sleeps with an observable condition and a timeout.\n4. Repeat the original schedule and report attempts and failures. Keep residual uncertainty explicit even after clean runs.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.flaky-tests.svg",
    "monochromeIcon": false
   },
   {
@@ -4132,6 +5140,45 @@
    "monochromeIcon": false
   },
   {
+   "path": "skills/git-conflicts",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.git-conflicts",
+    "name": "git-conflicts",
+    "displayName": "Merge Conflict Resolution",
+    "description": "Reconcile conflicting changes while preserving intent on both sides.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.git-conflicts",
+       "name": "Merge Conflict Resolution",
+       "description": "Reconcile conflicting changes while preserving intent on both sides.",
+       "path": "SKILL.md",
+       "tags": [
+        "git",
+        "rebase",
+        "merge"
+       ],
+       "content": "---\nname: git-conflicts\ndescription: Reconcile conflicting changes while preserving intent on both sides.\n---\n\n# Merge Conflict Resolution\n\n1. Inspect repository status and identify whether the operation is a merge, rebase or cherry-pick. Preserve unrelated local edits.\n2. Read the common base and both revisions for each conflict. Trace renamed symbols and changed caller expectations before choosing a resolution.\n3. Combine compatible behavior in source files. Regenerate derived files with the owning tool and surface genuinely incompatible product choices.\n4. Check for conflict markers, inspect the resulting diff and run affected tests. Leave history-changing operations to the requested workflow.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.git-conflicts.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "skills/implementation-plan",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -4167,6 +5214,552 @@
     }
    },
    "icon": "extensions/icons/athas.skill.implementation-plan.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/incident-review",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.incident-review",
+    "name": "incident-review",
+    "displayName": "Incident Review",
+    "description": "Build an evidence-based timeline and follow-up plan for a service incident.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.incident-review",
+       "name": "Incident Review",
+       "description": "Build an evidence-based timeline and follow-up plan for a service incident.",
+       "path": "SKILL.md",
+       "tags": [
+        "postmortem",
+        "reliability",
+        "timeline"
+       ],
+       "content": "---\nname: incident-review\ndescription: Build an evidence-based timeline and follow-up plan for a service incident.\n---\n\n# Incident Review\n\n1. Collect timestamps, alerts, deployment records and observed customer impact. Normalize to one time zone and mark unknown intervals.\n2. Separate the trigger, contributing conditions, detection delay and recovery actions. Link each claim to evidence and label hypotheses.\n3. Identify which checks could have caught the issue earlier and how to verify recovery. Avoid attributing fault to individuals.\n4. Draft a concise timeline, impact statement and prioritized actions with measurable completion criteria. Leave owners unassigned unless confirmed.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.incident-review.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/interaction-review",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.interaction-review",
+    "name": "interaction-review",
+    "displayName": "Interaction Review",
+    "description": "Walk a real task from first click through recovery and completion.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.interaction-review",
+       "name": "Interaction Review",
+       "description": "Walk a real task from first click through recovery and completion.",
+       "path": "SKILL.md",
+       "tags": [
+        "ux",
+        "usability",
+        "forms"
+       ],
+       "content": "---\nname: interaction-review\ndescription: Walk a real task from first click through recovery and completion.\n---\n\n# Interaction Review\n\n1. Name the user’s intended result and the first control they would look for. Record each action required to reach it.\n2. Exercise loading, double submission, cancellation and retry. Check that edits survive recoverable failures and back navigation restores context.\n3. Rank friction by impact on completion. For each issue show the observed state, the expected next action and a concrete change.\n4. Replay the shortest path and one failure path after any requested changes. Report what still needs human evaluation.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.interaction-review.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/localization-review",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.localization-review",
+    "name": "localization-review",
+    "displayName": "Localization Review",
+    "description": "Review translated UI for pluralization, interpolation and directionality.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.localization-review",
+       "name": "Localization Review",
+       "description": "Review translated UI for pluralization, interpolation and directionality.",
+       "path": "SKILL.md",
+       "tags": [
+        "i18n",
+        "l10n",
+        "rtl"
+       ],
+       "content": "---\nname: localization-review\ndescription: Review translated UI for pluralization, interpolation and directionality.\n---\n\n# Localization Review\n\n1. Locate the translation source and its fallback rules. Match each changed key to a rendered control.\n2. Compare placeholders and plural categories across locales. Check dates, currency, number formatting and word order in full sentences.\n3. Try long translations and a right-to-left locale. Check truncation, directional icons and mixed-script identifiers.\n4. Use the project’s existing message format. Report missing keys by locale and flag wording that needs a native speaker.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.localization-review.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/memory-leaks",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.memory-leaks",
+    "name": "memory-leaks",
+    "displayName": "Memory Leak Investigation",
+    "description": "Find retained resources across repeated open and close cycles.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.memory-leaks",
+       "name": "Memory Leak Investigation",
+       "description": "Find retained resources across repeated open and close cycles.",
+       "path": "SKILL.md",
+       "tags": [
+        "heap",
+        "profiling",
+        "lifecycle"
+       ],
+       "content": "---\nname: memory-leaks\ndescription: Find retained resources across repeated open and close cycles.\n---\n\n# Memory Leak Investigation\n\n1. Choose a bounded lifecycle such as opening and dismissing a document. Measure baseline memory and live object counts after warm-up.\n2. Repeat equal batches and allow deferred cleanup to finish. Distinguish bounded cache growth from steady retention.\n3. Compare heap snapshots or allocation traces. Follow references to owners, subscriptions, timers and pending tasks.\n4. Fix the lifetime boundary and repeat the same cycles. Report retained counts and remaining caches with their limits.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.memory-leaks.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/observability",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.observability",
+    "name": "observability",
+    "displayName": "Observability Review",
+    "description": "Make failures diagnosable with useful events and bounded metrics.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.observability",
+       "name": "Observability Review",
+       "description": "Make failures diagnosable with useful events and bounded metrics.",
+       "path": "SKILL.md",
+       "tags": [
+        "logging",
+        "metrics",
+        "tracing"
+       ],
+       "content": "---\nname: observability\ndescription: Make failures diagnosable with useful events and bounded metrics.\n---\n\n# Observability Review\n\n1. Trace a representative request through its boundaries. Identify where an operator loses the ability to distinguish timeout, rejection and application failure.\n2. Reuse project tracing conventions and correlate work with opaque request IDs. Avoid user content, credentials and unbounded metric labels.\n3. Choose a small set of events and measurements that distinguish the failure modes. Define units, outcomes and expected volume.\n4. Exercise success and failure paths locally. Show sanitized sample output and how to follow one request without duplicate logs.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.observability.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/performance-profile",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.performance-profile",
+    "name": "performance-profile",
+    "displayName": "Performance Profile",
+    "description": "Measure a slow interaction and isolate the work that dominates it.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.performance-profile",
+       "name": "Performance Profile",
+       "description": "Measure a slow interaction and isolate the work that dominates it.",
+       "path": "SKILL.md",
+       "tags": [
+        "profiling",
+        "benchmark",
+        "cpu"
+       ],
+       "content": "---\nname: performance-profile\ndescription: Measure a slow interaction and isolate the work that dominates it.\n---\n\n# Performance Profile\n\n1. Define a repeatable workload and a user-visible metric. Capture hardware, build mode and dataset size.\n2. Warm up separately and collect multiple baseline samples. Profile the slow path and distinguish CPU work, allocation, I/O and waiting.\n3. Form a hypothesis tied to a stack or event. Change one cause and preserve observable behavior.\n4. Repeat under the same conditions and report sample count, median and variability. Keep the simpler implementation when results overlap.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.performance-profile.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/pr-description",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.pr-description",
+    "name": "pr-description",
+    "displayName": "Pull Request Description",
+    "description": "Draft a reviewable pull request from the actual branch diff.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.pr-description",
+       "name": "Pull Request Description",
+       "description": "Draft a reviewable pull request from the actual branch diff.",
+       "path": "SKILL.md",
+       "tags": [
+        "git",
+        "review",
+        "summary"
+       ],
+       "content": "---\nname: pr-description\ndescription: Draft a reviewable pull request from the actual branch diff.\n---\n\n# Pull Request Description\n\n1. Determine the base and merge base. Inspect committed and local changes separately so the draft reflects the intended patch.\n2. Explain the user problem and the implementation decision. Highlight risky paths, migrations and behavior that stayed compatible.\n3. List checks with their actual outcomes and identify untested cases. Include visual evidence only when safe and authorized.\n4. Use the repository template and return a suggested title and body. Do not submit the draft unless requested.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.pr-description.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/query-performance",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.query-performance",
+    "name": "query-performance",
+    "displayName": "Query Performance",
+    "description": "Use query plans to diagnose slow database reads.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.query-performance",
+       "name": "Query Performance",
+       "description": "Use query plans to diagnose slow database reads.",
+       "path": "SKILL.md",
+       "tags": [
+        "sql",
+        "indexes",
+        "latency"
+       ],
+       "content": "---\nname: query-performance\ndescription: Use query plans to diagnose slow database reads.\n---\n\n# Query Performance\n\n1. Collect the actual query shape, representative parameters, schema and indexes. Keep private values out of the report.\n2. Inspect a read-only plan in a safe environment. Compare estimated cardinality, scan types, join order, sorting and repeated queries.\n3. Change one factor at a time. Account for index size and write costs and verify pagination, ordering and null semantics.\n4. Compare equivalent datasets and cache conditions. Return measured timing, plan differences and the smallest justified change.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.query-performance.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/refactor-plan",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.refactor-plan",
+    "name": "refactor-plan",
+    "displayName": "Refactor Plan",
+    "description": "Find duplicate ownership and plan a behavior-preserving refactor.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.refactor-plan",
+       "name": "Refactor Plan",
+       "description": "Find duplicate ownership and plan a behavior-preserving refactor.",
+       "path": "SKILL.md",
+       "tags": [
+        "architecture",
+        "modules",
+        "duplication"
+       ],
+       "content": "---\nname: refactor-plan\ndescription: Find duplicate ownership and plan a behavior-preserving refactor.\n---\n\n# Refactor Plan\n\n1. Trace one representative call from entry point to storage and back. Identify every independent copy of the same rule or state.\n2. Choose the owner that already has the required inputs and the fewest outward dependencies. Note intentional differences between callers.\n3. Define small migration steps with a characterization test at each boundary. Include the deletion of obsolete paths in the plan.\n4. Return a file-level sequence, expected simplifications and checks for saved data, public APIs and runtime behavior.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.refactor-plan.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/regression-test",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.regression-test",
+    "name": "regression-test",
+    "displayName": "Regression Test",
+    "description": "Capture a reported bug in a deterministic test before fixing it.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.regression-test",
+       "name": "Regression Test",
+       "description": "Capture a reported bug in a deterministic test before fixing it.",
+       "path": "SKILL.md",
+       "tags": [
+        "testing",
+        "reproduction",
+        "bugfix"
+       ],
+       "content": "---\nname: regression-test\ndescription: Capture a reported bug in a deterministic test before fixing it.\n---\n\n# Regression Test\n\n1. Reproduce the symptom using the smallest public entry point that still reaches the failure.\n2. Build a fixture from the triggering inputs. Control time, randomness and external data using the repository’s test utilities.\n3. Assert the user-visible contract. Run the test against the original behavior and verify the failure is for the intended reason.\n4. Run it after the fix and with neighboring tests. Record the failing and passing evidence without reverting unrelated work.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.regression-test.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/release-notes",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.release-notes",
+    "name": "release-notes",
+    "displayName": "Release Notes",
+    "description": "Write user-facing changes from a verified release range.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.release-notes",
+       "name": "Release Notes",
+       "description": "Write user-facing changes from a verified release range.",
+       "path": "SKILL.md",
+       "tags": [
+        "changelog",
+        "product",
+        "updates"
+       ],
+       "content": "---\nname: release-notes\ndescription: Write user-facing changes from a verified release range.\n---\n\n# Release Notes\n\n1. Confirm the base and target revision. Inspect merged changes, reverts and feature flags to identify what actually ships.\n2. Group by user task and combine related commits. Describe observable outcomes, migration requirements and affected platforms.\n3. Check defaults and compatibility against the final tree. Exclude internal churn and unverified performance numbers.\n4. Return a concise draft with traceable references and a separate list of items awaiting confirmation. Leave publishing to an explicit request.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.release-notes.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/repository-tour",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.repository-tour",
+    "name": "repository-tour",
+    "displayName": "Repository Tour",
+    "description": "Map a new codebase through its entry points and one complete feature.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.repository-tour",
+       "name": "Repository Tour",
+       "description": "Map a new codebase through its entry points and one complete feature.",
+       "path": "SKILL.md",
+       "tags": [
+        "onboarding",
+        "architecture",
+        "navigation"
+       ],
+       "content": "---\nname: repository-tour\ndescription: Map a new codebase through its entry points and one complete feature.\n---\n\n# Repository Tour\n\n1. Read project instructions and workspace manifests. Identify executable entry points, shared libraries and generated sources.\n2. Choose a representative feature and follow its input, business rule, persistence and output. Confirm each link with a symbol or call site.\n3. Locate tests and development commands for the same path. Distinguish active code from examples and legacy modules.\n4. Produce a short reading order with file links, key owners and a first local verification command.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.repository-tour.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/responsive-layout",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.responsive-layout",
+    "name": "responsive-layout",
+    "displayName": "Responsive Layout",
+    "description": "Find layout failures at narrow widths, high zoom and long translations.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.responsive-layout",
+       "name": "Responsive Layout",
+       "description": "Find layout failures at narrow widths, high zoom and long translations.",
+       "path": "SKILL.md",
+       "tags": [
+        "css",
+        "mobile",
+        "breakpoints"
+       ],
+       "content": "---\nname: responsive-layout\ndescription: Find layout failures at narrow widths, high zoom and long translations.\n---\n\n# Responsive Layout\n\n1. Identify the smallest supported container and measure available space after sidebars, padding and fixed controls.\n2. Check just above and below each breakpoint using long labels, empty content and dense lists. Trace overflow to the first element whose minimum width exceeds its parent.\n3. Use the existing layout primitives. Choose wrapping for actions, prioritization for metadata and scrolling only for intrinsically wide content.\n4. Verify that controls stay reachable and focus remains visible while resizing. Record the widths and states checked.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.responsive-layout.svg",
+   "monochromeIcon": false
+  },
+  {
+   "path": "skills/test-plan",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.skill.test-plan",
+    "name": "test-plan",
+    "displayName": "Test Plan",
+    "description": "Turn changed behavior into a focused matrix of verifiable test cases.",
+    "version": "1.0.0",
+    "publisher": "Athas",
+    "categories": [
+     "Skill"
+    ],
+    "contributes": {
+     "skills": [
+      {
+       "id": "athas.test-plan",
+       "name": "Test Plan",
+       "description": "Turn changed behavior into a focused matrix of verifiable test cases.",
+       "path": "SKILL.md",
+       "tags": [
+        "qa",
+        "coverage",
+        "regression"
+       ],
+       "content": "---\nname: test-plan\ndescription: Turn changed behavior into a focused matrix of verifiable test cases.\n---\n\n# Test Plan\n\n1. Read the requested behavior and diff. List the observable contracts and classify failure impact.\n2. Pick the cheapest test level that exercises each contract. Include a normal case, a boundary and a recovery case where meaningful.\n3. Specify setup, action and an observable assertion per case. Identify which existing tests already cover them.\n4. Return a prioritized matrix with exact commands and a short manual checklist for interactions automation cannot observe.\n"
+      }
+     ]
+    },
+    "icon": "icon.svg",
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas"
+    }
+   },
+   "icon": "extensions/icons/athas.skill.test-plan.svg",
    "monochromeIcon": false
   },
   {

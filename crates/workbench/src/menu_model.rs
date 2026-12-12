@@ -262,6 +262,7 @@ pub(crate) fn menus(cx: &App) -> Vec<Menu> {
                 command("New Agent", "workbench.agentLauncher"),
                 command("Inline Edit", "editor.inlineEdit"),
                 command("Skills", "ai.openSkills"),
+                command("Memory", "ai.openMemory"),
             ]),
         },
         Menu {

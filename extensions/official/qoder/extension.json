@@ -1,0 +1,29 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.qoder",
+  "name": "Qoder CLI",
+  "displayName": "Qoder CLI",
+  "description": "Explore repositories and implement changes with Qoder’s command-line agent.",
+  "version": "1.0.0",
+  "publisher": "Qoder",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "qoder",
+      "name": "Qoder CLI",
+      "binaryName": "qoder",
+      "description": "Explore repositories and implement changes with Qoder’s command-line agent.",
+      "args": [
+        "--acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@qoder-ai/qodercli",
+        "version": "1.1.111",
+        "command": "qoder"
+      }
+    }
+  ]
+}

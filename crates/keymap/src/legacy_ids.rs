@@ -143,7 +143,6 @@ const LEGACY_PALETTE_IDS: &[(&str, &str)] = &[
     ("github-check-auth", "github.checkAuthentication"),
     ("github-connect-account", "github.connectAccount"),
     ("ai-open-agent-window", "ai.openAgentInNewWindow"),
-    ("ai-toggle-follow-agent", "ai.toggleFollowAgent"),
     ("ai-cycle-agent-mode", "ai.cycleAgentMode"),
     ("ai-review-agent-changes", "ai.reviewPendingAgentChanges"),
     ("ai-keep-all-agent-changes", "ai.keepAllAgentChanges"),
@@ -189,7 +188,9 @@ mod tests {
         assert_eq!(migrate_legacy_command_id("git-push"), "git.push");
         assert_eq!(migrate_legacy_command_id("open-settings-tab-keyboard"), "preferences.openSettingsTab.keyboard");
         assert_eq!(migrate_legacy_command_id("extension-command:demo.run"), "extension-command:demo.run");
-        assert_eq!(legacy_command_ids().len(), 161);
+        for &(legacy, command) in legacy_command_ids() {
+            assert_eq!(migrate_legacy_command_id(legacy), command, "{legacy}");
+        }
     }
 
     #[test]

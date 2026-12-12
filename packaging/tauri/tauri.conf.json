@@ -17,8 +17,8 @@
     "copyright": "Copyright © 2026 Athas",
     "homepage": "https://athas.dev",
     "category": "DeveloperTool",
-    "shortDescription": "Lightweight code editor with Git, a terminal and AI agents",
-    "longDescription": "Athas is a lightweight, open-source code editor for macOS, Windows and Linux. It has Git, an integrated terminal, a database viewer and coding agents built in.",
+    "shortDescription": "Open-source workspace for AI agents",
+    "longDescription": "Athas is a free, open-source workspace for AI agents on macOS, Windows and Linux. Connect your agents, run commands locally or in a sandbox, and review changes with built-in Git tools.",
     "targets": ["nsis", "deb", "rpm", "appimage"],
     "createUpdaterArtifacts": true,
     "icon": [

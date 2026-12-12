@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -66,10 +66,6 @@ pub struct PermissionRequest {
 pub struct AgentConnection {
     rpc: Arc<RpcConnection>,
     host: Option<Arc<dyn ClientHost>>,
-    /// While a `session/load` replays history the view already has, its updates are dropped.
-    suppress_replay_until: AtomicI64,
-    /// The session whose history is being dropped, so other sessions on the connection keep theirs.
-    replay_session: Mutex<Option<String>>,
     events: mpsc::UnboundedSender<ClientEvent>,
     /// Sessions sharing the connection get their own events (`route_session`); until one is routed,
     /// everything goes to `events`.
@@ -248,9 +244,6 @@ fn deadline(_after: std::time::Duration) -> futures::future::BoxFuture<'static, 
     futures::future::pending().boxed()
 }
 
-const NO_REPLAY: i64 = -1;
-const REPLAY_STARTING: i64 = i64::MAX;
-
 impl AgentConnection {
     /// Connects over `transport`. `host` answers file and terminal requests; without one the
     /// client does not offer them. The returned future runs the connection and must be polled
@@ -264,8 +257,6 @@ impl AgentConnection {
         let connection = Arc::new(Self {
             rpc,
             host,
-            suppress_replay_until: AtomicI64::new(NO_REPLAY),
-            replay_session: Mutex::new(None),
             events: events_tx,
             routes: Mutex::new(Routes::default()),
             closed: AtomicBool::new(false),
@@ -435,17 +426,9 @@ impl AgentConnection {
     ) -> Result<acp::LoadSessionResponse, RpcError> {
         let request = acp::LoadSessionRequest::new(session_id.to_string(), cwd.to_path_buf()).mcp_servers(mcp_servers).additional_directories(self.additional_directories(cwd));
         let params = serde_json::to_value(request).map_err(RpcError::invalid_params)?;
-        if suppress_replay {
-            // Until the request has an id, drop history from the moment it is sent.
-            *self.replay_session.lock().unwrap_or_else(|p| p.into_inner()) = Some(session_id.to_string());
-            self.suppress_replay_until.store(REPLAY_STARTING, Ordering::SeqCst);
-        }
-        let (id, answer) = self.rpc.start_request("session/load", params);
-        if suppress_replay {
-            let _ = self.suppress_replay_until.compare_exchange(REPLAY_STARTING, id, Ordering::SeqCst, Ordering::SeqCst);
-        }
+        let replay = suppress_replay.then(|| session_id.to_string());
+        let (_, answer) = self.rpc.start_request_with_replay("session/load", params, replay);
         let result = answer.await;
-        self.suppress_replay_until.store(NO_REPLAY, Ordering::SeqCst);
         serde_json::from_value(result?).map_err(|error| RpcError::internal(format!("Unexpected answer to session/load: {error}")))
     }
 
@@ -487,13 +470,10 @@ impl AgentConnection {
             return None;
         }
         let params = serde_json::to_value(acp::CloseSessionRequest::new(session_id.to_string())).ok()?;
-        let (id, answer) = self.rpc.start_request("session/close", params);
-        let rpc = self.rpc.clone();
+        let (_, answer) = self.rpc.start_request("session/close", params);
         Some(Box::pin(async move {
             futures::pin_mut!(answer);
-            if let futures::future::Either::Right(_) = futures::future::select(answer, timeout).await {
-                rpc.resolve(id, Err(RpcError::internal("The agent did not close the session in time")));
-            }
+            let _ = futures::future::select(answer, timeout).await;
         }))
     }
 
@@ -607,9 +587,6 @@ impl AgentConnection {
             futures::select! {
                 message = incoming.next() => match message {
                     Some(Incoming::Response { id, result }) => {
-                        if self.suppress_replay_until.load(Ordering::SeqCst) == id {
-                            self.suppress_replay_until.store(NO_REPLAY, Ordering::SeqCst);
-                        }
                         self.rpc.resolve(id, result);
                     }
                     Some(Incoming::Notification { method, params }) => self.notification(&method, params),
@@ -649,8 +626,7 @@ impl AgentConnection {
             return;
         };
         let session = notification.session_id.0.to_string();
-        let replaying = self.replay_session.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_none_or(|replaying| *replaying == session);
-        if replaying && self.suppress_replay_until.load(Ordering::SeqCst) != NO_REPLAY && is_history(&notification.update) {
+        if is_history(&notification.update) && self.rpc.suppresses_replay(&session) {
             return;
         }
         self.send_event(Some(&session), ClientEvent::Update(notification.update));

@@ -26,6 +26,8 @@ Usage:
   athas-cli dev a11y
   athas-cli dev hover <x>,<y> | --name <name> [--role <role>]
   athas-cli dev click <x>,<y> | --name <name> [--role <role>]  [--right | --double]
+  athas-cli dev drag <from> <to> [--hold]
+  athas-cli dev drop <x>,<y> | --name <name> [--role <role>]
   athas-cli dev scroll <x>,<y> <pixels-down>
   athas-cli dev key <keystroke>...
   athas-cli dev type <text>
@@ -52,8 +54,12 @@ and it must pick out one control a press can reach.
 A steps file is a JSON array run in order, one action per object:
   [{"click": "flint"}, {"wait": "stable"}, {"screenshot": "menu.png"}, {"key": "escape"}]
 Actions: hover, click, right_click, double_click (a name, [x, y], or {"name": .., "role": ..}),
-scroll ([x, y, pixels-down]), key, type, command (a string), wait (milliseconds or "stable"),
-screenshot (a path).
+drag ([from, to], each a name or [x, y]), drop (a target), scroll ([x, y, pixels-down]), key,
+type, command (a string), wait (milliseconds or "stable"), screenshot (a path).
+
+`drag` presses at the first target, moves to the second and lets go there. With `--hold` it
+keeps the button down, so a screenshot catches what the drag is over; `drop` then lets go --
+on the same target or another one.
 
 `record stop` ends a recording a `run --record` left running when it was interrupted, and
 writes what it caught.
@@ -87,6 +93,8 @@ pub enum DevCommand {
     Accessibility,
     Hover { target: Target },
     Click { target: Target, button: Button, count: usize },
+    Drag { from: Target, to: Target, hold: bool },
+    Drop { target: Target },
     Scroll { x: f32, y: f32, down: f32 },
     Key { keystrokes: Vec<String> },
     Type { text: String },
@@ -130,6 +138,8 @@ pub enum Step {
     Click(Place),
     RightClick(Place),
     DoubleClick(Place),
+    Drag([Place; 2]),
+    Drop(Place),
     Scroll([f32; 3]),
     Key(String),
     Type(String),
@@ -225,6 +235,8 @@ impl Step {
             Step::Click(at) => click(at, Button::Left, 1),
             Step::RightClick(at) => click(at, Button::Right, 1),
             Step::DoubleClick(at) => click(at, Button::Left, 2),
+            Step::Drag([from, to]) => Action::Send(DevCommand::Drag { from: from.into(), to: to.into(), hold: false }),
+            Step::Drop(at) => Action::Send(DevCommand::Drop { target: at.into() }),
             Step::Scroll([x, y, down]) => Action::Send(DevCommand::Scroll { x, y, down }),
             Step::Key(keys) => Action::Send(DevCommand::Key { keystrokes: keys.split_whitespace().map(str::to_string).collect() }),
             Step::Type(text) => Action::Send(DevCommand::Type { text }),
@@ -263,6 +275,20 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Invocation, String> {
             let count = if take_flag(&mut rest, "--double") { 2 } else { 1 };
             send(DevCommand::Click { target: target(&mut rest)?, button, count })
         }
+        "drag" => {
+            let hold = take_flag(&mut rest, "--hold");
+            match rest.as_slice() {
+                [from, to] => {
+                    let place = |text: &str| -> Result<Target, String> {
+                        let [x, y] = numbers(text)?;
+                        Ok(Target::At { x, y })
+                    };
+                    send(DevCommand::Drag { from: place(from)?, to: place(to)?, hold })
+                }
+                _ => Err("expected <x>,<y> <x>,<y> [--hold]".into()),
+            }
+        }
+        "drop" => send(DevCommand::Drop { target: target(&mut rest)? }),
         "scroll" => match rest.as_slice() {
             [at, down] => {
                 let [x, y] = numbers(at)?;

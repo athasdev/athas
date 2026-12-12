@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.docs-refresh",
+  "name": "docs-refresh",
+  "displayName": "Documentation Refresh",
+  "description": "Update documentation against the behavior of the current build.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.docs-refresh",
+        "name": "Documentation Refresh",
+        "description": "Update documentation against the behavior of the current build.",
+        "path": "SKILL.md",
+        "tags": [
+          "readme",
+          "examples",
+          "guides"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

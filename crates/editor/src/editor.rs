@@ -71,7 +71,7 @@ pub use commands::{
 pub use fs::{FileBackend, Loaded, LocalFs, is_snapshot, is_untitled, new_untitled_path, register_snapshot};
 pub use git::{GitHunk, HunkKind, set_author_avatar_lookup};
 pub use lsp::{LspEvent, LspStatus};
-pub use markdown_preview::MarkdownPreview;
+pub use markdown_preview::{MarkdownEdited, MarkdownPreview};
 pub use status_actions::EditorStatusActions;
 pub use markdown::extension_for_language;
 pub use syntax::{SyntaxKind, highlight_snippet, language_name_for_path};
@@ -573,6 +573,7 @@ pub struct Editor {
     /// This view only ever reads its document, so it stays rendered: the `markdownPreview`
     /// setting, the source toggle and Go to Line do not take it back to the markdown.
     pub(crate) always_rendered: bool,
+    pub(crate) embedded: bool,
     pub(crate) notebook: notebook::NotebookState,
     pub(crate) agent: agent::AgentState,
     pub(crate) ghost: inline_completion::GhostState,
@@ -621,6 +622,14 @@ impl Editor {
 
     /// Opens `path` through another file backend (a remote workspace).
     pub fn open_with(path: PathBuf, fs: Arc<dyn FileBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(path, fs, None, window, cx)
+    }
+
+    pub(crate) fn embedded_markdown(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(fs::new_untitled_path(), Arc::new(fs::UntitledFs), Some(text), window, cx)
+    }
+
+    fn build(path: PathBuf, fs: Arc<dyn FileBackend>, initial: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         init(cx);
         let focus_handle = cx.focus_handle();
         if demo("breakpoints") && path.is_absolute() {
@@ -653,18 +662,29 @@ impl Editor {
                             editor.show_markdown_as_preview(wanted, cx);
                         }
                     }
-                    editor.apply_settings(cx);
+                    if !editor.embedded {
+                        editor.apply_settings(cx);
+                    }
                     cx.notify();
                 }
             }),
         ];
         // A file already open in another view shares that view's document.
-        let text_document = text_document::TextDocument::find(&path, cx).unwrap_or_else(|| {
-            let language = syntax::language_for_path(&language_path(&path));
-            let created = cx.new(|_| text_document::TextDocument::new(Document::new("", language)));
-            text_document::TextDocument::register(path.clone(), None, &created, cx);
-            created
-        });
+        let text_document = if let Some(text) = initial {
+            let language = syntax::language_for_path(Path::new("document.md"));
+            cx.new(|_| {
+                let mut document = text_document::TextDocument::new(Document::new(text, language));
+                document.loaded = true;
+                document
+            })
+        } else {
+            text_document::TextDocument::find(&path, cx).unwrap_or_else(|| {
+                let language = syntax::language_for_path(&language_path(&path));
+                let created = cx.new(|_| text_document::TextDocument::new(Document::new("", language)));
+                text_document::TextDocument::register(path.clone(), None, &created, cx);
+                created
+            })
+        };
         let document = text_document::DocView::of(&text_document.read(cx).document);
         let view = cx.weak_entity();
         text_document.update(cx, |text, _| text.add_view(view));
@@ -713,7 +733,8 @@ impl Editor {
             on_type_format: Default::default(),
             vim: VimState::default(),
             preview: None,
-            always_rendered: false,
+            always_rendered: initial.is_some(),
+            embedded: initial.is_some(),
             notebook: Default::default(),
             agent: Default::default(),
             ghost: Default::default(),
@@ -730,6 +751,10 @@ impl Editor {
             _tasks: Vec::new(),
             _subscriptions: subscriptions,
         };
+        if editor.embedded {
+            editor.status = Status::Ready;
+            return editor;
+        }
         editor.apply_settings(cx);
         // A markdown file that opens as its rendered document opens that way from the first
         // frame. Waiting for the load to finish meant one frame of the source showing through,
@@ -1258,6 +1283,10 @@ impl Editor {
         let head = self.document.newest_selection().head;
         let len = self.document.buffer.len();
         self.edit_document(cx, change);
+        if self.embedded {
+            cx.notify();
+            return;
+        }
         let edited = self.document.buffer.version() != version;
         if edited {
             self.buffer_changed(cx);

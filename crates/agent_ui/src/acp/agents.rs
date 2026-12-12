@@ -11,82 +11,40 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{OnceLock, PoisonError, RwLock};
 
-/// An agent Athas knows how to launch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KnownAgent {
-    /// The id Athas's agent catalog uses, and the launcher's file name.
-    pub id: &'static str,
-    pub name: &'static str,
-    /// The program's name on `PATH`.
-    pub binary: &'static str,
-    /// Arguments that put the program into ACP mode.
-    pub args: &'static [&'static str],
-    /// How to install it, for the "not installed" state.
-    pub install_hint: &'static str,
-    /// The oldest release whose program understands `args`. A copy on `PATH` older than this
-    /// prints its usage and exits, which reaches the user as "the agent closed the connection";
-    /// it is the version the shipped extension manifest asks for.
-    pub min_version: Option<&'static str>,
+use extensions::AgentContribution;
+
+pub fn known_agents() -> &'static [AgentContribution] {
+    static AGENTS: OnceLock<Vec<AgentContribution>> = OnceLock::new();
+    AGENTS.get_or_init(|| {
+        extensions::Catalog::bundled()
+            .entries()
+            .iter()
+            .flat_map(|entry| entry.manifest.agents().cloned())
+            .collect()
+    })
 }
 
-pub const KNOWN_AGENTS: &[KnownAgent] = &[
-    KnownAgent {
-        id: "claude-acp",
-        name: "Claude Agent",
-        binary: "claude-agent-acp",
-        args: &[],
-        install_hint: "npm install -g @agentclientprotocol/claude-agent-acp",
-        min_version: None,
-    },
-    KnownAgent {
-        id: "gemini-cli",
-        name: "Gemini CLI",
-        binary: "gemini",
-        args: &["--acp"],
-        install_hint: "npm install -g @google/gemini-cli",
-        min_version: Some("0.58.0"),
-    },
-    KnownAgent {
-        id: "github-copilot-cli",
-        name: "GitHub Copilot",
-        binary: "copilot",
-        args: &["--acp"],
-        install_hint: "npm install -g @github/copilot",
-        min_version: Some("1.0.82"),
-    },
-    KnownAgent {
-        id: "opencode",
-        name: "OpenCode",
-        binary: "opencode",
-        args: &["acp"],
-        install_hint: "npm install -g opencode-ai",
-        min_version: None,
-    },
-    KnownAgent {
-        id: "kimi-cli",
-        name: "Kimi CLI",
-        binary: "kimi",
-        args: &["acp"],
-        install_hint: "Install the Kimi CLI from github.com/MoonshotAI/kimi-cli",
-        min_version: None,
-    },
-    KnownAgent {
-        id: "qwen-code",
-        name: "Qwen Code",
-        binary: "qwen",
-        args: &["--acp", "--experimental-skills"],
-        install_hint: "npm install -g @qwen-code/qwen-code",
-        min_version: None,
-    },
-    KnownAgent {
-        id: "cursor",
-        name: "Cursor",
-        binary: "agent",
-        args: &["acp"],
-        install_hint: "curl https://cursor.com/install -fsS | bash",
-        min_version: None,
-    },
-];
+#[cfg(not(target_family = "wasm"))]
+fn min_version(agent: &AgentContribution) -> Option<&str> {
+    match agent.id.as_str() {
+        "gemini-cli" | "github-copilot-cli" => agent.install_version(),
+        _ => None,
+    }
+}
+
+fn install_hint(agent: &AgentContribution) -> String {
+    if let Some(install) = &agent.install
+        && install["runtime"] == "node"
+        && let Some(package) = install["package"].as_str()
+    {
+        return format!("npm install -g {}", crate::agent_registry::split_npm_spec(package).0);
+    }
+    format!("Install {} from Integrations", agent.name)
+}
+
+pub fn launch_args(agent: &AgentContribution, platform: Option<&str>) -> Vec<String> {
+    platform.and_then(|key| agent.args_by_platform.get(key)).unwrap_or(&agent.args).clone()
+}
 
 /// The catalog id behind a session's agent id. Sessions made before Athas moved Claude to ACP say
 /// `claude-code`, the terminal integration's id; the workbench still starts sessions with it.
@@ -94,18 +52,18 @@ pub fn catalog_id(agent: &str) -> &str {
     match agent {
         "claude-code" | "claude" => "claude-acp",
         "gemini" => "gemini-cli",
-        "codex" | "codex-cli" => "codex-acp",
+        "codex-cli" => "codex-acp",
         other => other,
     }
 }
 
-pub fn known_agent(agent: &str) -> Option<&'static KnownAgent> {
+pub fn known_agent(agent: &str) -> Option<&'static AgentContribution> {
     let id = catalog_id(agent);
-    KNOWN_AGENTS.iter().find(|known| known.id == id)
+    known_agents().iter().find(|known| known.id == id)
 }
 
 /// How an agent reads: the name the agent picker lists it under and its extension's icon.
-/// `KNOWN_AGENTS` says how to launch an agent, the catalog says how to show it.
+/// The bundled manifest says how to launch an agent, the catalog says how to show it.
 #[derive(serde::Deserialize)]
 pub struct CatalogMark {
     pub name: String,
@@ -211,11 +169,26 @@ pub fn program_version(program: &Path) -> Option<String> {
 }
 
 /// What to say about a copy on `PATH` that is too old to speak ACP.
-pub fn too_old_hint(known: &KnownAgent, installed: &str, needed: &str) -> String {
+pub fn too_old_hint(known: &AgentContribution, installed: &str, needed: &str) -> String {
     format!(
         "The {} on your PATH is {installed}, and ACP needs {needed} or newer. Update it with `{}`, or install {} from Integrations and Athas will run its own copy.",
-        known.binary, known.install_hint, known.name
+        known.binary_name, install_hint(known), known.name
     )
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum ExternalProgram {
+    Launcher(PathBuf),
+    Path(PathBuf, &'static AgentContribution),
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn external_program(id: &str, search_path: &[PathBuf]) -> Option<ExternalProgram> {
+    if let Some(launcher) = athas_data_dirs().iter().find_map(|dir| managed_launcher(dir, id)) {
+        return Some(ExternalProgram::Launcher(launcher));
+    }
+    let known = known_agent(id)?;
+    find_on_path(&known.binary_name, search_path).map(|path| ExternalProgram::Path(path, known))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -232,29 +205,29 @@ pub fn resolve(agent: &str) -> Resolution {
     if let Some(command) = crate::agent_registry::managed_command(id) {
         return Resolution::Found(command);
     }
-    let known = known_agent(agent);
-    let args: Vec<String> = known.map(|known| known.args.iter().map(|arg| arg.to_string()).collect()).unwrap_or_default();
-    if let Some(launcher) = athas_data_dirs().iter().find_map(|dir| managed_launcher(dir, id)) {
-        return Resolution::Found(AgentCommand { program: launcher, args, env: Vec::new() });
-    }
-    if let Some((known, program)) = known.and_then(|known| Some((known, find_on_path(known.binary, &search_path())?))) {
-        // Only a copy the user installed is checked: what Athas installs is current by
-        // definition, and the check costs a process.
-        if let Some(needed) = known.min_version {
-            let installed = program_version(&program);
-            if let Some(installed) = installed.filter(|installed| crate::agent_registry::version_cmp(installed, needed) == std::cmp::Ordering::Less) {
-                let hint = too_old_hint(known, &installed, needed);
-                return Resolution::TooOld { name: display_name(agent), program, installed, needed: needed.to_string(), hint };
+    let program = match external_program(id, &search_path()) {
+        None => return Resolution::NotInstalled {
+            name: display_name(agent),
+            hint: known_agent(id).map(install_hint).unwrap_or_else(|| format!("Install {} from Integrations.", display_name(agent))),
+        },
+        Some(ExternalProgram::Launcher(path)) => path,
+        Some(ExternalProgram::Path(program, known)) => {
+            // Only a copy the user installed is checked: what Athas installs is current by
+            // definition, and the check costs a process.
+            if let Some(needed) = min_version(known) {
+                let installed = program_version(&program);
+                if let Some(installed) = installed.filter(|installed| crate::agent_registry::version_cmp(installed, needed) == std::cmp::Ordering::Less) {
+                    let hint = too_old_hint(known, &installed, needed);
+                    return Resolution::TooOld { name: display_name(agent), program, installed, needed: needed.to_string(), hint };
+                }
             }
+            program
         }
-        return Resolution::Found(AgentCommand { program, args, env: Vec::new() });
-    }
-    Resolution::NotInstalled {
-        name: display_name(agent),
-        hint: known.map(|known| known.install_hint.to_string()).unwrap_or_else(|| {
-            format!("Install the {} agent from Athas's agent settings, or put it on PATH.", display_name(agent))
-        }),
-    }
+    };
+    let known = known_agent(id);
+    let args = known.map(|agent| launch_args(agent, crate::agent_registry::binary::manifest_platform())).unwrap_or_default();
+    let env = known.map(|agent| agent.env_vars.clone().into_iter().collect()).unwrap_or_default();
+    Resolution::Found(AgentCommand { program, args, env })
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -442,17 +415,25 @@ mod tests {
     #[test]
     fn claude_code_sessions_run_the_claude_acp_agent() {
         assert_eq!(catalog_id("claude-code"), "claude-acp");
-        assert_eq!(known_agent("claude-code").unwrap().binary, "claude-agent-acp");
+        assert_eq!(known_agent("claude-code").unwrap().binary_name, "claude-agent-acp");
         assert_eq!(display_name("claude-code"), "Claude Agent");
         assert_eq!(display_name("my-agent"), "My Agent");
+    }
+
+    #[test]
+    fn native_codex_and_the_acp_adapter_keep_distinct_sessions() {
+        assert_eq!(display_name("codex"), "Codex");
+        assert_eq!(display_name("codex-acp"), "Codex ACP");
+        assert!(known_agent("codex").is_none());
+        assert_eq!(known_agent("codex-acp").unwrap().binary_name, "codex-acp");
     }
 
     #[test]
     fn the_catalog_names_every_agent_it_ships() {
         // The picker lists the catalog's name; so must the composer's chip and the history.
         assert_eq!(display_name("antigravity-acp"), "Google Antigravity");
-        for known in KNOWN_AGENTS {
-            let mark = bundled_marks().get(known.id).unwrap_or_else(|| panic!("the catalog ships {}", known.id));
+        for known in known_agents() {
+            let mark = bundled_marks().get(&known.id).unwrap_or_else(|| panic!("the catalog ships {}", known.id));
             assert_eq!(mark.name, known.name, "{}", known.id);
         }
         for (id, mark) in bundled_marks() {
@@ -475,23 +456,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_manifests_and_the_launch_table_agree() {
-        // Two places say how an agent starts; they have to say the same thing, and the version
-        // the table refuses to run below must be one the catalog would install.
-        let catalog: HashMap<String, extensions::AgentContribution> = extensions::Catalog::fixture()
-            .entries()
-            .iter()
-            .flat_map(|entry| entry.manifest.agents().map(|agent| (agent.id.clone(), agent.clone())).collect::<Vec<_>>())
-            .collect();
-        for known in KNOWN_AGENTS {
-            let agent = catalog.get(known.id).unwrap_or_else(|| panic!("the catalog ships {}", known.id));
-            assert_eq!(agent.args, known.args, "{} args", known.id);
-            assert_eq!(agent.binary_name, known.binary, "{} binary", known.id);
-            let Some(needed) = known.min_version else { continue };
-            let pinned = agent.install.as_ref().and_then(|install| install.get("version")).and_then(|version| version.as_str());
-            let pinned = pinned.unwrap_or_else(|| panic!("{} asks for {needed} but installs nothing", known.id));
-            assert_ne!(crate::agent_registry::version_cmp(needed, pinned), std::cmp::Ordering::Greater, "{} asks for {needed} but installs {pinned}", known.id);
-        }
+    fn platform_arguments_are_shared_by_installs_and_path_launches() {
+        let agent = known_agent("antigravity-acp").unwrap();
+        assert_eq!(agent.binary_name, "agy_acp_server");
+        assert_eq!(launch_args(agent, Some("linux-x64")), ["--uid="]);
+        assert_eq!(launch_args(agent, None), agent.args);
+        assert!(min_version(known_agent("gemini").unwrap()).is_some());
+        assert_eq!(launch_args(known_agent("qwen-code").unwrap(), None), ["--acp", "--experimental-skills"]);
     }
 
     #[test]

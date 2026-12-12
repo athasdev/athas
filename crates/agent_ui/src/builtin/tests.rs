@@ -50,15 +50,16 @@ struct Run {
 
 /// Runs one prompt against `server`, answering permission questions with `answers` in order.
 fn run(project: &std::path::Path, server: &MockServer, prompt: &str, answers: &[&str]) -> Run {
-    run_with(project, server, prompt, answers, None)
+    run_with(project, server, prompt, answers, None, Vec::new())
 }
 
-fn run_with(project: &std::path::Path, server: &MockServer, prompt: &str, answers: &[&str], unsaved: Option<super::UnsavedCheck>) -> Run {
+fn run_with(project: &std::path::Path, server: &MockServer, prompt: &str, answers: &[&str], unsaved: Option<super::UnsavedCheck>, folders: Vec<std::path::PathBuf>) -> Run {
     let mut pool = LocalPool::new();
     let spawner = pool.spawner();
     let (client_end, agent_end) = Transport::pair();
     let config = BuiltinConfig {
         cwd: project.to_path_buf(),
+        folders,
         root: Some(project.to_path_buf()),
         provider: ProviderSettings {
             provider_id: "custom".into(),
@@ -127,6 +128,27 @@ fn tool_calls(transcript: &Transcript) -> Vec<&crate::thread::ToolCall> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn edits_in_an_additional_folder_stay_in_that_folder() {
+    let project = tempfile::tempdir().unwrap();
+    let extra = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let path = extra.path().join("file.txt");
+    std::fs::write(&path, "before").unwrap();
+    let server = MockServer::start();
+    server.push(MockResponse::openai_tool_call("c1", "read_file", json!({ "path": path })));
+    server.push(MockResponse::openai_tool_call("c2", "edit_file", json!({
+        "path": path, "edits": [{ "oldText": "before", "newText": "after" }]
+    })));
+    server.push(MockResponse::openai_tool_call("c3", "write_file", json!({ "path": other.path().join("file.txt"), "content": "outside" })));
+    server.push(MockResponse::openai_text("Done."));
+    let run = run_with(project.path(), &server, "Edit", &[], None, vec![extra.path().to_owned()]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+    assert!(!project.path().join("file.txt").exists());
+    assert!(!other.path().join("file.txt").exists());
+    assert_eq!(tool_calls(&run.transcript)[1].locations[0].path, path);
 }
 
 #[test]
@@ -216,7 +238,7 @@ fn files_with_unsaved_editor_changes_are_not_written() {
         async move { is_dirty }.boxed()
     });
 
-    let run = run_with(project.path(), &server, "Change it", &[], Some(unsaved));
+    let run = run_with(project.path(), &server, "Change it", &[], Some(unsaved), Vec::new());
     assert_eq!(std::fs::read_to_string(project.path().join("dirty.txt")).unwrap(), "on disk\n");
     assert_eq!(std::fs::read_to_string(project.path().join("clean.txt")).unwrap(), "new\n");
     let calls = tool_calls(&run.transcript);
@@ -307,6 +329,7 @@ fn provider_failures_end_the_turn_with_their_message() {
     let (client_end, agent_end) = Transport::pair();
     let config = BuiltinConfig {
         cwd: project.path().to_path_buf(),
+        folders: Vec::new(),
         root: None,
         provider: ProviderSettings {
             provider_id: "custom".into(),

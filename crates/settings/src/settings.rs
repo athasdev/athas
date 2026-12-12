@@ -255,9 +255,6 @@ pub struct Settings {
     pub notification_quiet_hours_start: String,
     #[serde(rename = "notificationQuietHoursEnd")]
     pub notification_quiet_hours_end: String,
-    /// Whether new agent chats start with "Follow agent" on.
-    #[serde(rename = "aiFollowAgent")]
-    pub ai_follow_agent: bool,
     /// Whether `claude` in a terminal can connect to Athas through `/ide`.
     #[serde(rename = "claudeCodeIdeIntegration")]
     pub claude_code_ide_integration: bool,
@@ -522,7 +519,6 @@ impl Default for Settings {
             notification_quiet_hours: false,
             notification_quiet_hours_start: "22:00".into(),
             notification_quiet_hours_end: "08:00".into(),
-            ai_follow_agent: false,
             claude_code_ide_integration: true,
             ai_agent_max_steps: 25.0,
             ai_user_rules: "".into(),

@@ -264,7 +264,27 @@ struct PreviewFind {
     _subscription: Subscription,
 }
 
+impl gpui::EventEmitter<MarkdownEdited> for MarkdownPreview {}
+
+pub struct MarkdownEdited;
+
 impl MarkdownPreview {
+    pub fn page_column() -> gpui::Div {
+        div().flex().flex_col().max_w(px(markdown::PAGE_WIDTH)).pl(px(BLOCK_GUTTER)).pr(metrics::space_2xl())
+    }
+
+    /// A library owns the Markdown and decides when to persist it. The editor owns only the draft.
+    pub fn embedded(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| Editor::embedded_markdown(text, window, cx));
+        Self::new(editor, cx)
+    }
+
+    pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> String {
+        self.commit_edit(cx);
+        self.editor.read(cx).text()
+    }
+
+
     /// A preview of `editor`'s buffer that follows its edits.
     pub fn new(editor: Entity<Editor>, cx: &mut Context<Self>) -> Self {
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
@@ -446,6 +466,7 @@ impl MarkdownPreview {
             });
         });
         self.cache = None;
+        cx.emit(MarkdownEdited);
         cx.notify();
     }
 
@@ -504,6 +525,7 @@ impl MarkdownPreview {
                     window.focus(&this.focus_handle, cx);
                 }
                 markdown::FieldEvent::Changed => {
+                    cx.emit(MarkdownEdited);
                     this.relook(window, cx);
                     cx.notify();
                 }
@@ -616,6 +638,17 @@ impl MarkdownPreview {
             return;
         }
         match keys.key.as_str() {
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" if command && keys.modifiers.alt && !text.contains('\n') => {
+                cx.stop_propagation();
+                let level = keys.key.parse::<usize>().unwrap_or(0);
+                if let Some(edit) = &mut self.editing {
+                    let marker = "#".repeat(level);
+                    edit.prefix = if level == 0 || prefix.trim_end() == marker { String::new() } else { format!("{marker} ") };
+                }
+                self.relook(window, cx);
+                cx.emit(MarkdownEdited);
+                cx.notify();
+            }
             // Enter inside a list carries the list on: the line after opens with the marker this
             // one was written with, numbered on from it. An item left empty ends the list
             // instead -- the second Enter is how a list is got out of.
@@ -624,7 +657,7 @@ impl MarkdownPreview {
                 let (next, empty) = marker.unwrap();
                 if !empty {
                     let mut whole = text.clone();
-                    whole.insert_str(caret.start, &format!("\n{next}"));
+                    whole.replace_range(caret.clone(), &format!("\n{next}"));
                     let at = caret.start + 1 + next.len();
                     set_field_text(&field, whole, at, window, cx);
                 } else {
@@ -658,6 +691,15 @@ impl MarkdownPreview {
                 if let Some(at) = next_cell(&text, caret.start, keys.modifiers.shift) {
                     set_field_text(&field, text.clone(), at, window, cx);
                 }
+            }
+            "tab" if !command && !keys.modifiers.alt && !caret.is_empty() && (marker.is_some() || text.trim_start().starts_with("```")) => {
+                cx.stop_propagation();
+                let (range, replacement) = shift_lines(&text, caret, keys.modifiers.shift);
+                let selected = range.start..range.start + replacement.len();
+                field.read(cx).area().clone().update(cx, |area, cx| {
+                    area.replace_range(range, &replacement, cx);
+                    area.select_range(selected, cx);
+                });
             }
             // Tab inside a fence is two spaces, as it is in the editor.
             "tab" if !command && !keys.modifiers.alt && text.trim_start().starts_with("```") => {
@@ -817,6 +859,9 @@ impl MarkdownPreview {
     /// gives back the image's Markdown. `None` where there is no disk to write to.
     #[cfg(not(target_arch = "wasm32"))]
     fn write_image(&self, image: &gpui::Image, cx: &App) -> Option<String> {
+        if self.editor.read(cx).is_untitled() {
+            return None;
+        }
         let path = self.editor.read(cx).path().to_path_buf();
         let (dir, stem) = (path.parent()?, path.file_stem()?.to_string_lossy().to_string());
         let folder = dir.join(format!("{stem}.assets"));
@@ -1452,14 +1497,9 @@ impl Render for MarkdownPreview {
         let folded = if query.is_empty() { self.folded.clone() } else { HashSet::new() };
         let mut rows = rows.into_iter().peekable();
         let gathered = fold_headings(&mut rows, 0, &folded, gap, window, cx);
-        let page = div()
-            .flex()
-            .flex_col()
+        let page = Self::page_column()
             .gap(gap)
-            .max_w(px(markdown::PAGE_WIDTH))
             .min_h_full()
-            .pl(px(BLOCK_GUTTER))
-            .pr(px(24.))
             .py(px(20.))
             .children(gathered)
             // A block opened past the last one (an empty document, a new paragraph) draws there.
@@ -1492,6 +1532,20 @@ impl Render for MarkdownPreview {
             .relative()
             .size_full()
             .key_context("MarkdownPreview")
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "z" && (key.modifiers.platform || key.modifiers.control) && !key.modifiers.alt && this.find.is_none() && this.editable(cx) {
+                    cx.stop_propagation();
+                    this.commit_edit(cx);
+                    this.editor.update(cx, |editor, cx| editor.update_document(cx, |doc| {
+                        if key.modifiers.shift { doc.redo(); } else { doc.undo(); }
+                    }));
+                    this.cache = None;
+                    this.folded.clear();
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+            }))
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &crate::Find, window, cx| this.open_find(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1716,6 +1770,25 @@ fn next_cell(text: &str, at: usize, back: bool) -> Option<usize> {
         true => text[..text[..at].rfind('|')?].rfind('|')? + 1,
     };
     Some(start + usize::from(text[start..].starts_with(' ')))
+}
+
+fn shift_lines(text: &str, selection: Range<usize>, outdent: bool) -> (Range<usize>, String) {
+    let start = line_at(text, selection.start).start;
+    let end = if selection.end > start && text[..selection.end].ends_with('\n') {
+        selection.end - 1
+    } else {
+        line_at(text, selection.end).end
+    };
+    let replacement = text[start..end].split('\n').map(|line| {
+        if line.starts_with("```") {
+            line.to_owned()
+        } else if outdent {
+            line.strip_prefix("  ").or_else(|| line.strip_prefix([' ', '\t'])).unwrap_or(line).to_owned()
+        } else {
+            format!("  {line}")
+        }
+    }).collect::<Vec<_>>().join("\n");
+    (start..end, replacement)
 }
 
 /// The line `at` falls on, without its newline.
@@ -1987,6 +2060,16 @@ mod tests {
         let second = items[1].check_source.clone().unwrap();
         assert_eq!(task_box(text, second, false), Some((13..16, "[ ]")));
         assert_eq!(task_box(text, 100..200, true), None, "a stale range writes nothing");
+    }
+
+    #[test]
+    fn shift_only_selected_lines_and_preserve_fences() {
+        let text = "- bir\n- üç\n- son";
+        let (range, shifted) = shift_lines(text, 1..text.find("- son").unwrap(), false);
+        assert_eq!(&text[range], "- bir\n- üç");
+        assert_eq!(shifted, "  - bir\n  - üç");
+        assert_eq!(shift_lines(&shifted, 0..shifted.len(), true).1, "- bir\n- üç");
+        assert_eq!(shift_lines("```\na\n```", 0..9, false).1, "```\n  a\n```");
     }
 
     #[test]

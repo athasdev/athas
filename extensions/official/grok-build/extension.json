@@ -1,0 +1,30 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.grok-build",
+  "name": "Grok Build",
+  "displayName": "Grok Build",
+  "description": "Use Grok’s command-line coding agent over its stdio connection.",
+  "version": "1.0.0",
+  "publisher": "xAI",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "grok-build",
+      "name": "Grok Build",
+      "binaryName": "grok",
+      "description": "Use Grok’s command-line coding agent over its stdio connection.",
+      "args": [
+        "agent",
+        "stdio"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@xai-official/grok",
+        "version": "1.0.112",
+        "command": "grok"
+      }
+    }
+  ]
+}

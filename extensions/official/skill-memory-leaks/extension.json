@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.memory-leaks",
+  "name": "memory-leaks",
+  "displayName": "Memory Leak Investigation",
+  "description": "Find retained resources across repeated open and close cycles.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.memory-leaks",
+        "name": "Memory Leak Investigation",
+        "description": "Find retained resources across repeated open and close cycles.",
+        "path": "SKILL.md",
+        "tags": [
+          "heap",
+          "profiling",
+          "lifecycle"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

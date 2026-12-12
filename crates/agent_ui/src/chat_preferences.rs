@@ -1,5 +1,5 @@
 //! The composer's Agent settings menu and Effort slider: Mode, the agent's other session
-//! options, Skills, Log out and Settings, and one wording for every agent's effort scale.
+//! options, Log out and Settings, and one wording for every agent's effort scale.
 //!
 //! Ported from Athas's `components/input/chat-preferences-menu.tsx`, `lib/effort-levels.ts`,
 //! `lib/session-config-option-classifier.ts` and the `EffortSlider` of
@@ -143,49 +143,13 @@ impl SessionView {
     }
 
     /// Forgets the models and skills read before a sign-out (`clearCodexCatalog`).
-    fn forget_stale_codex_catalog(&mut self) {
+    pub(crate) fn forget_stale_codex_catalog(&mut self) {
         let generation = crate::codex::catalog_generation();
         if self.codex_catalog != generation {
             self.codex_catalog = generation;
             self.codex_skills = None;
             self.codex_models_read = None;
         }
-    }
-
-    /// Asks Codex for its own skills (`skills/list`), once a session, or again when `force`.
-    /// Codex starts first when it has not (`startCodexComposer`); start and read get 15 s.
-    pub(crate) fn load_codex_skills(&mut self, force: bool, cx: &mut Context<Self>) {
-        if !crate::codex::is_codex(&self.info.agent) || self.loading_codex_skills.is_some() {
-            return;
-        }
-        self.forget_stale_codex_catalog();
-        if (self.codex_skills.is_some() && !force) || matches!(self.agent, AgentState::NotInstalled { .. }) {
-            return;
-        }
-        let timeout = cx.background_executor().timer(crate::codex::CATALOG_TIMEOUT);
-        self.loading_codex_skills = Some(cx.spawn(async move |this, cx| {
-            use futures::FutureExt as _;
-            let answer = {
-                let read = async {
-                    let (connection, _) = Self::agent_connection(&this, cx).await?;
-                    connection.ext_request(crate::codex::SKILLS_METHOD, serde_json::json!({ "force": force })).await.map_err(|error| error.message)
-                }
-                .fuse();
-                let timeout = timeout.fuse();
-                futures::pin_mut!(read, timeout);
-                futures::select! {
-                    answer = read => answer,
-                    _ = timeout => Err(crate::codex::CATALOG_TIMEOUT_MESSAGE.to_string()),
-                }
-            };
-            this.update(cx, |this, cx| {
-                this.loading_codex_skills = None;
-                this.codex_skills = Some(answer.map(|value| crate::codex::normalize_skills(&value)));
-                this.refresh_open_preferences_menu(cx);
-                cx.notify();
-            })
-            .ok();
-        }));
     }
 
     /// Reads Codex's models again once the last read is older than 30 s, or when `force`
@@ -205,17 +169,6 @@ impl SessionView {
         }
         let timeout = cx.background_executor().timer(crate::codex::CATALOG_TIMEOUT);
         self.codex_models_error = None;
-        // Which models Codex offers is its build's business, so the same open menu checks
-        // whether a newer build is published. It answers on its own time; the menu refreshes.
-        cx.spawn(async move |this, cx| {
-            cx.background_spawn(async { crate::codex::check_update() }).await;
-            this.update(cx, |this, cx| {
-                this.refresh_open_preferences_menu(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
         self.refreshing_codex_models = Some(cx.spawn(async move |this, cx| {
             use futures::FutureExt as _;
             let answer = {
@@ -276,61 +229,8 @@ impl SessionView {
         ]
     }
 
-    /// Codex's Skills submenu: its skills, inserted as `$name` (`CodexSkillsSubmenu`).
-    fn codex_skills_item(&self, cx: &mut Context<Self>) -> MenuItem {
-        let view = cx.entity();
-        let mut rows: Vec<MenuEntry> = match &self.codex_skills {
-            None if self.loading_codex_skills.is_some() || matches!(self.agent, AgentState::Ready(_) | AgentState::Starting) => vec![MenuEntry::Item(MenuItem::new("Loading skills…").disabled(true))],
-            None => vec![MenuEntry::Item(MenuItem::new("Skills load once Codex has started").disabled(true))],
-            Some(Err(error)) => vec![MenuEntry::Item(MenuItem::new("Could not load skills").icon(IconName::Warning).keywords(error.clone()).disabled(true))],
-            Some(Ok((skills, errors))) if skills.is_empty() && !errors.is_empty() => {
-                vec![MenuEntry::Item(MenuItem::new("Could not load skills").icon(IconName::Warning).keywords(errors.join("\n")).disabled(true))]
-            }
-            Some(Ok((skills, _))) if skills.is_empty() => vec![MenuEntry::Item(MenuItem::new("No Codex skills found").disabled(true))],
-            Some(Ok((skills, errors))) => {
-                let mut rows: Vec<MenuEntry> = skills
-                    .iter()
-                    .map(|skill| {
-                        let (view, name) = (view.clone(), skill.name.clone());
-                        let mut item = MenuItem::new(skill.name.clone()).keywords(skill.description.clone()).disabled(!skill.enabled).on_select(move |_, cx| {
-                            let name = name.clone();
-                            view.update(cx, |this, cx| this.insert_codex_skill(&name, cx));
-                        });
-                        if !skill.scope.is_empty() {
-                            item = item.trailing_text(skill.scope.clone());
-                        }
-                        MenuEntry::Item(item)
-                    })
-                    .collect();
-                if !errors.is_empty() {
-                    rows.push(MenuEntry::Item(MenuItem::new("Some skills could not be loaded").icon(IconName::Warning).keywords(errors.join("\n")).disabled(true)));
-                }
-                rows
-            }
-        };
-        if matches!(self.agent, AgentState::Ready(_)) || matches!(self.codex_skills, Some(Err(_))) {
-            rows.push(MenuEntry::Separator);
-            rows.push(MenuEntry::Item(MenuItem::new(if matches!(self.codex_skills, Some(Err(_))) { "Retry" } else { "Refresh skills" }).icon(IconName::ArrowClockwise).on_select(move |_, cx| {
-                view.update(cx, |this, cx| this.load_codex_skills(true, cx));
-            })));
-        }
-        MenuItem::new("Codex skills").submenu(rows)
-    }
-
-    /// Puts `$name` at the composer's cursor, as Codex reads a skill.
-    fn insert_codex_skill(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            let cursor = composer.cursor();
-            let before = &composer.text()[..cursor];
-            let space = if before.is_empty() || before.ends_with(char::is_whitespace) { "" } else { " " };
-            composer.replace_range(cursor..cursor, &format!("{space}${name} "), cx);
-        });
-    }
-
     /// The Agent settings menu (`ChatPreferencesMenu`).
     pub(crate) fn open_preferences_menu(&mut self, position: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        self.skills = None;
-        self.load_skills(cx);
         if self.transcript.config_options.iter().any(|option| option.category.as_deref() == Some("model")) {
             self.refresh_codex_models(false, cx);
         }
@@ -346,7 +246,6 @@ impl SessionView {
         self.show_menu_at("preferences", entries, position, window, cx);
     }
 
-    /// An open Agent settings menu shows the Codex skills that just loaded.
     pub(crate) fn refresh_open_preferences_menu(&mut self, cx: &mut Context<Self>) {
         if self.open_menu.as_ref().is_none_or(|menu| menu.key != "preferences") {
             return;
@@ -367,48 +266,8 @@ impl SessionView {
         let empty = self.transcript.entries.is_empty();
         let agent_item = MenuItem::new("Agent").trailing_text(agent).submenu(self.agent_choice_entries(!empty, cx));
         let mut entries = vec![MenuEntry::Label("Session".into()), MenuEntry::Item(agent_item)];
-        // Being behind is about the agent, so it sits under the Agent row rather than between
-        // the session's own settings.
-        entries.extend(self.update_entry(cx));
         entries.extend(self.preferences_entries(cx));
         entries
-    }
-
-    /// The one row that says the session's agent is behind: `Update <agent>`, and what is
-    /// installed against what is out. Same shape either way; only what pressing it does
-    /// differs, because an agent Athas installed is Athas's to replace and the user's is not.
-    fn update_entry(&self, cx: &mut Context<Self>) -> Option<MenuEntry> {
-        let row = |name: &str, installed: Option<String>, latest: &str| {
-            let versions = match installed {
-                Some(installed) => format!("{installed} → {latest}"),
-                None => latest.to_string(),
-            };
-            MenuItem::new(format!("Update {name}")).icon(IconName::Download).trailing_text(versions)
-        };
-        if crate::codex::is_codex(&self.info.agent) {
-            let update = crate::codex::update_available()?;
-            // Codex is the user's own install: the row opens a terminal with the command that
-            // replaces it, rather than installing over it.
-            let command = crate::codex::update_command();
-            let cwd = self.info.cwd.clone();
-            let item = row(crate::codex::NAME, Some(update.installed), &update.latest)
-                .keywords(command.clone())
-                .on_select(move |_, cx| workbench_api::run_in_terminal(cx, command.clone(), cwd.clone()));
-            return Some(MenuEntry::Item(item));
-        }
-        if crate::builtin::is_builtin(&self.info.agent) {
-            return None;
-        }
-        let id = crate::acp::agents::catalog_id(&self.info.agent).to_string();
-        let registry = crate::agent_registry::AgentRegistry::global(cx);
-        let crate::agent_registry::InstallState::Managed { version, update: Some(update) } = registry.read(cx).state(&id) else {
-            return None;
-        };
-        let item = row(&self.agent_name(), version, &update).on_select(move |_, cx| {
-            let registry = crate::agent_registry::AgentRegistry::global(cx);
-            registry.update(cx, |registry, cx| registry.install(&id, cx));
-        });
-        Some(MenuEntry::Item(item))
     }
 
     fn preferences_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
@@ -493,30 +352,6 @@ impl SessionView {
             entries.push(MenuEntry::Item(MenuItem::new(option.name.clone()).trailing_text(option.current_name().to_string()).submenu(rows)));
         }
 
-        if crate::codex::is_codex(&self.info.agent) {
-            self.load_codex_skills(false, cx);
-            entries.push(MenuEntry::Item(self.codex_skills_item(cx)));
-        }
-        let skills = self.skills.clone();
-        let skill_rows: Vec<MenuEntry> = match &skills {
-            None => vec![MenuEntry::Item(MenuItem::new("Loading skills…").disabled(true))],
-            Some(skills) if skills.is_empty() => vec![MenuEntry::Item(MenuItem::new("No skills yet").disabled(true))],
-            Some(skills) => skills
-                .iter()
-                .map(|skill| {
-                    let view = view.clone();
-                    let chosen = skill.clone();
-                    MenuEntry::Item(MenuItem::new(skill.title.clone()).keywords(skill.description.clone()).on_select(move |_, cx| {
-                        view.update(cx, |this, cx| this.attach_skill(&chosen, cx));
-                    }))
-                })
-                .collect(),
-        };
-        let mut skills_item = MenuItem::new("Skills").submenu(skill_rows);
-        if let Some(skills) = skills.as_ref().filter(|skills| !skills.is_empty()) {
-            skills_item = skills_item.trailing_text(skills.len().to_string());
-        }
-        entries.push(MenuEntry::Item(skills_item));
         entries.push(MenuEntry::Separator);
 
         if matches!(&self.agent, AgentState::Ready(agent) if agent.connection.supports_logout()) {

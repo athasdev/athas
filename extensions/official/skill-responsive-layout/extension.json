@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.responsive-layout",
+  "name": "responsive-layout",
+  "displayName": "Responsive Layout",
+  "description": "Find layout failures at narrow widths, high zoom and long translations.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.responsive-layout",
+        "name": "Responsive Layout",
+        "description": "Find layout failures at narrow widths, high zoom and long translations.",
+        "path": "SKILL.md",
+        "tags": [
+          "css",
+          "mobile",
+          "breakpoints"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

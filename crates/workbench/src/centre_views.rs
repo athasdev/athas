@@ -124,49 +124,6 @@ impl Workbench {
         self.update_state(cx, |state| state.open_file(&path));
     }
 
-    /// The group showing `session` as its tab in front, when it is the focused group.
-    pub(crate) fn visible_session_group(&self, session: &SessionId) -> Option<u64> {
-        let panes = self.state.focused_panes()?;
-        let group = panes.group(panes.active)?;
-        matches!(group.tabs.active_item(), Some(TabItem::Session { id }) if id == session).then_some(panes.active)
-    }
-
-    /// The group a followed file opens in (`pickAgentFollowPaneId`): never the session's own or
-    /// a locked one; a group already showing the file, else the most recently used one. `None`
-    /// means splitting one off the session.
-    pub(crate) fn follow_target_group(&self, session_group: u64, path: &str) -> Option<u64> {
-        let panes = self.state.focused_panes()?;
-        let candidates: Vec<&workspace::PaneGroup> = panes.groups.iter().filter(|group| group.id != session_group && !group.locked).collect();
-        let file = TabItem::File { path: path.to_string() };
-        if let Some(showing) = candidates.iter().find(|group| group.tabs.tabs.contains(&file)) {
-            return Some(showing.id);
-        }
-        self.group_history
-            .iter()
-            .find(|id| candidates.iter().any(|group| group.id == **id))
-            .copied()
-            .or_else(|| candidates.first().map(|group| group.id))
-    }
-
-    /// Input in a group other than the followed session's ends following
-    /// (`interruptsAgentFollow`); typing in the session or using the sidebars keeps it on.
-    pub(crate) fn interrupt_follow(&mut self, group: u64, cx: &mut Context<Self>) {
-        let Some(panes) = self.state.focused_panes() else { return };
-        let sessions: Vec<(u64, SessionId)> = panes
-            .groups
-            .iter()
-            .filter_map(|pane| match pane.tabs.active_item() {
-                Some(TabItem::Session { id }) if pane.id != group => Some((pane.id, id.clone())),
-                _ => None,
-            })
-            .collect();
-        for (_, id) in sessions {
-            if let Some(view) = self.centre_views.get(&tab_key(&TabItem::Session { id })).and_then(|view| view.session.clone()) {
-                view.update(cx, |view, cx| view.stop_following(cx));
-            }
-        }
-    }
-
     /// Tells views outside the workbench which projects are open.
     pub(crate) fn publish_projects(&self, cx: &mut Context<Self>) {
         let projects = workbench_api::Projects {
@@ -374,6 +331,9 @@ impl Workbench {
                 self.centre_views.insert(key, view);
             }
         }
+        if let Some(id) = self.state.session_draft().cloned() {
+            self.ensure_session_view(&id, window, cx);
+        }
         self.focus_pending_session(window, cx);
     }
 
@@ -386,8 +346,9 @@ impl Workbench {
             return;
         }
         self.pending_session_focus = None;
+        let draft = self.state.session_draft() == Some(&id);
         let item = TabItem::Session { id };
-        if self.state.focused_tabs().and_then(|tabs| tabs.active_item()) != Some(&item) {
+        if !draft && self.state.focused_tabs().and_then(|tabs| tabs.active_item()) != Some(&item) {
             return;
         }
         if let Some(focus) = self.centre_views.get(&tab_key(&item)).and_then(|view| view.focus.clone()) {
@@ -637,13 +598,7 @@ impl Workbench {
                     .and_then(|project| self.state.project(project))
                     .map(|project| PathBuf::from(&project.path))
                     .or_else(|| session.workspace_path.as_ref().map(PathBuf::from));
-                let folders: Vec<PathBuf> = session
-                    .project
-                    .as_ref()
-                    .and_then(|project| self.state.project(project))
-                    .filter(|project| !project.is_remote())
-                    .map(|project| project.folders.iter().map(PathBuf::from).collect())
-                    .unwrap_or_default();
+                let folders = self.state.session_workspace_folders(&session).iter().map(PathBuf::from).collect();
                 let info = SessionInfo { id: id.0.clone(), title: session.title.clone(), agent: session.agent.clone(), cwd };
                 let view = cx.new(|cx| SessionView::new(info, window, cx));
                 let workbench = cx.weak_entity();
@@ -651,15 +606,11 @@ impl Workbench {
                     view.set_workspace_folders(folders);
                     view.set_usage_button(move |cx| crate::agent_usage::usage_button(workbench.clone(), cx));
                 });
-                // The session's time (second field) waits on agent_ui taking it for replayed prompts.
-                if let Some((agent_session, _)) = self.pending_imports.remove(&id.0) {
-                    view.update(cx, |view, cx| view.import_agent_session(agent_session, cx));
-                }
-                if let Some((path, start, end, text)) = self.pending_selections.remove(&id.0) {
-                    view.update(cx, |view, cx| view.add_selection(path, start, end, text, window, cx));
+                if session.imported_session.is_some() || session.message_count > 0 || session.title != workspace::NEW_SESSION_TITLE {
+                    view.update(cx, |view, cx| view.restore_history(session.imported_session, cx));
                 }
                 let session_id: SessionId = id.clone();
-                let subscription = cx.subscribe_in(&view, window, move |this, _, event: &SessionViewEvent, window, cx| {
+                let subscription = cx.subscribe_in(&view, window, move |this, view, event: &SessionViewEvent, window, cx| {
                     let id = session_id.clone();
                     match event {
                         SessionViewEvent::DevServer { url, open } => this.session_dev_server(&id.0, url.clone(), *open, window, cx),
@@ -682,29 +633,33 @@ impl Workbench {
                             announce_remotely(&id, cx);
                         }
                         SessionViewEvent::Activity => {
+                            if this.state.session_draft() == Some(&id)
+                                && !view.read(cx).transcript().entries.iter().any(|entry| matches!(entry, agent_ui::thread::Entry::User(_)))
+                            {
+                                return;
+                            }
                             this.update_state(cx, |state| state.touch_session(&id, now_ms()));
                             announce_remotely(&id, cx);
+                        }
+                        SessionViewEvent::ChooseProjects(paths) => {
+                            let session = view.read(cx);
+                            if this.state.focused_session().is_none_or(|focused| focused.id != id || focused.message_count != 0)
+                                || !session.is_new_session() || session.is_running() || paths.is_empty() || session.selected_folders() == *paths
+                            {
+                                return;
+                            }
+                            view.update(cx, |session, cx| {
+                                session.close_agent_session(cx);
+                                session.hand_off_draft(cx);
+                            });
+                            this.centre_views.remove(&tab_key(&TabItem::Session { id: id.clone() }));
+                            let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                            this.update_state(cx, |state| state.choose_session_projects(&id, &paths));
+                            this.pending_session_focus = Some(id);
                         }
                         SessionViewEvent::OpenFile(path) => {
                             let path = path.to_string_lossy().into_owned();
                             this.update_state(cx, |state| state.open_file(&path));
-                        }
-                        SessionViewEvent::FollowAgent { path, line } => {
-                            // Only while the session is the tab in front (`canFollowAgent`).
-                            let Some(session_group) = this.visible_session_group(&id) else { return };
-                            let path = path.to_string_lossy().into_owned();
-                            let target = this.follow_target_group(session_group, &path);
-                            if let Some(line) = line {
-                                this.pending_lines.insert(path.clone(), (*line, None));
-                            }
-                            // Beside the session, in another pane (split off when there is none);
-                            // the session keeps its pane and the keys.
-                            this.update_state(cx, |state| {
-                                let Some(target) = target.or_else(|| state.split_pane(workspace::SplitAxis::Horizontal)) else { return };
-                                state.focus_group(target);
-                                state.open_file(&path);
-                                state.focus_group(session_group);
-                            });
                         }
                     }
                 });
@@ -848,6 +803,29 @@ impl Workbench {
                         }
                     });
                     CentreView { focus: Some(docker.focus_handle(cx)), view: docker.into(), _subscription: Some(subscription), editor: None, session: None }
+                }
+                agent_ui::memory::RESOURCE_KIND => {
+                    let project = (!id.is_empty()).then(|| PathBuf::from(id));
+                    let view = cx.new(|cx| agent_ui::memory::MemoryView::new(project, window, cx));
+                    let subscription = cx.subscribe_in(&view, window, |this, _, note: &agent_ui::memory::MemoryEvent, window, cx| {
+                        let active = &this.state.active_project;
+                        let session = this.state.sessions.iter()
+                            .filter(|s| s.archived_at.is_none() && &s.project == active)
+                            .max_by_key(|s| s.last_activity_at).map(|s| s.id.clone());
+                        let Some(id) = session else {
+                            notifications::info(cx, "Start an agent session to attach a memory");
+                            return;
+                        };
+                        let Some(view) = this.ensure_session_view(&id, window, cx) else { return };
+                        if note.project.is_some() && note.project != view.read(cx).info().cwd {
+                            notifications::info(cx, "Open a session in this memory’s project");
+                            return;
+                        }
+                        view.update(cx, |session, cx| session.attach_memory(note, cx));
+                        this.open_session(id, window, cx);
+                        window.focus(&view.focus_handle(cx), cx);
+                    });
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: Some(subscription), editor: None, session: None }
                 }
                 agent_ui::skills::RESOURCE_KIND => {
                     // `<project>` or `<project>\u{1f}<skill id>` (`workbench_api::open_skill`).

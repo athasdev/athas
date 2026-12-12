@@ -45,6 +45,7 @@ pub enum CardLayout {
 #[derive(IntoElement)]
 pub struct Card {
     variant: CardVariant,
+    radius: Option<Pixels>,
     plane: CardPlane,
     layout: CardLayout,
     accent: bool,
@@ -56,12 +57,18 @@ impl Card {
     pub fn new() -> Self {
         Self {
             variant: CardVariant::Default,
+            radius: None,
             plane: CardPlane::Raised,
             layout: CardLayout::Stack,
             accent: false,
             highlighted: false,
             children: Vec::new(),
         }
+    }
+
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = Some(radius);
+        self
     }
 
     pub fn variant(mut self, variant: CardVariant) -> Self {
@@ -152,7 +159,7 @@ impl RenderOnce for Card {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(metrics::radius_lg())
+            .rounded(self.radius.unwrap_or_else(metrics::radius_lg))
             .font_family(typography::ui_font())
             .text_size(typography::text_sm())
             .text_color(colors.foreground)
@@ -410,4 +417,24 @@ impl RenderOnce for ErrorText {
 /// greys. Returns a `Div`, so a note that is also a button can still be given one.
 pub fn quiet_note(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
     div().text_size(typography::text_sm()).text_color(cx.theme().colors.subtle_foreground).child(text.into())
+}
+
+pub fn settings_section(title: Option<&'static str>, rows: Vec<AnyElement>, radius: Pixels, danger: bool, cx: &App) -> gpui::Div {
+    let colors = &cx.theme().colors;
+    div()
+        .flex()
+        .flex_col()
+        .gap(metrics::space())
+        .children(title.map(|title| {
+            div()
+                .flex()
+                .items_center()
+                .min_h(metrics::control_sm())
+                .px(metrics::space_lg())
+                .text_size(typography::text_sm())
+                .font_weight(typography::MEDIUM)
+                .text_color(if danger { colors.destructive } else { colors.muted_foreground })
+                .child(title)
+        }))
+        .child(Card::new().layout(CardLayout::Flush).radius(radius).children(rows))
 }

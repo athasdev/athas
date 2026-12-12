@@ -132,6 +132,33 @@ fn reattaches_with_session_load_and_drops_the_replayed_history() {
 }
 
 #[test]
+fn concurrent_loads_suppress_only_their_own_history() {
+    let message = |session: &str| json!({
+        "notify": "session/update",
+        "params": { "sessionId": session, "update": {
+            "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": session }
+        }}
+    });
+    let mut harness = connect(json!({
+        "session/load": [
+            { "steps": [message("s1"), message("s3")], "result": {} },
+            { "steps": [message("s2")], "result": {} }
+        ]
+    }));
+    let cwd = harness.cwd().to_path_buf();
+    let (first, second) = harness.pool.run_until(futures::future::join(
+        harness.connection.load_session("s1", &cwd, vec![], true),
+        harness.connection.load_session("s2", &cwd, vec![], true),
+    ));
+    first.unwrap();
+    second.unwrap();
+    let mut transcript = Transcript::default();
+    harness.drain_into(&mut transcript);
+    assert_eq!(transcript.first_prompt(), Some("s3"));
+    assert_eq!(transcript.entries.len(), 1);
+}
+
+#[test]
 fn a_session_without_history_keeps_the_replay() {
     let mut harness = connect(json!({
         "initialize": initialize(true),
@@ -143,6 +170,18 @@ fn a_session_without_history_keeps_the_replay() {
     let mut transcript = Transcript::default();
     harness.drain_into(&mut transcript);
     assert_eq!(transcript.first_prompt(), Some("old prompt"));
+}
+
+#[test]
+fn a_failed_import_never_opens_an_unrelated_session() {
+    for supported in [true, false] {
+        let mut harness = connect(json!({
+            "initialize": initialize(supported),
+            "session/load": { "error": { "code": -32002, "message": "Session not found" } }
+        }));
+        assert!(harness.open(Some("gone"), false).is_err());
+        assert!(!harness.agent.methods().contains(&"session/new".to_string()));
+    }
 }
 
 #[test]

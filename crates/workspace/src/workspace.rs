@@ -64,6 +64,46 @@ pub enum SessionStatus {
 /// The title a session starts with, until the agent or its first prompt names it.
 pub const NEW_SESSION_TITLE: &str = "New session";
 
+/// The name a folder is made with, until it is named.
+pub const NEW_FOLDER_NAME: &str = "New folder";
+
+/// A folder of the Sessions list: a name sessions are filed under. It groups the list's rows and
+/// nothing else -- a session's project, agent and transcript are untouched by filing it, and the
+/// sessions inside keep the list's own order, most recent first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionFolder {
+    pub id: String,
+    pub name: String,
+    /// The list it belongs to: the project that was open when it was made, or `None` for the
+    /// chats' list. A folder shows in that list only, as the sessions it holds do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    /// Whether its rows are folded away. Kept here, not in the view, so a folder opens again as
+    /// it was left.
+    #[serde(default)]
+    pub collapsed: bool,
+    /// Pinned folders come before the rest of them, as pinned sessions come before the list.
+    #[serde(default)]
+    pub pinned: bool,
+    /// One of [`FOLDER_COLORS`], or `None` for the list's own colour. A name, not a hue: every
+    /// theme draws its own blue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The icon the row carries in place of the folder, by [`ui`] icon name (one of
+    /// [`FOLDER_ICONS`]); `None` is the folder itself, open or shut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub created_at: u64,
+}
+
+/// The colours a folder can take, in the order its menu offers them. The name is what is saved;
+/// the theme says what each one looks like, so a folder keeps its meaning in every theme.
+pub const FOLDER_COLORS: [&str; 5] = ["blue", "green", "yellow", "red", "purple"];
+
+/// The icons a folder can take, in the order its menu offers them: a short set that says what a
+/// folder is for, rather than the whole icon list.
+pub const FOLDER_ICONS: [&str; 8] = ["FolderStar", "Bug", "Rocket", "CheckCircle", "GitBranch", "Terminal", "BookOpen", "Sparkle"];
+
 /// An agent session: a conversation with an agent, in a project or on its own (a chat).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
@@ -74,6 +114,10 @@ pub struct Session {
     /// The project folder, kept so the session finds its project again after it reopens.
     #[serde(default)]
     pub workspace_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_folders: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_session: Option<String>,
     pub agent: String,
     pub created_at: u64,
     pub last_activity_at: u64,
@@ -81,6 +125,10 @@ pub struct Session {
     pub message_count: u32,
     #[serde(default)]
     pub pinned: bool,
+    /// The [`SessionFolder`] the Sessions list files it under, by id; `None` for a session that
+    /// sits in the list itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default)]
     pub archived_at: Option<u64>,
     #[serde(default)]
@@ -96,7 +144,7 @@ impl Session {
     /// title it was made with. Pressing New session and then doing something else leaves one of
     /// these; they are not worth keeping in the history.
     pub fn is_unused(&self) -> bool {
-        self.message_count == 0 && self.title.trim() == NEW_SESSION_TITLE && !self.pinned && self.archived_at.is_none() && self.status == SessionStatus::Idle
+        self.imported_session.is_none() && self.message_count == 0 && self.title.trim() == NEW_SESSION_TITLE && !self.pinned && self.archived_at.is_none() && self.status == SessionStatus::Idle
     }
 }
 
@@ -757,6 +805,9 @@ pub struct WorkspaceState {
     pub active_project: Option<ProjectId>,
     pub recent_projects: Vec<RecentProject>,
     pub sessions: Vec<Session>,
+    /// The Sessions list's folders, in the order it shows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_folders: Vec<SessionFolder>,
     /// What the centre shows: a session, or the active project's classic view.
     pub focus: Option<Owner>,
     #[serde(rename = "panes")]
@@ -842,6 +893,7 @@ impl Default for WorkspaceState {
             active_project: None,
             recent_projects: Vec::new(),
             sessions: Vec::new(),
+            session_folders: Vec::new(),
             focus: None,
             tab_sets: HashMap::new(),
             layout: Layout::default(),
@@ -902,6 +954,7 @@ impl WorkspaceState {
         state.forget_gone_tabs();
         state.merge_session_tabs();
         state.drop_unused_sessions();
+        state.forget_gone_folders();
         Ok(state)
     }
 
@@ -932,8 +985,11 @@ impl WorkspaceState {
                 _ => None,
             })
             .collect();
-        let stale: Vec<SessionId> =
-            self.sessions.iter().filter(|session| session.is_unused() && !open.contains(&session.id)).map(|session| session.id.clone()).collect();
+        let draft = self.session_draft();
+        let stale: Vec<SessionId> = self.sessions.iter()
+            .filter(|session| session.is_unused() && !open.contains(&session.id) && draft != Some(&session.id))
+            .map(|session| session.id.clone())
+            .collect();
         for id in stale {
             self.delete_session(&id);
         }
@@ -1110,6 +1166,13 @@ impl WorkspaceState {
         );
         if !session_of_project {
             self.focus = Some(Owner::Project(id.clone()));
+            if let Some(panes) = self.focused_panes_mut() {
+                let tabs = panes.active_set_mut();
+                if tabs.active.is_none() && !tabs.tabs.is_empty() {
+                    tabs.active = Some(tabs.tabs.len() - 1);
+                    self.follow_active_tab();
+                }
+            }
         }
         true
     }
@@ -1216,12 +1279,76 @@ impl WorkspaceState {
     /// of the same project and agent that was never used is opened again instead of a second one
     /// being made, so asking for a new session twice over does not fill the history.
     pub fn new_session(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
+        let id = self.unused_session(project, agent);
+        self.open_session(&id);
+        id
+    }
+
+    pub fn start_draft(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
+        let id = self.unused_session(project, agent);
+        self.show_draft(&id);
+        id
+    }
+
+    /// Starts a session already filed under a folder, for a folder's own New session.
+    pub fn start_draft_in_folder(&mut self, project: Option<ProjectId>, agent: &str, folder: &str) -> SessionId {
+        let id = self.start_draft(project, agent);
+        self.file_session(&id, Some(folder));
+        id
+    }
+
+    pub fn restore_draft(&mut self) {
+        if let Some(id) = self.focused_session().filter(|session| session.is_unused()).map(|session| session.id.clone()) {
+            self.show_draft(&id);
+        }
+    }
+
+    fn show_draft(&mut self, id: &SessionId) {
+        self.bottom_focused = false;
+        if let Some(project) = self.session(id).and_then(|session| session.project.clone()) {
+            self.active_project = Some(project);
+        }
+        let owner = Owner::Session(id.clone());
+        let key = self.set_key(&owner);
+        let panes = self.tab_sets.entry(key).or_default();
+        for group in &mut panes.groups {
+            if let Some(index) = group.tabs.tabs.iter().position(|item| matches!(item, TabItem::Session { id: tab } if tab == id)) {
+                group.tabs.close(index);
+            }
+        }
+        panes.active_set_mut().active = None;
+        self.focus = Some(owner);
+    }
+
+    pub fn session_draft(&self) -> Option<&SessionId> {
+        let session = self.focused_session()?;
+        (session.message_count == 0 && self.centre_panes()?.active_set().active.is_none()).then_some(&session.id)
+    }
+
+    fn unused_session(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
         if let Some(unused) =
-            self.sessions.iter().find(|session| session.is_unused() && session.project == project && session.agent == agent).map(|session| session.id.clone())
+            self.sessions.iter().find(|session| session.is_unused() && session.folder.is_none() && session.project == project && session.agent == agent).map(|session| session.id.clone())
         {
-            self.open_session(&unused);
             return unused;
         }
+        self.create_session(project, agent)
+    }
+
+    pub fn import_session(&mut self, project: Option<ProjectId>, agent: &str, source: &str, title: &str) {
+        let existing = self.sessions.iter().find(|s| s.agent == agent && s.imported_session.as_deref() == Some(source));
+        let id = if let Some(session) = existing {
+            session.id.clone()
+        } else {
+            let id = self.create_session(project, agent);
+            let session = self.session_mut(&id).unwrap();
+            session.title = title.to_owned();
+            session.imported_session = Some(source.to_owned());
+            id
+        };
+        self.open_session(&id);
+    }
+
+    fn create_session(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
         let id = SessionId(self.next_id("session"));
         let now = now_ms();
         let workspace_path = project.as_ref().and_then(|id| self.project(id)).map(|p| p.path.clone());
@@ -1230,17 +1357,19 @@ impl WorkspaceState {
             title: NEW_SESSION_TITLE.to_string(),
             project,
             workspace_path,
+            additional_folders: None,
+            imported_session: None,
             agent: agent.to_string(),
             created_at: now,
             last_activity_at: now,
             message_count: 0,
             pinned: false,
+            folder: None,
             archived_at: None,
             status: SessionStatus::Idle,
             unread: false,
             branch: None,
         });
-        self.open_session(&id);
         id
     }
 
@@ -1296,6 +1425,9 @@ impl WorkspaceState {
 
     /// Marks activity in a session; one that is not in front shows as unread.
     pub fn touch_session(&mut self, id: &SessionId, at: u64) {
+        if self.session_draft() == Some(id) {
+            self.open_session(id);
+        }
         let in_front = self.focus == Some(Owner::Session(id.clone()));
         if let Some(session) = self.session_mut(id) {
             // An agent writing a reply reports activity for every chunk of it — several times a
@@ -1331,12 +1463,166 @@ impl WorkspaceState {
         if let Some(session) = self.session_mut(id) {
             session.project = project;
             session.workspace_path = path;
+            session.additional_folders = None;
         }
     }
 
     pub fn set_session_pinned(&mut self, id: &SessionId, pinned: bool) {
         if let Some(session) = self.session_mut(id) {
             session.pinned = pinned;
+        }
+    }
+
+    // The Sessions list's folders.
+
+    pub fn session_folder(&self, id: &str) -> Option<&SessionFolder> {
+        self.session_folders.iter().find(|folder| folder.id == id)
+    }
+
+    /// The folders the list shows while `project` is the open one: the pinned ones first, each
+    /// group in the order the state keeps them.
+    pub fn session_folders_in(&self, project: Option<&ProjectId>) -> impl Iterator<Item = &SessionFolder> {
+        let mine = move |folder: &&SessionFolder| folder.project.as_ref() == project;
+        let pinned = self.session_folders.iter().filter(mine).filter(|folder| folder.pinned);
+        pinned.chain(self.session_folders.iter().filter(mine).filter(|folder| !folder.pinned))
+    }
+
+    /// Makes a folder at the top of `project`'s list and returns its id, so the caller can put
+    /// its name under a field straight away.
+    pub fn create_session_folder(&mut self, name: &str, project: Option<ProjectId>) -> String {
+        let id = self.next_id("folder");
+        let folder = SessionFolder {
+            id: id.clone(),
+            name: name.to_string(),
+            project,
+            collapsed: false,
+            pinned: false,
+            color: None,
+            icon: None,
+            created_at: now_ms(),
+        };
+        // New folders go to the top, where the one just made is in view without scrolling.
+        self.session_folders.insert(0, folder);
+        id
+    }
+
+    pub fn rename_session_folder(&mut self, id: &str, name: &str) {
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.name = name.to_string();
+        }
+    }
+
+    /// Takes a folder away; the sessions it held go back to the list itself, none of them lost.
+    pub fn delete_session_folder(&mut self, id: &str) {
+        self.session_folders.retain(|folder| folder.id != id);
+        for session in &mut self.sessions {
+            if session.folder.as_deref() == Some(id) {
+                session.folder = None;
+            }
+        }
+    }
+
+    /// Puts a deleted folder back where it was, with the sessions it held, for Undo.
+    pub fn restore_session_folder(&mut self, folder: SessionFolder, index: usize, sessions: &[SessionId]) {
+        if self.session_folder(&folder.id).is_some() {
+            return;
+        }
+        let id = folder.id.clone();
+        let index = index.min(self.session_folders.len());
+        self.session_folders.insert(index, folder);
+        for session in sessions {
+            self.file_session(session, Some(&id));
+        }
+    }
+
+    pub fn set_session_folder_pinned(&mut self, id: &str, pinned: bool) {
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.pinned = pinned;
+        }
+    }
+
+    /// Gives the folder one of [`FOLDER_COLORS`], or the list's own colour (`None`). A name the
+    /// build does not know is ignored rather than saved.
+    pub fn set_session_folder_color(&mut self, id: &str, color: Option<&str>) {
+        if color.is_some_and(|color| !FOLDER_COLORS.contains(&color)) {
+            return;
+        }
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.color = color.map(str::to_string);
+        }
+    }
+
+    /// Gives the folder one of [`FOLDER_ICONS`], or the folder glyph itself (`None`).
+    pub fn set_session_folder_icon(&mut self, id: &str, icon: Option<&str>) {
+        if icon.is_some_and(|icon| !FOLDER_ICONS.contains(&icon)) {
+            return;
+        }
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.icon = icon.map(str::to_string);
+        }
+    }
+
+    pub fn set_session_folder_collapsed(&mut self, id: &str, collapsed: bool) {
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.collapsed = collapsed;
+        }
+    }
+
+    pub fn toggle_session_folder(&mut self, id: &str) {
+        if let Some(folder) = self.session_folders.iter_mut().find(|folder| folder.id == id) {
+            folder.collapsed = !folder.collapsed;
+        }
+    }
+
+    /// Files a session under a folder, or takes it out of the one it is in (`None`). Filing
+    /// unpins it: pinned rows sit above the folders, and a session cannot be in both places.
+    pub fn file_session(&mut self, id: &SessionId, folder: Option<&str>) {
+        let known = folder.is_none_or(|folder| self.session_folder(folder).is_some());
+        if !known {
+            return;
+        }
+        if let Some(session) = self.session_mut(id) {
+            session.folder = folder.map(str::to_string);
+            if folder.is_some() {
+                session.pinned = false;
+            }
+        }
+    }
+
+    /// Moves a folder in front of `before`, or to the end of its own group when that is `None`.
+    /// A folder dropped among the pinned ones is pinned, and one dropped among the rest is not:
+    /// it lands where the line said it would.
+    pub fn move_session_folder(&mut self, id: &str, before: Option<&str>) {
+        if Some(id) == before {
+            return;
+        }
+        let Some(from) = self.session_folders.iter().position(|folder| folder.id == id) else { return };
+        let mut folder = self.session_folders.remove(from);
+        match before.and_then(|before| self.session_folders.iter().position(|folder| folder.id == before)) {
+            Some(to) => {
+                folder.pinned = self.session_folders[to].pinned;
+                self.session_folders.insert(to, folder);
+            }
+            None => self.session_folders.push(folder),
+        }
+    }
+
+    /// How many sessions the list has filed under the folder, archived ones and drafts aside.
+    pub fn session_folder_count(&self, id: &str) -> usize {
+        self.sessions
+            .iter()
+            .filter(|session| session.folder.as_deref() == Some(id) && session.archived_at.is_none() && !session.is_unused())
+            .count()
+    }
+
+    /// Forgets the folder a session names when no such folder is left: a state saved by a build
+    /// that had one, or a folder deleted while another window held the session, leaves the row
+    /// in the list itself rather than in a folder that is not drawn.
+    fn forget_gone_folders(&mut self) {
+        for session in &mut self.sessions {
+            if session.folder.as_ref().is_some_and(|id| !self.session_folders.iter().any(|folder| folder.id == *id)) {
+                session.folder = None;
+            }
         }
     }
 
@@ -1350,6 +1636,31 @@ impl WorkspaceState {
         if archived {
             self.leave_session(id);
         }
+    }
+
+    pub fn session_workspace_folders<'a>(&'a self, session: &'a Session) -> &'a [String] {
+        session.additional_folders.as_deref().or_else(|| {
+            session.project.as_ref().and_then(|id| self.project(id)).filter(|p| !p.is_remote()).map(|p| p.folders.as_slice())
+        }).unwrap_or_default()
+    }
+
+    pub fn choose_session_projects(&mut self, id: &SessionId, paths: &[String]) {
+        let Some((primary, others)) = paths.split_first() else { return };
+        if self.session(id).is_none_or(|session| session.message_count != 0) {
+            return;
+        }
+        let primary = normalize_path(primary);
+        let mut folders = Vec::new();
+        for path in others {
+            let path = normalize_path(path);
+            if path != primary && !folders.contains(&path) {
+                folders.push(path);
+            }
+        }
+        let project = self.open_project(&primary);
+        self.set_session_project(id, Some(project));
+        self.session_mut(id).unwrap().additional_folders = Some(folders);
+        self.show_draft(id);
     }
 
     pub fn delete_session(&mut self, id: &SessionId) {
@@ -2299,6 +2610,20 @@ mod tests {
     }
 
     #[test]
+    fn importing_a_chat_never_reuses_the_warmed_draft() {
+        let mut state = WorkspaceState::default();
+        let draft = state.start_draft(None, "codex");
+        state.import_session(None, "codex", "thread-1", "Existing chat");
+        let imported = state.focused_session().unwrap().id.clone();
+        assert_ne!(draft, imported);
+        assert!(state.session_draft().is_none());
+        let mut restored = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        restored.import_session(None, "codex", "thread-1", "Existing chat");
+        assert_eq!(restored.focused_session().unwrap().id, imported);
+        assert_eq!(restored.focused_session().unwrap().imported_session.as_deref(), Some("thread-1"));
+    }
+
+    #[test]
     fn asking_for_a_new_session_twice_keeps_one() {
         let mut state = WorkspaceState::default();
         let project = state.open_project("/code/athas");
@@ -2397,6 +2722,166 @@ mod tests {
         assert!(lists.project.is_empty() && lists.chats.is_empty(), "a session nobody wrote in is not listed");
         state.touch_session(&session, now_ms());
         assert_eq!(state.sidebar_sessions().project.iter().map(|s| &s.id).collect::<Vec<_>>(), vec![&session]);
+    }
+
+    #[test]
+    fn restoring_an_unused_session_embeds_it_without_a_tab() {
+        let mut state = WorkspaceState::default();
+        let id = state.new_session(None, "codex");
+        let mut restored = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        restored.restore_draft();
+        assert_eq!(restored.session_draft(), Some(&id));
+        assert!(restored.focused_tabs().unwrap().tabs.is_empty());
+    }
+
+    #[test]
+    fn draft_does_not_open_a_tab_until_the_first_message() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/app");
+        state.open_file("/code/app/main.rs");
+        let before = state.focused_tabs().unwrap().tabs.clone();
+        let id = state.start_draft(Some(project.clone()), "codex");
+        assert_eq!(state.focused_tabs().unwrap().tabs, before);
+        assert_eq!(state.session_draft(), Some(&id));
+        state.activate_tab(0);
+        assert_eq!(state.session_draft(), None);
+        assert_eq!(state.start_draft(Some(project), "codex"), id);
+        state.touch_session(&id, now_ms());
+        state.touch_session(&id, now_ms());
+        assert_eq!(state.session_draft(), None);
+        assert_eq!(state.focused_tabs().unwrap().tabs.len(), 2);
+        assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&TabItem::Session { id }));
+    }
+
+    #[test]
+    fn choosing_a_folder_keeps_the_draft_embedded() {
+        let mut state = WorkspaceState::default();
+        let old = state.open_project("/code/old");
+        state.open_file("/code/old/main.rs");
+        let id = state.start_draft(Some(old.clone()), "codex");
+        state.choose_session_projects(&id, &["/code/new".into()]);
+        assert_eq!(state.focused_session().unwrap().id, id);
+        assert_eq!(state.session(&id).unwrap().workspace_path.as_deref(), Some("/code/new"));
+        assert_eq!(state.active_project().unwrap().path, "/code/new");
+        assert!(state.focused_tabs().unwrap().tabs.is_empty());
+        state.activate_project(&old);
+        assert_eq!(state.focused_tabs().unwrap().active, Some(0));
+        assert_eq!(state.focused_tabs().unwrap().tabs, [TabItem::File { path: "/code/old/main.rs".into() }]);
+    }
+
+    #[test]
+    fn session_workspace_folders_are_saved_without_changing_the_project() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/app");
+        state.add_project_folder(&project, "/code/shared");
+        let id = state.start_draft(Some(project.clone()), "codex");
+        assert_eq!(state.session_workspace_folders(state.session(&id).unwrap()), ["/code/shared"]);
+        state.choose_session_projects(&id, &["/code/app", "/code/lib", "/code/lib/", "/code/app/"].map(String::from));
+        assert_eq!(state.project(&project).unwrap().folders, ["/code/shared"]);
+        state.touch_session(&id, 42);
+        let mut state = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        state.choose_session_projects(&id, &["/other".into()]);
+        assert_eq!(state.session_workspace_folders(state.session(&id).unwrap()), ["/code/lib"]);
+    }
+
+    #[test]
+    fn a_folder_files_sessions_and_survives_a_reload() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/app");
+        let folder = state.create_session_folder("Bugs", Some(project.clone()));
+        let session = state.new_session(Some(project.clone()), "codex");
+        state.touch_session(&session, 42);
+        state.set_session_pinned(&session, true);
+        state.file_session(&session, Some(&folder));
+        // Filing unpins: the pinned rows sit above the folders, so a session is in one place.
+        assert!(!state.session(&session).unwrap().pinned);
+        assert_eq!(state.session_folder_count(&folder), 1);
+
+        let state = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        assert_eq!(state.session(&session).unwrap().folder.as_deref(), Some(folder.as_str()));
+        assert_eq!(state.session_folders_in(Some(&project)).map(|folder| folder.name.as_str()).collect::<Vec<_>>(), ["Bugs"]);
+        // The chats' list is not the project's: a folder shows in the one it was made in.
+        assert_eq!(state.session_folders_in(None).count(), 0);
+    }
+
+    #[test]
+    fn deleting_a_folder_keeps_its_sessions() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/app");
+        let folder = state.create_session_folder("Bugs", Some(project.clone()));
+        let session = state.new_session(Some(project), "codex");
+        state.touch_session(&session, 42);
+        state.file_session(&session, Some(&folder));
+        state.delete_session_folder(&folder);
+        assert!(state.session(&session).is_some());
+        assert_eq!(state.session(&session).unwrap().folder, None);
+        assert!(state.session_folders.is_empty());
+    }
+
+    #[test]
+    fn a_session_filed_under_a_folder_that_is_gone_goes_back_to_the_list() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/app");
+        let session = state.new_session(Some(project), "codex");
+        state.touch_session(&session, 42);
+        state.session_mut(&session).unwrap().folder = Some("folder-gone".into());
+        let state = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        assert_eq!(state.session(&session).unwrap().folder, None);
+    }
+
+    #[test]
+    fn folders_move_in_front_of_one_another() {
+        let mut state = WorkspaceState::default();
+        let names = |state: &WorkspaceState| state.session_folders_in(None).map(|folder| folder.name.clone()).collect::<Vec<_>>();
+        // Each new folder goes to the top, so they are made oldest last.
+        let bugs = state.create_session_folder("Bugs", None);
+        let docs = state.create_session_folder("Docs", None);
+        state.create_session_folder("Ideas", None);
+        assert_eq!(names(&state), ["Ideas", "Docs", "Bugs"]);
+        state.move_session_folder(&bugs, Some(&docs));
+        assert_eq!(names(&state), ["Ideas", "Bugs", "Docs"]);
+        state.move_session_folder(&bugs, None);
+        assert_eq!(names(&state), ["Ideas", "Docs", "Bugs"]);
+        // Moving a folder in front of itself leaves the order alone.
+        state.move_session_folder(&docs, Some(&docs));
+        assert_eq!(names(&state), ["Ideas", "Docs", "Bugs"]);
+    }
+
+    #[test]
+    fn a_pinned_folder_comes_first_and_a_drop_takes_a_folder_across_the_line() {
+        let mut state = WorkspaceState::default();
+        let names = |state: &WorkspaceState| state.session_folders_in(None).map(|folder| folder.name.clone()).collect::<Vec<_>>();
+        let bugs = state.create_session_folder("Bugs", None);
+        let docs = state.create_session_folder("Docs", None);
+        let ideas = state.create_session_folder("Ideas", None);
+        assert_eq!(names(&state), ["Ideas", "Docs", "Bugs"]);
+        state.set_session_folder_pinned(&bugs, true);
+        assert_eq!(names(&state), ["Bugs", "Ideas", "Docs"]);
+        // Dropped in front of the pinned one, Docs is pinned too.
+        state.move_session_folder(&docs, Some(&bugs));
+        assert!(state.session_folder(&docs).unwrap().pinned);
+        assert_eq!(names(&state), ["Docs", "Bugs", "Ideas"]);
+        // And dropped in front of an unpinned one it is not.
+        state.move_session_folder(&docs, Some(&ideas));
+        assert!(!state.session_folder(&docs).unwrap().pinned);
+        assert_eq!(names(&state), ["Bugs", "Docs", "Ideas"]);
+    }
+
+    #[test]
+    fn a_folder_keeps_its_colour_and_icon_and_refuses_what_it_does_not_know() {
+        let mut state = WorkspaceState::default();
+        let folder = state.create_session_folder("Bugs", None);
+        state.set_session_folder_color(&folder, Some("red"));
+        state.set_session_folder_icon(&folder, Some("Bug"));
+        state.set_session_folder_pinned(&folder, true);
+        // A name from another build leaves what is there alone.
+        state.set_session_folder_color(&folder, Some("chartreuse"));
+        state.set_session_folder_icon(&folder, Some("Teapot"));
+        let state = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
+        let saved = state.session_folder(&folder).unwrap();
+        assert_eq!(saved.color.as_deref(), Some("red"));
+        assert_eq!(saved.icon.as_deref(), Some("Bug"));
+        assert!(saved.pinned);
     }
 
     #[test]

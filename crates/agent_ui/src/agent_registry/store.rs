@@ -70,11 +70,19 @@ impl AgentRegistry {
                     let Some(registry) = status.upgrade() else { return extensions::AgentInstall::default() };
                     let registry = registry.read(cx);
                     let state = registry.state(id);
+                    let unavailable = match registry.agent(id) {
+                        Some(agent) => agent.install_issue(registry.tools(), settings::get(cx)),
+                        None => Some("Agent catalog unavailable".into()),
+                    };
                     extensions::AgentInstall {
+                        unavailable: unavailable.map(Into::into),
                         installed: state.is_installed(),
                         external: matches!(state, InstallState::External(_)),
                         unverified: registry.agent(id).is_some_and(CatalogAgent::unverified_download),
-                        update_available: matches!(state, InstallState::Managed { update: Some(_), .. }),
+                        update_version: match &state {
+                            InstallState::Managed { update, .. } => update.clone(),
+                            _ => None,
+                        },
                         version: match state {
                             InstallState::Managed { version, .. } => version,
                             _ => None,
@@ -221,6 +229,11 @@ impl AgentRegistry {
         if self.operations.contains_key(id) {
             return;
         }
+        if let Some(reason) = agent.install_issue(&self.tools, settings::get(cx)) {
+            self.errors.insert(id.to_string(), reason);
+            cx.notify();
+            return;
+        }
         let tools = self.tools.clone();
         self.run(id, Operation::Installing, cx, move || installs.install(&agent, &tools, &super::run_command).map(|_| ()));
     }
@@ -298,7 +311,7 @@ fn latest_versions(installs: Option<&Installs>, agents: &[CatalogAgent], tools: 
 }
 
 fn add_local_agents(agents: &mut Vec<CatalogAgent>, installs: &Installs) {
-    let known = crate::acp::agents::KNOWN_AGENTS.iter().map(|agent| agent.id.to_string());
+    let known = crate::acp::agents::known_agents().iter().map(|agent| agent.id.to_string());
     let managed = std::fs::read_dir(&installs.dir).into_iter().flatten().flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|id| super::is_valid_agent_id(id) && installs.installed(id).is_some());
@@ -307,8 +320,8 @@ fn add_local_agents(agents: &mut Vec<CatalogAgent>, installs: &Installs) {
             continue;
         }
         agents.push(CatalogAgent {
+            extension_id: None,
             name: crate::acp::agents::display_name(&id),
-            binary: crate::acp::agents::known_agent(&id).map(|agent| agent.binary.to_string()),
             source: super::Source::Local,
             description: None,
             install: None,

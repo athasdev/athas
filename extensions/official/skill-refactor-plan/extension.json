@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.refactor-plan",
+  "name": "refactor-plan",
+  "displayName": "Refactor Plan",
+  "description": "Find duplicate ownership and plan a behavior-preserving refactor.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.refactor-plan",
+        "name": "Refactor Plan",
+        "description": "Find duplicate ownership and plan a behavior-preserving refactor.",
+        "path": "SKILL.md",
+        "tags": [
+          "architecture",
+          "modules",
+          "duplication"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

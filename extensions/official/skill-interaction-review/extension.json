@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.interaction-review",
+  "name": "interaction-review",
+  "displayName": "Interaction Review",
+  "description": "Walk a real task from first click through recovery and completion.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.interaction-review",
+        "name": "Interaction Review",
+        "description": "Walk a real task from first click through recovery and completion.",
+        "path": "SKILL.md",
+        "tags": [
+          "ux",
+          "usability",
+          "forms"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

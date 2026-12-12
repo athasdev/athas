@@ -193,13 +193,14 @@ pub fn rows(cx: &mut App) -> Vec<UsageRow> {
 
 pub(crate) fn usage_button(workbench: gpui::WeakEntity<crate::Workbench>, cx: &mut App) -> Button {
     let button = Button::new("composer-usage", "Usage")
+        .icon_only()
         .size(ButtonSize::Small)
         .variant(ButtonVariant::Ghost);
     let button = match rows(cx).into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent)) {
         Some(row) => button
             .leading(ui::ProgressCircle::new(row.used_percent).tone(row.tone))
-            .secondary_label(format!("{} {:.0}%", row.label, row.used_percent)),
-        None => button.leading_icon(IconName::Activity),
+            .tooltip(format!("{} · {:.0}% used · {}", row.label, row.used_percent, row.detail)),
+        None => button.leading(ui::ProgressCircle::new(0.)).tooltip("Usage · No allowance reported"),
     };
     button.on_click(move |event, window, cx| {
         workbench.update(cx, |this, cx| {

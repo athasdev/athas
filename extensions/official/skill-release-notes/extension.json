@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.release-notes",
+  "name": "release-notes",
+  "displayName": "Release Notes",
+  "description": "Write user-facing changes from a verified release range.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.release-notes",
+        "name": "Release Notes",
+        "description": "Write user-facing changes from a verified release range.",
+        "path": "SKILL.md",
+        "tags": [
+          "changelog",
+          "product",
+          "updates"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

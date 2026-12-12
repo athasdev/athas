@@ -25,6 +25,8 @@ impl Registry {
 
     fn parse(&self, body: &str) -> Result<Catalog> {
         let catalog = Catalog::from_cdn_json(body, &self.base)?;
+        #[cfg(feature = "marketplace-preview")]
+        let catalog = if self.base == crate::CDN_BASE_URL { catalog.with_marketplace_preview() } else { catalog };
         #[cfg(not(target_family = "wasm"))]
         let catalog = catalog.for_platform(&crate::installer::platform());
         anyhow::ensure!(!catalog.entries().is_empty(), "no compatible integrations");

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.test-plan",
+  "name": "test-plan",
+  "displayName": "Test Plan",
+  "description": "Turn changed behavior into a focused matrix of verifiable test cases.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.test-plan",
+        "name": "Test Plan",
+        "description": "Turn changed behavior into a focused matrix of verifiable test cases.",
+        "path": "SKILL.md",
+        "tags": [
+          "qa",
+          "coverage",
+          "regression"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

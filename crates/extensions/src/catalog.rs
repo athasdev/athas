@@ -115,6 +115,25 @@ pub enum ExtensionIcon {
     Remote(String),
 }
 
+impl ExtensionIcon {
+    pub fn artwork(&self) -> (gpui::SharedString, bool) {
+        match self {
+            Self::Embedded { path, monochrome } => (path.clone().into(), *monochrome),
+            Self::Remote(url) => (url.clone().into(), false),
+        }
+    }
+
+    pub fn render(&self, size: gpui::Pixels, foreground: gpui::Hsla) -> gpui::AnyElement {
+        use gpui::{IntoElement, Styled};
+        let (source, monochrome) = self.artwork();
+        if monochrome {
+            gpui::svg().path(source).size(size).text_color(foreground).into_any_element()
+        } else {
+            gpui::img(source).size(size).into_any_element()
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CatalogEntry {
     /// The extension's folder on the CDN (`language/rust`).
@@ -146,6 +165,20 @@ struct BundledEntry {
 }
 
 impl Catalog {
+    pub fn bundled() -> Self {
+        Self::from_bundled_json(include_str!("../../../extensions/catalog.json")).expect("valid bundled extension catalog")
+    }
+
+    #[cfg(any(test, feature = "marketplace-preview"))]
+    pub(crate) fn with_marketplace_preview(mut self) -> Self {
+        for entry in Self::bundled().entries {
+            if matches!(entry.kind, ExtensionKind::Agent | ExtensionKind::Skill) && self.get(&entry.manifest.id).is_none() {
+                self.entries.push(entry);
+            }
+        }
+        self
+    }
+
     pub fn fixture() -> Self {
         let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../extensions/catalog.json")).expect("extension test fixture");
         Self::from_bundled_json(&json).expect("the extension fixture parses")
@@ -224,13 +257,24 @@ mod tests {
     }
 
     #[test]
+    fn preview_adds_unpublished_agents_and_skills_without_replacing_live_versions() {
+        let mut live = Catalog::fixture().get("athas.agent.codex-acp").unwrap().clone();
+        Arc::make_mut(&mut live.manifest).version = "9.0.0".into();
+        let preview = Catalog::from_entries(vec![live]).with_marketplace_preview();
+        assert_eq!(preview.get("athas.agent.codex-acp").unwrap().manifest.version, "9.0.0");
+        assert!(preview.get("athas.skill.test-plan").is_some());
+        assert!(preview.get("athas.agent.cline").is_some());
+        assert!(preview.get("athas.rust").is_none());
+    }
+
+    #[test]
     fn every_official_manifest_parses() {
         let catalog = Catalog::fixture();
         let count = |kind| catalog.entries().iter().filter(|entry| entry.kind == kind).count();
         assert_eq!(count(ExtensionKind::Language), 47);
         assert_eq!(count(ExtensionKind::Mcp), 21);
-        assert_eq!(count(ExtensionKind::Agent), 8);
-        assert!(count(ExtensionKind::Skill) >= 5);
+        assert!(count(ExtensionKind::Agent) >= 25);
+        assert!(count(ExtensionKind::Skill) >= 30);
         assert_eq!(count(ExtensionKind::IconTheme), 2);
         assert_eq!(count(ExtensionKind::Theme), 7);
         assert_eq!(count(ExtensionKind::Integration), 2);

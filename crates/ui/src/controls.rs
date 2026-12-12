@@ -227,8 +227,7 @@ impl RenderOnce for ButtonGroup {
             .flex_none()
             .items_stretch()
             .overflow_hidden()
-            // The group clips its children, so it takes the same corner they do.
-            .rounded(metrics::radius_md())
+            .map(|this| if self.vertical { this.rounded(metrics::radius_md()) } else { this.rounded_full() })
             .map(|this| if self.vertical { this.flex_col() } else { this.flex_row() })
             .map(|this| match self.variant {
                 ButtonGroupVariant::Default => this.bg(colors.accent),
@@ -393,13 +392,17 @@ impl RenderOnce for Tabs {
             let hoverable = !active && !trigger.disabled;
             div()
                 .id(index)
+                .role(gpui::Role::Tab)
+                .aria_label(trigger.label.clone())
+                .aria_selected(active)
+                .children(crate::inspect::mark(crate::inspect::Role::Tab, || trigger.label.clone()))
                 .group("ui-tabs-trigger")
                 .relative()
                 .flex()
                 .items_center()
-                .gap(px(spec.gap))
-                .h(px(spec.height))
-                .px(px(spec.padding))
+                .gap(spec.gap)
+                .h(spec.height)
+                .px(spec.padding)
                 .rounded(spec.radius)
                 .whitespace_nowrap()
                 .text_color(text)
@@ -430,6 +433,7 @@ impl RenderOnce for Tabs {
         });
         div()
             .id(self.id)
+            .role(gpui::Role::TabList)
             .flex()
             // Wrapping needs a width to wrap within, so the strip may shrink below its content.
             .map(|this| if wrap { this.min_w_0() } else { this.flex_none() })
@@ -685,10 +689,10 @@ mod tabs_and_buttons_are_one_ladder {
         crate::scale::set_zoom_for_test(1.0);
         for size in [ButtonSize::XSmall, ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large] {
             let spec = size.spec();
-            assert_eq!(spec.radius, metrics::control_radius(gpui::px(spec.height)), "{size:?}");
+            assert_eq!(spec.radius, spec.height / 2., "{size:?}");
             assert!(
                 [metrics::control_xs(), metrics::control_sm(), metrics::control_md(), metrics::control_lg()]
-                    .contains(&gpui::px(spec.height)),
+                    .contains(&spec.height),
                 "{size:?} is off the ladder",
             );
         }

@@ -511,10 +511,10 @@ impl Render for InlineEditPrompt {
         let running = self.is_running();
         let settings = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).clone()).unwrap_or_default();
         let model_label = match crate::intelligence::task_connection(&settings, "inline-edit") {
-            Some(_) => crate::intelligence::connection_label(&settings, "inline-edit", &crate::intelligence::connection_choices(cx)),
+            Some(_) => crate::intelligence::connection_label(&settings, "inline-edit", &crate::intelligence::connection_choices()),
             None => {
                 let provider = crate::builtin::provider_settings(&settings);
-                let choices = crate::intelligence::connection_choices(cx);
+                let choices = crate::intelligence::connection_choices();
                 let value = format!("{}::{}", provider.provider_id, provider.model_id);
                 choices.iter().find(|(id, _)| *id == value).map_or_else(
                     || {
@@ -543,7 +543,7 @@ impl Render for InlineEditPrompt {
                     let connected = cx.background_spawn(async move { crate::intelligence::connected_providers(secrets.as_ref()) }).await;
                     this.update_in(cx, |this, window, cx| {
                         let settings = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).clone()).unwrap_or_default();
-                        let entries = crate::intelligence::connection_entries(&settings, "inline-edit", &crate::intelligence::connection_choices(cx), |provider| crate::intelligence::is_connected(&connected, provider));
+                        let entries = crate::intelligence::connection_entries(&settings, "inline-edit", &crate::intelligence::connection_choices(), |provider| crate::intelligence::is_connected(&connected, provider));
                         let menu = ui::OpenMenu::new("inline-edit-model", entries, position, gpui::Anchor::TopLeft, window, cx, |this, _| this.open_menu = None);
                         this.open_menu = Some(menu.searchable("Select a model…", "No matching models", cx));
                         cx.notify();

@@ -64,7 +64,7 @@ pub fn describe_status(enabled: bool, status: &CompletionStatus) -> (&'static st
 /// Tab completion's model as menus and settings show it (`useTabCompletionModel`).
 pub fn completion_model(settings: &settings::Settings, cx: &App) -> crate::intelligence::CompletionModel {
     let (has_intelligence, signed_in) = crate::intelligence::account_access(cx);
-    let choices = crate::intelligence::connection_choices(cx);
+    let choices = crate::intelligence::connection_choices();
     crate::intelligence::completion_model(settings, has_intelligence, signed_in, |provider, model| {
         let value = format!("{provider}::{model}");
         choices.iter().find(|(id, _)| *id == value).map(|(_, name)| name.split_once(" · ").map_or(name.clone(), |(_, model)| model.to_string()))
@@ -115,7 +115,7 @@ impl CompletionStatusItem {
         if enabled {
             // Keys are read off the main thread when the menu opens; until then every provider shows.
             let connected = self.connected.clone();
-            let choices = crate::intelligence::connection_choices(cx);
+            let choices = crate::intelligence::connection_choices();
             let models = crate::intelligence::completion_entries(&settings, &choices, |provider| connected.as_ref().is_none_or(|connected| crate::intelligence::is_connected(connected, provider)));
             let via = (!model.provider_name.is_empty()).then(|| format!("{} via {}", model.short_name, model.provider_name));
             let value = if model.automatic && model.resolved { format!("Auto · {}", model.short_name) } else { model.short_name };

@@ -38,6 +38,7 @@ file_tree.workspace = true
 editor.workspace = true
 # A step's one-file change opens in the Source Control diff tab (`tool_diff.rs`).
 git_diff.workspace = true
+git_panel.workspace = true
 # The pull request of a session's branch (`pull_request.rs`), natively or through the server relay.
 github_panel.workspace = true
 # Recent files and the shared file index for @-mentions.
@@ -60,6 +61,7 @@ project.workspace = true
 runtime.workspace = true
 tooling.workspace = true
 dirs = "6"
+tempfile.workspace = true
 libc.workspace = true
 # Agent download builds: verified, then unpacked (`agent_registry::binary`).
 bzip2 = "0.6"

@@ -11,13 +11,19 @@ type ChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct Switch {
     id: ElementId,
     checked: bool,
+    label: Option<gpui::SharedString>,
     disabled: bool,
     on_change: Option<ChangeHandler>,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
-        Self { id: id.into(), checked, disabled: false, on_change: None }
+        Self { id: id.into(), checked, label: None, disabled: false, on_change: None }
+    }
+
+    pub fn label(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -36,10 +42,11 @@ impl RenderOnce for Switch {
         let theme = cx.theme();
         let colors = &theme.colors;
         let checked = self.checked;
-        let mark = crate::inspect::mark(crate::inspect::Role::Switch, || self.id.to_string().into());
+        let mark = crate::inspect::mark(crate::inspect::Role::Switch, || self.label.clone().unwrap_or_else(|| self.id.to_string().into()));
         div()
             .id(self.id)
             .role(gpui::Role::Switch)
+            .when_some(self.label, |this, label| this.aria_label(label))
             .aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False })
             .flex()
             .flex_none()

@@ -30,61 +30,62 @@ pub(crate) fn render(
     let status = extensions::get(cx).status(&manifest.id, settings::get(cx), cx);
 
     let embedded = view.embedded();
+    let kind = entry.kind;
     let breadcrumb = pane_header(cx)
-        .px(if embedded { px(0.) } else { px(8.) })
+        .px(if embedded { px(0.) } else { metrics::space_lg() })
         .child(
             Button::icon("extension-back", IconName::ArrowLeft)
                 .size(ButtonSize::Small)
-                .tooltip("Back to Extensions")
+                .tooltip("Back to Integrations")
                 .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
         )
-        .child(crumb("extension-crumb-all", "Integrations", colors).on_click(cx.listener(|this, _, _, cx| this.show_category("all", cx))))
-        .child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(colors.subtle_foreground))
-        .child({
-            let kind = entry.kind;
-            crumb("extension-crumb-kind", kind.label(), colors).on_click(cx.listener(move |this, _, _, cx| this.show_category(kind.id(), cx)))
-        })
-        .child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(colors.subtle_foreground))
-        .child(div().min_w_0().truncate().font_weight(typography::MEDIUM).text_color(colors.foreground).child(manifest.display_name.clone()));
-
-    let mut subtitle = format!("{} · v{}", manifest.publisher, manifest.version);
-    if let Some(installed) = status.installed_version.as_ref().filter(|installed| **installed != manifest.version) {
-        subtitle.push_str(&format!(" · v{installed} installed"));
-    }
-
-    let header = div()
-        .flex()
-        .gap(px(16.))
-        .child(extension_icon(entry, px(56.), colors))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(typography::text_lg())
-                                .font_weight(typography::SEMIBOLD)
-                                .text_color(colors.foreground)
-                                .child(manifest.display_name.clone()),
-                        )
-                        .children(status_badge(&status, colors)),
-                )
-                .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(subtitle))
-                .child(div().pt(px(2.)).text_size(typography::text_base()).text_color(colors.muted_foreground).child(manifest.description.clone()))
-                .child(render_actions(entry, &status, colors, cx)),
+            ui::Breadcrumb::new("integration-path")
+                .item("Integrations", cx.listener(|this, _, _, cx| this.show_category("all", cx)))
+                .item(kind.label(), cx.listener(move |this, _, _, cx| this.show_category(kind.id(), cx)))
+                .page(manifest.display_name.clone()),
         );
+
+
+    let header = ui::Card::new().layout(ui::CardLayout::Flush).radius(metrics::island_radius()).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(metrics::space_xl())
+            .p(metrics::space::page())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(metrics::space_xl())
+                    .child(extension_icon(entry, metrics::control_md() * 2., colors))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(metrics::space_sm())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(metrics::space_md())
+                                    .child(div().text_size(typography::text_lg()).font_weight(typography::SEMIBOLD).child(manifest.display_name.clone()))
+                                    .children(status_badge(&status, colors)),
+                            )
+                            .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground)
+                                .child(crate::widgets::version_label(entry, &status))),
+                    ),
+            )
+            .child(div().text_size(typography::text_base()).line_height(gpui::relative(1.5)).text_color(colors.muted_foreground).child(manifest.description.clone()))
+            .child(render_actions(entry, &status, colors, cx)),
+    );
 
     let tool_statuses = extensions::get(cx).tool_statuses(&manifest.id);
     // `ExtensionDetailView`: Details first, then what it contributes.
-    let mut sections = vec![section("Contributes", render_contributions(entry, colors, cx), colors)];
+    let mut sections = vec![section("What’s included", render_contributions(entry, colors, cx), colors)];
     if let Some(sandboxes) = render_running_sandboxes(view, entry, &status, colors, cx) {
         let provider = entry.manifest.sandbox_providers().next().map(|provider| provider.id.clone());
         let refresh = provider.map(|provider| {
@@ -106,6 +107,20 @@ pub(crate) fn render(
     if let Some(statuses) = &tool_statuses {
         sections.push(section_with_action("Language Tools", render_tools(&manifest, statuses, colors), tools_action(&manifest.id, statuses, cx), colors));
     }
+    for skill in manifest.skills() {
+        let Some(markdown) = &skill.content else { continue };
+        let (_, _, instructions) = extensions::skills::parse_skill_file(markdown);
+        let text = instructions.strip_prefix(&format!("# {}\n", skill.name)).unwrap_or(&instructions).trim();
+        if !text.is_empty() {
+            let preview = div()
+                .p(metrics::space_xl())
+                .text_size(typography::text_sm())
+                .line_height(typography::text_sm() * 1.6)
+                .text_color(colors.foreground)
+                .child(text.to_owned());
+            sections.push(section("Instructions", preview.into_any_element(), colors));
+        }
+    }
     if let Some(permissions) = render_permissions(&manifest, colors) {
         sections.push(section("Permissions", permissions, colors));
     }
@@ -113,9 +128,9 @@ pub(crate) fn render(
     let body = div()
         .flex()
         .flex_col()
-        .gap(px(20.))
+        .gap(metrics::space::page())
         .w_full()
-        .when(!embedded, |this| this.max_w(px(760.)).mx_auto().px(px(24.)).pt(px(16.)).pb(px(32.)))
+        .when(!embedded, |this| this.max_w(px(800.)).mx_auto().px(metrics::space_2xl()).pt(metrics::space_xl()).pb(metrics::space::broad()))
         .child(header)
         .children(status.error.clone().map(|error| render_error(&manifest.id, error, colors, cx)))
         .children(
@@ -141,18 +156,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-fn crumb(id: &'static str, label: &'static str, colors: &ThemeColors) -> gpui::Stateful<gpui::Div> {
-    let hover = colors.foreground;
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(4.))
-        .rounded(metrics::radius())
-        .text_color(colors.subtle_foreground)
-        .hover(move |style| style.text_color(hover))
-        .child(label)
-}
-
 fn render_actions(
     entry: &CatalogEntry,
     status: &ExtensionStatus,
@@ -160,7 +163,7 @@ fn render_actions(
     cx: &mut Context<ExtensionsView>,
 ) -> AnyElement {
     let id = entry.manifest.id.clone();
-    let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).pt(px(8.));
+    let mut row = div().flex().flex_wrap().items_center().gap(metrics::space_md());
 
     if let Some(operation) = status.operation {
         let fraction = match operation {
@@ -186,6 +189,9 @@ fn render_actions(
     }
 
     if !status.installed {
+        if let Some(reason) = &status.unavailable {
+            return row.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(reason.clone())).into_any_element();
+        }
         let install_id = id.clone();
         let size = entry.manifest.package_for(&platform()).map(|package| format!(" · {}", format_size(package.size)));
         row = row.child(
@@ -206,7 +212,7 @@ fn render_actions(
     // other buttons; joined they read as the one place this extension is acted on.
     let mut actions: Vec<AnyElement> = Vec::new();
 
-    if status.update_available {
+    if status.can_update() {
         let update_id = id.clone();
         actions.push(
             Button::new("extension-update", "Update")
@@ -313,7 +319,7 @@ fn render_actions(
             .ml(px(4.))
             .text_size(typography::text_sm())
             .text_color(colors.muted_foreground)
-            .child(Switch::new("extension-enabled", enabled).on_change(move |enabled, _, cx| {
+            .child(Switch::new("extension-enabled", enabled).label("Enable extension").on_change(move |enabled, _, cx| {
                 view.update(cx, |view, cx| view.set_enabled(&toggle_id, enabled, cx)).ok();
             }))
             .child(if enabled { "Enabled" } else { "Disabled" }),
@@ -383,16 +389,7 @@ fn section_with_action(title: &'static str, body: AnyElement, action: Option<Any
                 )
                 .children(action),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(metrics::radius_lg())
-                .border_1()
-                .border_color(colors.divider)
-                .overflow_hidden()
-                .child(body),
-        )
+        .child(ui::Card::new().layout(ui::CardLayout::Flush).radius(metrics::island_radius()).child(body))
         .into_any_element()
 }
 
@@ -938,7 +935,7 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
             .as_ref()
             .and_then(|install| install.get("package").or_else(|| install.get("runtime")))
             .and_then(|value| value.as_str())
-            .map(|package| format!("Installs {package}"));
+            .map(|package| format!("Catalog package · {package}"));
         items.push(item(
             "ACP agent",
             div().flex().flex_col().gap(px(2.)).child(agent.name.clone()).child(mono(agent.binary_name.clone(), colors)),
@@ -947,12 +944,9 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
         ));
     }
     for skill in manifest.skills() {
-        let detail = match (&skill.description, skill.tags.is_empty()) {
-            (Some(description), true) => description.clone(),
-            (Some(description), false) => format!("{description} · {}", skill.tags.join(", ")),
-            (None, _) => skill.tags.join(", "),
-        };
-        items.push(item("Skill", div().child(skill.name.clone()), (!detail.is_empty()).then(|| detail.into()), colors));
+        let command = format!("/{}", extensions::skills::command_name(&skill.name));
+        let tags = (!skill.tags.is_empty()).then(|| skill.tags.join(" · ").into());
+        items.push(item("Skill command", mono(command, colors), tags, colors));
     }
     for provider in manifest.sandbox_providers() {
         items.push(item("Sandbox", div().child(provider.name.clone()), provider.description.clone().map(Into::into), colors));

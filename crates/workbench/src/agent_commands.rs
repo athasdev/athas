@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use agent_ui::{
     SessionView,
-    session_commands::{CycleAgentMode, LogOutOfAgent, OpenAgentCliInTerminal, OpenChatTranscript, RestartAgent, ShowSessionChanges, ToggleFollowAgent},
+    session_commands::{CycleAgentMode, LogOutOfAgent, OpenAgentCliInTerminal, OpenChatTranscript, RestartAgent, ShowSessionChanges},
 };
 use gpui::{Context, Div, Entity, Stateful, actions, prelude::*};
 use workspace::SessionId;
@@ -31,7 +31,7 @@ actions!(
 );
 
 /// An editor selection waiting for its session's view: path, 1-based first and last line, text.
-pub(crate) type PendingSelection = (PathBuf, usize, usize, String);
+type PendingSelection = (PathBuf, usize, usize, String);
 
 pub(crate) fn register(cx: &mut gpui::App) {
     keymap::register(cx, "ai.openAgentInNewWindow", OpenAgentInNewWindow);
@@ -125,10 +125,12 @@ impl Workbench {
             None => {
                 let project = self.state.active_project.clone();
                 let agent = self.new_session_agent(cx);
-                let mut created = None;
-                self.update_state(cx, |state| created = Some(state.new_session(project, &agent)));
-                if let (Some(id), Some(selection)) = (created, selection) {
-                    self.pending_selections.insert(id.0, selection);
+                self.start_agent_draft(project, &agent, cx);
+                if let Some((path, start, end, text)) = selection
+                    && let Some(id) = self.state.session_draft().cloned()
+                    && let Some(view) = self.ensure_session_view(&id, window, cx)
+                {
+                    view.update(cx, |view, cx| view.add_selection(path, start, end, text, window, cx));
                 }
             }
         }
@@ -170,16 +172,7 @@ impl Workbench {
     pub(crate) fn import_outside_session(&mut self, session: agent_ui::outside_sessions::OutsideSession, cx: &mut Context<Self>) {
         agent_ui::outside_sessions::forget_sidebar_session(&session.session_id, cx);
         let project = self.state.active_project.clone();
-        let mut created = None;
-        self.update_state(cx, |state| {
-            let id = state.new_session(project, &session.agent);
-            state.rename_session(&id, &session.title);
-            created = Some(id);
-        });
-        if let Some(id) = created {
-            let updated_ms = session.updated_ms();
-            self.pending_imports.insert(id.0, (session.session_id, updated_ms));
-        }
+        self.update_state(cx, |state| state.import_session(project, &session.agent, &session.session_id, &session.title));
     }
 
     /// Opens a fork of a session: a new session of the same agent and project, its history
@@ -233,7 +226,6 @@ impl Workbench {
 /// Attaches the handlers to the workbench's root.
 pub(crate) fn handlers(root: Stateful<Div>, cx: &mut Context<Workbench>) -> Stateful<Div> {
     root.on_action(cx.listener(|this, _: &OpenChatTranscript, _, cx| this.with_session_view(cx, |view, cx| view.open_chat_transcript(cx))))
-        .on_action(cx.listener(|this, _: &ToggleFollowAgent, _, cx| this.with_session_view(cx, |view, cx| view.toggle_follow_agent(cx))))
         .on_action(cx.listener(|this, _: &CycleAgentMode, _, cx| this.with_session_view(cx, |view, cx| view.cycle_mode(cx))))
         .on_action(cx.listener(|this, _: &LogOutOfAgent, _, cx| this.with_session_view(cx, |view, cx| view.log_out_of_agent(cx))))
         .on_action(cx.listener(|this, _: &RestartAgent, _, cx| this.with_session_view(cx, |view, cx| view.restart_agent(cx))))

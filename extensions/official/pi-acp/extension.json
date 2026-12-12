@@ -1,0 +1,31 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.pi-acp",
+  "name": "Pi ACP",
+  "displayName": "Pi ACP",
+  "description": "Connect the Pi coding agent using its community ACP adapter.",
+  "version": "1.0.0",
+  "publisher": "svkozak",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "pi-acp",
+      "name": "Pi ACP",
+      "binaryName": "pi-acp",
+      "description": "Connect the Pi coding agent using its community ACP adapter.",
+      "args": [],
+      "install": {
+        "runtime": "node",
+        "package": "pi-acp",
+        "version": "0.0.36",
+        "command": "pi-acp"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/svkozak/pi-acp"
+  }
+}

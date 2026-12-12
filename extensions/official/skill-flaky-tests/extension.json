@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.flaky-tests",
+  "name": "flaky-tests",
+  "displayName": "Flaky Tests",
+  "description": "Isolate intermittent test failures caused by timing, order or shared resources.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.flaky-tests",
+        "name": "Flaky Tests",
+        "description": "Isolate intermittent test failures caused by timing, order or shared resources.",
+        "path": "SKILL.md",
+        "tags": [
+          "ci",
+          "testing",
+          "concurrency"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

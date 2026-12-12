@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.git-conflicts",
+  "name": "git-conflicts",
+  "displayName": "Merge Conflict Resolution",
+  "description": "Reconcile conflicting changes while preserving intent on both sides.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.git-conflicts",
+        "name": "Merge Conflict Resolution",
+        "description": "Reconcile conflicting changes while preserving intent on both sides.",
+        "path": "SKILL.md",
+        "tags": [
+          "git",
+          "rebase",
+          "merge"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

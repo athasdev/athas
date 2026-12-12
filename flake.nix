@@ -1,5 +1,5 @@
 {
-  description = "Athas: a native code editor built on GPUI";
+  description = "Athas: an open-source workspace for AI agents";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -142,7 +142,7 @@
               [Desktop Entry]
               Type=Application
               Name=Athas
-              Comment=A code editor
+              Comment=Work with AI agents, run commands and review changes
               Exec=athas %F
               Icon=athas
               StartupWMClass=dev.athas.gpui
@@ -157,7 +157,7 @@
             '';
 
             meta = {
-              description = "A native code editor built on GPUI";
+              description = "A native workspace for AI agents built on GPUI";
               homepage = "https://athas.dev";
               mainProgram = "athas";
               platforms = lib.platforms.linux;

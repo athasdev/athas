@@ -555,7 +555,6 @@ impl SessionView {
             let files = cx.background_spawn(async move { project_files(&root) }).await;
             this.update(cx, |this, cx| {
                 this.project_files = Some(Arc::new(files));
-                this.project_files_listed(cx);
                 this.loading_files = None;
                 if this.completion.is_some() || this.composer.read(cx).text().contains('@') {
                     this.update_completion(cx);
@@ -604,6 +603,16 @@ impl SessionView {
         None
     }
 
+    pub fn attach_memory(&mut self, memory: &crate::memory::MemoryEvent, cx: &mut Context<Self>) {
+        let label = format!("Memory · {}", memory.title);
+        self.add_attachment(Attachment::Context {
+            reference: crate::context_refs::ContextRef::Tab { title: label.clone(), path: None, kind: Some("memory".into()), id: None },
+            label,
+            content: memory.body.clone(),
+        });
+        cx.notify();
+    }
+
     /// Attaches a skill to the next prompt, as picking it with `/` does.
     pub fn attach_skill(&mut self, skill: &crate::skills::Skill, cx: &mut Context<Self>) {
         self.add_attachment(Attachment::Skill { title: skill.title.clone(), content: skill.content.clone() });
@@ -622,7 +631,7 @@ impl SessionView {
             this.update(cx, |this, cx| {
                 this.skills = Some(Arc::new(skills));
                 this.loading_skills = None;
-                this.refresh_open_preferences_menu(cx);
+                this.refresh_open_context_menu(cx);
                 if this.completion.is_some() || this.composer.read(cx).text().contains('/') {
                     this.update_completion(cx);
                 }
@@ -644,7 +653,6 @@ impl SessionView {
             this.update(cx, |this, cx| {
                 this.saved_sessions = Some(Arc::new(sessions));
                 this.loading_sessions = None;
-                this.project_files_listed(cx);
                 if this.completion.is_some() {
                     this.update_completion(cx);
                 }

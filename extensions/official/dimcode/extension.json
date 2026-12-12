@@ -1,0 +1,29 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.dimcode",
+  "name": "DimCode",
+  "displayName": "DimCode",
+  "description": "Work across model providers with the DimCode terminal assistant.",
+  "version": "1.0.0",
+  "publisher": "DimCode",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "dimcode",
+      "name": "DimCode",
+      "binaryName": "dimcode",
+      "description": "Work across model providers with the DimCode terminal assistant.",
+      "args": [
+        "acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "dimcode",
+        "version": "0.5.38",
+        "command": "dimcode"
+      }
+    }
+  ]
+}

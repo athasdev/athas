@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.accessibility-audit",
+  "name": "accessibility-audit",
+  "displayName": "Accessibility Audit",
+  "description": "Check focus order, screen reader names and keyboard access in a complete user flow.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.accessibility-audit",
+        "name": "Accessibility Audit",
+        "description": "Check focus order, screen reader names and keyboard access in a complete user flow.",
+        "path": "SKILL.md",
+        "tags": [
+          "a11y",
+          "keyboard",
+          "wcag"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.bob",
+  "name": "IBM Bob",
+  "displayName": "IBM Bob",
+  "description": "Run IBM Bob Shell for code analysis, modernization and implementation tasks.",
+  "version": "1.0.0",
+  "publisher": "IBM",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "bob",
+      "name": "IBM Bob",
+      "binaryName": "bob",
+      "description": "Run IBM Bob Shell for code analysis, modernization and implementation tasks.",
+      "args": [
+        "acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@ibm/bob",
+        "version": "2.1.0",
+        "command": "bob"
+      }
+    }
+  ]
+}

@@ -290,11 +290,27 @@ pub(crate) fn note_recent(path: &std::path::Path, cx: &mut App) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sync_window_appearance(cx: &mut App) {
+    use theme::ActiveTheme;
+
+    let appearance = (!settings::get(cx).sync_system_theme).then(|| match cx.theme().appearance {
+        theme::Appearance::Light => gpui::WindowAppearance::Light,
+        theme::Appearance::Dark => gpui::WindowAppearance::Dark,
+    });
+    cx.set_window_appearance(appearance);
+}
+
 /// Registers the platform actions and their Athas command ids. Call before `workbench::init`.
 pub fn init(cx: &mut App) {
     theme::set_accessibility_reader(cx, accessibility::read);
     if theme::accessibility(cx) != theme::SystemAccessibility::default() {
         workbench::apply_theme(workbench::appearance_of(cx.window_appearance()), cx);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        sync_window_appearance(cx);
+        cx.observe_global::<theme::GlobalTheme>(sync_window_appearance).detach();
     }
     keymap::register(cx, "cli.installTerminalCommand", InstallCliCommand);
     keymap::register(cx, "cli.uninstallTerminalCommand", UninstallCliCommand);

@@ -134,7 +134,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "ai.showSessionChanges",
     "ai.showSessionBrowser",
     "ai.showSessionTerminal",
-    "ai.toggleFollowAgent",
     "ai.cycleAgentMode",
     "ai.reviewPendingAgentChanges",
     "ai.keepAllAgentChanges",

@@ -47,6 +47,7 @@ pub type SaveSettings = Arc<dyn Fn(&CodexSettings) + Send + Sync>;
 
 pub struct CodexConfig {
     pub cwd: PathBuf,
+    pub folders: Vec<PathBuf>,
     pub settings: CodexSettings,
     /// The hosted browser's tool definition, when it is offered.
     pub browser_tool: Option<Value>,
@@ -61,6 +62,7 @@ struct State {
     initialized: bool,
     settings: CodexSettings,
     models: Vec<CodexModel>,
+    thread_default_model: Option<String>,
     thread_id: Option<String>,
     turn_id: Option<String>,
     /// Stop was pressed before Codex named the turn: it is interrupted as soon as it has an id,
@@ -75,6 +77,7 @@ struct Bridge {
     acp: Arc<RpcConnection>,
     codex: Arc<RpcConnection>,
     cwd: PathBuf,
+    folders: Vec<PathBuf>,
     browser_tool: Option<Value>,
     host: Option<HostCalls>,
     save_settings: Option<SaveSettings>,
@@ -108,6 +111,7 @@ pub async fn serve(client: Transport, codex: Transport, config: CodexConfig) {
         acp: acp_rpc.clone(),
         codex: codex_rpc.clone(),
         cwd: config.cwd,
+        folders: config.folders,
         browser_tool: config.browser_tool,
         host: config.host,
         save_settings: config.save_settings,
@@ -268,15 +272,19 @@ impl Bridge {
     async fn open(&self, resume: Option<String>) -> Result<Value, RpcError> {
         self.ensure_initialized().await?;
         let resuming = resume.is_some();
+        let mut params = Map::new();
+        if !self.folders.is_empty() {
+            params.insert("config".into(), json!({ "sandbox_workspace_write.writable_roots": self.folders }));
+        }
         let result = match resume {
-            Some(thread_id) => self
-                .codex
-                .request_value("thread/resume", json!({ "threadId": thread_id }))
-                .await
-                .map_err(|error| RpcError::new(RpcError::RESOURCE_NOT_FOUND, error.message))?,
+            Some(thread_id) => {
+                params.insert("threadId".into(), json!(thread_id));
+                self.codex.request_value("thread/resume", Value::Object(params)).await
+                    .map_err(|error| RpcError::new(RpcError::RESOURCE_NOT_FOUND, error.message))?
+            }
             None => {
                 let settings = lock(&self.state).settings.clone();
-                let mut params = Map::from_iter([
+                params.extend([
                     ("serviceName".to_string(), json!("athas")),
                     ("cwd".to_string(), json!(self.cwd.to_string_lossy())),
                     ("ephemeral".to_string(), json!(false)),
@@ -292,11 +300,20 @@ impl Bridge {
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::internal("Codex returned a thread without an id"))?
             .to_string();
-        lock(&self.state).thread_id = Some(thread_id.clone());
-        if resuming
-            && let Ok(thread) = self.codex.request_value("thread/read", json!({ "threadId": thread_id, "includeTurns": true })).await
         {
-            for update in super::thread_history_updates(&thread) {
+            let mut state = lock(&self.state);
+            state.thread_id = Some(thread_id.clone());
+            if state.settings.model.is_none() {
+                state.thread_default_model = result.get("model").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+            }
+        }
+        if resuming {
+            let mut updates = super::thread_history_updates(&result);
+            if updates.is_empty() {
+                let thread = self.codex.request_value("thread/read", json!({ "threadId": thread_id, "includeTurns": true })).await?;
+                updates = super::thread_history_updates(&thread);
+            }
+            for update in updates {
                 self.acp.notify("session/update", json!({ "sessionId": thread_id, "update": update }));
             }
         }
@@ -330,7 +347,11 @@ impl Bridge {
     fn config_options(&self) -> Value {
         let state = lock(&self.state);
         let current_model = state.settings.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into());
-        let mut models = vec![json!({ "value": DEFAULT_MODEL, "name": "Codex default" })];
+        let default_name = match state.thread_default_model.as_deref() {
+            Some(id) => state.models.iter().find(|model| model.id == id).map_or(id, |model| model.name.as_str()),
+            None => state.models.iter().find(|model| model.is_default).map_or(super::NAME, |model| model.name.as_str()),
+        };
+        let mut models = vec![json!({ "value": DEFAULT_MODEL, "name": default_name })];
         models.extend(state.models.iter().map(|model| {
             let mut option = json!({ "value": model.id, "name": model.name });
             if !model.description.is_empty() {

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.ci-triage",
+  "name": "ci-triage",
+  "displayName": "CI Triage",
+  "description": "Trace a failed pipeline to its first actionable error and reproduce it locally.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.ci-triage",
+        "name": "CI Triage",
+        "description": "Trace a failed pipeline to its first actionable error and reproduce it locally.",
+        "path": "SKILL.md",
+        "tags": [
+          "build",
+          "pipelines",
+          "github-actions"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

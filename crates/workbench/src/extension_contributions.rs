@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use agent_ui::extension_hooks::{ExtensionHooks, ExtensionProvider, ExtensionSettingsAction};
+use agent_ui::extension_hooks::{ExtensionHooks, ExtensionSettingsAction};
 use extensions_ui::ui_extensions::{self, ToolbarPosition, UiExtensions};
 use extensions_ui::{ExtensionDialog, ExtensionView, ExtensionViewSurface};
 use gpui::{Action, AnyElement, AnyView, App, AppContext as _, Context, Entity, SharedString, WeakEntity, Window, div, prelude::*};
@@ -29,13 +29,6 @@ struct Hooks;
 impl ExtensionHooks for Hooks {
     fn generative_view(&self, value: &serde_json::Value, cx: &mut App) -> AnyView {
         cx.new(|cx| ExtensionView::generative(value, cx)).into()
-    }
-
-    fn providers(&self, cx: &App) -> Vec<ExtensionProvider> {
-        ui_extensions::ai_providers(cx)
-            .into_iter()
-            .map(|provider| ExtensionProvider { id: provider.provider_id.clone(), name: provider.name(), requires_api_key: provider.requires_api_key(), models: provider.models() })
-            .collect()
     }
 
     fn settings_actions(&self, cx: &App) -> Vec<ExtensionSettingsAction> {

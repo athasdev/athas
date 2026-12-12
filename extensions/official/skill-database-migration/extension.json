@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.database-migration",
+  "name": "database-migration",
+  "displayName": "Database Migration",
+  "description": "Plan an incremental schema change with validation and recovery steps.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.database-migration",
+        "name": "Database Migration",
+        "description": "Plan an incremental schema change with validation and recovery steps.",
+        "path": "SKILL.md",
+        "tags": [
+          "sql",
+          "schema",
+          "backfill"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

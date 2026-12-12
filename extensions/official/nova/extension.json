@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.nova",
+  "name": "Nova",
+  "displayName": "Nova",
+  "description": "Work on implementation tasks with the Compass AI development assistant.",
+  "version": "1.0.0",
+  "publisher": "Compass AI",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "nova",
+      "name": "Nova",
+      "binaryName": "nova",
+      "description": "Work on implementation tasks with the Compass AI development assistant.",
+      "args": [
+        "acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@compass-ai/nova",
+        "version": "1.1.70",
+        "command": "nova"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Compass-Agentic-Platform/nova"
+  }
+}

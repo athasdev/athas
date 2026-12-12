@@ -348,7 +348,8 @@ impl Workbench {
         let tab_details = tab_details(&file_paths);
         // The welcome opens as a tab of its own in the top-left group (`openOnboardingBuffer`).
         let welcome = self.onboarding.as_ref().filter(|_| group_id == layout.leading).map(|(view, _)| view.clone());
-        let welcome_active = welcome.is_some() && (self.onboarding_reopened || tabs.tabs.is_empty());
+        let draft = self.state.session_draft().filter(|_| group_id == layout.panes.active && layout.leading != u64::MAX);
+        let welcome_active = welcome.is_some() && (self.onboarding_reopened || (draft.is_none() && tabs.tabs.is_empty()));
         let close_shortcut = cx
             .try_global::<keymap::ActiveKeymap>()
             .and_then(|active| keymap::shortcuts_by_command(&active.bindings).get("file.close").map(|key| SharedString::from(keymap::display_key(key))));
@@ -507,6 +508,11 @@ impl Workbench {
         // slight move between down and up does not swallow the click (New, More).
         // Fullscreen lives in the More actions menu rather than the strip.
         let more_session = front_session.clone();
+        let front_session = front_session.filter(|id| {
+            self.centre_views.get(&crate::centre_views::tab_key(&TabItem::Session { id: id.clone() }))
+                .and_then(|view| view.session.as_ref())
+                .is_some_and(|session| !session.read(cx).is_new_session())
+        });
         let actions = crate::over_drag_region(pane_actions().id(gpui::ElementId::Name(format!("centre-actions-{group_id}").into())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(vim_editor, |this, editor| this.child(editor::VimModeIndicator::new(editor)))
@@ -614,8 +620,11 @@ impl Workbench {
         let body = match tabs.active_item().cloned() {
             _ if welcome_active => div().flex().flex_1().min_h_0().children(welcome).into_any_element(),
             Some(item) => self.render_tab_content(group_id, &item),
-            None if split => div().flex_1().into_any_element(),
-            None => self.render_no_tabs(cx),
+            None => match draft {
+                Some(id) => self.render_tab_content(group_id, &TabItem::Session { id: id.clone() }),
+                None if split => div().flex_1().into_any_element(),
+                None => self.render_no_tabs(cx),
+            },
         };
         let body = match self.docked_outline(group_id, layout, cx) {
             Some(outline) => div()
@@ -739,8 +748,6 @@ impl Workbench {
                     state.open_file(&path);
                 });
             }))
-            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.interrupt_follow(group_id, cx)))
-            .capture_key_down(cx.listener(move |this, _: &gpui::KeyDownEvent, _, cx| this.interrupt_follow(group_id, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -1023,6 +1030,7 @@ impl Workbench {
                     "github-run" => IconName::PlayCircle,
                     "agent-review" => IconName::GitDiff,
                     "skills" => IconName::BookOpen,
+                    "memory" => IconName::Brain,
                     "acp-inspector" => IconName::ArrowsLeftRight,
                     "browser" => IconName::Globe,
                     "preview" => IconName::Eye,

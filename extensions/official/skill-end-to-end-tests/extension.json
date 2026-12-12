@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.end-to-end-tests",
+  "name": "end-to-end-tests",
+  "displayName": "End-to-End Tests",
+  "description": "Build a repeatable test for a critical user journey using existing tooling.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.end-to-end-tests",
+        "name": "End-to-End Tests",
+        "description": "Build a repeatable test for a critical user journey using existing tooling.",
+        "path": "SKILL.md",
+        "tags": [
+          "e2e",
+          "browser",
+          "playwright"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

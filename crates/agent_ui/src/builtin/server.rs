@@ -64,6 +64,7 @@ pub struct BuiltinConfig {
     pub cwd: PathBuf,
     /// The project the workspace tools work in; `None` for a chat of no project.
     pub root: Option<PathBuf>,
+    pub folders: Vec<PathBuf>,
     pub provider: ProviderSettings,
     pub mode: Mode,
     pub max_steps: usize,
@@ -113,6 +114,7 @@ struct Agent {
     rpc: Arc<RpcConnection>,
     cwd: PathBuf,
     root: Option<PathBuf>,
+    folders: Vec<PathBuf>,
     user_rules: String,
     max_steps: usize,
     mcp_servers: Vec<McpServerConfig>,
@@ -202,6 +204,7 @@ impl Agent {
             rpc,
             cwd: config.cwd,
             root: config.root,
+            folders: config.folders,
             user_rules: config.user_rules,
             max_steps: config.max_steps,
             mcp_servers: config.mcp_servers,
@@ -706,6 +709,19 @@ impl TurnHost {
         self.agent.root.as_deref().ok_or_else(|| "No project is open, so there are no workspace files.".to_string())
     }
 
+    fn workspace_path<'a>(&'a self, path: &'a str) -> Result<(&'a Path, &'a str), String> {
+        let primary = self.root()?;
+        if Path::new(path).is_relative() {
+            return Ok((primary, path));
+        }
+        let root = std::iter::once(primary).chain(self.agent.folders.iter().map(PathBuf::as_path))
+            .filter(|root| Path::new(path).starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .ok_or("Path outside the selected folders")?;
+        let relative = Path::new(path).strip_prefix(root).unwrap().to_str().ok_or("Invalid path")?;
+        Ok((root, relative))
+    }
+
     fn absolute(&self, path: &str) -> String {
         match &self.agent.root {
             Some(root) => root.join(path).display().to_string(),
@@ -853,10 +869,10 @@ impl TurnHost {
 
     fn read_file(&self, input: &Value) -> Finished {
         let result = (|| {
-            let root = self.root()?;
             let path = input.get("path").and_then(Value::as_str).ok_or("path is required")?;
+            let (root, relative) = self.workspace_path(path)?;
             let start = input.get("startLine").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
-            let content = ai_tools::read_file(root, path)?;
+            let content = ai_tools::read_file(root, relative)?;
             let lines: Vec<&str> = content.split('\n').collect();
             let text: String = lines.iter().skip(start - 1).take(ai_tools::READ_LINES).copied().collect::<Vec<_>>().join("\n");
             let text: String = text.chars().take(ai_tools::READ_CHARS).collect();
@@ -871,10 +887,13 @@ impl TurnHost {
     }
 
     fn list_files(&self, input: &Value) -> Finished {
-        let result = self.root().and_then(|root| {
-            let options: ai_tools::ListOptions = serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+        let result = (|| {
+            let mut options: ai_tools::ListOptions = serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+            let path = options.path.take().unwrap_or_default();
+            let (root, relative) = self.workspace_path(&path)?;
+            options.path = (!relative.is_empty()).then(|| relative.to_string());
             ai_tools::list_files(root, &options)
-        });
+        })();
         match result {
             Ok(list) => {
                 let mut shown: Vec<String> = list.files.iter().take(SHOWN_LINES).cloned().collect();
@@ -889,10 +908,13 @@ impl TurnHost {
     }
 
     fn search_files(&self, input: &Value) -> Finished {
-        let result = self.root().and_then(|root| {
-            let options: ai_tools::SearchOptions = serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+        let result = (|| {
+            let mut options: ai_tools::SearchOptions = serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+            let path = options.path.take().unwrap_or_default();
+            let (root, relative) = self.workspace_path(&path)?;
+            options.path = (!relative.is_empty()).then(|| relative.to_string());
             ai_tools::search_files(root, &options)
-        });
+        })();
         match result {
             Ok(found) => {
                 let files: HashSet<&str> = found.matches.iter().map(|found| found.path.as_str()).collect();
@@ -927,12 +949,12 @@ impl TurnHost {
 
     fn edit_file(&self, input: &Value) -> Finished {
         let result = (|| {
-            let root = self.root()?;
             let path = input.get("path").and_then(Value::as_str).ok_or("path is required")?;
+            let (root, relative) = self.workspace_path(path)?;
             let edits: Vec<ai_tools::Replacement> =
                 serde_json::from_value(input.get("edits").cloned().unwrap_or_default()).map_err(|error| format!("Invalid edits: {error}"))?;
             let expected = self.state().read_files.get(path).cloned().ok_or("Read this file before editing it.")?;
-            let write = ai_tools::edit_file(root, path, &expected, &edits)?;
+            let write = ai_tools::edit_file(root, relative, &expected, &edits)?;
             Ok::<_, String>((path.to_string(), write))
         })();
         match result {
@@ -946,11 +968,11 @@ impl TurnHost {
 
     fn write_file(&self, input: &Value) -> Finished {
         let result = (|| {
-            let root = self.root()?;
             let path = input.get("path").and_then(Value::as_str).ok_or("path is required")?;
+            let (root, relative) = self.workspace_path(path)?;
             let content = input.get("content").and_then(Value::as_str).ok_or("content is required")?;
             let expected = self.state().read_files.get(path).cloned();
-            let write = ai_tools::write_file(root, path, expected.as_deref(), content)?;
+            let write = ai_tools::write_file(root, relative, expected.as_deref(), content)?;
             Ok::<_, String>((path.to_string(), write))
         })();
         match result {
@@ -964,11 +986,11 @@ impl TurnHost {
     }
 
     async fn delete_file(&self, call: &ToolCall, title: &str) -> Finished {
-        let (root, path, expected) = match (|| {
-            let root = self.root()?.to_path_buf();
+        let (root, path, relative, expected) = match (|| {
             let path = call.input.get("path").and_then(Value::as_str).ok_or("path is required")?.to_string();
             let expected = self.state().read_files.get(&path).cloned().ok_or("Read this file before deleting it.")?;
-            Ok::<_, String>((root, path, expected))
+            let (root, relative) = self.workspace_path(&path)?;
+            Ok::<_, String>((root.to_owned(), path.clone(), relative.to_owned(), expected))
         })() {
             Ok(found) => found,
             Err(error) => return Finished::failed(error),
@@ -978,7 +1000,7 @@ impl TurnHost {
         if choice.as_deref() != Some("allow") {
             return Finished::declined(ToolResult::json(&json!({ "deleted": false, "reason": "The user declined the deletion." })));
         }
-        match ai_tools::delete_file(&root, &path, &expected) {
+        match ai_tools::delete_file(&root, &relative, &expected) {
             Ok(_) => {
                 self.state().read_files.remove(&path);
                 if let Some(hook) = &self.agent.on_write {

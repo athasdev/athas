@@ -1,0 +1,29 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.codebuddy-code",
+  "name": "CodeBuddy Code",
+  "displayName": "CodeBuddy Code",
+  "description": "Read, edit and test a project with Tencent’s CodeBuddy CLI.",
+  "version": "1.0.0",
+  "publisher": "Tencent",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "codebuddy-code",
+      "name": "CodeBuddy Code",
+      "binaryName": "codebuddy",
+      "description": "Read, edit and test a project with Tencent’s CodeBuddy CLI.",
+      "args": [
+        "--acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@tencent-ai/codebuddy-code",
+        "version": "2.191.0",
+        "command": "codebuddy"
+      }
+    }
+  ]
+}

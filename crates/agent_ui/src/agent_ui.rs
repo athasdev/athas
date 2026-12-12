@@ -89,6 +89,8 @@ pub mod session_commands;
 pub mod shell_command;
 mod session_input;
 mod session_view;
+pub mod memory;
+mod resources;
 pub mod skills;
 pub mod stop_notice;
 pub mod summary;
@@ -136,9 +138,7 @@ pub enum SessionViewEvent {
     Activity,
     /// Open a file the agent touched, in the session's tabs.
     OpenFile(PathBuf),
-    /// The session follows its agent: show this file, at a 1-based line, beside the session
-    /// without taking the focus.
-    FollowAgent { path: PathBuf, line: Option<u32> },
+    ChooseProjects(Vec<PathBuf>),
     /// A dev server the session's commands started answers at `url`; `open` for the session's
     /// first, when its browser should open on it.
     DevServer { url: String, open: bool },
@@ -184,7 +184,7 @@ pub fn init(cx: &mut App) {
     ui::bind_keys_once(cx, "agent_ui_message_search", message_search::bind_keys);
     ui::bind_keys_once(cx, "agent_ui_selection", selection::bind_keys);
     // The skills search field advertises ⌘F; nothing bound it.
-    ui::bind_keys_once(cx, "agent_ui_skills", skills::view::bind_keys);
+    ui::bind_keys_once(cx, "agent_ui_resources", resources::bind_keys);
     keymap::register(cx, "ai.searchMessages", message_search::SearchMessages);
     dev_servers::track_typing(cx);
     tool_groups::mark_app_started();
@@ -195,13 +195,19 @@ pub fn init(cx: &mut App) {
 
 /// The centre views this crate opens by `(kind, id)`, as `workspace::TabItem::Resource` names
 /// them.
-pub const RESOURCE_KINDS: &[&str] = &[review::RESOURCE_KIND, skills::RESOURCE_KIND, acp_inspector::RESOURCE_KIND, tool_diff::RESOURCE_KIND];
+pub const RESOURCE_KINDS: &[&str] = &[review::RESOURCE_KIND, memory::RESOURCE_KIND, skills::RESOURCE_KIND, acp_inspector::RESOURCE_KIND, tool_diff::RESOURCE_KIND];
 
 /// The view for a resource tab of one of [`RESOURCE_KINDS`], with the handle to focus.
 pub fn open_resource_with_focus(kind: &str, id: &str, window: &mut Window, cx: &mut App) -> Option<(AnyView, gpui::FocusHandle)> {
     match kind {
         review::RESOURCE_KIND => {
             let view = cx.new(|cx| ReviewView::for_session(id.to_string(), cx));
+            let focus = view.focus_handle(cx);
+            Some((view.into(), focus))
+        }
+        memory::RESOURCE_KIND => {
+            let project = (!id.is_empty()).then(|| PathBuf::from(id));
+            let view = cx.new(|cx| memory::MemoryView::new(project, window, cx));
             let focus = view.focus_handle(cx);
             Some((view.into(), focus))
         }

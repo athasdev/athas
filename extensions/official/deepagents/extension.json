@@ -1,0 +1,31 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.deepagents",
+  "name": "Deep Agents",
+  "displayName": "Deep Agents",
+  "description": "Plan multi-step tasks and delegate subtasks with LangChain’s Deep Agents.",
+  "version": "1.0.0",
+  "publisher": "LangChain",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "deepagents",
+      "name": "Deep Agents",
+      "binaryName": "deepagents-acp",
+      "description": "Plan multi-step tasks and delegate subtasks with LangChain’s Deep Agents.",
+      "args": [],
+      "install": {
+        "runtime": "node",
+        "package": "deepagents-acp",
+        "version": "0.1.7",
+        "command": "deepagents-acp"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/langchain-ai/deepagentsjs"
+  }
+}

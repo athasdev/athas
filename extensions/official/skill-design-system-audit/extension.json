@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.design-system-audit",
+  "name": "design-system-audit",
+  "displayName": "Design System Audit",
+  "description": "Unify repeated controls and styles using the project’s shared design system.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.design-system-audit",
+        "name": "Design System Audit",
+        "description": "Unify repeated controls and styles using the project’s shared design system.",
+        "path": "SKILL.md",
+        "tags": [
+          "ui",
+          "components",
+          "tokens"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

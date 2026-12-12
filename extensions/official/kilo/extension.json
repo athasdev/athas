@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.kilo",
+  "name": "Kilo Code",
+  "displayName": "Kilo Code",
+  "description": "Generate and revise code with the open-source Kilo CLI.",
+  "version": "1.0.0",
+  "publisher": "Kilo",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "kilo",
+      "name": "Kilo Code",
+      "binaryName": "kilo",
+      "description": "Generate and revise code with the open-source Kilo CLI.",
+      "args": [
+        "acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@kilocode/cli",
+        "version": "7.8.32",
+        "command": "kilo"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kilo-Org/kilocode"
+  }
+}

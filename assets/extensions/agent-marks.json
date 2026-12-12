@@ -4,14 +4,59 @@
     "icon": "extensions/icons/athas.agent.antigravity.svg",
     "monochrome": true
   },
+  "auggie": {
+    "name": "Auggie CLI",
+    "icon": "extensions/icons/athas.agent.auggie.svg",
+    "monochrome": true
+  },
+  "bob": {
+    "name": "IBM Bob",
+    "icon": "extensions/icons/athas.agent.bob.svg",
+    "monochrome": true
+  },
   "claude-acp": {
     "name": "Claude Agent",
     "icon": "extensions/icons/athas.agent.claude-acp.svg",
     "monochrome": true
   },
+  "cline": {
+    "name": "Cline",
+    "icon": "extensions/icons/athas.agent.cline.svg",
+    "monochrome": true
+  },
+  "codebuddy-code": {
+    "name": "CodeBuddy Code",
+    "icon": "extensions/icons/athas.agent.codebuddy-code.svg",
+    "monochrome": true
+  },
+  "codex-acp": {
+    "name": "Codex ACP",
+    "icon": "extensions/icons/athas.agent.codex-acp.svg",
+    "monochrome": true
+  },
   "cursor": {
     "name": "Cursor",
     "icon": "extensions/icons/athas.agent.cursor.svg",
+    "monochrome": true
+  },
+  "deepagents": {
+    "name": "Deep Agents",
+    "icon": "extensions/icons/athas.agent.deepagents.svg",
+    "monochrome": true
+  },
+  "dimcode": {
+    "name": "DimCode",
+    "icon": "extensions/icons/athas.agent.dimcode.svg",
+    "monochrome": true
+  },
+  "dirac": {
+    "name": "Dirac",
+    "icon": "extensions/icons/athas.agent.dirac.svg",
+    "monochrome": true
+  },
+  "factory-droid": {
+    "name": "Factory Droid",
+    "icon": "extensions/icons/athas.agent.factory-droid.svg",
     "monochrome": true
   },
   "gemini-cli": {
@@ -24,19 +69,59 @@
     "icon": "extensions/icons/athas.agent.github-copilot.svg",
     "monochrome": false
   },
+  "glm-acp-agent": {
+    "name": "GLM Agent",
+    "icon": "extensions/icons/athas.agent.glm-acp-agent.svg",
+    "monochrome": true
+  },
+  "grok-build": {
+    "name": "Grok Build",
+    "icon": "extensions/icons/athas.agent.grok-build.svg",
+    "monochrome": true
+  },
+  "kilo": {
+    "name": "Kilo Code",
+    "icon": "extensions/icons/athas.agent.kilo.svg",
+    "monochrome": true
+  },
   "kimi-cli": {
     "name": "Kimi CLI",
     "icon": "extensions/icons/athas.agent.kimi-cli.svg",
     "monochrome": false
+  },
+  "minimax-code": {
+    "name": "MiniMax Code",
+    "icon": "extensions/icons/athas.agent.minimax-code.svg",
+    "monochrome": true
+  },
+  "nova": {
+    "name": "Nova",
+    "icon": "extensions/icons/athas.agent.nova.svg",
+    "monochrome": true
   },
   "opencode": {
     "name": "OpenCode",
     "icon": "extensions/icons/athas.agent.opencode.svg",
     "monochrome": false
   },
+  "pi-acp": {
+    "name": "Pi ACP",
+    "icon": "extensions/icons/athas.agent.pi-acp.svg",
+    "monochrome": true
+  },
+  "qoder": {
+    "name": "Qoder CLI",
+    "icon": "extensions/icons/athas.agent.qoder.svg",
+    "monochrome": true
+  },
   "qwen-code": {
     "name": "Qwen Code",
     "icon": "extensions/icons/athas.agent.qwen-code.svg",
     "monochrome": false
+  },
+  "sigit": {
+    "name": "siGit Code",
+    "icon": "extensions/icons/athas.agent.sigit.svg",
+    "monochrome": true
   }
 }

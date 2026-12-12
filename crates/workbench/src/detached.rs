@@ -744,10 +744,7 @@ impl crate::Workbench {
         let session = self.state.session(id)?;
         let project = session.project.as_ref().and_then(|project| self.state.project(project));
         let cwd = project.map(|project| PathBuf::from(&project.path)).or_else(|| session.workspace_path.as_ref().map(PathBuf::from));
-        let folders = project
-            .filter(|project| !project.is_remote())
-            .map(|project| project.folders.iter().map(PathBuf::from).collect())
-            .unwrap_or_default();
+        let folders = self.state.session_workspace_folders(session).iter().map(PathBuf::from).collect();
         Some(DetachedSession { id: id.0.clone(), title: session.title.clone(), agent: session.agent.clone(), cwd, folders })
     }
 

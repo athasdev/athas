@@ -9,7 +9,7 @@ use std::time::Duration;
 pub use extension_host::SidebarView as SidebarViewInfo;
 pub use extension_host::store::ToolbarPosition;
 use extension_host::{
-    AiProvider, AiSettingsAction, Command, Dialog, ExtensionState, Host, HostEvent, HostManifest, HostServices, Limits, Permissions, PlatformWorkers,
+    AiSettingsAction, Command, Dialog, ExtensionState, Host, HostEvent, HostManifest, HostServices, Limits, Permissions, PlatformWorkers,
     Registration, SidebarView, ToolbarAction,
 };
 use futures::StreamExt as _;
@@ -301,11 +301,6 @@ pub fn close_dialog(dialog_id: &str, cx: &App) {
     if cx.has_global::<UiExtensions>() {
         host(cx).close_dialog(dialog_id);
     }
-}
-
-/// AI providers the extensions registered, as their manifests describe them.
-pub fn ai_providers(cx: &App) -> Vec<AiProvider> {
-    read_store(cx, |store| store.ai_providers.clone())
 }
 
 /// The buttons extensions add to Settings > AI ("From extensions").

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.query-performance",
+  "name": "query-performance",
+  "displayName": "Query Performance",
+  "description": "Use query plans to diagnose slow database reads.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.query-performance",
+        "name": "Query Performance",
+        "description": "Use query plans to diagnose slow database reads.",
+        "path": "SKILL.md",
+        "tags": [
+          "sql",
+          "indexes",
+          "latency"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

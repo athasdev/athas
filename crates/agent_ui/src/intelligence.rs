@@ -104,20 +104,27 @@ pub fn set_task_connection(settings: &mut settings::Settings, task: &str, connec
     }
 }
 
-/// Every model of the catalog's providers and the extensions', as (`provider::model`, label).
-pub fn connection_choices(cx: &gpui::App) -> Vec<(String, String)> {
+pub(crate) fn providers() -> impl Iterator<Item = &'static ai_providers::catalog::Provider> {
+    let mut seen = std::collections::HashSet::new();
+    ai_providers::catalog::PROVIDERS.iter().chain(ai_providers::external_providers()).filter(move |provider| seen.insert(provider.id))
+}
+
+pub(crate) fn model_choices(provider: &ai_providers::catalog::Provider) -> Vec<(String, String)> {
+    provider.models.iter().map(|model| (model.id.to_string(), model.name.to_string())).collect()
+}
+
+pub(crate) fn choices_with(models: impl Fn(&ai_providers::catalog::Provider) -> Vec<(String, String)>) -> Vec<(String, String)> {
     let mut choices = Vec::new();
-    for provider in ai_providers::catalog::PROVIDERS.iter().filter(|provider| provider.id != ai_providers::catalog::CUSTOM) {
-        for model in provider.models {
-            choices.push((format!("{}::{}", provider.id, model.id), format!("{} · {}", provider.name, model.name)));
-        }
-    }
-    for provider in crate::extension_hooks::extension_providers(cx).into_iter().filter(|provider| ai_providers::catalog::provider(&provider.id).is_none()) {
-        for (model_id, model_name) in &provider.models {
-            choices.push((format!("{}::{model_id}", provider.id), format!("{} · {model_name}", provider.name)));
+    for provider in providers().filter(|provider| provider.id != ai_providers::catalog::CUSTOM) {
+        for (id, name) in models(provider) {
+            choices.push((format!("{}::{id}", provider.id), format!("{} · {name}", provider.name)));
         }
     }
     choices
+}
+
+pub fn connection_choices() -> Vec<(String, String)> {
+    choices_with(model_choices)
 }
 
 /// What a feature's picker shows: its own model's label, or "Same as default".
@@ -233,11 +240,10 @@ fn model_menu(current: Option<(String, String)>, task: &'static str, inherit_lab
 }
 
 /// Providers a model menu offers (`useConnectedModelProviders`): Athas, providers that need no
-/// key, and those with a saved or environment key; extension providers count as connected. Reads
+/// key, and those with a saved or environment key, including extension providers. Reads
 /// the keychain, so call it off the main thread.
 pub fn connected_providers(store: &dyn ai_providers::SecretStore) -> std::collections::HashSet<String> {
-    ai_providers::catalog::PROVIDERS
-        .iter()
+    providers()
         .filter(|provider| provider.id == ai_providers::catalog::ATHAS || !provider.requires_api_key || ai_providers::secrets::api_key(store, provider).is_some())
         .map(|provider| provider.id.to_string())
         .collect()
@@ -245,7 +251,7 @@ pub fn connected_providers(store: &dyn ai_providers::SecretStore) -> std::collec
 
 /// Whether a menu built from [`connected_providers`] offers `provider`.
 pub fn is_connected(connected: &std::collections::HashSet<String>, provider: &str) -> bool {
-    ai_providers::catalog::provider(provider).is_none() || connected.contains(provider)
+    connected.contains(provider)
 }
 
 pub const AUTOCOMPLETE: &str = "autocomplete";
@@ -419,6 +425,19 @@ pub fn task_provider(settings: &settings::Settings, task: &str) -> ProviderSetti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovered_models_replace_only_their_provider_in_feature_choices() {
+        let choices = choices_with(|provider| match provider.id {
+            "openai" => vec![("local-model".into(), "Local model".into())],
+            _ => model_choices(provider),
+        });
+        let openai: Vec<_> = choices.iter().filter(|(id, _)| id.starts_with("openai::")).collect();
+        assert_eq!(openai.len(), 1);
+        assert_eq!(openai[0].0, "openai::local-model");
+        assert!(choices.iter().any(|(id, _)| id.starts_with("anthropic::")));
+        assert!(!choices.iter().any(|(id, _)| id.starts_with("custom::")));
+    }
 
     #[test]
     fn a_feature_uses_its_own_model_or_the_default() {

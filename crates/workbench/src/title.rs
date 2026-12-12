@@ -142,6 +142,65 @@ impl Workbench {
         row
     }
 
+    pub(crate) fn render_title_sign_in(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use account::state::{Session, SignInFlow};
+
+        let store = account::AccountStore::global(cx)?;
+        let state = store.read(cx).state();
+        if self.sign_in_dismissed || !matches!(state.session, Session::SignedOut) {
+            return None;
+        }
+        let label = match state.sign_in {
+            SignInFlow::Idle => "Sign in to Athas",
+            SignInFlow::Starting => "Signing in…",
+            SignInFlow::Waiting { .. } => "Continue in browser",
+        };
+        let group = "title-sign-in-chip";
+        let leading = div()
+            .relative()
+            .flex_none()
+            .size(IconSize::XSmall.pixels())
+            .child(
+                div()
+                    .group_hover(group, |style| style.invisible())
+                    .child(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(cx.theme().colors.foreground)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .invisible()
+                    .group_hover(group, |style| style.visible())
+                    .child(
+                        Button::icon("dismiss-title-sign-in", IconName::X)
+                            .size(ButtonSize::XSmall)
+                            .tone(ui::ButtonTone::Neutral)
+                            .tooltip("Dismiss sign-in prompt")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.sign_in_dismissed = true;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        let chip = crate::over_drag_region(div())
+            .group(group)
+            .flex()
+            .flex_none()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new("title-sign-in", label)
+                    .size(ButtonSize::Small)
+                    .leading(leading)
+                    .disabled(matches!(state.sign_in, SignInFlow::Starting))
+                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx))),
+            );
+        Some(chip)
+    }
+
     /// The trailing end of the title row, before the window controls: an update on offer (a
     /// labelled button whose menu installs it, reads its notes or puts it off), its progress, or
     /// the What's New notes of an update not read yet. It sits here rather than on the activity

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.minimax-code",
+  "name": "MiniMax Code",
+  "displayName": "MiniMax Code",
+  "description": "Launch MiniMax Code through its dedicated ACP launcher.",
+  "version": "1.0.0",
+  "publisher": "MiniMax",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "minimax-code",
+      "name": "MiniMax Code",
+      "binaryName": "code-acp",
+      "description": "Launch MiniMax Code through its dedicated ACP launcher.",
+      "args": [
+        "acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "@minimax-ai/code-acp",
+        "version": "0.8.8",
+        "command": "code-acp"
+      }
+    }
+  ]
+}

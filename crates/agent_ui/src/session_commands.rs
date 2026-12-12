@@ -16,7 +16,6 @@ actions!(
     agent,
     [
         OpenChatTranscript,
-        ToggleFollowAgent,
         CycleAgentMode,
         LogOutOfAgent,
         RestartAgent,
@@ -28,7 +27,6 @@ actions!(
 
 pub(crate) fn register(cx: &mut App) {
     keymap::register(cx, "ai.openChatTranscript", OpenChatTranscript);
-    keymap::register(cx, "ai.toggleFollowAgent", ToggleFollowAgent);
     keymap::register(cx, "ai.cycleAgentMode", CycleAgentMode);
     keymap::register(cx, "ai.logOutOfAgent", LogOutOfAgent);
     keymap::register(cx, "ai.restartAgent", RestartAgent);
@@ -165,11 +163,6 @@ impl SessionView {
                 notifications::error(cx, "Could not open the conversation", Some(error.to_string().into()));
             }
         }
-    }
-
-    pub fn toggle_follow_agent(&mut self, cx: &mut Context<Self>) {
-        self.toggle_follow(cx);
-        notifications::info(cx, if self.following { "Following the agent" } else { "Stopped following the agent" });
     }
 
     pub fn cycle_mode(&mut self, cx: &mut Context<Self>) {

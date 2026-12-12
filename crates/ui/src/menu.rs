@@ -11,7 +11,7 @@ use gpui::{
 use gpui::prelude::*;
 use theme::ActiveTheme;
 
-use crate::{Icon, IconName, IconSize, metrics, typography};
+use crate::{Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent, metrics, typography};
 
 pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -128,6 +128,8 @@ pub struct MenuItem {
     pub(crate) tooltip: Option<SharedString>,
     /// Opens something outside the app (a web page): an arrow at the end of the row says so.
     pub(crate) external: bool,
+    /// The icon's colour while the row is not highlighted, for a row that picks a colour.
+    pub(crate) icon_tint: Option<gpui::Hsla>,
 }
 
 impl MenuItem {
@@ -156,6 +158,7 @@ impl MenuItem {
             keep_open: false,
             tooltip: None,
             external: false,
+            icon_tint: None,
         }
     }
 
@@ -209,6 +212,14 @@ impl MenuItem {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// The icon's own colour, for a row that picks one (a folder's colour, a folder's glyph).
+    /// The highlighted row drops it: the fill under it is the primary colour, and a swatch in
+    /// that colour on that fill is no swatch at all.
+    pub fn icon_tint(mut self, tint: gpui::Hsla) -> Self {
+        self.icon_tint = Some(tint);
         self
     }
 
@@ -364,7 +375,8 @@ pub struct Menu {
 struct MenuSearch {
     placeholder: SharedString,
     empty: SharedString,
-    query: String,
+    query: SharedString,
+    input: Option<(Entity<TextInput>, Subscription)>,
 }
 
 impl MenuSearch {
@@ -421,7 +433,7 @@ impl Menu {
     /// Puts a search field over the rows: typing filters them by label, and `empty` shows when
     /// nothing matches.
     pub fn set_searchable(&mut self, placeholder: impl Into<SharedString>, empty: impl Into<SharedString>) {
-        self.search = Some(MenuSearch { placeholder: placeholder.into(), empty: empty.into(), query: String::new() });
+        self.search = Some(MenuSearch { placeholder: placeholder.into(), empty: empty.into(), query: SharedString::default(), input: None });
     }
 
     /// Whether the row at `index` shows under the current query.
@@ -434,9 +446,10 @@ impl Menu {
         }
     }
 
-    fn type_query(&mut self, change: impl FnOnce(&mut String), window: &mut Window, cx: &mut Context<Self>) {
+    fn type_query(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(search) = self.search.as_mut() else { return };
-        change(&mut search.query);
+        search.query = text;
+        self.scroll.set_offset(Default::default());
         let query = search.query.trim().to_string();
         self.drop_submenu(cx);
         if let Some(source) = self.query_source.clone() {
@@ -491,7 +504,19 @@ impl Menu {
             None if delta > 0 => rows[0],
             None => rows[rows.len() - 1],
         };
-        self.highlight(Some(next), false, window, cx);
+        self.highlight_from_keyboard(Some(next), window, cx);
+    }
+
+    fn highlight_from_keyboard(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = index {
+            let row = if self.search.as_ref().is_some_and(MenuSearch::is_searching) {
+                (0..index).filter(|&i| self.item(i).is_some() && self.visible(i)).count()
+            } else {
+                index
+            };
+            self.scroll.scroll_to_item(row);
+        }
+        self.highlight(index, false, window, cx);
     }
 
     /// Highlights a row as the pointer would, opening its submenu when `open_submenu` is set.
@@ -501,7 +526,7 @@ impl Menu {
         }
         self.highlighted = index;
         if self.submenu.as_ref().is_some_and(|open| Some(open.index) != index) {
-            self.drop_submenu(cx);
+            self.close_submenu(window, cx);
         }
         if open_submenu && let Some(index) = index {
             self.open_submenu(index, false, window, cx);
@@ -531,7 +556,9 @@ impl Menu {
             });
             self.submenu = Some(OpenSubmenu { index, menu, _subscriptions: [dismiss, close] });
         }
-        if focus && let Some(open) = &self.submenu {
+        if let Some(open) = &self.submenu
+            && (focus || open.menu.read(cx).search.is_some())
+        {
             open.menu.update(cx, |menu, cx| {
                 menu.highlighted = menu.actionable().first().copied();
                 window.focus(&menu.focus_handle, cx);
@@ -601,6 +628,21 @@ impl Menu {
         self.update_entries(|current| *current = entries, cx);
     }
 
+    /// Refresh a fixed list of sections without closing a searchable submenu as its data arrives.
+    pub fn refresh_entries(&mut self, mut entries: Vec<MenuEntry>, cx: &mut Context<Self>) {
+        if let Some(open) = &self.submenu
+            && let Some(MenuEntry::Item(item)) = entries.get_mut(open.index)
+            && self.item(open.index).is_some_and(|old| old.label == item.label)
+            && let Some(rows) = item.submenu.take()
+        {
+            open.menu.update(cx, |child, cx| child.refresh_entries(rows, cx));
+            self.entries = entries;
+            cx.notify();
+        } else {
+            self.set_entries(entries, cx);
+        }
+    }
+
     /// Changes the rows of an open menu in place (`set_entries`).
     pub fn update_entries(&mut self, change: impl FnOnce(&mut Vec<MenuEntry>), cx: &mut Context<Self>) {
         self.drop_submenu(cx);
@@ -611,37 +653,40 @@ impl Menu {
         cx.notify();
     }
 
+    fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TextInput>> {
+        let search = self.search.as_mut()?;
+        let (input, _) = search.input.get_or_insert_with(|| {
+            let input = cx.new(|cx| TextInput::new(window, cx).appearance(InputAppearance::Bare).placeholder(search.placeholder.clone()));
+            let subscription = cx.subscribe_in(&input, window, |menu, _, event, window, cx| match event {
+                TextInputEvent::Changed(text) => menu.type_query(text.clone(), window, cx),
+                TextInputEvent::Confirmed => {
+                    if let Some(index) = menu.highlighted {
+                        menu.activate(index, window, cx);
+                    }
+                }
+                TextInputEvent::Cancelled => menu.escape(cx),
+                _ => {}
+            });
+            (input, subscription)
+        });
+        if self.focus_handle.is_focused(window) {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        Some(input.clone())
+    }
+
+    fn escape(&self, cx: &mut Context<Self>) {
+        if self.parent.is_some() {
+            cx.emit(CloseSubmenu);
+        } else {
+            cx.emit(DismissEvent);
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.actionable();
-        if self.search.is_some() {
-            let modifiers = &event.keystroke.modifiers;
-            let key = &event.keystroke.key;
-            let typed = event
-                .keystroke
-                .key_char
-                .clone()
-                .or_else(|| match key.as_str() {
-                    "space" => Some(" ".to_string()),
-                    key if key.chars().count() == 1 => Some(key.to_string()),
-                    _ => None,
-                })
-                .filter(|_| !modifiers.control && !modifiers.platform && !modifiers.function);
-            if event.keystroke.key == "backspace" {
-                self.type_query(|query| { query.pop(); }, window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(typed) = typed.filter(|text| !text.chars().any(char::is_control)) {
-                self.type_query(|query| query.push_str(&typed), window, cx);
-                cx.stop_propagation();
-                return;
-            }
-        }
-        // A bare letter picks the row that claims it (`MenuItem::key`). Only without modifiers,
-        // and never while the menu is searched -- there the letter is being typed into the query,
-        // which the block above has already taken.
         let modifiers = &event.keystroke.modifiers;
-        if !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function {
+        if self.search.is_none() && !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function {
             if let Some(pressed) = event.keystroke.key.chars().next().filter(|_| event.keystroke.key.chars().count() == 1) {
                 let pressed = pressed.to_ascii_lowercase();
                 if let Some(index) = rows.iter().copied().find(|index| self.item(*index).is_some_and(|item| item.press_key == Some(pressed))) {
@@ -652,18 +697,13 @@ impl Menu {
             }
         }
         match event.keystroke.key.as_str() {
-            "escape" => {
-                if self.parent.is_some() {
-                    cx.emit(CloseSubmenu);
-                } else {
-                    cx.emit(DismissEvent);
-                }
-            }
+            "escape" => self.escape(cx),
+            "space" if self.search.is_some() => return,
             "left" if self.parent.is_some() => cx.emit(CloseSubmenu),
             "down" => self.step(1, window, cx),
             "up" => self.step(-1, window, cx),
-            "home" | "pageup" => self.highlight(rows.first().copied(), false, window, cx),
-            "end" | "pagedown" => self.highlight(rows.last().copied(), false, window, cx),
+            "home" | "pageup" => self.highlight_from_keyboard(rows.first().copied(), window, cx),
+            "end" | "pagedown" => self.highlight_from_keyboard(rows.last().copied(), window, cx),
             "right" => {
                 if let Some(index) = self.highlighted.filter(|index| self.item(*index).is_some_and(MenuItem::is_submenu)) {
                     self.open_submenu(index, true, window, cx);
@@ -717,6 +757,15 @@ impl Render for Menu {
         let entity = cx.entity().downgrade();
         let viewport = window.viewport_size();
         let own_bounds = self.bounds;
+        let search_input = self.search_input(window, cx);
+        let available = viewport.height - px(20.);
+        let max_height = if search_input.is_some() {
+            let header = metrics::control_md() + metrics::space_sm();
+            let results = metrics::control_md() * 8. + metrics::space_sm() * 2.;
+            available.min(header + results)
+        } else {
+            available
+        };
 
         let rows: Vec<AnyElement> = self
             .entries
@@ -761,6 +810,10 @@ impl Render for Menu {
                             MenuItemTone::Destructive => (colors.destructive, colors.destructive),
                         }
                     };
+                    let icon_color = match item.icon_tint {
+                        Some(tint) if !highlighted && !item.disabled => tint,
+                        _ => icon_color,
+                    };
                     let quiet = if highlighted { colors.primary_foreground } else { colors.subtle_foreground };
                     let fill = if highlighted {
                         Some(if destructive { colors.destructive } else { colors.primary })
@@ -773,11 +826,17 @@ impl Render for Menu {
                     let has_trailing =
                         item.shortcut.is_some() || item.trailing.is_some() || is_submenu || item.checked.is_some() || item.external || !item.actions.is_empty();
                     let submenu = open_submenu.map(|open| open.menu.clone());
-                    // A submenu opens to the right, or to the left when the right has no room for
-                    // it; snapping it into the window instead slid it over this menu's rows.
                     let opens_left = submenu.as_ref().is_some_and(|menu| {
-                        let width = menu.read(cx).bounds.map_or(px(240.), |bounds| bounds.size.width);
-                        own_bounds.is_some_and(|own| own.right() + px(8.) + width > viewport.width - px(8.))
+                        let Some(own) = own_bounds else { return false };
+                        let child = menu.read(cx);
+                        let width = child.bounds.map_or(px(240.), |bounds| bounds.size.width) + px(16.);
+                        let left = own.left();
+                        let right = viewport.width - own.right();
+                        if let Some(parent) = self.parent.as_ref().and_then(|parent| parent.upgrade()).and_then(|parent| parent.read(cx).bounds) {
+                            return if parent.left() > left { left >= width } else { right < width };
+                        }
+                        let nested = child.submenu.is_some() || child.entries.iter().any(|row| matches!(row, MenuEntry::Item(item) if item.is_submenu()));
+                        right < width || (nested && right < width * 2. && left > right)
                     });
                     let disabled = item.disabled;
                     div()
@@ -910,7 +969,7 @@ impl Render for Menu {
             .max_w(overlay_max_width())
             .when_some(self.size.width(), |this, width| this.w(width))
             .relative()
-            .max_h(window.viewport_size().height - px(20.))
+            .max_h(max_height)
             .rounded(metrics::radius_lg())
             .bg(colors.overlay)
             .shadow(theme.shadows.popover.clone())
@@ -918,42 +977,38 @@ impl Render for Menu {
             .text_size(typography::text_chrome())
             .line_height(px(16.))
             .text_color(colors.foreground)
-            .child(crate::faded_scroll(div()
-            .id("menu-scroll")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .p(px(4.))
-            .children(self.search.as_ref().map(|search| {
-                let searching = !search.query.is_empty();
+            .children(search_input.map(|input| {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .min_h(px(28.))
-                    .px(px(8.))
-                    .mb(px(4.))
+                    .gap(metrics::space_md())
+                    .flex_none()
+                    .h(metrics::control_md())
+                    .px(metrics::space_md())
+                    .mx(metrics::space_sm())
+                    .mt(metrics::space_sm())
                     .border_b_1()
                     .border_color(colors.border)
                     .child(Icon::new(IconName::Search).size(IconSize::Small).color(colors.subtle_foreground))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .when(searching, |this| this.child(div().truncate().child(search.query.clone())))
-                            .child(div().w(px(1.)).h(px(14.)).bg(colors.primary))
-                            .when(!searching, |this| this.child(div().truncate().text_color(colors.subtle_foreground).child(search.placeholder.clone()))),
-                    )
+                    .child(div().flex_1().min_w_0().child(input))
             }))
-            .children(rows)
-            .when(self.search.as_ref().is_some_and(MenuSearch::is_searching) && self.actionable().is_empty(), |this| {
-                let empty = self.search.as_ref().map(|search| search.empty.clone()).unwrap_or_default();
-                this.child(div().px(px(8.)).py(px(6.)).text_color(colors.subtle_foreground).child(empty))
-            }), &self.scroll, colors.overlay))
-            .child(crate::Scrollbar::new("menu-scrollbar", &self.scroll))
+            .child(crate::faded_scroll(
+                div()
+                    .id("menu-scroll")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .p(metrics::space_sm())
+                    .children(rows)
+                    .when(self.search.as_ref().is_some_and(MenuSearch::is_searching) && self.actionable().is_empty(), |this| {
+                        let empty = self.search.as_ref().map(|search| search.empty.clone()).unwrap_or_default();
+                        this.child(div().px(px(8.)).py(px(6.)).text_color(colors.subtle_foreground).child(empty))
+                    }),
+                &self.scroll,
+                colors.overlay,
+            ).child(crate::Scrollbar::new("menu-scrollbar", &self.scroll)))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -1148,6 +1203,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn refreshed_submenus_keep_the_open_search(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let entries = |label: &str| vec![MenuItem::new("Skills").searchable_submenu("Search", "None").submenu(vec![MenuItem::new(label.to_owned()).into()]).into()];
+        let window = cx.add_window(move |_, cx| Menu::new(entries("Loading"), MenuSize::Auto, cx.focus_handle()));
+        window.update(cx, |menu, window, cx| {
+            menu.open_submenu(0, false, window, cx);
+            let child = menu.submenu.as_ref().unwrap().menu.clone();
+            child.update(cx, |child, cx| child.type_query("rev".into(), window, cx));
+            menu.refresh_entries(entries("Review"), cx);
+            assert_eq!(menu.submenu.as_ref().unwrap().menu, child);
+            assert_eq!(child.read(cx).query(), "rev");
+            assert_eq!(labels(child.read(cx)), ["Review"]);
+        }).unwrap();
+    }
+
+    #[gpui::test]
+    fn refresh_preserves_nested_submenus(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let entries = |label: &str| {
+            let provider = MenuItem::new("Boat").submenu(vec![MenuItem::new(label.to_owned()).into()]);
+            vec![MenuItem::new("Sandboxes").submenu(vec![provider.into()]).into()]
+        };
+        let window = cx.add_window(move |_, cx| Menu::new(entries("Loading"), MenuSize::Compact, cx.focus_handle()));
+        window.update(cx, |menu, window, cx| {
+            menu.open_submenu(0, false, window, cx);
+            let providers = menu.submenu.as_ref().unwrap().menu.clone();
+            providers.update(cx, |menu, cx| menu.open_submenu(0, false, window, cx));
+            menu.refresh_entries(entries("New sandbox"), cx);
+            let nested = &providers.read(cx).submenu.as_ref().unwrap().menu;
+            assert_eq!(labels(nested.read(cx)), ["New sandbox"]);
+        }).unwrap();
+    }
+
+    #[gpui::test]
     fn keep_open_check_rows_flip_and_query_sources_answer(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
         let window = cx.add_window(|_, cx| {
@@ -1160,10 +1249,10 @@ mod tests {
             .update(cx, |menu, window, cx| {
                 menu.activate(0, window, cx);
                 assert_eq!(menu.item(0).and_then(|item| item.checked), Some(true));
-                menu.type_query(|query| query.push_str("lib"), window, cx);
+                menu.type_query("lib".into(), window, cx);
                 assert_eq!(labels(menu), ["lib.rs", "src/lib"]);
                 assert_eq!(menu.actionable(), [0, 1], "the source's rows are not filtered again");
-                menu.type_query(|query| query.clear(), window, cx);
+                menu.type_query(SharedString::default(), window, cx);
                 assert_eq!(labels(menu), ["Wrap", "a.rs"]);
             })
             .unwrap();

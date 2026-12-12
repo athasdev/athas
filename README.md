@@ -1,21 +1,21 @@
 <div align="center">
   <img src=".github/assets/logo.png" alt="Athas" width="120">
   <h1>Athas</h1>
-  <p>A lightweight, cross-platform code editor, written in Rust and drawn by the GPU with <a href="https://gpui.rs" title="GPUI">GPUI</a>, with Git support, AI agents, vim keybindings.</p>
-  <img src=".github/assets/screenshot.png" alt="Athas Screenshot" width="800">
+  <p><strong>Any agent. Any environment. One workspace.</strong></p>
+  <p>A free, open-source workspace for AI agents on macOS, Windows, and Linux.</p>
+  <p><a href="https://athas.dev/download">Download</a> · <a href="https://athas.dev/docs">Documentation</a> · <a href="https://athas.dev/integrations">Integrations</a></p>
+  <img src=".github/assets/agents.webp" alt="Athas showing an agent's changes alongside the code and test results" width="960">
 </div>
 
-## Features
+## Work with your own tools
 
-- AI agents
-- Git integration
-- Syntax highlighting
-- LSP support
-- Vim keybindings
-- Integrated terminal
-- Database viewers
-- Collaboration
-- Enterprise policy controls (managed mode + extension allowlist)
+- **Choose an agent.** Connect Codex, Claude Code, or another [supported agent](https://athas.dev/docs/external-agents). Use [Athas Agent](https://athas.dev/docs/athas-agent) with your own API key or a local model.
+- **Choose where commands run.** Work locally, use Docker or SSH, or connect a sandbox from E2B, Daytona, or Boat. Available controls depend on the agent and provider.
+- **Review changes.** Inspect diffs, keep or reject individual edits, run tests in the terminal, and stage changes with Git.
+- **Work directly in the project.** The native editor includes language servers, Vim bindings, database viewers, and collaboration tools. Athas is built in Rust with [GPUI](https://gpui.rs).
+- **Manage team access.** Use managed mode and an extension allowlist to control which integrations are available.
+
+You can work locally without an Athas account. External agents, models, and cloud sandboxes may require their own subscriptions or usage fees.
 
 ## Installation
 

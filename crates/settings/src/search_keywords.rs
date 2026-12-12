@@ -68,7 +68,6 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Find", &["keyboard", "shortcut", "find", "search"]),
     ("Find & Replace", &["keyboard", "shortcut", "find", "replace", "search"]),
     ("Folder-Based Changes", &["git", "changes", "folder", "tree", "files", "explorer", "sidebar"]),
-    ("Follow Agent", &["ai", "agent", "follow", "acp", "editor", "location"]),
     ("Font Family", &["font", "editor", "code", "typography", "family", "monospace", "terminal", "nerd font"]),
     ("Font Ligatures", &["font", "ligatures", "symbols", "typography", "code"]),
     ("Font Size", &["font", "size", "editor", "typography", "terminal"]),

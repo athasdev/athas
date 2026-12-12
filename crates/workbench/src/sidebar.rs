@@ -46,7 +46,7 @@ pub(crate) fn narrow_overlay(
 
 /// What every session row reads, gathered once for the whole list.
 pub(crate) struct SessionRowContext {
-    colors: theme::ThemeColors,
+    pub(crate) colors: theme::ThemeColors,
     /// Sessions showing in a window of their own: their rows cannot open a menu.
     detached: std::collections::HashSet<String>,
     /// The moment the list was drawn, for "3m" and the like.
@@ -68,7 +68,7 @@ impl SessionFilter {
     pub(crate) const ALL: [SessionFilter; 5] =
         [SessionFilter::All, SessionFilter::Running, SessionFilter::NeedsInput, SessionFilter::ReviewReady, SessionFilter::Failed];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             SessionFilter::All => "All sessions",
             SessionFilter::Running => "Working",
@@ -90,7 +90,7 @@ impl SessionFilter {
 
     /// Whether a session's status is what the filter asks for; a filtered list leaves out the
     /// agents' own sessions, which carry no status of ours.
-    fn matches(self, status: SessionStatus) -> bool {
+    pub(crate) fn matches(self, status: SessionStatus) -> bool {
         match self {
             SessionFilter::All => true,
             SessionFilter::Running => status == SessionStatus::Running,
@@ -186,6 +186,10 @@ pub(crate) fn provider_keys(cx: &mut App) -> Vec<ProviderKey> {
         // The first read asks the OS keychain once per provider, which is slow enough to be
         // worth keeping out of the render that asked; the count arrives with the next frame.
         cx.set_global(ProviderKeys::default());
+        cx.observe_global::<agent_ui::provider_key_dialog::ProviderKeyChanged>(|cx| {
+            refresh_provider_keys(cx);
+            cx.refresh_windows();
+        }).detach();
         cx.defer(|cx| {
             refresh_provider_keys(cx);
             cx.refresh_windows();
@@ -196,10 +200,8 @@ pub(crate) fn provider_keys(cx: &mut App) -> Vec<ProviderKey> {
 
 pub(crate) fn refresh_provider_keys(cx: &mut App) {
     let keychain = ai_providers::secrets::Keychain::shared();
-    let keys = ai_providers::catalog::PROVIDERS
-        .iter()
-        .filter(|provider| provider.requires_api_key)
-        .chain(ai_providers::external_providers().into_iter().filter(|provider| provider.requires_api_key))
+    let keys = agent_ui::provider_key_dialog::providers()
+        .into_iter()
         .filter_map(|provider| {
             let key = ai_providers::secrets::api_key(keychain, provider)?;
             Some(ProviderKey { id: provider.id.to_string(), name: provider.name.to_string(), masked: ai_providers::secrets::mask(&key) })
@@ -212,9 +214,9 @@ pub(crate) fn refresh_provider_keys(cx: &mut App) {
 const PROJECT_SESSION_LIMIT: usize = 5;
 /// How many more rows each "Show more" adds. Every row of the sidebar is built on every frame,
 /// so a list of hundreds is paged rather than opened whole.
-const SESSION_PAGE: usize = 25;
+pub(crate) const SESSION_PAGE: usize = 25;
 /// How long a new rename field keeps its focus through the menu closing.
-const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+pub(crate) const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Workbench {
     /// The sidebar as a column beside the centre, with its resize edge.
@@ -495,6 +497,13 @@ impl Workbench {
                     .child(div().pt(px(4.)).pb(px(1.)).px(px(6.)).child(ui::Separator::horizontal())),
             );
         }
+        // Folders sit between the pinned rows and the list itself: a session filed under one is
+        // drawn there and not again below.
+        let folders = self.render_session_folders(project_id.as_ref(), focused_session.as_ref(), emphasized, &rows, window, cx);
+        let folders_shown = folders.is_some();
+        if let Some(folders) = folders {
+            section = section.child(folders);
+        }
         let mut list = div().flex().flex_col().gap(px(1.));
         let filter = self.session_filter;
         if sessions.is_empty() && outside.is_empty() {
@@ -512,12 +521,14 @@ impl Workbench {
             // carry no status of ours, so they show only under All.
             let mut entries: Vec<(u64, Result<&Session, &agent_ui::outside_sessions::OutsideSession>)> = sessions
                 .iter()
-                .filter(|session| filter.matches(session.status))
+                .filter(|session| filter.matches(session.status) && !self.session_is_filed(session, project_id.as_ref()))
                 .map(|session| (session.last_activity_at, Ok(*session)))
                 .chain(outside.iter().filter(|_| filter == SessionFilter::All).map(|session| (session.updated_ms(), Err(session))))
                 .collect();
             entries.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-            if entries.is_empty() {
+            // A filter that leaves nothing says so -- unless the folders above are answering it,
+            // and the rows are simply all filed.
+            if entries.is_empty() && !folders_shown {
                 list = list.child(
                     div()
                         .px(px(6.))
@@ -530,7 +541,12 @@ impl Workbench {
             let visible = entries.len().min(shown);
             let hidden = entries.len() - visible;
             list = list.children(entries.iter().take(visible).map(|(_, entry)| match entry {
-                Ok(session) => row(session, self, cx),
+                Ok(session) => {
+                    let built = row(session, self, cx);
+                    self.draggable_session_row(session, built, cx)
+                }
+                // An agent's own conversation is not Athas's to file: it has no session here
+                // until it is opened, and then its row is one of the list's.
                 Err(session) => self.render_outside_session_row(session, now, cx),
             }));
             if hidden > 0 || shown > PROJECT_SESSION_LIMIT {
@@ -558,6 +574,36 @@ impl Workbench {
                 );
             }
         }
+        let has_folders = self.state.session_folders_in(project_id.as_ref()).next().is_some();
+        let list = div()
+            .id("sessions-ungrouped")
+            .flex()
+            .flex_col()
+            .rounded(metrics::radius_md())
+            .border_1()
+            .border_color(gpui::transparent_black())
+            // Only worth marking while there is a folder to come out of.
+            .when(has_folders, |this| {
+                this.drag_over::<crate::session_folders::DraggedSession>(move |style, dragged, _, _| {
+                    if dragged.folder.is_some() { style.border_color(colors.border_strong) } else { style }
+                })
+            })
+            .on_drag_move(cx.listener(|this, event: &gpui::DragMoveEvent<crate::session_folders::DraggedSession>, _, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    this.leave_folders(cx);
+                }
+            }))
+            .on_drop(cx.listener(|this, dragged: &crate::session_folders::DraggedSession, _, cx| {
+                cx.stop_propagation();
+                this.file_session_in(&dragged.id, None, cx);
+            }))
+            // A folder dropped past the last one goes to the end of them.
+            .on_drop(cx.listener(|this, dragged: &crate::session_folders::DraggedFolder, _, cx| {
+                cx.stop_propagation();
+                let moved = dragged.id.clone();
+                this.update_state(cx, |state| state.move_session_folder(&moved, None));
+            }))
+            .child(list);
         content = content.child(section.child(list));
 
         let scroll = window.use_keyed_state("sessions-scroll-handle", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
@@ -567,6 +613,15 @@ impl Workbench {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&scroll)
+            // A row carried to the list's top or bottom edge scrolls it, so a folder off screen
+            // is still somewhere to drop.
+            .on_drag_move(cx.listener({
+                let scroll = scroll.clone();
+                move |this, event: &gpui::DragMoveEvent<crate::session_folders::DraggedSession>, _, cx| {
+                    this.scroll_sessions_for_drag(&scroll, event);
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
@@ -581,6 +636,15 @@ impl Workbench {
                                         this.start_session(this.state.active_project.clone(), cx)
                                     })
                                     .ok();
+                                }
+                            })
+                            .into(),
+                        ui::MenuItem::new("New folder")
+                            .icon(IconName::FolderPlus)
+                            .on_select({
+                                let weak = weak.clone();
+                                move |window, cx| {
+                                    weak.update(cx, |this, cx| this.new_session_folder(window, cx)).ok();
                                 }
                             })
                             .into(),

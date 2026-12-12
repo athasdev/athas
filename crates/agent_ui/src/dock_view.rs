@@ -172,35 +172,10 @@ impl SessionView {
                 .pr(metrics::workbench_gap())
                 .child(
                     div()
+                        .relative()
                         .flex()
                         .when(open, |this| this.flex_1().min_h_0())
                         .when(!open, |this| this.flex_none())
-                        .child(
-                            div()
-                                .id("session-side-resize")
-                                .flex()
-                                .flex_none()
-                                .justify_center()
-                                .w(metrics::workbench_gap())
-                                .cursor_col_resize()
-                                .group("session-side-handle")
-                                .child(
-                                    div()
-                                        .w(px(1.))
-                                        .h_full()
-                                        .when(dragging, |this| this.bg(colors.primary))
-                                        .group_hover("session-side-handle", move |style| style.bg(colors.border_strong)),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.side_drag =
-                                            Some(SideDrag { start: f32::from(event.position.x), rail: grab_rail, detail: grab_detail, divider: false });
-                                        cx.notify();
-                                    }),
-                                ),
-                        )
                         .child(
                             div()
                                 .flex()
@@ -243,15 +218,58 @@ impl SessionView {
                                     )
                                 })
                                 .children(detail.map(|detail| div().flex().flex_col().flex_none().w(px(detail_width)).min_h_0().child(detail))),
+                        )
+                        // The edge that resizes the rail lies along the island's own left edge
+                        // rather than taking a strip of the gutter: the gutter belongs to the
+                        // conversation, so the transcript's scrollbar runs down it and rests
+                        // against the island instead of hanging in the gap. Added after the
+                        // island so the grab is on top of it, with its line out in the gutter.
+                        .child(
+                            div()
+                                .id("session-side-resize")
+                                .group("session-side-handle")
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .h_full()
+                                .w(metrics::workbench_gap())
+                                .cursor_col_resize()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left(-(metrics::workbench_gap() / 2.))
+                                        .w(px(1.))
+                                        .h_full()
+                                        .when(dragging, |this| this.bg(colors.primary))
+                                        .group_hover("session-side-handle", move |style| style.bg(colors.border_strong)),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.side_drag =
+                                            Some(SideDrag { start: f32::from(event.position.x), rail: grab_rail, detail: grab_detail, divider: false });
+                                        cx.notify();
+                                    }),
+                                ),
                         ),
                 );
             // The column keeps its full width throughout and a window on it opens from the
             // session's edge, so nothing inside reflows as it moves: the island slides out from
             // the right rather than being squeezed into shape.
-            let full = px(rail_width + if open { DIVIDER_WIDTH + detail_width } else { 0. }) + metrics::workbench_gap() * 2.;
-            div().flex().flex_none().flex_row().justify_end().h_full().min_h_0().overflow_hidden().w(full * amount).child(
-                div().flex().flex_none().flex_row().w(full).h_full().min_h_0().child(column),
-            )
+            let full = px(rail_width + if open { DIVIDER_WIDTH + detail_width } else { 0. }) + metrics::workbench_gap();
+            div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .justify_end()
+                .h_full()
+                .min_h_0()
+                .overflow_hidden()
+                .w(full * amount)
+                .child(div().flex().flex_none().flex_row().w(full).h_full().min_h_0().child(column))
+                .into_any_element()
         });
         let weak = cx.weak_entity();
         let measured = self.side_wide;
@@ -329,6 +347,11 @@ impl SessionView {
             )
             .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(body))
             .children(side)
+            // The transcript's bar runs down the session's own right edge, the whole height of
+            // it: past the column beside the conversation and past the composer below it, so it
+            // is where a window's scrollbar is rather than stopping short against the box the
+            // prompt is typed into. The fades stay on the transcript, which is what is clipped.
+            .child(ui::Scrollbar::list("transcript-scrollbar", &self.list))
             .into_any_element()
     }
 }
@@ -423,6 +446,10 @@ pub struct SessionDockView {
     /// The file the rail has open beside itself, so its row can show as the open one. Read off
     /// the session when the boxes refresh, never during a draw.
     changes_pane: Option<crate::changes_panel::ChangesPane>,
+    selected: Vec<PathBuf>,
+    touched: Vec<PathBuf>,
+    folders: Vec<EnvironmentFolder>,
+    discovery: Option<Task<()>>,
     refresh: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -448,16 +475,23 @@ impl SessionDockView {
             skipped_mcp: Vec::new(),
             pull_request: None,
             changes_pane: None,
+            selected: current.selected_folders(),
+            touched: Vec::new(),
+            folders: Vec::new(),
+            discovery: None,
             refresh: None,
             _observe: observe,
         };
-        this.read_session(current, cx);
+        this.read_session(current);
+        this.discover_folders(cx);
         this
     }
 
-    /// Takes what the boxes show from the session; whether anything changed.
-    fn read_session(&mut self, session: &SessionView, _cx: &App) -> bool {
+    fn read_session(&mut self, session: &SessionView) -> (bool, bool) {
         let summary = session.summary();
+        let touched = touched_paths(session);
+        let folders_changed = touched != self.touched;
+        self.touched = touched;
         let context = ContextState::of(session, &summary);
         let pull_request = session.pull_request().cloned();
         #[cfg(not(target_family = "wasm"))]
@@ -480,7 +514,7 @@ impl SessionDockView {
         #[cfg(target_family = "wasm")]
         let sandbox_changed = false;
         let changes_pane = session.changes_pane.clone();
-        let changed = summary != self.summary
+        let changed = folders_changed || summary != self.summary
             || context != self.context
             || session.skipped_mcp != self.skipped_mcp
             || pull_request != self.pull_request
@@ -501,7 +535,48 @@ impl SessionDockView {
             self.pull_request = pull_request;
             self.changes_pane = changes_pane;
         }
-        changed
+        (changed, folders_changed)
+    }
+
+    fn discover_folders(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected.clone();
+        let touched = self.touched.clone();
+        let open: Vec<_> = workbench_api::projects(cx).open.into_iter().map(PathBuf::from).collect();
+        if self.folders.is_empty() {
+            self.folders = selected.iter().map(|path| EnvironmentFolder { path: path.clone(), git: None }).collect();
+        }
+        self.discovery = Some(cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async move {
+                let mut found: Vec<_> = selected.iter().map(|path| (path.clone(), git_panel::discover_repository(path))).collect();
+                let mut seen = std::collections::HashSet::new();
+                for path in touched {
+                    let path = crate::acp::host::real_path(&path);
+                    let Some(dir) = (if path.is_dir() { Some(path.as_path()) } else { path.parent() }) else { continue };
+                    if !seen.insert(dir.to_owned()) || selected.iter().any(|root| dir.starts_with(root)) {
+                        continue;
+                    }
+                    let repo = git_panel::discover_repository(dir);
+                    let root = repo.as_ref().map(|r| r.root())
+                        .or_else(|| open.iter().filter(|root| dir.starts_with(root)).max_by_key(|p| p.components().count()).map(|p| p.as_path()))
+                        .unwrap_or(dir);
+                    if !found.iter().any(|(path, existing)| path == root || existing.as_ref().is_some_and(|r| r.root() == root)) {
+                        found.push((root.to_owned(), repo));
+                    }
+                }
+                found
+            }).await;
+            this.update(cx, |this, cx| {
+                this.folders = found.into_iter().map(|(path, repo)| {
+                    let git = repo.map(|repo| {
+                        let store = git_panel::GitStore::for_repository(repo, cx);
+                        let subscription = cx.subscribe(&store, |_, _, _: &git_panel::GitStoreEvent, cx| cx.notify());
+                        (store, subscription)
+                    });
+                    EnvironmentFolder { path, git }
+                }).collect();
+                cx.notify();
+            }).ok();
+        }));
     }
 
     /// The first row of the Environment box: where this session's commands run. With a sandbox
@@ -515,8 +590,8 @@ impl SessionDockView {
             let chosen = target.and_then(|target| self.sandbox_choices.iter().find(|choice| choice.id == target.provider));
             // The provider's own mark where the laptop would be, so the row looks like the place
             // it names.
-            let leading: AnyElement = match chosen.and_then(|choice| choice.icon.clone()) {
-                Some(path) => gpui::img(path).size(px(14.)).into_any_element(),
+            let leading: AnyElement = match chosen.and_then(|choice| choice.icon.as_ref()) {
+                Some(icon) => icon.render(IconSize::Small.pixels(), cx.theme().colors.foreground),
                 None => Icon::new(match chosen {
                     // Somebody's computer, a sandbox, or this machine -- three places, three marks.
                     Some(choice) if choice.machine => IconName::Monitor,
@@ -587,7 +662,16 @@ impl SessionDockView {
             this.update(cx, |this, cx| {
                 this.refresh = None;
                 let Some(session) = this.session.upgrade() else { return };
-                if this.read_session(session.read(cx), cx) {
+                let (changed, folders_changed) = this.read_session(session.read(cx));
+                if changed {
+                    if folders_changed {
+                        this.discover_folders(cx);
+                    }
+                    for folder in &this.folders {
+                        if let Some((store, _)) = &folder.git {
+                            store.update(cx, |store, cx| store.schedule(cx));
+                        }
+                    }
                     cx.notify();
                 }
             })
@@ -691,8 +775,50 @@ fn row(icon: Option<IconName>, label: impl Into<SharedString>, detail: Option<St
 }
 
 /// A row whose quieter text sits beside the label, on the same line.
-fn inline_row(icon: Option<IconName>, label: impl Into<SharedString>, detail: Option<String>, trailing: Option<AnyElement>, cx: &App) -> gpui::Div {
-    row_with(icon, label, detail, true, trailing, cx)
+struct EnvironmentFolder {
+    path: PathBuf,
+    git: Option<(Entity<git_panel::GitStore>, Subscription)>,
+}
+
+fn touched_paths(session: &SessionView) -> Vec<PathBuf> {
+    let mut paths = std::collections::BTreeSet::new();
+    let Some(cwd) = session.info().cwd.as_deref() else { return Vec::new() };
+    let selected = session.selected_folders();
+    for entry in &session.transcript.entries {
+        let crate::thread::Entry::ToolCall(call) = entry else { continue };
+        let locations = call.locations.iter().map(|location| &location.path);
+        for path in locations.chain(call.diffs().map(|(path, _, _)| path)) {
+            let path = cwd.join(path);
+            let outside = !selected.iter().any(|root| path.starts_with(root));
+            if path.is_absolute() && (outside || path.components().any(|part| part == std::path::Component::ParentDir)) {
+                paths.insert(path);
+            }
+        }
+    }
+    paths.into_iter().collect()
+}
+
+impl EnvironmentFolder {
+    fn row(&self, index: usize, fallback: Option<String>, cx: &App) -> AnyElement {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str()).to_string_lossy().into_owned();
+        let mut row = ui::SidebarListItem::new(("env-folder", index), name).leading_icon(IconName::Folder);
+        let store = self.git.as_ref().map(|(store, _)| store.read(cx));
+        let status = store.and_then(|store| store.status()?.as_ref().ok());
+        if let Some(branch) = status.map(|tree| tree.branch.clone()).filter(|s| !s.is_empty()).or(fallback) {
+            row = row.detail(branch);
+        }
+        if let Some(store) = store {
+            let root = store.repository().root().to_owned();
+            if let Some(tree) = status {
+                let (added, deleted) = tree.stats.iter().fold((0, 0), |(a, d), stat| (a + stat.additions, d + stat.deletions));
+                row = row.trailing(diff_stats(added, deleted, true, cx));
+            }
+            row = row.on_click(move |_, _, cx| {
+                git_diff::open_diff(cx, Some(&root), &git_diff::DiffTarget::WorkingTree { scope: git_diff::Scope::All });
+            });
+        }
+        row.into_any_element()
+    }
 }
 
 fn row_with(icon: Option<IconName>, label: impl Into<SharedString>, detail: Option<String>, inline: bool, trailing: Option<AnyElement>, cx: &App) -> gpui::Div {
@@ -739,14 +865,14 @@ fn reading(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div().text_size(typography::text_caption()).text_color(cx.theme().colors.subtle_foreground).child(text.into()).into_any_element()
 }
 
-fn diff_stats(additions: usize, deletions: usize, cx: &App) -> AnyElement {
+fn diff_stats(additions: usize, deletions: usize, show_zero: bool, cx: &App) -> AnyElement {
     let colors = &cx.theme().colors;
     div()
         .flex()
         .gap(px(4.))
         .text_size(typography::text_caption())
-        .when(additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
-        .when(deletions > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("−{deletions}"))))
+        .when(show_zero || additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
+        .when(show_zero || deletions > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("−{deletions}"))))
         .into_any_element()
 }
 
@@ -788,9 +914,9 @@ impl Render for SessionDockView {
         if let Some(info) = &summary.environment {
             let (icon, place) = location_of(&info.workspace);
             environment.push(self.location_row(icon, place, cx));
-            environment.push(inline_row(Some(IconName::Folder), info.name.clone(), Some(info.workspace.display().to_string()), None, cx).into_any_element());
-            if let Some(branch) = &info.branch {
-                environment.push(row(Some(IconName::GitBranch), branch.clone(), None, None, cx).into_any_element());
+            for (index, folder) in self.folders.iter().enumerate() {
+                let fallback = if folder.path == info.workspace { info.branch.clone() } else { None };
+                environment.push(folder.row(index, fallback, cx));
             }
             if let Some(pull_request) = self.pull_request.clone() {
                 let (number, title) = (pull_request.number, pull_request.title.clone());
@@ -922,7 +1048,7 @@ impl Render for SessionDockView {
             let open = self.changes_pane.as_ref().is_some_and(|pane| matches!(pane, crate::changes_panel::ChangesPane::File(open) if open == &change.path));
             let click = path.clone();
             change_rows.push(
-                file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, cx)), cx)
+                file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, false, cx)), cx)
                     .id(("side-change", index))
                     .px(px(4.))
                     .mx(px(-4.))
@@ -967,7 +1093,7 @@ impl Render for SessionDockView {
                         cx.stop_propagation();
                         this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
                     }))
-                    .child(diff_stats(changes.additions, changes.deletions, cx))
+                    .child(diff_stats(changes.additions, changes.deletions, false, cx))
                     .into_any_element()
             });
             boxes.push(self.section("changes", "Changes", change_reading, change_rows, &collapsed, window, cx));

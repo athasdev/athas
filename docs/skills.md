@@ -69,7 +69,26 @@ are available until the first successful fetch. Removing a listing leaves existi
 
 The desktop installer resolves missing skill instructions relative to the registry folder.
 A failed download leaves the previous installation intact. GitHub imports run only during
-maintenance. The generated `extensions/catalog.json` is for tests and snapshots.
+maintenance. The generated `extensions/catalog.json` supplies test fixtures, snapshots and local agent launch metadata.
+Development builds with `dev-bridge` also enable `extensions/marketplace-preview`. After loading
+a valid Athas registry snapshot they include missing official agents and skills from the generated
+catalog. Published entries win by extension ID. The cache stores the original response and release
+builds continue to follow the published catalog.
+
+The Integrations page shows the installed version when known. For an agent it otherwise shows
+the catalog’s package version, which is the minimum for npm packages that allow newer releases.
+A locally detected executable with an unknown version is labeled with the catalog version.
+Skills use the same slash command and instruction parser in the preview and in chat.
+
+## Maintaining ACP agents
+
+Use the [ACP registry](https://github.com/agentclientprotocol/registry) for adapter metadata
+and icons. The [registry feed](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
+lists the npm package, arguments and environment for each npx distribution. Check the exact
+package version’s npm `bin` map for the command. The registry ID and executable can differ.
+Keep the npm package name unversioned in new manifests and put its version in `install.version`.
+Keep native Codex (`codex`) separate from the ACP adapter (`codex-acp`).
+Regenerate the catalog and run the same checks as for skills.
 
 To stage the complete registry from official manifests and package metadata, run
 `python3 -B scripts/build_extension_registry.py --all --out .notes/registry`.

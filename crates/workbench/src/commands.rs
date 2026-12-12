@@ -254,11 +254,7 @@ impl Workbench {
                 QuickOpenItem::NewSession => window.dispatch_action(Box::new(NewSession), cx),
                 QuickOpenItem::NewAgentSession(agent) => {
                     let project = this.state.active_project.clone();
-                    let mut id = None;
-                    this.update_state(cx, |state| id = Some(state.new_session(project, &agent)));
-                    if let Some(id) = id {
-                        this.open_session(id, window, cx);
-                    }
+                    this.start_agent_draft(project, &agent, cx);
                 }
                 QuickOpenItem::GitChange { repo, path, staged } => {
                     let target = if staged { git_diff::DiffTarget::Staged { path } } else { git_diff::DiffTarget::Working { path } };

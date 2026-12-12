@@ -159,7 +159,7 @@ async fn connect(agent: &str, cwd: &std::path::Path, executor: &gpui::Background
         let Some(program) = crate::codex::resolve() else { return Ok(None) };
         let command = acp::agents::AgentCommand { program, args: crate::codex::ARGS.iter().map(|arg| arg.to_string()).collect(), env: Vec::new() };
         let (process, codex_transport) = acp::process::AgentProcess::spawn(&command, cwd).map_err(|error| error.to_string())?;
-        let config = crate::codex::CodexConfig { cwd: cwd.to_path_buf(), settings: crate::codex::CodexSettings::load(), browser_tool: None, host: None, save_settings: None };
+        let config = crate::codex::CodexConfig { cwd: cwd.to_path_buf(), folders: Vec::new(), settings: crate::codex::CodexSettings::load(), browser_tool: None, host: None, save_settings: None };
         let (client_end, agent_end) = acp::rpc::Transport::pair();
         tasks.push(executor.spawn(crate::codex::serve(agent_end, codex_transport, config)));
         (process, client_end)

@@ -108,11 +108,8 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// Initializes the connection and opens a session in `cwd`: `resume` reattaches to an earlier
-/// session with `session/load` when the agent supports it (dropping the history it replays when
-/// `have_history`), otherwise a new session starts. An agent that wants its user signed in is
-/// asked to sign in by the one method that needs no terminal, when it offers exactly one.
-/// The user's MCP servers go along, those over HTTP or SSE only to an agent that takes them.
+/// Local history lets a conversation continue with a fresh agent if resume fails.
+/// Imports have no local copy, so their original session must load successfully.
 pub async fn open_session(
     connection: &AgentConnection,
     cwd: &Path,
@@ -166,9 +163,12 @@ pub async fn open_session(
                         skipped_mcp,
                     });
                 }
-                Err(error) if error.code == RpcError::DISCONNECTED => return Err(OpenError::Failed(error)),
+                Err(error) if !have_history || error.code == RpcError::DISCONNECTED => return Err(OpenError::Failed(error)),
                 Err(_) => {}
             }
+        }
+        if !have_history {
+            return Err(OpenError::Failed(RpcError::internal("This agent does not support loading saved conversations.")));
         }
         context_lost = true;
     }

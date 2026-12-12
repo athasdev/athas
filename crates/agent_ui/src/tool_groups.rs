@@ -245,7 +245,7 @@ impl SessionView {
         waiting || self.expanded.contains(&key)
     }
 
-    fn toggle_group(&mut self, run: Range<usize>, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_group(&mut self, run: Range<usize>, cx: &mut Context<Self>) {
         let key = group_key(&self.transcript.entries, &run);
         if self.group_open(&run) {
             self.expanded.remove(&key);
@@ -286,8 +286,9 @@ impl SessionView {
             (title, summary.running.clone().or_else(|| thinking.then(|| "Thinking".to_string())))
         } else {
             let seconds = started.zip(ended).map(|(start, end)| (end.saturating_sub(start) + 500) / 1000);
-            let title = seconds.map_or_else(|| "Worked".to_string(), |seconds| format!("Worked for {}", format_elapsed(seconds.max(1))));
-            (title, summary.background.as_ref().map(|background| format!("{background} still running")))
+            let detail = summary.background.as_ref().map(|background| format!("{background} still running"))
+                .or_else(|| seconds.map(|seconds| format_elapsed(seconds.max(1))));
+            (describe(&summary), detail)
         };
         let running = live;
         let dot = !live && summary.background.is_some();
@@ -296,6 +297,10 @@ impl SessionView {
         Some(
             div()
                 .id(("tool-group", index))
+                .role(gpui::Role::Button)
+                .aria_label(title.clone())
+                .aria_expanded(open)
+                .children(ui::inspect::mark(ui::inspect::Role::Button, || title.clone().into()))
                 .group("tool-group")
                 .flex()
                 .items_center()
@@ -324,7 +329,7 @@ impl SessionView {
                         .flex()
                         .items_baseline()
                         .overflow_hidden()
-                        .child(div().flex_none().child(title))
+                        .child(div().min_w_0().truncate().child(title))
                         // The live step's text shimmers (`<Shimmer active={isRunning}>`).
                         .children(detail.map(|detail| {
                             div().min_w_0().truncate().child(ui::Shimmer::new(("tool-group-detail", index), format!(" · {detail}")).active(running))

@@ -1,22 +1,12 @@
 //! What UI extensions add here, through hooks the workbench installs (this crate does not depend
 //! on the extension host): generative views in tool output (`GenerativeUIRenderer` in
-//! `tool-call-display.tsx`), and the AI providers and settings buttons extensions register.
+//! `tool-call-display.tsx`), and the AI settings buttons extensions register.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Global};
 use serde_json::Value;
-
-/// An AI provider an extension registered, as its manifest describes it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ExtensionProvider {
-    pub id: String,
-    pub name: String,
-    pub requires_api_key: bool,
-    /// (id, name)
-    pub models: Vec<(String, String)>,
-}
 
 /// A button an extension adds to Settings > AI under "From extensions".
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +22,6 @@ pub struct ExtensionSettingsAction {
 pub trait ExtensionHooks {
     /// Draws a generative view (a view node or the older component shape).
     fn generative_view(&self, value: &Value, cx: &mut App) -> AnyView;
-    fn providers(&self, cx: &App) -> Vec<ExtensionProvider>;
     fn settings_actions(&self, cx: &App) -> Vec<ExtensionSettingsAction>;
     fn run_settings_action(&self, id: &str, cx: &mut App);
 }
@@ -75,10 +64,6 @@ pub(crate) fn generative_view(key: &str, value: &Value, cx: &mut App) -> Option<
     let view = hooks.generative_view(value, cx);
     cx.global_mut::<Hooks>().views.insert(key.to_string(), (value.clone(), view.clone()));
     Some(view)
-}
-
-pub fn extension_providers(cx: &App) -> Vec<ExtensionProvider> {
-    hooks(cx).map(|hooks| hooks.providers(cx)).unwrap_or_default()
 }
 
 pub fn extension_settings_actions(cx: &App) -> Vec<ExtensionSettingsAction> {

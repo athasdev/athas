@@ -54,7 +54,7 @@ pub use avatar::{Avatar, Person};
 pub use badge::{Badge, Marker, MarkerVariant, StatusDot, Tone};
 pub use breadcrumb::{Breadcrumb, PathBreadcrumb};
 pub use button::{Button, ButtonSize, ButtonTone, ButtonVariant, Plane};
-pub use card::{Alert, AlertVariant, Card, CardHeader, CardLayout, CardPlane, CardVariant, ErrorText, card_content, card_footer, quiet_note};
+pub use card::{Alert, AlertVariant, Card, CardHeader, CardLayout, CardPlane, CardVariant, ErrorText, card_content, card_footer, quiet_note, settings_section};
 pub use checkbox::{Checkbox, CheckboxSize};
 pub use controls::{
     ButtonGroup, ButtonGroupSeparator, ButtonGroupVariant, ChoiceCard, ChoiceCardSize, ChoiceCards, Menubar, Tabs, TabsSize, TabsTrigger, Toggle, ToggleSize,

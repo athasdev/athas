@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.api-contract",
+  "name": "api-contract",
+  "displayName": "API Contract Review",
+  "description": "Compare producer and consumer behavior for an API change.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.api-contract",
+        "name": "API Contract Review",
+        "description": "Compare producer and consumer behavior for an API change.",
+        "path": "SKILL.md",
+        "tags": [
+          "rest",
+          "graphql",
+          "compatibility"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

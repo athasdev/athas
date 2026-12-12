@@ -51,6 +51,10 @@ impl RenderOnce for Breadcrumb {
             children.push(match handler {
                 Some(handler) => div()
                     .id(index)
+                    .relative()
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .children(crate::inspect::mark(crate::inspect::Role::Button, || label.clone()))
                     .rounded(crate::metrics::radius())
                     .text_color(colors.muted_foreground)
                     .hover(|style| style.text_color(colors.foreground))

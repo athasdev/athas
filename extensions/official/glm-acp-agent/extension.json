@@ -1,0 +1,31 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.glm-acp-agent",
+  "name": "GLM Agent",
+  "displayName": "GLM Agent",
+  "description": "Use a GLM Coding Plan with the community ACP adapter for Z.ai models.",
+  "version": "1.0.0",
+  "publisher": "Stefan de Vogelaere",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "glm-acp-agent",
+      "name": "GLM Agent",
+      "binaryName": "glm-acp-agent",
+      "description": "Use a GLM Coding Plan with the community ACP adapter for Z.ai models.",
+      "args": [],
+      "install": {
+        "runtime": "node",
+        "package": "glm-acp-agent",
+        "version": "1.21.0",
+        "command": "glm-acp-agent"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stefandevo/glm-acp-agent"
+  }
+}

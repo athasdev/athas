@@ -30,17 +30,16 @@ pub(crate) fn remove(dir: &Path, session_id: &str) {
 }
 
 pub fn load(dir: &Path, session_id: &str) -> Option<Transcript> {
-    let path = dir.join(file_name(session_id));
-    let text = std::fs::read_to_string(&path).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(transcript) => Some(transcript),
-        Err(_) => {
-            // The session would start empty and its next save would replace the file: keep
-            // what could not be read beside it (not as `.json`, which the history would list).
-            let _ = std::fs::rename(&path, path.with_extension(format!("json.unreadable-{}", crate::thread::now_ms())));
-            None
-        }
-    }
+    read_transcript(dir, session_id).ok().flatten()
+}
+
+pub(crate) fn read_transcript(dir: &Path, session_id: &str) -> Result<Option<Transcript>, String> {
+    let text = match std::fs::read_to_string(dir.join(file_name(session_id))) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not read the saved conversation. {error}")),
+    };
+    serde_json::from_str(&text).map(Some).map_err(|error| format!("The saved conversation could not be decoded. {error}"))
 }
 
 /// Orders saves of the same session: each takes a number when it is asked for, and a write
@@ -138,6 +137,17 @@ mod tests {
         assert_eq!(remove_json_files(&dir.path().join("missing")), 0);
     }
     use crate::thread::{Entry, NoticeKind, ToolCall, ToolContent, ToolKind, ToolStatus};
+
+    #[test]
+    fn unreadable_history_stays_in_place_for_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(file_name("broken"));
+        assert!(read_transcript(dir.path(), "broken").unwrap().is_none());
+        std::fs::write(&path, "{").unwrap();
+        assert!(read_transcript(dir.path(), "broken").is_err());
+        assert!(load(dir.path(), "broken").is_none());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
+    }
 
     #[test]
     fn transcripts_round_trip_through_disk() {

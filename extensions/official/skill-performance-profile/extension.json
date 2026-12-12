@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.performance-profile",
+  "name": "performance-profile",
+  "displayName": "Performance Profile",
+  "description": "Measure a slow interaction and isolate the work that dominates it.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.performance-profile",
+        "name": "Performance Profile",
+        "description": "Measure a slow interaction and isolate the work that dominates it.",
+        "path": "SKILL.md",
+        "tags": [
+          "profiling",
+          "benchmark",
+          "cpu"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

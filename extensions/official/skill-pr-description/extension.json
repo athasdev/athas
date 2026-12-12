@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.pr-description",
+  "name": "pr-description",
+  "displayName": "Pull Request Description",
+  "description": "Draft a reviewable pull request from the actual branch diff.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.pr-description",
+        "name": "Pull Request Description",
+        "description": "Draft a reviewable pull request from the actual branch diff.",
+        "path": "SKILL.md",
+        "tags": [
+          "git",
+          "review",
+          "summary"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

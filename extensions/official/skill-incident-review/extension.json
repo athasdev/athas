@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.incident-review",
+  "name": "incident-review",
+  "displayName": "Incident Review",
+  "description": "Build an evidence-based timeline and follow-up plan for a service incident.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.incident-review",
+        "name": "Incident Review",
+        "description": "Build an evidence-based timeline and follow-up plan for a service incident.",
+        "path": "SKILL.md",
+        "tags": [
+          "postmortem",
+          "reliability",
+          "timeline"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

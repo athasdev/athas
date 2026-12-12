@@ -1,0 +1,31 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.sigit",
+  "name": "siGit Code",
+  "displayName": "siGit Code",
+  "description": "Run a local-first coding session with optional on-device model inference.",
+  "version": "1.0.0",
+  "publisher": "siGit",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "sigit",
+      "name": "siGit Code",
+      "binaryName": "sigit",
+      "description": "Run a local-first coding session with optional on-device model inference.",
+      "args": [],
+      "install": {
+        "runtime": "node",
+        "package": "@smbcloud/sigit",
+        "version": "1.7.11",
+        "command": "sigit"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/getsigit/sigit"
+  }
+}

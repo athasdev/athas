@@ -144,6 +144,7 @@ impl RenderOnce for Item {
         let theme = cx.theme().clone();
         let colors = &theme.colors;
         let has_description = self.description.is_some();
+        let name = self.title.clone().filter(|_| self.on_click.is_some());
         let media = self.media.map(|media| match media {
             ItemMedia::Icon(icon) => div()
                 .flex()
@@ -206,6 +207,12 @@ impl RenderOnce for Item {
         let hover = colors.accent;
         div()
             .id(self.id)
+            .when_some(name, |this, name| {
+                this.relative()
+                    .role(gpui::Role::Button)
+                    .aria_label(name.clone())
+                    .children(crate::inspect::mark(crate::inspect::Role::Row, || name))
+            })
             .when_some(self.hover_group, |this, group| this.group(group))
             .flex()
             .flex_wrap()

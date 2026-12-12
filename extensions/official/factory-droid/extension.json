@@ -1,0 +1,35 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.factory-droid",
+  "name": "Factory Droid",
+  "displayName": "Factory Droid",
+  "description": "Connect Factory’s Droid CLI to an interactive development session.",
+  "version": "1.0.0",
+  "publisher": "Factory",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "factory-droid",
+      "name": "Factory Droid",
+      "binaryName": "droid",
+      "description": "Connect Factory’s Droid CLI to an interactive development session.",
+      "args": [
+        "exec",
+        "--output-format",
+        "acp-daemon"
+      ],
+      "envVars": {
+        "DROID_DISABLE_AUTO_UPDATE": "true",
+        "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+      },
+      "install": {
+        "runtime": "node",
+        "package": "droid",
+        "version": "1.33.0",
+        "command": "droid"
+      }
+    }
+  ]
+}

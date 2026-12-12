@@ -158,9 +158,6 @@ fn option_label(key: &str, value: &str, label: &str) -> String {
     }
 }
 
-/// Settings of the "ai" page that the AI settings view draws itself.
-const AI_VIEW_KEYS: &[&str] = &["aiCustomModelId", "aiCompletion", "aiUserRules"];
-
 /// The font picker open over a row, and the setting it sets.
 struct OpenFontPicker {
     key: &'static str,
@@ -190,7 +187,6 @@ fn drawn_as_row(def: &SettingDef) -> bool {
     def.kind != SettingKind::View
         && !matches!(def.tab, "account" | "team")
         && !(def.tab == "keyboard" && def.key.is_none())
-        && !(def.tab == "ai" && def.key.is_none_or(|key| AI_VIEW_KEYS.contains(&key)))
 }
 
 /// Rows only an account with the plan sees (`canShowSettingsTab`): Enterprise Controls and the
@@ -205,8 +201,6 @@ fn visible_with_access(def: &SettingDef, enterprise: bool, collaboration: bool) 
         _ => enterprise || collaboration,
     }
 }
-
-/// The catalog category an Integrations section stands for (`ExtensionKind::id`).
 
 /// The search target of a row a page's view draws: the first row of its section the page draws
 /// itself, or the view.
@@ -252,6 +246,7 @@ pub struct SettingsView {
     shells: Vec<terminal_view::Shell>,
     scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
+    ai_target: Option<&'static str>,
     jump: Option<Jump>,
     jump_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     flash: Option<usize>,
@@ -566,6 +561,7 @@ impl SettingsView {
             control_bounds: Rc::default(),
             stacked: false,
             advanced_open: false,
+            ai_target: None,
             jump: None,
             jump_bounds: Rc::new(Cell::new(None)),
             flash: None,
@@ -661,6 +657,8 @@ impl SettingsView {
     /// Shows a page and remembers it for next time (`lastSettingsTab`).
     pub fn set_page(&mut self, page: &'static str, cx: &mut Context<Self>) {
         self.page = page;
+        self.ai_target = None;
+        self.jump = None;
         self.importer = None;
         self.advanced_open = false;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -699,6 +697,10 @@ impl SettingsView {
         // Hidden is not gone: a row the page keeps behind Advanced opens it to be scrolled to.
         if settings::is_advanced(def) {
             self.advanced_open = true;
+        }
+        if def.tab == "ai" && !drawn_as_row(def) {
+            self.ai_target = def.section;
+            return;
         }
         let target = if def.kind == SettingKind::View { view_target(def) } else { JumpTarget::Row(index) };
         // The theme cards head Appearance, and the catalog its own categories; both open at the top.
@@ -1153,6 +1155,7 @@ impl SettingsView {
                 let inverted = def.kind == SettingKind::InvertedToggle;
                 let on = value.and_then(|v| v.as_bool()).unwrap_or(false) != inverted;
                 Switch::new(("setting-switch", index), on)
+                    .label(def.label)
                     .disabled(!enabled)
                     .on_change(move |checked, _, cx| Self::set_switch(key, checked != inverted, cx))
                     .into_any_element()
@@ -1516,8 +1519,6 @@ impl SettingsView {
     }
 
     fn render_sections(&mut self, defs: Vec<(usize, &'static SettingDef)>, words: &[&str], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let colors = cx.theme().colors.clone();
-        let shadow = cx.theme().shadows.raised.clone();
         let mut sections: Vec<(&'static str, Option<&'static str>, Vec<(usize, &'static SettingDef)>)> = Vec::new();
         for (index, def) in defs {
             match sections.last_mut() {
@@ -1564,34 +1565,7 @@ impl SettingsView {
                 }
                 let danger = tab == "advanced" && title == Some("Reset");
                 let card_radius = metrics::island_radius() + gpui::px(settings::get(cx).shell_border_width as f32);
-                elements.push(div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .children(title.map(|title| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .min_h(px(24.))
-                            .px(px(12.))
-                            .text_size(typography::text_sm())
-                            .font_weight(typography::MEDIUM)
-                            // A destructive zone's title reads in the destructive colour (`tone="danger"`).
-                            .text_color(if danger { colors.destructive } else { colors.muted_foreground })
-                            .child(title)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .rounded(card_radius)
-                            // take the content plane, which the centre the page now fills is.
-                            .bg(colors.raised)
-                            .shadow(shadow.clone())
-                            .overflow_hidden()
-                            .children(children),
-                    )
-                    .into_any_element());
+                elements.push(ui::settings_section(title, children, card_radius, danger, cx).into_any_element());
                 // The terminal's own profiles sit between Launch and Typography.
                 if words.is_empty() && tab == "terminal" && title == Some("Launch") {
                     let profiles = self.terminal_profiles.get_or_insert_with(|| cx.new(TerminalProfiles::new)).clone();
@@ -1624,6 +1598,9 @@ impl SettingsView {
                     view.update(cx, |view, _| view.set_page_scroll(scroll));
                     view
                 });
+                if let Some(section) = self.ai_target.take() {
+                    view.update(cx, |view, cx| view.show_section(section, cx));
+                }
                 vec![view.clone().into_any_element()]
             }
             "account" => {
@@ -2083,6 +2060,18 @@ mod tests {
         assert!(!visible_with_access(managed, false, true) && visible_with_access(managed, true, false));
         assert!(!visible_with_access(find("Members"), true, false));
         assert!(visible_with_access(find("Version"), false, false));
+    }
+
+    #[test]
+    fn ai_search_distinguishes_page_rows_from_custom_sections() {
+        let ai = |label| SETTING_DEFS.iter().find(|def| def.tab == "ai" && def.label == label).unwrap();
+        assert!(drawn_as_row(ai("AI Features")));
+        for label in ["User rules", "Tab completion", "MCP Servers", "Agents", "Skills", "Codex", "Ollama"] {
+            let def = ai(label);
+            assert!(!drawn_as_row(def));
+            assert!(def.section.is_some());
+            assert!(search_score(label, def) > 0);
+        }
     }
 
     #[test]

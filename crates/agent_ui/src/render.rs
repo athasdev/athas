@@ -57,10 +57,29 @@ impl Render for SessionView {
         }
         let colors = cx.theme().colors.clone();
         let empty = self.transcript.entries.is_empty();
-        // A session taken over from the agent is still loading its history: the new-chat screen
-        // ("Where should we begin?", the suggestions, the recent prompts) would say the opposite
-        // of what is happening.
-        let body = if empty && self.replaying {
+        let body = if empty && let Some(error) = &self.history_error {
+            div()
+                .id("history-error")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(metrics::space_md())
+                .py(metrics::space_xl())
+                .child(div().flex_1())
+                .child(
+                    ui::EmptyState::new("Couldn’t load conversation")
+                        .icon(IconName::WarningCircle)
+                        .message(error.clone())
+                        .action(Button::new("retry-history", "Retry").on_click(cx.listener(|this, _, _, cx| this.retry_history(cx)))),
+                )
+                .when(self.auth_choices.is_some(), |body| body.children(self.render_composer_notice(cx)))
+                .child(div().flex_1())
+                .scrollbar_on(ui::FadePlane::Content, window, cx)
+                .into_any_element()
+        } else if empty && self.replaying {
             div()
                 .id("agent-loading")
                 .flex_1()
@@ -80,10 +99,6 @@ impl Render for SessionView {
                 )
                 .into_any_element()
         } else if empty {
-            // A session with nothing in it is one question and the box to answer it in. There
-            // were four suggested prompts under the box; each only wrote half a sentence into
-            // the composer, so the press looked like it had done nothing and the screen read as
-            // a list of things that were not on offer. What is left is what the screen is for.
             div()
                 .id("agent-start")
                 .flex_1()
@@ -92,31 +107,46 @@ impl Render for SessionView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
                 .px(metrics::space_2xl())
+                .py(metrics::space_xl())
+                .child(div().flex_1())
                 .child(
                     div()
                         .w_full()
                         .max_w(px(680.))
+                        .flex_none()
                         .flex()
                         .flex_col()
-                        .gap(metrics::space_lg())
+                        .gap(metrics::space_xl())
                         .child(
-                            // The line is a prompt, not a banner: it is read once and then the
-                            // box below it is where the eye goes. Semibold made it the loudest
-                            // thing on an otherwise empty screen.
                             div()
                                 .w_full()
-                                .text_center()
-                                .text_size(typography::text_lg())
-                                .text_color(cx.theme().colors.muted_foreground)
-                                .child("Where should we begin?"),
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(metrics::space_md())
+                                .child(
+                                    div()
+                                        .text_size(typography::text_base() * 1.8)
+                                        .font_weight(typography::MEDIUM)
+                                        .text_color(colors.foreground.opacity(0.8))
+                                        .child("Welcome back"),
+                                )
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .flex()
+                                        .items_center()
+                                        .pl(metrics::space_md())
+                                        .gap(metrics::space_sm())
+                                        .child(div().flex_none().text_size(typography::text_sm()).text_color(colors.muted_foreground).child("Choose folders"))
+                                        .child(self.project_picker(cx)),
+                                ),
                         )
                         .children(arriving("agent-state", self.render_agent_state(cx)))
                         .child(self.render_composer(window, cx)),
                 )
-                // Short, but a window can be shorter: the box must stay reachable, and whichever
-                // edge is hiding it says so.
+                .child(div().flex_1())
                 .scrollbar_on(ui::FadePlane::Content, window, cx)
                 .into_any_element()
         } else {
@@ -127,12 +157,20 @@ impl Render for SessionView {
                 .flex()
                 .flex_col()
                 .children(arriving("message-search", self.render_message_search(cx)))
-                .child(ui::with_scrollbar(
-                    list(self.list.clone(), cx.processor(|this, index: usize, window, cx| this.render_entry(index, window, cx)))
-                        .flex_1()
-                        .size_full(),
-                    ui::Scrollbar::list("transcript-scrollbar", &self.list),
-                ))
+                // Only the fades here: the bar itself hangs on the session's right edge (see
+                // `with_side_column`), away from the column and the composer.
+                .child(
+                    ui::faded_list_scroll(
+                        list(self.list.clone(), cx.processor(|this, index: usize, window, cx| this.render_entry(index, window, cx)))
+                            .flex_1()
+                            .size_full(),
+                        &self.list,
+                        ui::plane_color(ui::Plane::Content, cx),
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .children(self.jump_to_latest_button(cx)),
+                )
                 .child(
                     div()
                         .flex_none()
@@ -160,7 +198,7 @@ impl Render for SessionView {
                 )
                 .into_any_element()
         };
-        let body = self.with_side_column(body, window, cx);
+        let body = if empty { body } else { self.with_side_column(body, window, cx) };
         div()
             .id("agent-session")
             .group("agent-session")
@@ -200,7 +238,6 @@ impl Render for SessionView {
             .on_action(cx.listener(|this, _: &crate::review::RejectAllAgentChanges, _, cx| this.review_all(false, cx)))
             .on_action(cx.listener(|this, _: &crate::review::ReviewAgentChanges, _, cx| this.open_review(cx)))
             .on_action(cx.listener(|this, _: &crate::session_commands::OpenChatTranscript, _, cx| this.open_chat_transcript(cx)))
-            .on_action(cx.listener(|this, _: &crate::session_commands::ToggleFollowAgent, _, cx| this.toggle_follow_agent(cx)))
             .on_action(cx.listener(|this, _: &crate::session_commands::CycleAgentMode, _, cx| this.cycle_mode(cx)))
             .on_action(cx.listener(|this, _: &crate::session_commands::LogOutOfAgent, _, cx| this.log_out_of_agent(cx)))
             .on_action(cx.listener(|this, _: &crate::session_commands::RestartAgent, _, cx| this.restart_agent(cx)))
@@ -278,6 +315,103 @@ impl SessionView {
 }
 
 impl SessionView {
+    fn project_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let folders = self.selected_folders();
+        let label = match folders.first() {
+            None => "Select…".into(),
+            Some(path) => {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                if folders.len() == 1 { name.into_owned() } else { format!("{name} +{}", folders.len() - 1) }
+            }
+        };
+        picker_button("session-project", label, Some(IconName::Folder), false)
+            .tooltip(if folders.is_empty() { "Choose folders".into() } else { folders.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n") })
+            .on_click(cx.listener(|this, event, window, cx| this.show_project_menu(event, window, cx)))
+    }
+
+    fn show_project_menu(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let mut entries = Vec::new();
+        let selected = self.selected_folders();
+        let mut options = selected.clone();
+        for path in workbench_api::projects(cx).open.into_iter().map(PathBuf::from) {
+            if !options.contains(&path) {
+                options.push(path);
+            }
+        }
+        for path in options {
+            let checked = selected.contains(&path);
+            let mut next = selected.clone();
+            if checked {
+                next.retain(|p| p != &path);
+            } else {
+                next.push(path.clone());
+            }
+            let view = view.clone();
+            let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+            entries.push(MenuItem::new(label)
+                .icon(IconName::Folder)
+                .checked(checked)
+                .disabled(next.is_empty())
+                .tooltip(path.display().to_string())
+                .on_select(move |_, cx| {
+                    view.update(cx, |_, cx| cx.emit(crate::SessionViewEvent::ChooseProjects(next.clone()))).ok();
+                }).into());
+        }
+        if !entries.is_empty() {
+            entries.push(MenuEntry::Separator);
+        }
+        for (label, add) in [("Add folders…", true), ("Choose folders…", false)] {
+            if add && selected.is_empty() {
+                continue;
+            }
+            let view = view.clone();
+            entries.push(MenuItem::new(label).icon(if add { IconName::Plus } else { IconName::FolderOpen }).on_select(move |_, cx| {
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: false, directories: true, multiple: true, prompt: Some(if add { "Add" } else { "Choose" }.into()),
+                });
+                let view = view.clone();
+                cx.spawn(async move |cx| {
+                    if let Ok(Ok(Some(paths))) = paths.await && !paths.is_empty() {
+                        view.update(cx, |session, cx| {
+                            let mut next = if add { session.selected_folders() } else { Vec::new() };
+                            for path in paths {
+                                if !next.contains(&path) {
+                                    next.push(path);
+                                }
+                            }
+                            cx.emit(crate::SessionViewEvent::ChooseProjects(next));
+                        }).ok();
+                    }
+                }).detach();
+            }).into());
+        }
+        self.show_menu("session-projects", entries, event, window, cx);
+    }
+
+    fn jump_to_latest_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let remaining = self.list.max_offset_for_scrollbar().y + self.list.scroll_px_offset_for_scrollbar().y;
+        if self.list.is_following_tail() || remaining <= metrics::space_xs() {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .bottom(metrics::space_md())
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    Button::icon("conversation-end", IconName::ArrowDown)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Large)
+                        .tooltip("Jump to latest message")
+                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_entry(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.transcript.entries.get(index).cloned() else { return div().into_any_element() };
         // A step of a group is drawn by the group's first entry, which also notes its text.
@@ -336,7 +470,6 @@ impl SessionView {
                                 .use_keyed_state(("tool-group-scroll", index), cx, |_, _| (gpui::ScrollHandle::new(), Rc::new(std::cell::Cell::new(0usize))))
                                 .read(cx)
                                 .clone();
-                            // Follow a new step while the turn runs; otherwise leave the scroll where the user put it.
                             if steps.len() > seen.get() {
                                 if self.is_running() && seen.get() > 0 {
                                     handle.scroll_to_bottom();
@@ -1766,6 +1899,7 @@ impl SessionView {
                     )
                     .into_any_element(),
             ),
+            AgentState::Starting if self.is_new_session() => None,
             AgentState::Starting => Some(
                 div()
                     .flex()
@@ -2657,7 +2791,6 @@ impl SessionView {
             Button::icon("send-prompt", IconName::ArrowUp)
                 .variant(ButtonVariant::Accent)
                 .size(ButtonSize::Small)
-                .pill()
                 .disabled(!has_content)
                 .tooltip(tooltip)
                 .shortcut("↩")
@@ -2670,7 +2803,6 @@ impl SessionView {
                 Button::icon("send-prompt", IconName::Play)
                     .variant(ButtonVariant::Accent)
                     .size(ButtonSize::Small)
-                    .pill()
                     .disabled(!terminal_enabled || terminal_command.as_deref().is_none_or(str::is_empty))
                     .tooltip("Run command")
                     .shortcut("↩")
@@ -2683,7 +2815,6 @@ impl SessionView {
                     Button::icon("interrupt-send", IconName::Bolt)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Small)
-                        .pill()
                         .tooltip("Interrupt and send now")
                         .shortcut("⌘↩")
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit_now(window, cx))),
@@ -2694,7 +2825,6 @@ impl SessionView {
                 Button::icon("stop-turn", IconName::Stop)
                     .variant(ButtonVariant::Default)
                     .size(ButtonSize::Small)
-                    .pill()
                     .tooltip("Stop generation")
                     .shortcut("⎋")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx))),
@@ -2709,7 +2839,6 @@ impl SessionView {
             Button::icon("add-context", IconName::Plus)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Small)
-                .pill()
                 .tooltip("Add context")
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_add_context_menu(event, window, cx)))
                 .into_any_element()
@@ -2728,7 +2857,6 @@ impl SessionView {
                 .variant(ButtonVariant::Ghost)
                 .tone(if listening { ButtonTone::Accent } else { ButtonTone::Default })
                 .size(ButtonSize::Small)
-                .pill()
                 .active(listening)
                 .disabled(!supported)
                 .tooltip(tooltip)
@@ -2862,12 +2990,13 @@ impl SessionView {
                     .children(arriving("queue", self.render_queue(cx)))
             })
             .child(composer_box)
-            // Under the box: the model and where its commands run. They say how the next prompt
-            // will be answered, which is not part of typing it.
             .when(!terminal_mode, |this| {
                 this.child(
                     div().flex().items_center().gap(metrics::space_sm()).px(metrics::space_xs())
-                        .child(div().flex_1().min_w_0().flex().flex_wrap().items_center().gap(px(2.)).children(self.render_pickers(cx)))
+                        .child(div().flex_1().min_w_0().flex().flex_wrap().items_center().gap(metrics::space_xs())
+                            .child(self.agent_picker(cx))
+                            .children(self.environment_picker(cx))
+                            .children(self.agent_update_button(cx)))
                         .children(self.usage_button.as_ref().map(|render| render(cx))),
                 )
             })
@@ -3087,9 +3216,7 @@ impl SessionView {
     }
 
 
-    /// The composer toolbar: Add context, the agent menu, and where the session's commands run.
-    fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut pickers: Vec<AnyElement> = Vec::new();
+    fn agent_picker(&self, cx: &mut Context<Self>) -> Button {
         // Reads as the model and its effort ("Opus 5.5 Medium"); the agent's mark leads it, and
         // before the agent offers a model it shows the agent's name.
         let option_of = |category| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == category && !option.choices.is_empty());
@@ -3106,6 +3233,7 @@ impl SessionView {
         let mut button = picker_button("agent-picker", label.clone(), None, true)
             .secondary_label(effort.unwrap_or_default())
             .leading(match &model_value {
+                _ if self.is_new_session() && matches!(self.agent, AgentState::Starting) => busy_spinner("agent-starting", colors(cx).muted_foreground),
                 Some(value) => ui::Icon::new(crate::model_vendor::model_icon(&self.info.agent, value))
                     .size(ui::IconSize::Custom(px(14.)))
                     .color(colors(cx).muted_foreground)
@@ -3118,12 +3246,70 @@ impl SessionView {
         if label != agent {
             button = button.tooltip(agent);
         }
-        pickers.push(button.into_any_element());
-        // Where this session's commands run, always, in one chip: there is no such thing as a
-        // prompt that runs nowhere, and this computer and a sandbox are two answers to the one
-        // question, not two questions.
+        button
+    }
+
+    fn agent_update_button(&mut self, cx: &mut Context<Self>) -> Option<Button> {
+        if builtin::is_builtin(&self.info.agent) || matches!(self.agent, AgentState::NotInstalled { .. }) {
+            return None;
+        }
+        let button = |name: &str, installed: Option<String>, latest: String| {
+            let versions = match installed {
+                Some(version) => format!("{version} → {latest}"),
+                None => latest,
+            };
+            Button::new("agent-update", format!("Update {name}"))
+                .size(ButtonSize::Small)
+                .tone(ButtonTone::Accent)
+                .leading_icon(IconName::Download)
+                .tooltip(versions)
+                .shrinkable()
+        };
+        if crate::codex::is_codex(&self.info.agent) {
+            if self.codex_update_checked.is_none_or(|at| at.elapsed() >= crate::codex::UPDATE_STALE) {
+                self.codex_update_checked = Some(web_time::Instant::now());
+                cx.spawn(async move |this, cx| {
+                    cx.background_spawn(async { crate::codex::check_update() }).await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                })
+                .detach();
+            }
+            let update = crate::codex::update_available()?;
+            return Some(button(crate::codex::NAME, Some(update.installed), update.latest).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                workbench_api::run_in_terminal(cx, crate::codex::update_command(), this.info.cwd.clone());
+                let delay = cx.background_executor().timer(crate::codex::CATALOG_STALE);
+                cx.spawn(async move |this, cx| {
+                    delay.await;
+                    this.update(cx, |this, cx| {
+                        this.codex_update_checked = None;
+                        cx.notify();
+                    }).ok();
+                })
+                .detach();
+            })));
+        }
+        let id = crate::acp::agents::catalog_id(&self.info.agent);
+        let registry = crate::agent_registry::AgentRegistry::global(cx);
+        let state = registry.read(cx);
+        let crate::agent_registry::InstallState::Managed { version, update: Some(update) } = state.state(id) else {
+            return None;
+        };
+        let agent = state.agent(id)?;
+        if agent.unverified_download() || agent.install_issue(state.tools(), settings::get(cx)).is_some() {
+            return None;
+        }
+        let id = id.to_string();
+        Some(button(&self.agent_name(), version, update).disabled(state.operation(&id).is_some()).on_click(move |_, _, cx| {
+            registry.update(cx, |registry, cx| registry.install(&id, cx));
+        }))
+    }
+
+    fn environment_picker(&self, _cx: &mut Context<Self>) -> Option<Button> {
+        #[cfg(target_family = "wasm")]
+        return None;
         #[cfg(not(target_family = "wasm"))]
         {
+            let cx = _cx;
             let target = self.sandbox_target();
             let chosen = target.as_ref().and_then(|target| self.environments().iter().find(|choice| choice.id == target.provider));
             let ran = self.sandbox_commands_run();
@@ -3147,8 +3333,8 @@ impl SessionView {
             };
             // The provider's own mark where the cube would be, so the chip looks like the place
             // it names; the cube is for a provider that ships no icon.
-            let leading: AnyElement = match chosen.and_then(|choice| choice.icon.clone()) {
-                Some(path) => gpui::img(path).size(px(14.)).into_any_element(),
+            let leading: AnyElement = match chosen.and_then(|choice| choice.icon.as_ref()) {
+                Some(icon) => icon.render(IconSize::Small.pixels(), cx.theme().colors.foreground),
                 None => Icon::new(match chosen {
                     Some(choice) if choice.machine => IconName::Remote,
                     Some(_) => IconName::Cube,
@@ -3158,18 +3344,15 @@ impl SessionView {
                 .color(colors(cx).muted_foreground)
                 .into_any_element(),
             };
-            pickers.push(
-                picker_button("sandbox-picker", label, None, true)
+            Some(
+                picker_button("sandbox-picker", label, None, !self.is_new_session())
                     .leading(leading)
                     .tooltip(tooltip)
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.deploy_environment_menu(event.position(), window, cx)
-                    }))
-                    .into_any_element(),
-            );
+                    })),
+            )
         }
-        // Mode, model, effort and the agent's other settings live in the agent menu.
-        pickers
     }
 
     /// The agent picker's providers (`composer-agent-selector.tsx`): Athas on its credit, then
@@ -3193,8 +3376,7 @@ impl SessionView {
         let mut entries = vec![MenuEntry::Item(athas)];
         let secrets: &dyn ai_providers::SecretStore =
             if std::env::var_os("ATHAS_AGENT_FIXTURE").is_some() { &ai_providers::MemorySecrets::default() } else { &crate::ai_settings::KeychainRef };
-        let connected: Vec<&catalog::Provider> = catalog::PROVIDERS
-            .iter()
+        let connected: Vec<&catalog::Provider> = crate::intelligence::providers()
             .filter(|provider| provider.id != catalog::ATHAS && provider.requires_api_key && ai_providers::secrets::api_key(secrets, provider).is_some())
             .collect();
         if !connected.is_empty() {
@@ -3219,12 +3401,17 @@ impl SessionView {
         entries
     }
 
-    /// A config option's menu rows (`config-{id}`), and whether it is a model list long enough to
-    /// search; a Codex model menu ends with its loading or error rows.
+    /// A config option's menu rows (`config-{id}`), and whether it is a model list
+    /// with search; a Codex model menu ends with its loading or error rows.
     pub(crate) fn config_option_entries(&mut self, id: &str, cx: &mut Context<Self>) -> Option<(Vec<MenuEntry>, bool)> {
-        let option = self.transcript.config_options.iter().find(|option| option.id == id)?.clone();
+        let mut option = self.transcript.config_options.iter().find(|option| option.id == id)?.clone();
         let view = cx.entity();
-        let model_option = option.category.as_deref() == Some("model");
+        let model_option = crate::chat_preferences::classify(&option) == crate::chat_preferences::OptionCategory::Model;
+        if model_option && crate::codex::is_codex(&self.info.agent)
+            && let Some(choice) = option.choices.iter_mut().find(|choice| choice.value == "default")
+        {
+            choice.name.push_str(" (Default)");
+        }
         let status_rows = if model_option { self.codex_model_status_rows(cx) } else { Vec::new() };
         if model_option && crate::model_vendor::is_long(option.choices.len()) {
             let ids: Vec<String> = option.choices.iter().map(|choice| choice.value.clone()).collect();
@@ -3263,7 +3450,7 @@ impl SessionView {
             ));
         }
         entries.extend(status_rows);
-        Some((entries, false))
+        Some((entries, model_option))
     }
 
     /// An open model menu shows the list (or the read's state) that just arrived.

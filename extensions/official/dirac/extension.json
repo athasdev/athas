@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.dirac",
+  "name": "Dirac",
+  "displayName": "Dirac",
+  "description": "Apply hash-anchored edits and run development tasks through Dirac CLI.",
+  "version": "1.0.0",
+  "publisher": "Dirac",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "dirac",
+      "name": "Dirac",
+      "binaryName": "dirac",
+      "description": "Apply hash-anchored edits and run development tasks through Dirac CLI.",
+      "args": [
+        "--acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "dirac-cli",
+        "version": "0.6.6",
+        "command": "dirac"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dirac-run/dirac"
+  }
+}

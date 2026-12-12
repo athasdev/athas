@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.regression-test",
+  "name": "regression-test",
+  "displayName": "Regression Test",
+  "description": "Capture a reported bug in a deterministic test before fixing it.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.regression-test",
+        "name": "Regression Test",
+        "description": "Capture a reported bug in a deterministic test before fixing it.",
+        "path": "SKILL.md",
+        "tags": [
+          "testing",
+          "reproduction",
+          "bugfix"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

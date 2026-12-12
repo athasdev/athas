@@ -117,18 +117,28 @@ pub enum Source {
 /// An agent the catalog offers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogAgent {
+    pub extension_id: Option<String>,
     pub id: String,
     pub name: String,
     pub description: Option<String>,
     pub source: Source,
-    /// The program on `PATH` that counts as installed for catalog agents.
-    pub binary: Option<String>,
     pub install: Option<InstallSpec>,
     /// Why this machine cannot install it, if it cannot.
     pub unavailable: Option<String>,
 }
 
 impl CatalogAgent {
+    pub fn install_issue(&self, tools: &Tools, settings: &settings::Settings) -> Option<String> {
+        if self.extension_id.as_ref().is_some_and(|id| !extensions::allowed_by_policy(id, settings)) {
+            return Some("Blocked by your organization's extension allowlist".into());
+        }
+        if let Some(reason) = &self.unavailable {
+            return Some(reason.clone());
+        }
+        let Some(spec) = &self.install else { return Some("No installer for this platform".into()) };
+        tools.missing_for(&spec.runtime).map(|missing| format!("{missing} to install"))
+    }
+
     pub fn available_version(&self) -> Option<&str> {
         self.install.as_ref().and_then(|install| install.version.as_deref())
     }
@@ -177,14 +187,7 @@ pub fn agents_dir() -> Option<PathBuf> {
     }
 }
 
-/// Splits `@scope/name@1.2.3` into name and version.
-pub fn split_npm_spec(spec: &str) -> (&str, Option<&str>) {
-    let from = usize::from(spec.starts_with('@'));
-    match spec[from..].find('@') {
-        Some(index) => (&spec[..index + from], Some(&spec[index + from + 1..])),
-        None => (spec, None),
-    }
-}
+pub use extensions::split_npm_spec;
 
 /// npm package names: optional `@scope/`, lowercase URL-safe characters, never starting with
 /// `.`, `_` or `-` (so a name cannot pass as a flag).
@@ -212,13 +215,15 @@ pub fn is_valid_agent_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && !id.starts_with('.') && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
 }
 
-fn install_from_manifest(install: &Value, binary: &str) -> (Option<InstallSpec>, Option<String>) {
+fn install_from_manifest(agent: &extensions::AgentContribution) -> (Option<InstallSpec>, Option<String>) {
+    let Some(install) = &agent.install else { return (None, None) };
+    let binary = agent.binary_name.as_str();
+    let version = agent.install_version().map(str::to_owned);
     let runtime = install.get("runtime").and_then(Value::as_str).unwrap_or_default();
     let package = install.get("package").and_then(Value::as_str).unwrap_or_default();
     match runtime {
         "node" => {
-            let (name, pinned) = split_npm_spec(package);
-            let version = pinned.or_else(|| install.get("version").and_then(Value::as_str)).map(str::to_string);
+            let name = split_npm_spec(package).0;
             if !is_valid_npm_name(name) {
                 return (None, Some(format!("The package {package:?} is not valid")));
             }
@@ -244,7 +249,7 @@ fn install_from_manifest(install: &Value, binary: &str) -> (Option<InstallSpec>,
             let spec = InstallSpec {
                 runtime: Runtime::Binary,
                 package: package.to_string(),
-                version: install.get("version").and_then(Value::as_str).map(str::to_string),
+                version,
                 range: None,
                 command,
                 args: Vec::new(),
@@ -264,19 +269,19 @@ pub fn from_extensions(agents: &[(String, extensions::AgentContribution)]) -> Ve
     agents
         .iter()
         .filter(|(_, agent)| is_valid_agent_id(&agent.id))
-        .map(|(_, agent)| {
-            let (install, unavailable) = agent.install.as_ref().map(|install| install_from_manifest(install, &agent.binary_name)).unwrap_or((None, None));
+        .map(|(extension_id, agent)| {
+            let (install, unavailable) = install_from_manifest(agent);
             let install = install.map(|mut install| {
-                install.args = agent.args.clone();
+                install.args = crate::acp::agents::launch_args(agent, manifest_platform());
                 install.env = agent.env_vars.clone();
                 install
             });
             CatalogAgent {
+                extension_id: Some(extension_id.clone()),
                 id: agent.id.clone(),
                 name: agent.name.clone(),
                 description: agent.description.clone(),
                 source: Source::Extension,
-                binary: Some(agent.binary_name.clone()),
                 install,
                 unavailable,
             }
@@ -327,14 +332,15 @@ impl Installs {
                 .map(str::to_string);
             return InstallState::Managed { version: installed.spec.version, update };
         }
-        if let Some(found) = agent.binary.as_deref().and_then(|binary| crate::acp::agents::find_on_path(binary, search_path)) {
-            return InstallState::External(found);
-        }
-        // The Tauri app's install, which sessions run too.
         #[cfg(not(target_family = "wasm"))]
-        if let Some(launcher) = crate::acp::agents::athas_data_dirs().iter().find_map(|dir| crate::acp::agents::managed_launcher(dir, &agent.id)) {
-            return InstallState::External(launcher);
+        {
+            use crate::acp::agents::{ExternalProgram, external_program};
+            if let Some(ExternalProgram::Launcher(path) | ExternalProgram::Path(path, _)) = external_program(&agent.id, search_path) {
+                return InstallState::External(path);
+            }
         }
+        #[cfg(target_family = "wasm")]
+        let _ = search_path;
         InstallState::NotInstalled
     }
 
@@ -452,8 +458,14 @@ impl Installs {
         let script = match installed.spec.runtime {
             Runtime::Node => {
                 let program = self.package_dir(id).join("node_modules").join(".bin").join(&installed.spec.command);
-                let entry = std::fs::canonicalize(&program).unwrap_or(program);
-                format!("#!/bin/sh\nexec {} {} \"$@\"\n", quote(&installed.runner), quote(&entry))
+                // npm can replace a JS shim with a native executable during postinstall.
+                if cfg!(unix) && installed.runner.file_name().is_some_and(|name| name == "node") {
+                    let bin = installed.runner.parent().unwrap();
+                    format!("#!/bin/sh\nexport PATH={}:\"$PATH\"\nexec {} \"$@\"\n", quote(bin), quote(&program))
+                } else {
+                    let entry = std::fs::canonicalize(&program).unwrap_or(program);
+                    format!("#!/bin/sh\nexec {} {} \"$@\"\n", quote(&installed.runner), quote(&entry))
+                }
             }
             Runtime::Uvx => {
                 let package = match &installed.spec.version {
@@ -727,13 +739,27 @@ pub fn managed_command(id: &str) -> Option<crate::acp::agents::AgentCommand> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn official_agents_have_unique_ids_and_runnable_install_specs() {
+        let mut ids = std::collections::HashSet::new();
+        for agent in crate::acp::agents::known_agents() {
+            assert!(is_valid_agent_id(&agent.id) && ids.insert(&agent.id), "{}", agent.id);
+            let spec = install_from_manifest(agent).0.unwrap_or_else(|| panic!("missing install for {}", agent.id));
+            assert!(!spec.command.is_empty());
+            assert_eq!(spec.version.as_deref(), agent.install_version());
+            if spec.runtime == Runtime::Node {
+                assert!(spec.version.as_deref().is_some_and(is_exact_version), "{}", agent.id);
+            }
+        }
+    }
+
     fn node_agent(id: &str, version: &str) -> CatalogAgent {
         CatalogAgent {
+            extension_id: None,
             id: id.into(),
             name: "Test Agent".into(),
             description: None,
             source: Source::Extension,
-            binary: Some("test-agent".into()),
             install: Some(InstallSpec {
                 runtime: Runtime::Node,
                 package: "@test/agent".into(),
@@ -758,6 +784,23 @@ mod tests {
         assert!(!is_valid_npm_name("--global") && !is_valid_npm_name("git+https://x/y") && !is_valid_npm_name("@scope"));
         assert!(is_exact_version("1.2.3") && is_exact_version("0.1.0-beta.2") && !is_exact_version("^1.0.0") && !is_exact_version("latest"));
         assert!(!is_valid_agent_id("../x") && is_valid_agent_id("gemini-cli"));
+    }
+
+    #[test]
+    fn install_checks_the_owning_extension_and_runtime() {
+        let mut agent = node_agent("sample", "1.0.0");
+        agent.extension_id = Some("athas.agent.sample".into());
+        let mut settings = settings::Settings::default();
+        settings.enterprise_managed_mode = true;
+        settings.enterprise_require_extension_allowlist = true;
+        settings.enterprise_allowed_extension_ids = vec![agent.id.clone()];
+        let mut tools = Tools::default();
+        assert!(agent.install_issue(&tools, &settings).unwrap().contains("allowlist"));
+        settings.enterprise_allowed_extension_ids.push("athas.agent.sample".into());
+        tools.managed_node = false;
+        assert!(agent.install_issue(&tools, &settings).unwrap().contains("Node"));
+        tools.managed_node = true;
+        assert_eq!(agent.install_issue(&tools, &settings), None);
     }
 
     #[test]
@@ -809,6 +852,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn npm_launcher_runs_native_entry_points_and_preserves_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let installs = Installs::new(dir.path().to_path_buf());
+        let bin = dir.path().join("test-agent/node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink("/bin/echo", bin.join("test-agent")).unwrap();
+        let spec = node_agent("test-agent", "1.0.0").install.unwrap();
+        installs.write_launcher("test-agent", &Installed { spec, runner: "/missing/node".into() }).unwrap();
+        let output = Command::new(installs.launcher("test-agent")).args(["--acp", "one two"]).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"--acp one two\n");
+    }
+
+    #[test]
     fn installs_with_the_users_package_manager_and_uninstalls() {
         let dir = tempfile::tempdir().unwrap();
         let installs = Installs::new(dir.path().to_path_buf());
@@ -831,7 +889,7 @@ mod tests {
         assert_eq!(installed.runner, PathBuf::from("/usr/bin/node"));
         assert!(commands.lock().unwrap()[0].contains(&"@test/agent@1.0.0".to_string()));
         let launcher = std::fs::read_to_string(installs.launcher("test-agent")).unwrap();
-        assert!(launcher.starts_with("#!/bin/sh\nexec \"/usr/bin/node\"") && launcher.contains("test-agent"));
+        assert!(launcher.contains("/usr/bin") && launcher.contains("test-agent"));
         assert_eq!(installs.state(&agent, &[], None), InstallState::Managed { version: Some("1.0.0".into()), update: None });
         assert_eq!(installs.state(&node_agent("test-agent", "1.1.0"), &[], None), InstallState::Managed { version: Some("1.0.0".into()), update: Some("1.1.0".into()) });
         // What npm offers counts too, and only when it is newer than what is installed.
@@ -862,11 +920,11 @@ mod tests {
             sha256: None,
         };
         let agent = CatalogAgent {
+            extension_id: None,
             id: "devin".into(),
             name: "Devin".into(),
             description: None,
             source: Source::Extension,
-            binary: None,
             install: Some(spec.clone()),
             unavailable: None,
         };

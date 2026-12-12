@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.observability",
+  "name": "observability",
+  "displayName": "Observability Review",
+  "description": "Make failures diagnosable with useful events and bounded metrics.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.observability",
+        "name": "Observability Review",
+        "description": "Make failures diagnosable with useful events and bounded metrics.",
+        "path": "SKILL.md",
+        "tags": [
+          "logging",
+          "metrics",
+          "tracing"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

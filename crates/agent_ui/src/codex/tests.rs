@@ -53,7 +53,9 @@ async fn fake_app_server(transport: Transport, received: Received, signed_in: bo
                 { "model": "hidden", "hidden": true }
             ] }),
             "thread/start" => json!({ "thread": { "id": "th-1" } }),
-            "thread/resume" => json!({ "thread": { "id": message["params"]["threadId"] } }),
+            "thread/resume" => json!({ "model": "gpt-b", "thread": { "id": message["params"]["threadId"], "turns": [
+                {"items": [{"type":"userMessage","content":[{"type":"text","text":"Previous question"}]}]}
+            ] } }),
             "turn/start" => {
                 send(json!({ "id": id, "result": { "turn": { "id": "tu-1" } } }));
                 play_turn(&send, &notify, &mut incoming, &received).await;
@@ -115,6 +117,10 @@ struct Run {
 }
 
 fn run(answer: Option<&str>, signed_in: bool, change_model: Option<&str>) -> Run {
+    run_session(answer, signed_in, change_model, None)
+}
+
+fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>, resume: Option<&str>) -> Run {
     let mut pool = LocalPool::new();
     let spawner = pool.spawner();
     let (client_end, agent_end) = Transport::pair();
@@ -139,6 +145,7 @@ fn run(answer: Option<&str>, signed_in: bool, change_model: Option<&str>) -> Run
     let saved_sink = saved.clone();
     let config = CodexConfig {
         cwd: "/work".into(),
+        folders: vec!["/lib".into()],
         settings: CodexSettings::default(),
         browser_tool: None,
         host: Some(host_tx),
@@ -171,10 +178,13 @@ fn run(answer: Option<&str>, signed_in: bool, change_model: Option<&str>) -> Run
     }
     let change_model = change_model.map(str::to_string);
     let stop = pool.run_until(async move {
-        let opened = open_session(&connection, std::path::Path::new("/work"), None, false, &[]).await.map_err(|error| error.to_string())?;
+        let opened = open_session(&connection, std::path::Path::new("/work"), resume, false, &[]).await.map_err(|error| error.to_string())?;
         assert_eq!(opened.session_id, "th-1");
         let options = opened.config_options.unwrap();
         assert_eq!(options.iter().map(|option| option.id.0.to_string()).collect::<Vec<_>>(), ["model", "effort"]);
+        let model = crate::thread::ConfigOption::from_acp(options[0].clone()).unwrap();
+        assert_eq!(model.current, "default");
+        assert_eq!(model.current_name(), if resume.is_some() { "GPT B" } else { "GPT A" });
         if let Some(model) = change_model {
             connection.set_config_option(&opened.session_id, "model", &model).await.map_err(|error| error.to_string())?;
         }
@@ -198,6 +208,14 @@ fn params<'a>(run: &'a Run, method: &str) -> &'a Value {
 }
 
 #[test]
+fn resume_uses_the_original_thread_and_its_history() {
+    let run = run_session(Some("accept"), true, None, Some("th-1"));
+    assert_eq!(params(&run, "thread/resume")["threadId"], "th-1");
+    assert!(!run.received.iter().any(|(method, _)| method == "thread/start" || method == "thread/read"));
+    assert!(matches!(run.transcript.entries.first(), Some(crate::thread::Entry::User(message)) if message.text == "Previous question"));
+}
+
+#[test]
 fn a_turn_streams_into_the_transcript() {
     let run = run(Some("accept"), true, None);
     assert_eq!(run.stop, Ok(acp::StopReason::EndTurn));
@@ -206,6 +224,7 @@ fn a_turn_streams_into_the_transcript() {
 
     let start = params(&run, "thread/start");
     assert_eq!(start["cwd"], "/work");
+    assert_eq!(start["config"]["sandbox_workspace_write.writable_roots"], json!(["/lib"]));
     assert_eq!(start["sandbox"], "workspace-write");
     assert_eq!(start["approvalPolicy"], "on-request");
     let tools: Vec<&str> = start["dynamicTools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();

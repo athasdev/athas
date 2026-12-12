@@ -1,0 +1,36 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.auggie",
+  "name": "Auggie CLI",
+  "displayName": "Auggie CLI",
+  "description": "Use Augment’s codebase index to follow references across a large repository.",
+  "version": "1.0.0",
+  "publisher": "Augment Code",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "auggie",
+      "name": "Auggie CLI",
+      "binaryName": "auggie",
+      "description": "Use Augment’s codebase index to follow references across a large repository.",
+      "args": [
+        "--acp"
+      ],
+      "envVars": {
+        "AUGMENT_DISABLE_AUTO_UPDATE": "1"
+      },
+      "install": {
+        "runtime": "node",
+        "package": "@augmentcode/auggie",
+        "version": "0.37.0",
+        "command": "auggie"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/augmentcode/auggie"
+  }
+}

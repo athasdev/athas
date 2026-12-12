@@ -112,7 +112,23 @@ pub enum Incoming {
     Response { id: i64, result: Result<Value, RpcError> },
 }
 
-type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
+struct PendingRequest {
+    reply: oneshot::Sender<Result<Value, RpcError>>,
+    replay_session: Option<String>,
+}
+
+type Pending = Arc<Mutex<HashMap<i64, PendingRequest>>>;
+
+struct RequestGuard {
+    pending: Pending,
+    id: i64,
+}
+
+impl Drop for RequestGuard {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.id);
+    }
+}
 
 /// The client end of a JSON-RPC connection.
 pub struct RpcConnection {
@@ -165,16 +181,27 @@ impl RpcConnection {
 
     /// Sends a request; returns its id and the answer to wait for.
     pub fn start_request(&self, method: &str, params: Value) -> (i64, impl Future<Output = Result<Value, RpcError>> + use<>) {
+        self.start_request_with_replay(method, params, None)
+    }
+
+    pub(super) fn start_request_with_replay(
+        &self,
+        method: &str,
+        params: Value,
+        replay_session: Option<String>,
+    ) -> (i64, impl Future<Output = Result<Value, RpcError>> + use<>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.touch();
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(id, tx);
+        let guard = RequestGuard { pending: self.pending.clone(), id };
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(id, PendingRequest { reply: tx, replay_session });
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let sent = self.outgoing.unbounded_send(message.to_string()).is_ok();
         if !sent {
             self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
         }
         let answer = async move {
+            let _guard = guard;
             if !sent {
                 return Err(RpcError::new(RpcError::DISCONNECTED, "The agent is not running"));
             }
@@ -185,12 +212,18 @@ impl RpcConnection {
 
     /// Hands the agent's answer to the request waiting for it.
     pub fn resolve(&self, id: i64, result: Result<Value, RpcError>) {
-        if let Some(waiter) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id) {
-            let _ = waiter.send(result);
+        let waiter = self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+        if let Some(waiter) = waiter {
+            let _ = waiter.reply.send(result);
         }
     }
 
+    pub(super) fn suppresses_replay(&self, session: &str) -> bool {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).values().any(|request| request.replay_session.as_deref() == Some(session))
+    }
+
     pub fn notify<P: Serialize>(&self, method: &str, params: P) {
+        self.touch();
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
         let message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         let _ = self.outgoing.unbounded_send(message.to_string());
@@ -218,8 +251,9 @@ impl RpcConnection {
 
     /// Fails every request still waiting; for once the agent's messages have all been read.
     pub fn fail_pending(&self) {
-        for (_, waiter) in self.pending.lock().unwrap_or_else(|p| p.into_inner()).drain() {
-            let _ = waiter.send(Err(RpcError::new(RpcError::DISCONNECTED, "The agent closed the connection")));
+        let pending = std::mem::take(&mut *self.pending.lock().unwrap_or_else(|p| p.into_inner()));
+        for waiter in pending.into_values() {
+            let _ = waiter.reply.send(Err(RpcError::new(RpcError::DISCONNECTED, "The agent closed the connection")));
         }
     }
 
@@ -275,6 +309,21 @@ mod tests {
             }
         }
         connection.fail_pending();
+    }
+
+    #[test]
+    fn abandoning_an_answer_releases_only_its_request() {
+        let (client, _agent) = Transport::pair();
+        let (connection, _incoming, _reader) = RpcConnection::new(client);
+        let (first, abandoned) = connection.start_request("session/close", json!({}));
+        let (second, active) = connection.start_request("session/prompt", json!({}));
+        drop(abandoned);
+        assert!(connection.has_pending());
+        connection.resolve(second, Ok(json!("done")));
+        assert_eq!(block_on(active).unwrap(), "done");
+        assert!(!connection.has_pending());
+        connection.resolve(first, Ok(Value::Null));
+        assert!(!connection.has_pending());
     }
 
     #[test]

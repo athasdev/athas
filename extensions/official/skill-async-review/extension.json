@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.skill.async-review",
+  "name": "async-review",
+  "displayName": "Async Review",
+  "description": "Check asynchronous state transitions for races and stale results.",
+  "version": "1.0.0",
+  "publisher": "Athas",
+  "categories": [
+    "Skill"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "id": "athas.async-review",
+        "name": "Async Review",
+        "description": "Check asynchronous state transitions for races and stale results.",
+        "path": "SKILL.md",
+        "tags": [
+          "concurrency",
+          "cancellation",
+          "rust"
+        ]
+      }
+    ]
+  },
+  "icon": "icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.cline",
+  "name": "Cline",
+  "displayName": "Cline",
+  "description": "Let Cline edit files and run project commands through its CLI.",
+  "version": "1.0.0",
+  "publisher": "Cline",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "cline",
+      "name": "Cline",
+      "binaryName": "cline",
+      "description": "Let Cline edit files and run project commands through its CLI.",
+      "args": [
+        "--acp"
+      ],
+      "install": {
+        "runtime": "node",
+        "package": "cline",
+        "version": "3.0.76",
+        "command": "cline"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cline/cline"
+  }
+}

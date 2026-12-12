@@ -13,6 +13,7 @@ pub mod icon_theme;
 pub mod installer;
 pub mod languages;
 pub mod manifest;
+pub mod skills;
 pub mod store;
 pub mod tools;
 
@@ -34,7 +35,7 @@ pub use icon_theme::{DEFAULT_ICON_THEME, IconTheme};
 pub use languages::{LanguageDefinition, LanguageTools};
 pub use manifest::{
     AgentContribution, ExtensionManifest, McpServerConfig, McpServerContribution,
-    SkillContribution, ToolDescriptor,
+    SkillContribution, ToolDescriptor, split_npm_spec,
 };
 use store::InstalledStore;
 pub use tools::{ToolKind, ToolState, ToolStatuses};
@@ -64,7 +65,7 @@ pub struct ExtensionStatus {
     pub installed: bool,
     pub enabled: bool,
     pub installed_version: Option<String>,
-    pub update_available: bool,
+    pub update_version: Option<String>,
     pub operation: Option<Operation>,
     pub error: Option<SharedString>,
     /// Why the enterprise policy blocks installing it.
@@ -73,6 +74,17 @@ pub struct ExtensionStatus {
     pub external: bool,
     /// An agent whose build has no published checksum ([`AgentInstall::unverified`]).
     pub unverified: bool,
+    pub unavailable: Option<SharedString>,
+}
+
+impl ExtensionStatus {
+    pub fn can_update(&self) -> bool {
+        self.update_version.is_some() && !self.blocked && self.unavailable.is_none()
+    }
+
+    pub fn can_update_in_batch(&self) -> bool {
+        self.can_update() && !self.unverified && self.operation.is_none()
+    }
 }
 
 pub struct Extensions {
@@ -114,8 +126,9 @@ pub struct AgentInstall {
     /// Its build arrives without a published checksum: the first install is taken on trust,
     /// and pinned, so the surface installing it asks before it starts.
     pub unverified: bool,
+    pub unavailable: Option<SharedString>,
     pub version: Option<String>,
-    pub update_available: bool,
+    pub update_version: Option<String>,
     pub operation: Option<Operation>,
     pub error: Option<SharedString>,
 }
@@ -378,12 +391,13 @@ impl Extensions {
                 installed: install.installed,
                 enabled: install.installed,
                 installed_version: install.version,
-                update_available: install.update_available,
+                update_version: install.update_version,
                 operation: install.operation,
                 error: install.error,
                 blocked: !allowed_by_policy(id, settings),
                 external: install.external,
                 unverified: install.unverified,
+                unavailable: install.unavailable,
             };
         }
         let record = self.store.get(id);
@@ -392,14 +406,16 @@ impl Extensions {
             installed: record.is_some(),
             enabled: record.is_some_and(|record| record.enabled),
             installed_version: record.map(|record| record.version.clone()),
-            update_available: record
+            update_version: record
                 .zip(available)
-                .is_some_and(|(record, available)| manifest::is_newer(available, &record.version)),
+                .filter(|(record, available)| manifest::is_newer(available, &record.version))
+                .map(|(_, available)| available.to_owned()),
             operation: self.operations.get(id).copied(),
             error: self.errors.get(id).cloned(),
             blocked: !allowed_by_policy(id, settings),
             external: false,
             unverified: false,
+            unavailable: None,
         }
     }
 
@@ -663,7 +679,7 @@ pub fn refresh_catalog(cx: &mut App) -> Task<()> {
                 let extensions = get(cx);
                 let settings = settings::get(cx);
                 let installed = installed_versions(extensions);
-                let updates: Vec<String> = installed.iter().map(|(id, _)| id.clone()).filter(|id| extensions.status(id, settings, cx).update_available).collect();
+                let updates: Vec<String> = installed.iter().map(|(id, _)| id.clone()).filter(|id| extensions.status(id, settings, cx).can_update_in_batch()).collect();
                 telemetry::record_extension_update_check(cx, &installed, &updates);
             });
         }
@@ -963,29 +979,6 @@ fn primary_language(manifest: &ExtensionManifest) -> String {
     manifest.languages().next().map_or_else(|| manifest.id.clone(), |language| language.id.clone())
 }
 
-/// Installs every installed extension the catalog has a newer version of.
-#[cfg(not(target_family = "wasm"))]
-pub fn update_all(cx: &mut App) -> Task<Result<()>> {
-    let extensions = get(cx);
-    let settings = settings::get(cx);
-    let ids: Vec<String> = extensions
-        .entries()
-        .iter()
-        .map(|entry| entry.manifest.id.clone())
-        .filter(|id| extensions.status(id, settings, cx).update_available)
-        .collect();
-    let tasks: Vec<Task<Result<()>>> = ids.iter().map(|id| install(id, cx)).collect();
-    cx.spawn(async move |_| {
-        let mut first_error = None;
-        for task in tasks {
-            if let Err(error) = task.await {
-                first_error.get_or_insert(error);
-            }
-        }
-        first_error.map_or(Ok(()), Err)
-    })
-}
-
 pub fn schedule_update_checks(cx: &mut App) {
     refresh_catalog(cx).detach();
     cx.spawn(async move |cx| {
@@ -1261,12 +1254,6 @@ mod web {
     pub fn repair_tools(_: &str, _: &mut App) -> Option<Task<ToolStatuses>> {
         None
     }
-
-    pub fn update_all(_: &mut App) -> Task<Result<()>> {
-        Task::ready(Ok(()))
-    }
-
-
 }
 
 #[cfg(target_family = "wasm")]
@@ -1277,6 +1264,24 @@ mod tests {
     use super::*;
     use crate::installer::tests::{package_for, serve, tarball, theme_manifest};
     use gpui::TestAppContext;
+
+    #[test]
+    fn batch_updates_only_include_available_builds_that_need_no_confirmation() {
+        let mut status = ExtensionStatus { update_version: Some("2.0.0".into()), ..Default::default() };
+        assert!(status.can_update_in_batch());
+        status.operation = Some(Operation::Installing(0.5));
+        assert!(!status.can_update_in_batch());
+        status.operation = None;
+        status.unverified = true;
+        assert!(status.can_update());
+        assert!(!status.can_update_in_batch());
+        status.unverified = false;
+        status.unavailable = Some("Unsupported".into());
+        assert!(!status.can_update_in_batch());
+        status.unavailable = None;
+        status.blocked = true;
+        assert!(!status.can_update());
+    }
 
     fn setup(cx: &mut TestAppContext, dir: Option<PathBuf>) {
         cx.update(|cx| {

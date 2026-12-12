@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 path = "src/extensions.rs"
 
+[features]
+marketplace-preview = []
+
 [dependencies]
 paths.workspace = true
 web-time.workspace = true

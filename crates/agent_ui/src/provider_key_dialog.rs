@@ -31,13 +31,16 @@ pub fn placeholder(provider: &str) -> &'static str {
     }
 }
 
-/// The providers the dialog lists: those that need a key, extensions' included.
-fn providers() -> Vec<&'static catalog::Provider> {
-    catalog::PROVIDERS
-        .iter()
-        .filter(|provider| provider.requires_api_key && provider.id != catalog::CUSTOM)
-        .chain(ai_providers::external_providers().into_iter().filter(|provider| provider.requires_api_key))
-        .collect()
+pub struct ProviderKeyChanged(pub &'static str);
+impl gpui::Global for ProviderKeyChanged {}
+
+pub(crate) fn keyed_providers() -> impl Iterator<Item = &'static catalog::Provider> {
+    crate::intelligence::providers()
+        .filter(|provider| provider.requires_api_key || matches!(provider.id, catalog::CUSTOM | catalog::LITELLM))
+}
+
+pub fn providers() -> Vec<&'static catalog::Provider> {
+    keyed_providers().filter(|provider| provider.requires_api_key && provider.id != catalog::CUSTOM).collect()
 }
 
 /// Providers whose name or id contains `query`, ignoring case.
@@ -48,9 +51,15 @@ pub fn filter<'a>(providers: &[&'a catalog::Provider], query: &str) -> Vec<&'a c
 
 /// Whether the provider takes `key`: it lists its models with it. Only a refusal (401, 403, or
 /// Gemini's 400 for a bad key) rejects it; `Err` when the provider could not be reached.
-pub async fn validate_key(provider: &'static catalog::Provider, key: &str) -> Result<bool, String> {
-    if let Some(valid) = ai_providers::external::validate_api_key(provider.id, key).await {
-        return Ok(valid);
+pub async fn validate_key(provider: &'static catalog::Provider, key: &str, litellm_base: &str) -> Result<bool, String> {
+    if catalog::provider(provider.id).is_none() {
+        return ai_providers::external::validate_api_key(provider.id, key).await.ok_or_else(|| "Provider unavailable".into());
+    }
+    if provider.id == catalog::LITELLM {
+        return ai_providers::litellm::validate_key(litellm_base, key).await;
+    }
+    if provider.id == catalog::CUSTOM {
+        return Ok(true);
     }
     // Users only enter an Ollama key for Ollama Cloud, so it is checked there.
     if provider.id == catalog::OLLAMA {
@@ -118,10 +127,10 @@ impl ProviderKeyDialog {
             cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed(_) => {
                     let visible = filter(&this.providers, this.search.read(cx).text());
-                    if let Some(first) = visible.first()
-                        && !visible.iter().any(|provider| Some(provider.id) == this.selected)
-                    {
-                        this.selected = Some(first.id);
+                    if !visible.iter().any(|provider| Some(provider.id) == this.selected) {
+                        this.selected = visible.first().map(|provider| provider.id);
+                        this.status = Status::Idle;
+                        this.show_selected(cx);
                     }
                     cx.notify();
                 }
@@ -166,7 +175,10 @@ impl ProviderKeyDialog {
                 .await;
             this.update(cx, |this, cx| {
                 this.saved = saved;
-                this.show_selected(cx);
+                if this.key.read(cx).text().is_empty() {
+                    this.show_selected(cx);
+                }
+                cx.notify();
             })
             .ok();
         }));
@@ -207,10 +219,11 @@ impl ProviderKeyDialog {
             cx.notify();
             return;
         }
+        let litellm_base = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).litellm_base_url.clone()).unwrap_or_default();
         self.status = Status::Validating;
         let store = self.secrets.clone();
         self._saving = Some(cx.spawn(async move |this, cx| {
-            let status = match validate_key(provider, &key).await {
+            let status = match validate_key(provider, &key, &litellm_base).await {
                 Ok(true) => {
                     let account = secrets::provider_key_account(provider.id);
                     match cx.background_spawn(async move { store.set(&account, &key) }).await {
@@ -224,6 +237,13 @@ impl ProviderKeyDialog {
             this.update(cx, |this, cx| {
                 if status == Status::Saved {
                     this.saved.insert(provider.id, true);
+                    cx.set_global(ProviderKeyChanged(provider.id));
+                }
+                if this.selected != Some(provider.id) {
+                    cx.notify();
+                    return;
+                }
+                if status == Status::Saved {
                     this.key.update(cx, |input, cx| input.set_text(MASKED_API_KEY, cx));
                 }
                 this.status = status;
@@ -244,10 +264,16 @@ impl ProviderKeyDialog {
                 match result {
                     Ok(()) => {
                         this.saved.insert(provider, false);
+                        cx.set_global(ProviderKeyChanged(provider));
+                        if this.selected != Some(provider) {
+                            cx.notify();
+                            return;
+                        }
                         this.status = Status::Idle;
                         this.key.update(cx, |input, cx| input.set_text("", cx));
                     }
-                    Err(_) => this.status = Status::Invalid("Failed to remove API key.".into()),
+                    Err(_) if this.selected == Some(provider) => this.status = Status::Invalid("Failed to remove API key.".into()),
+                    Err(_) => {}
                 }
                 cx.notify();
             })
@@ -266,6 +292,10 @@ impl ProviderKeyDialog {
                 let has_key = self.has_key(id);
                 div()
                     .id(SharedString::from(format!("key-provider-{id}")))
+                    .role(gpui::Role::ListBoxOption)
+                    .aria_label(provider.name)
+                    .aria_selected(selected)
+                    .children(ui::inspect::mark(ui::inspect::Role::Row, || provider.name.into()))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -288,6 +318,8 @@ impl ProviderKeyDialog {
             .collect();
         div()
             .id("key-providers")
+            .role(gpui::Role::ListBox)
+            .aria_label("API key providers")
             .w(px(200.))
             .flex_none()
             .overflow_y_scroll()

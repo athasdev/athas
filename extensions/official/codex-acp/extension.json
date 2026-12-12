@@ -1,0 +1,31 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.agent.codex-acp",
+  "name": "Codex ACP",
+  "displayName": "Codex ACP",
+  "description": "Connect OpenAI Codex through the community ACP adapter alongside native Codex sessions.",
+  "version": "1.0.0",
+  "publisher": "Agent Client Protocol",
+  "categories": [
+    "Agent"
+  ],
+  "agents": [
+    {
+      "id": "codex-acp",
+      "name": "Codex ACP",
+      "binaryName": "codex-acp",
+      "description": "Connect OpenAI Codex through the community ACP adapter alongside native Codex sessions.",
+      "args": [],
+      "install": {
+        "runtime": "node",
+        "package": "@agentclientprotocol/codex-acp",
+        "version": "2.14.1",
+        "command": "codex-acp"
+      }
+    }
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agentclientprotocol/codex-acp"
+  }
+}

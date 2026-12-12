@@ -563,8 +563,11 @@ impl Element for ScrollbarBar {
             window.request_animation_frame();
         }
         let always = self.always || cx.try_global::<AlwaysShowScrollbars>().is_some_and(|always| always.0);
-        if hovered || dragging || recently_scrolled || always {
-            let widened = dragging || hitbox.is_hovered(window);
+        // The bar may ride beside the area it scrolls rather than over it (a transcript's bar
+        // runs down the session's edge), so the pointer reaching the thumb is its own reason to
+        // draw it: otherwise it could not be grabbed.
+        let widened = dragging || hitbox.is_hovered(window);
+        if hovered || dragging || recently_scrolled || always || widened {
             let (rest, active) = thumb_colors(dark);
             let width = if widened { px(8.) } else { px(4.) };
             let thumb = Bounds::new(
