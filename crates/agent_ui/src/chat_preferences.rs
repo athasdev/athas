@@ -205,6 +205,17 @@ impl SessionView {
         }
         let timeout = cx.background_executor().timer(crate::codex::CATALOG_TIMEOUT);
         self.codex_models_error = None;
+        // Which models Codex offers is its build's business, so the same open menu checks
+        // whether a newer build is published. It answers on its own time; the menu refreshes.
+        cx.spawn(async move |this, cx| {
+            cx.background_spawn(async { crate::codex::check_update() }).await;
+            this.update(cx, |this, cx| {
+                this.refresh_open_preferences_menu(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         self.refreshing_codex_models = Some(cx.spawn(async move |this, cx| {
             use futures::FutureExt as _;
             let answer = {
@@ -318,6 +329,7 @@ impl SessionView {
 
     /// The Agent settings menu (`ChatPreferencesMenu`).
     pub(crate) fn open_preferences_menu(&mut self, position: Point<Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.skills = None;
         self.load_skills(cx);
         if self.transcript.config_options.iter().any(|option| option.category.as_deref() == Some("model")) {
             self.refresh_codex_models(false, cx);
@@ -355,8 +367,48 @@ impl SessionView {
         let empty = self.transcript.entries.is_empty();
         let agent_item = MenuItem::new("Agent").trailing_text(agent).submenu(self.agent_choice_entries(!empty, cx));
         let mut entries = vec![MenuEntry::Label("Session".into()), MenuEntry::Item(agent_item)];
+        // Being behind is about the agent, so it sits under the Agent row rather than between
+        // the session's own settings.
+        entries.extend(self.update_entry(cx));
         entries.extend(self.preferences_entries(cx));
         entries
+    }
+
+    /// The one row that says the session's agent is behind: `Update <agent>`, and what is
+    /// installed against what is out. Same shape either way; only what pressing it does
+    /// differs, because an agent Athas installed is Athas's to replace and the user's is not.
+    fn update_entry(&self, cx: &mut Context<Self>) -> Option<MenuEntry> {
+        let row = |name: &str, installed: Option<String>, latest: &str| {
+            let versions = match installed {
+                Some(installed) => format!("{installed} → {latest}"),
+                None => latest.to_string(),
+            };
+            MenuItem::new(format!("Update {name}")).icon(IconName::Download).trailing_text(versions)
+        };
+        if crate::codex::is_codex(&self.info.agent) {
+            let update = crate::codex::update_available()?;
+            // Codex is the user's own install: the row opens a terminal with the command that
+            // replaces it, rather than installing over it.
+            let command = crate::codex::update_command();
+            let cwd = self.info.cwd.clone();
+            let item = row(crate::codex::NAME, Some(update.installed), &update.latest)
+                .keywords(command.clone())
+                .on_select(move |_, cx| workbench_api::run_in_terminal(cx, command.clone(), cwd.clone()));
+            return Some(MenuEntry::Item(item));
+        }
+        if crate::builtin::is_builtin(&self.info.agent) {
+            return None;
+        }
+        let id = crate::acp::agents::catalog_id(&self.info.agent).to_string();
+        let registry = crate::agent_registry::AgentRegistry::global(cx);
+        let crate::agent_registry::InstallState::Managed { version, update: Some(update) } = registry.read(cx).state(&id) else {
+            return None;
+        };
+        let item = row(&self.agent_name(), version, &update).on_select(move |_, cx| {
+            let registry = crate::agent_registry::AgentRegistry::global(cx);
+            registry.update(cx, |registry, cx| registry.install(&id, cx));
+        });
+        Some(MenuEntry::Item(item))
     }
 
     fn preferences_entries(&mut self, cx: &mut Context<Self>) -> Vec<MenuEntry> {

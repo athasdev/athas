@@ -268,6 +268,22 @@ pub fn install_package(
     Ok(manifest)
 }
 
+pub(crate) fn resolve_skill_files(manifest: &mut ExtensionManifest, base: Option<&str>, folder: &str) -> Result<()> {
+    for skill in manifest.skills.iter_mut().chain(&mut manifest.contributes.skills) {
+        if skill.content.is_some() {
+            continue;
+        }
+        let base = base.context("skill instructions unavailable offline")?.trim_end_matches('/');
+        let url = skill.registry_url(base, folder).context("invalid registry skill path")?;
+        let text = get_text(&url)?;
+        if text.trim_start().starts_with('<') {
+            bail!("expected Markdown at {url}");
+        }
+        skill.content = Some(text);
+    }
+    manifest.validate()
+}
+
 /// Installs an extension that has no package: its manifest is all there is.
 pub fn install_manifest(dir: &Path, manifest: &ExtensionManifest) -> Result<()> {
     validate_extension_id(&manifest.id)?;

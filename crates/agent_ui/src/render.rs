@@ -218,6 +218,7 @@ impl Render for SessionView {
             .child(self.render_session_drop_hint(cx))
             .children(self.render_effort_popover(cx))
             .children(self.render_quote_card(window, cx))
+            .children(self.render_image_preview(cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .children(self.render_sandbox_confirm(cx))
     }
@@ -587,15 +588,26 @@ impl SessionView {
         let chips: Vec<AnyElement> = message
             .attachments
             .iter()
-            .map(|path| {
+            .enumerate()
+            .map(|(position, path)| {
                 let label = path.to_string_lossy();
-                let (icon, label) = match label.strip_prefix('@') {
-                    Some(session) => (IconName::ChatBubbleText, session.to_string()),
-                    None if label.starts_with('/') && !label[1..].contains('/') => (IconName::BookOpen, label.into_owned()),
-                    None if mentions::image_media_type(path).is_some() && !path.is_absolute() => (IconName::Image, label.into_owned()),
-                    None => (IconName::File, path.file_name().map_or_else(|| label.to_string(), |name| name.to_string_lossy().into_owned())),
+                // A session and a skill are not files; everything else is one the chip opens.
+                let (icon, label, file) = match label.strip_prefix('@') {
+                    Some(session) => (IconName::ChatBubbleText, session.to_string(), false),
+                    None if label.starts_with('/') && !label[1..].contains('/') => (IconName::BookOpen, label.into_owned(), false),
+                    None if mentions::image_media_type(path).is_some() && !path.is_absolute() => (IconName::Image, label.into_owned(), true),
+                    None => (IconName::File, path.file_name().map_or_else(|| label.to_string(), |name| name.to_string_lossy().into_owned()), true),
                 };
-                attachment_chip(icon, label, cx).into_any_element()
+                let chip = attachment_chip(icon, label.clone(), cx);
+                if !file {
+                    return chip.into_any_element();
+                }
+                let path = path.clone();
+                chip.id(SharedString::from(format!("prompt-attachment-{index}-{position}")))
+                    .cursor_pointer()
+                    .tooltip(ui::Tooltip::text(format!("Open {label}")))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_location(path.clone(), None, cx)))
+                    .into_any_element()
             })
             .collect();
         let thumbnails: Vec<AnyElement> = message
@@ -613,9 +625,13 @@ impl SessionView {
                         .rounded(metrics::radius_md())
                         .border_1()
                         .border_color(colors.border)
-                        .child(gpui::img(decoded).size_full().object_fit(gpui::ObjectFit::Cover))
+                        .child(gpui::img(decoded.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_image_preview(format!("Attached image {}", position + 1), decoded.clone(), cx)
+                        }))
                         .anchored_tooltip({
-                            let text: SharedString = format!("Attached image {}", position + 1).into();
+                            let text: SharedString = format!("Attached image {} — click to open", position + 1).into();
                             move || ui::Tooltip::new(text.clone())
                         })
                         .into_any_element(),
@@ -1722,7 +1738,7 @@ impl SessionView {
     fn render_agent_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = colors(cx);
         match &self.agent {
-            AgentState::NotInstalled { name, .. } => Some(
+            AgentState::NotInstalled { title, hint, .. } => Some(
                 div()
                     .flex()
                     .items_center()
@@ -1738,8 +1754,8 @@ impl SessionView {
                             .flex_col()
                             .gap(px(2.))
                             .min_w_0()
-                            .child(div().font_weight(typography::MEDIUM).child(format!("{name} is not installed")))
-                            .child(div().text_color(colors.muted_foreground).child("Install it from Integrations, or pick another agent.")),
+                            .child(div().font_weight(typography::MEDIUM).child(title.clone()))
+                            .child(div().text_color(colors.muted_foreground).child(hint.clone())),
                     )
                     .child(div().flex_1())
                     .child(
@@ -2497,6 +2513,14 @@ impl SessionView {
         )
     }
 
+    /// The picture an attachment opens, when it is a pasted image: a chip of it is 16 pixels
+    /// wide, which is nothing to look at.
+    fn attachment_image(&self, attachment: &Attachment) -> Option<(String, std::sync::Arc<gpui::Image>)> {
+        let Attachment::Image { name, media_type, data } = attachment else { return None };
+        let image = self.thumbnail(&crate::thread::MessageImage { media_type: media_type.clone(), data: data.clone() })?;
+        Some((name.clone(), image))
+    }
+
     /// One attachment as a chip: what it is, and an × that takes it off. Files and tabs open on a
     /// click, as their chips do in a sent prompt.
     fn render_attachment_chip(
@@ -2540,7 +2564,10 @@ impl SessionView {
                             this.remove_attachments(&indices, cx);
                         })),
                 )
-                .when_some(open, |this, open| this.on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(open, |this, open| this.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(self.attachment_image(attachment), |this, (name, image)| {
+                    this.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_image_preview(name.clone(), image.clone(), cx)))
+                })
                 .into_any_element(),
         )
     }
@@ -2592,7 +2619,10 @@ impl SessionView {
                             this.remove_attachments(&indices, cx);
                         })),
                 )
-                .when_some(open, |this, open| this.on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(open, |this, open| this.cursor_pointer().on_click(move |_: &ClickEvent, _, cx| open(cx)))
+                .when_some(self.attachment_image(attachment), |this, (name, image)| {
+                    this.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_image_preview(name.clone(), image.clone(), cx)))
+                })
                 .into_any_element(),
         )
     }
@@ -2835,7 +2865,11 @@ impl SessionView {
             // Under the box: the model and where its commands run. They say how the next prompt
             // will be answered, which is not part of typing it.
             .when(!terminal_mode, |this| {
-                this.child(div().flex().flex_wrap().items_center().gap(px(2.)).px(px(2.)).children(self.render_pickers(cx)))
+                this.child(
+                    div().flex().items_center().gap(metrics::space_sm()).px(metrics::space_xs())
+                        .child(div().flex_1().min_w_0().flex().flex_wrap().items_center().gap(px(2.)).children(self.render_pickers(cx)))
+                        .children(self.usage_button.as_ref().map(|render| render(cx))),
+                )
             })
             .into_any_element()
     }
@@ -4111,8 +4145,8 @@ impl SessionView {
                 if hand_off && current == id {
                     return MenuEntry::Item(item.disabled(true));
                 }
-                MenuEntry::Item(item.on_select(move |_, cx| {
-                    view.update(cx, |this, cx| if hand_off { this.hand_off_to(&id, cx) } else { this.set_agent(id.clone(), cx) });
+                MenuEntry::Item(item.on_select(move |window, cx| {
+                    view.update(cx, |this, cx| if hand_off { this.hand_off_to(&id, window, cx) } else { this.set_agent(id.clone(), cx) });
                 }))
             })
             .collect();

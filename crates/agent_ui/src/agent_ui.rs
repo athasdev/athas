@@ -59,6 +59,7 @@ pub mod elicitation;
 pub mod extension_hooks;
 mod follow_ups;
 pub mod handoff;
+mod image_preview;
 pub mod history;
 pub mod hosted_usage;
 pub mod inline_edit;
@@ -149,10 +150,6 @@ pub enum SessionViewEvent {
     /// can go another way from there without losing this one. The transcript is the fork's own
     /// copy, already cut.
     Fork { title: String, transcript: Box<crate::thread::Transcript> },
-    /// Hand the conversation to another agent: a new session on `agent`, opened with `prompt`
-    /// (a brief of this one) written in its composer and not sent. This session is untouched --
-    /// an agent cannot take over a thread it has no history of (`crate::handoff`).
-    HandOff { agent: String, title: String, prompt: String },
 }
 
 /// Whether a session can start `agent` on this machine: Athas Agent always, another once its
@@ -186,6 +183,8 @@ pub fn init(cx: &mut App) {
     ui::bind_keys_once(cx, "agent_ui", review::view::bind_keys);
     ui::bind_keys_once(cx, "agent_ui_message_search", message_search::bind_keys);
     ui::bind_keys_once(cx, "agent_ui_selection", selection::bind_keys);
+    // The skills search field advertises ⌘F; nothing bound it.
+    ui::bind_keys_once(cx, "agent_ui_skills", skills::view::bind_keys);
     keymap::register(cx, "ai.searchMessages", message_search::SearchMessages);
     dev_servers::track_typing(cx);
     tool_groups::mark_app_started();

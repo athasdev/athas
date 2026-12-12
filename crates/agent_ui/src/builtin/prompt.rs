@@ -108,6 +108,16 @@ pub fn system_prompt(mode: Mode, root: Option<&Path>, user_rules: &str) -> Strin
     system_prompt_for(mode, root, user_rules, &RequestContext::default())
 }
 
+/// What a subagent is told: it works on its own, on whichever model was picked for it, and the
+/// agent that asked sees nothing of it but the last thing it says.
+pub fn subagent_prompt(root: Option<&Path>, user_rules: &str) -> String {
+    let mut prompt = system_prompt(Mode::Ask, root, user_rules);
+    prompt.push_str(
+        "\n\nSUBAGENT: Another agent handed you this task and reads only your final message.\n- You cannot ask anything back, and there is no second turn: answer with what you can find\n- You read and search the project; you change nothing and run nothing\n- Finish with the answer itself -- what you found, the files and lines it is in, and what is still unknown\n- Say so plainly when the project does not hold the answer, rather than guessing",
+    );
+    prompt
+}
+
 pub fn system_prompt_for(mode: Mode, root: Option<&Path>, user_rules: &str, context: &RequestContext) -> String {
     let mut prompt = String::from(
         "You are Athas Agent, an expert coding assistant built into the Athas code editor. You work in the user's project with the tools offered in this session.",

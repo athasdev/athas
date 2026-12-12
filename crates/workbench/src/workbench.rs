@@ -21,7 +21,6 @@ mod menu_model;
 mod menus;
 mod agent_commands;
 mod more_commands;
-mod project_dashboard;
 mod navigation;
 mod dock;
 #[cfg(not(target_family = "wasm"))]
@@ -541,7 +540,6 @@ pub struct Workbench {
     pub(crate) pending_selections: std::collections::HashMap<String, crate::agent_commands::PendingSelection>,
     /// What a session opens with written in its composer, by session id: the brief a handover
     /// to another agent carries over.
-    pub(crate) pending_prompts: std::collections::HashMap<String, String>,
     /// Outside sessions to take over once their view exists: the agent's session id and when the
     /// agent last touched it (Unix ms, 0 when unknown).
     pub(crate) pending_imports: std::collections::HashMap<String, (String, u64)>,
@@ -818,7 +816,6 @@ impl Workbench {
             lsp_subscriptions: Vec::new(),
             session_panes: Default::default(),
             pending_selections: Default::default(),
-            pending_prompts: Default::default(),
             pending_imports: Default::default(),
             pending_session_focus: None,
             account_menu: None,
@@ -927,6 +924,22 @@ impl Workbench {
         self.state.limit_tabs(max_tabs, |tab| {
             open.iter().any(|(group, open)| open == tab && dirty.contains(&centre_views::view_key(*group, tab)))
         });
+        // A window with no tabs has nothing to do with itself: the session ⌘N would have
+        // started takes the place of the last tab to close, so closing everything lands on a
+        // new session rather than on an empty centre.
+        let emptied = front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
+        if emptied && self.onboarding.is_none() && self.tool_available(SidebarView::Agents, cx) {
+            let project = self.state.active_project.clone();
+            let weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                weak.update(cx, |this, cx| {
+                    if this.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty()) {
+                        this.start_session(project, cx);
+                    }
+                })
+                .ok();
+            });
+        }
         self.save_soon(cx);
         self.publish_projects(cx);
         cx.notify();
@@ -2605,6 +2618,14 @@ impl Workbench {
                     .into(),
             );
         }
+        entries.push(
+            MenuItem::new("Archived")
+                .icon(ui::IconName::Archive)
+                .on_select(move |window, cx| {
+                    weak.update(cx, |this, cx| this.toggle_secondary(crate::secondary::Secondary::Archived, window, cx)).ok();
+                })
+                .into(),
+        );
         entries
     }
 
@@ -2612,18 +2633,7 @@ impl Workbench {
         let weak = cx.weak_entity();
         let Some(project) = self.state.project(id).cloned() else { return Vec::new() };
         let path = project.path.clone();
-        let mut entries: Vec<MenuEntry> = vec![
-            MenuItem::new("Open dashboard")
-                .icon(ui::IconName::Folder)
-                .on_select({
-                    let weak = weak.clone();
-                    let id = id.clone();
-                    move |_, cx| {
-                        weak.update(cx, |this, cx| this.update_state(cx, |state| state.open_project_dashboard(&id))).ok();
-                    }
-                })
-                .into(),
-        ];
+        let mut entries: Vec<MenuEntry> = Vec::new();
         if !project.is_remote() && self.platform != Platform::Web {
             let path = path.clone();
             entries.push(

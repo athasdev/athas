@@ -150,7 +150,12 @@ impl SessionView {
             let composer = self.composer.read(cx);
             (composer.text().to_string(), composer.cursor())
         };
-        let completion = match mentions::trigger(&text, cursor) {
+        let trigger = mentions::trigger(&text, cursor);
+        if !matches!(trigger, Some(Trigger::Slash { .. })) && self.completion.as_ref().is_some_and(|menu| matches!(menu.trigger, Trigger::Slash { .. })) {
+            self.skills = None;
+            self.loading_skills = None;
+        }
+        let completion = match trigger {
             Some(trigger @ Trigger::Mention { .. }) => {
                 self.load_project_files(cx);
                 self.load_saved_sessions(cx);
@@ -617,6 +622,7 @@ impl SessionView {
             this.update(cx, |this, cx| {
                 this.skills = Some(Arc::new(skills));
                 this.loading_skills = None;
+                this.refresh_open_preferences_menu(cx);
                 if this.completion.is_some() || this.composer.read(cx).text().contains('/') {
                     this.update_completion(cx);
                 }

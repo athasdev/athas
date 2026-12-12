@@ -1,10 +1,4 @@
 //! The secondary column beside the sidebar, and the lists that open in it.
-//!
-//! Usage and Accounts were menus, and Archived was a section the sidebar unfolded. A menu is the wrong shape for a list you read, compare and act on, and
-//! three different shapes for three rows of the same footer is three things to learn. They are
-//! one shape now: [`panel`] builds every one of them from the same parts, in the same order —
-//! an island, a `pane_header` with a `PaneTitle` and `pane_actions`, an optional row of filters,
-//! a hairline, then the body.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 use theme::ActiveTheme;
@@ -16,7 +10,6 @@ use crate::Workbench;
 
 /// What the one secondary column is showing.
 pub(crate) enum Secondary {
-    Usage,
     Accounts,
     Archived,
     /// One of the Source Control footer's lists: History, stashes, remotes or tags. They opened
@@ -36,7 +29,6 @@ impl Secondary {
     /// The footer row that opens it, for the row to light up while it is open.
     pub(crate) fn row_id(&self) -> &'static str {
         match self {
-            Secondary::Usage => "sessions-usage",
             Secondary::Accounts => "sessions-accounts",
             Secondary::Archived => "sessions-archived",
             Secondary::Git(section) => section.row_id(),
@@ -105,11 +97,6 @@ pub(crate) fn list(id: &'static str, rows: Vec<AnyElement>, empty: EmptyState, s
     ui::faded_scroll(body, scroll, ui::sidebar_fade_plane(cx)).flex_1().into_any_element()
 }
 
-/// A heading between groups of rows.
-pub(crate) fn group(label: impl Into<gpui::SharedString>, cx: &Context<Workbench>) -> AnyElement {
-    heading(label, cx.theme().colors.subtle_foreground)
-}
-
 fn heading(label: impl Into<gpui::SharedString>, colour: gpui::Hsla) -> AnyElement {
     div()
         .flex_none()
@@ -141,15 +128,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether a footer row's panel is the one open, so the row reads as pressed.
-    pub(crate) fn secondary_is(&self, row_id: &str) -> bool {
-        self.secondary.as_ref().is_some_and(|open| open.row_id() == row_id)
-    }
-
     /// The panel the column draws, whichever list is open.
     pub(crate) fn render_secondary_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match self.secondary.as_ref()? {
-            Secondary::Usage => Some(self.render_usage_panel(cx)),
             Secondary::Accounts => Some(self.render_accounts_panel(cx)),
             Secondary::Archived => Some(self.render_archived_panel(cx)),
             Secondary::Git(section) => self.render_git_panel_section(*section, cx),
@@ -159,9 +140,6 @@ impl Workbench {
         }
     }
 
-    /// Devices: every machine of this account's, each with all the sessions it syncs here. The
-    /// sidebar's footer opens it, as Usage, Accounts and Archived open theirs; the whole list is
-    /// here, already unfolded, because the column has the room the sidebar's section did not.
     #[cfg(not(target_family = "wasm"))]
     fn render_devices_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         use collaboration::device_list;
@@ -321,64 +299,6 @@ impl Workbench {
             _ => "github-releases-panel",
         };
         Some(panel(id, section.title(), None, body.actions, body.filters, list(id, body.rows, body.empty, &self.secondary_scroll, cx), cx))
-    }
-
-    /// Usage: what each account has left this period, then what the sessions open now have spent.
-    fn render_usage_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let allowances = crate::agent_usage::rows(cx);
-        let spend = self.session_spend(cx);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if !allowances.is_empty() {
-            rows.push(group("Left this period", cx));
-            for row in &allowances {
-                let url = row.url.clone();
-                let mut item = SidebarListItem::new(gpui::SharedString::from(format!("usage-{}", row.label)), row.label)
-                    .leading(Icon::new(row.icon).size(IconSize::XSmall).color(colors.subtle_foreground))
-                    .trailing(row.value.clone());
-                if !row.detail.is_empty() {
-                    item = item.description(row.detail.clone());
-                }
-                rows.push(match url.is_empty() {
-                    true => item.into_any_element(),
-                    false => item.on_click(move |_, _, cx| cx.open_outbound(&url)).into_any_element(),
-                });
-            }
-        }
-        if !spend.is_empty() {
-            rows.push(group("Spent by the sessions open now", cx));
-            for agent in &spend {
-                rows.push(
-                    SidebarListItem::new(gpui::SharedString::from(format!("spend-{}", agent.id)), agent.name.clone())
-                        .leading(agent_ui::model_vendor::agent_mark(&agent.id, px(12.), colors.subtle_foreground))
-                        .description(agent.detail())
-                        .trailing(agent.value())
-                        .into_any_element(),
-                );
-            }
-        }
-        let billing = account::urls(cx).billing();
-        let actions = vec![
-            Button::icon("usage-billing", IconName::CreditCard)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .tooltip("Plan & Billing")
-                .on_click(move |_, _, cx| cx.open_outbound(&billing))
-                .into_any_element(),
-            Button::icon("usage-ai-settings", IconName::Sparkle)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .tooltip("AI settings")
-                .on_click(cx.listener(|this, _, window, cx| this.open_settings_page(Some("ai"), window, cx)))
-                .into_any_element(),
-        ];
-        let empty = EmptyState::new("Nothing to show")
-            .icon(IconName::Activity)
-            .message("No account here publishes an allowance, and no session open now has said what it spent.");
-        panel(
-            "usage-panel",
-            "Usage",
-            None, actions, None, list("usage-list", rows, empty, &self.secondary_scroll, cx), cx)
     }
 
     /// Accounts: the Athas account, GitHub, the agents installed here and the providers with a

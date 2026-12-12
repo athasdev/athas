@@ -83,7 +83,7 @@ mod tests {
     use crate::catalog::Catalog;
 
     fn all_languages() -> Vec<LanguageDefinition> {
-        Catalog::bundled().entries().iter().flat_map(|entry| LanguageDefinition::from_manifest(&entry.manifest)).collect()
+        Catalog::fixture().entries().iter().flat_map(|entry| LanguageDefinition::from_manifest(&entry.manifest)).collect()
     }
 
     #[test]

@@ -242,6 +242,62 @@ fn a_declined_deletion_keeps_the_file() {
 }
 
 #[test]
+fn a_subagent_answers_on_its_own_model_and_reports_back() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("parse.rs"), "fn parse() {}\n").unwrap();
+    let server = MockServer::start();
+    server.push(MockResponse::openai_tool_call("c1", "run_agent", json!({ "prompt": "Where is the parser?", "description": "Find the parser" })));
+    // The subagent's own turn, on the same endpoint: it reads, then answers once.
+    server.push(MockResponse::openai_tool_call("s1", "read_file", json!({ "path": "parse.rs" })));
+    server.push(MockResponse::openai_text("The parser is in parse.rs."));
+    server.push(MockResponse::openai_text("Done."));
+
+    let run = run(project.path(), &server, "Ask someone about the parser", &[]);
+    assert_eq!(run.stop, acp::StopReason::EndTurn);
+    assert!(run.asked.is_empty(), "a subagent reads only, so it asks nothing of the user");
+
+    // One step in the transcript, drawn as the subagent it started.
+    let calls = tool_calls(&run.transcript);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].title, "Find the parser");
+    let subagent = calls[0].subagent().expect("the step says it started a subagent");
+    assert_eq!(subagent.kind, "test-model");
+    assert_eq!(subagent.prompt, "Where is the parser?");
+    assert_eq!(subagent.description.as_deref(), Some("Find the parser"));
+    assert!(matches!(calls[0].content.first(), Some(ToolContent::Text { text }) if text == "The parser is in parse.rs."));
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    let offered: Vec<&str> = requests[0].body["tools"].as_array().unwrap().iter().filter_map(|tool| tool["function"]["name"].as_str()).collect();
+    assert!(offered.contains(&"run_agent"));
+    // The subagent is told it works alone, and is given the reading tools and nothing else.
+    let system = requests[1].body["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("SUBAGENT"), "{system}");
+    let mut sub_tools: Vec<&str> = requests[1].body["tools"].as_array().unwrap().iter().filter_map(|tool| tool["function"]["name"].as_str()).collect();
+    sub_tools.sort_unstable();
+    assert_eq!(sub_tools, ["list_files", "read_file", "search_files"]);
+    assert_eq!(requests[1].body["messages"].as_array().unwrap().len(), 2, "the subagent sees the task and nothing of the conversation");
+    // What it found goes back to the agent that asked, as that call's result.
+    let report = requests[3].body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert_eq!(report, "The parser is in parse.rs.");
+}
+
+#[test]
+fn a_subagent_can_only_be_asked_for_a_model_the_session_can_reach() {
+    let project = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    server.push(MockResponse::openai_tool_call("c1", "run_agent", json!({ "prompt": "Look around", "model": "openai::gpt-9" })));
+    server.push(MockResponse::openai_text("Asked for one that is not there."));
+
+    let run = run(project.path(), &server, "Ask gpt-9", &[]);
+    let calls = tool_calls(&run.transcript);
+    assert_eq!(calls[0].status, ToolStatus::Failed);
+    let refused = server.requests()[1].body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(refused.contains("There is no model openai::gpt-9"), "{refused}");
+    assert!(refused.contains("custom::test-model"), "{refused}");
+}
+
+#[test]
 fn provider_failures_end_the_turn_with_their_message() {
     let project = tempfile::tempdir().unwrap();
     let server = MockServer::start();

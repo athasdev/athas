@@ -2,9 +2,9 @@
 //!
 //! An agent cannot be swapped under a thread that is already running: the one that answered
 //! keeps its own history, and the next one has none of it. What can be done honestly is the
-//! handover -- a new session on the agent the user picks, opened with a brief of what came
-//! before already written in its composer. Nothing is sent until the user sends it, and the
-//! conversation it came from is left exactly as it was.
+//! handover -- the session stays in the tab it is in and moves onto the agent the user picks,
+//! with a brief of what came before written into its composer. Nothing is sent until the user
+//! sends it, and the thread on screen is left exactly as it was.
 
 use std::path::Path;
 
@@ -111,13 +111,6 @@ pub fn brief(transcript: &Transcript, from_agent: &str, cwd: Option<&Path>) -> S
     parts.join("\n\n")
 }
 
-/// What a handover is called: the conversation's own title, so the two read as the same work
-/// on two agents.
-pub fn title(title: &str, agent: &str) -> String {
-    let base = title.trim();
-    if base.is_empty() { format!("Handed to {agent}") } else { format!("{base} → {agent}") }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,11 +166,5 @@ mod tests {
         assert!(brief.starts_with("Picking up a conversation from Claude Agent."));
         assert!(!brief.contains("The project is"));
         assert!(!brief.contains("## What was asked"));
-    }
-
-    #[test]
-    fn a_handover_is_titled_after_the_conversation() {
-        assert_eq!(title("Polar billing", "Claude Agent"), "Polar billing → Claude Agent");
-        assert_eq!(title("  ", "Codex"), "Handed to Codex");
     }
 }

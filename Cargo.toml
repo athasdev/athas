@@ -54,6 +54,7 @@ ureq = { version = "3.5", default-features = false }
 url = "2.5"
 uuid = "1.0"
 walkdir = "2.5.0"
+web-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-time = "1"

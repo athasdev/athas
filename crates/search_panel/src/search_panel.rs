@@ -7,6 +7,9 @@ mod query;
 #[cfg(not(target_family = "wasm"))]
 mod remote;
 mod replace;
+mod sessions;
+pub use sessions::SearchSession;
+use sessions::Scope;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -25,7 +28,7 @@ use gpui::{
 use multibuffer::{Entry, Multibuffer, OpenHandler, Section, Tone};
 use theme::ActiveTheme;
 use ui::{
-    Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, InputAppearance, TextInput,
+    Button, ButtonSize, ButtonVariant, EmptyState, IconName, InputAppearance, TextInput,
     TextInputEvent, metrics, typography,
 };
 
@@ -40,6 +43,7 @@ use query::SearchOptions;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SearchEvent {
+    OpenSession(String),
     /// Open a result: the file, at a 1-based line.
     /// A file at a 1-based line and, for a match, its 1-based character column.
     OpenFile { path: PathBuf, line: Option<u32>, column: Option<u32> },
@@ -59,6 +63,8 @@ const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 /// meaning the same result while later pages arrive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
+    Session(usize),
+    Recent(usize),
     Match(usize, usize),
 }
 
@@ -77,6 +83,12 @@ struct Notice {
 }
 
 pub struct SearchView {
+    scope: Scope,
+    recent: Vec<PathBuf>,
+    recent_scroll: gpui::UniformListScrollHandle,
+    sessions: Vec<SearchSession>,
+    hits: Vec<usize>,
+    session_scroll: gpui::UniformListScrollHandle,
     roots: Vec<PathBuf>,
     focus_handle: FocusHandle,
     index: Arc<engine::Index>,
@@ -132,7 +144,8 @@ impl SearchView {
         let input = |placeholder: &'static str, appearance, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| TextInput::new(window, cx).placeholder(placeholder).appearance(appearance))
         };
-        let query_input = input("Search in files...", InputAppearance::Bare, window, cx);
+        let query_input = cx.new(|cx| TextInput::new(window, cx)
+            .placeholder(Scope::All.placeholder()).appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let replace_input = input("Replace", InputAppearance::Field, window, cx);
         let include_input = input("Files to include", InputAppearance::Field, window, cx);
         let exclude_input = input("Files to exclude", InputAppearance::Field, window, cx);
@@ -179,6 +192,12 @@ impl SearchView {
         query_input.update(cx, |input, cx| input.focus(window, cx));
 
         let mut view = Self {
+            scope: Scope::All,
+            recent: Vec::new(),
+            recent_scroll: Default::default(),
+            sessions: Vec::new(),
+            hits: Vec::new(),
+            session_scroll: Default::default(),
             roots,
             focus_handle: cx.focus_handle(),
             index: engine::index(cx),
@@ -222,6 +241,8 @@ impl SearchView {
 
     /// Sets "Files to include", as Find in Folder does; the change searches again.
     pub fn set_include(&mut self, include: String, cx: &mut Context<Self>) {
+        self.details_visible = true;
+        self.set_scope(Scope::Files, cx);
         self.include_input.update(cx, |input, cx| input.set_text(include, cx));
     }
 
@@ -261,7 +282,8 @@ impl SearchView {
         self.source_task = None;
         let query = self.query(cx);
         self.regex_warning = query::regex_error(&query, self.options);
-        if query.is_empty() || self.roots.is_empty() {
+        self.filter_sessions(cx);
+        if self.scope == Scope::Sessions || query.is_empty() || self.roots.is_empty() {
             self.search_task = None;
             self.files.clear();
             self.searched_query.clear();
@@ -436,17 +458,19 @@ impl SearchView {
     }
 
     /// The matches in order, skipping collapsed files: what the arrow keys step through.
-    fn match_rows(&self) -> Vec<Row> {
-        self.files
-            .iter()
-            .enumerate()
+    fn match_rows(&self, cx: &App) -> Vec<Row> {
+        let sessions = (0..self.visible_sessions(cx)).map(Row::Session);
+        if self.show_recent(cx) {
+            return sessions.chain((0..self.recent.len()).map(Row::Recent)).collect();
+        }
+        let files = self.files.iter().enumerate()
             .filter(|(index, _)| !self.multibuffer.is_collapsed(*index))
-            .flat_map(|(index, file)| (0..file.matches.len()).map(move |found| Row::Match(index, found)))
-            .collect()
+            .flat_map(|(index, file)| (0..file.matches.len()).map(move |found| Row::Match(index, found)));
+        sessions.chain(files).collect()
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.match_rows();
+        let rows = self.match_rows(cx);
         let Some(last) = rows.len().checked_sub(1) else { return };
         let next = match self.selected.and_then(|selected| rows.iter().position(|row| *row == selected)) {
             None if delta > 0 => 0,
@@ -459,8 +483,14 @@ impl SearchView {
 
     fn select(&mut self, row: Row, cx: &mut Context<Self>) {
         self.selected = Some(row);
-        let Row::Match(file, found) = row;
-        if let Some(&line) = self.match_lines.get(file).and_then(|lines| lines.get(found)) {
+        if let Row::Recent(index) = row {
+            self.recent_scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+        if let Row::Session(index) = row {
+            self.session_scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+        if let Row::Match(file, found) = row
+            && let Some(&line) = self.match_lines.get(file).and_then(|lines| lines.get(found)) {
             self.multibuffer.reveal_row(file, line);
         }
         let sections = self.files.iter().enumerate().map(|(index, file)| self.section(index, file)).collect();
@@ -480,6 +510,8 @@ impl SearchView {
     fn open_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected {
             Some(row) => self.activate(row, cx),
+            None if self.hits.is_empty() && self.show_recent(cx) => self.activate(Row::Recent(0), cx),
+            None if !self.hits.is_empty() => self.activate(Row::Session(0), cx),
             None => {
                 if let Some((file, line)) = self.target_match() {
                     self.activate(Row::Match(file, line), cx);
@@ -489,7 +521,21 @@ impl SearchView {
     }
 
     fn activate(&mut self, row: Row, cx: &mut Context<Self>) {
-        let Row::Match(file_index, match_index) = row;
+        let (file_index, match_index) = match row {
+            Row::Recent(index) => {
+                if let Some(path) = self.recent.get(index) {
+                    cx.emit(SearchEvent::OpenFile { path: path.clone(), line: None, column: None });
+                }
+                return;
+            }
+            Row::Session(index) => {
+                if let Some(&hit) = self.hits.get(index) {
+                    cx.emit(SearchEvent::OpenSession(self.sessions[hit].id.clone()));
+                }
+                return;
+            }
+            Row::Match(file, found) => (file, found),
+        };
         let Some(file) = self.files.get(file_index) else { return };
         let Some(found) = file.matches.get(match_index) else { return };
         // In UTF-16 units, as the editor's go-to reads columns (an emoji counts two).
@@ -645,6 +691,7 @@ impl SearchView {
             return Some((format!("Invalid regular expression: {warning}").into(), true));
         }
         match &self.phase {
+            _ if self.scope == Scope::Sessions => Some((format!("{} {}", self.hits.len(), if self.hits.len() == 1 { "session" } else { "sessions" }).into(), false)),
             Phase::Idle => None,
             Phase::Indexing => Some(("Indexing…".into(), false)),
             Phase::Searching if self.searchable_files > 0 => Some((
@@ -665,23 +712,21 @@ impl SearchView {
             Button::icon(id, icon).size(ButtonSize::Small).active(active).tooltip(label)
         };
         let options = self.options;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(metrics::content_header())
-            .px(metrics::chrome_padding_inline())
-            .gap(metrics::chrome_gap())
-            .child(
-                Button::icon("search-details", if self.details_visible { IconName::ChevronDown } else { IconName::ChevronRight })
-                    .size(ButtonSize::Small)
-                    .tooltip(if self.details_visible { "Hide replace and filters" } else { "Show replace and filters" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.details_visible = !this.details_visible;
-                        cx.notify();
-                    })),
-            )
-            .child(Icon::new(IconName::Search).size(IconSize::Small).color(colors.subtle_foreground))
+        let tabs = ui::Tabs::new("search-scope", vec![
+            ui::TabsTrigger::new("all", "All").icon(IconName::Stack),
+            ui::TabsTrigger::new("files", "Files").icon(IconName::Files),
+            ui::TabsTrigger::new("sessions", "Sessions").icon(IconName::ChatBubbleText),
+        ], self.scope.key()).size(ui::TabsSize::Medium).natural()
+            .on_change(cx.listener(|this, value: &SharedString, window, cx| {
+                let scope = match value.as_ref() {
+                    "files" => Scope::Files,
+                    "sessions" => Scope::Sessions,
+                    _ => Scope::All,
+                };
+                this.set_scope(scope, cx);
+                this.query_input.update(cx, |input, cx| input.focus(window, cx));
+            }));
+        let field = div().flex().items_center().gap(metrics::space_sm())
             .child(div().flex_1().min_w_0().child(self.query_input.clone()))
             .when(has_query, |this| {
                 this.child(Button::icon("search-clear", IconName::X).size(ButtonSize::Small).tooltip("Clear search").on_click(
@@ -709,6 +754,17 @@ impl SearchView {
                         cx.listener(|this, _, _, cx| this.set_option(|options| options.use_regex ^= true, cx)),
                     )),
             )
+            .when(self.scope != Scope::Sessions, |row| row.child(
+                Button::icon("search-details", IconName::Sliders)
+                    .size(ButtonSize::Small)
+                    .active(self.details_visible).tooltip(if self.details_visible { "Hide replace and filters" } else { "Show replace and filters" })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.details_visible = !this.details_visible;
+                        cx.notify();
+                    })),
+            ));
+        let navigation = div().flex().items_center().gap(metrics::space_md()).child(tabs)
+            .child(div().flex_1())
             .children(self.status().map(|(status, warning)| {
                 div()
                     .flex_none()
@@ -719,7 +775,10 @@ impl SearchView {
                     .text_color(if warning { colors.warning } else { colors.subtle_foreground })
                     .child(status)
             }))
-            .child(files_toggle)
+            .when(self.scope != Scope::Sessions && !self.files.is_empty(), |row| row.child(files_toggle));
+        div().flex().flex_col().flex_none().gap(metrics::space_md())
+            .px(metrics::space_lg()).pt(metrics::space_lg()).pb(metrics::space_md())
+            .child(field).child(navigation)
     }
 
     fn render_details(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -832,6 +891,9 @@ impl SearchView {
         let centred = |state: EmptyState| div().flex().flex_1().items_center().justify_center().child(state).into_any_element();
         // A quiet line near the top, as the original's `EmptyState layout="sidebar"`.
         let top = |state: EmptyState| div().flex().flex_1().justify_center().py(px(24.)).child(state).into_any_element();
+        if self.show_recent(cx) {
+            return self.recent_results(cx);
+        }
         if self.roots.is_empty() {
             return centred(EmptyState::new("No project open").icon(IconName::Folder).message("Open a folder to search its files."));
         }
@@ -848,7 +910,7 @@ impl SearchView {
                 Phase::Done => {
                     let filtered = !self.include_input.read(cx).text().is_empty() || !self.exclude_input.read(cx).text().is_empty();
                     let filters = if filtered { " with the current file filters" } else { "" };
-                    top(EmptyState::new("").message(format!("No results for \"{}\"{filters}.", self.searched_query)))
+                    top(EmptyState::new("").message(format!("No file results for \"{}\"{filters}.", self.searched_query)))
                 }
             };
         }
@@ -1102,7 +1164,7 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Render for SearchView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         div()
             .id("search-view")
@@ -1118,7 +1180,7 @@ impl Render for SearchView {
             .bg(colors.background)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_toolbar(cx))
-            .when(self.details_visible, |this| this.child(self.render_details(cx)))
+            .children(ui::disclosure("search-filters", self.details_visible && self.scope != Scope::Sessions, self.render_details(cx).into_any_element(), window, cx))
             .child(div().flex_none().h(px(1.)).bg(colors.divider))
             .children(self.render_banner(cx))
             .child(
@@ -1131,7 +1193,8 @@ impl Render for SearchView {
                     .min_h_0()
                     .min_w_0()
                     .pt(px(4.))
-                    .child(self.render_body(cx)),
+                    .children(self.session_results(cx))
+                    .when(self.show_files(cx), |area| area.child(self.render_body(cx))),
             )
     }
 }

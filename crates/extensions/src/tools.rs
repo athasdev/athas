@@ -247,7 +247,7 @@ mod tests {
     use crate::catalog::Catalog;
 
     fn manifest(id: &str) -> std::sync::Arc<ExtensionManifest> {
-        Catalog::bundled().get(id).unwrap().manifest.clone()
+        Catalog::fixture().get(id).unwrap().manifest.clone()
     }
 
     #[test]

@@ -464,6 +464,7 @@ fn boot(cx: &mut App, backend: Option<(PathBuf, Arc<Server>, Arc<Events>)>) {
     settings::init(cx, settings::load(None, None), None);
     account::init(cx);
     extensions::init(cx);
+    extensions::schedule_update_checks(cx);
     extensions_ui::init(cx);
     let appearance = workbench::appearance_of(cx.window_appearance());
     theme::init(cx, None, appearance, false);

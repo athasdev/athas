@@ -1,4 +1,4 @@
-//! What is left on the accounts the agents run on, for the Sessions sidebar's footer.
+//! What is left on the accounts the agents run on, for the composer.
 //!
 //! Two accounts can answer. The Athas account reports its included credit with the plan, so it
 //! costs nothing to read. GitHub answers for Copilot from `/copilot_internal/user` — see
@@ -11,11 +11,11 @@
 
 use agent_ui::hosted_usage::{self, Level};
 use gpui::{App, Global};
-use ui::{IconName, ProgressTone};
+use ui::{Button, ButtonSize, ButtonVariant, IconName, MenuEntry, MenuItem, OpenOutbound, ProgressTone};
 use workspace::now_ms;
 
 /// How long Copilot's allowance is shown before it is asked for again. It moves per request, but
-/// the footer is ambient — a minute of staleness is cheaper than a request per render.
+/// the composer is ambient — a minute of staleness is cheaper than a request per render.
 const COPILOT_TTL_MS: u64 = 5 * 60 * 1000;
 
 /// When it was last asked for, and the answer (`None` once a request came back empty).
@@ -24,7 +24,7 @@ struct CopilotAllowance(u64, Option<github_panel::copilot::CopilotAllowance>);
 
 impl Global for CopilotAllowance {}
 
-/// One account's standing, as the footer draws it.
+/// One account's standing, as the composer draws it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageRow {
     pub id: &'static str,
@@ -136,8 +136,8 @@ fn copilot_allowance(cx: &mut App) -> Option<github_panel::copilot::CopilotAllow
     if asked_at == 0 || now_ms().saturating_sub(asked_at) > COPILOT_TTL_MS {
         // Mark the request before spawning it, so the next render does not start another.
         cx.default_global::<CopilotAllowance>().0 = now_ms();
-        // `rows` runs while the sidebar renders, so the request is started after it, as the
-        // sidebar's other background reads are.
+        // `rows` runs while the composer renders, so the request is started after it, as the
+        // app's other background reads are.
         cx.defer(move |cx| {
             let Some(fetch) = github_panel::copilot::allowance(cx) else { return };
             cx.spawn(async move |cx| {
@@ -156,20 +156,20 @@ fn copilot_allowance(cx: &mut App) -> Option<github_panel::copilot::CopilotAllow
     allowance
 }
 
-/// Sample rows the headless snapshot draws instead of live accounts, so the footer can be seen
+/// Sample rows the headless snapshot draws instead of live accounts, so the composer can be seen
 /// without signing in.
 #[derive(Default)]
 struct SampleUsage(Option<Vec<UsageRow>>);
 
 impl Global for SampleUsage {}
 
-/// Draws `rows` in the footer in place of the real accounts.
+/// Draws `rows` in the composer in place of the real accounts.
 pub fn set_sample_rows(rows: Vec<UsageRow>, cx: &mut App) {
     cx.set_global(SampleUsage(Some(rows)));
 }
 
-/// Every account with something to report, in the order the footer shows them. Empty when no
-/// account is connected, which is what keeps the footer out of the way.
+/// Every account with something to report, in the order the composer shows them. Empty when no
+/// account is connected, which is what keeps the composer out of the way.
 pub fn rows(cx: &mut App) -> Vec<UsageRow> {
     if let Some(sample) = cx.try_global::<SampleUsage>().and_then(|sample| sample.0.clone()) {
         return sample;
@@ -189,6 +189,63 @@ pub fn rows(cx: &mut App) -> Vec<UsageRow> {
         rows.extend(copilot_row(&allowance));
     }
     rows
+}
+
+pub(crate) fn usage_button(workbench: gpui::WeakEntity<crate::Workbench>, cx: &mut App) -> Button {
+    let button = Button::new("composer-usage", "Usage")
+        .size(ButtonSize::Small)
+        .variant(ButtonVariant::Ghost);
+    let button = match rows(cx).into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent)) {
+        Some(row) => button
+            .leading(ui::ProgressCircle::new(row.used_percent).tone(row.tone))
+            .secondary_label(format!("{} {:.0}%", row.label, row.used_percent)),
+        None => button.leading_icon(IconName::Activity),
+    };
+    button.on_click(move |event, window, cx| {
+        workbench.update(cx, |this, cx| {
+            let entries = this.usage_entries(cx);
+            let mut position = event.position();
+            position.y -= ui::metrics::control_sm();
+            this.show_menu("composer-usage", entries, position, gpui::Anchor::BottomRight, window, cx);
+        }).ok();
+    })
+}
+
+impl crate::Workbench {
+    pub(crate) fn usage_entries(&self, cx: &mut gpui::Context<Self>) -> Vec<MenuEntry> {
+        let mut entries = Vec::new();
+        let allowances = rows(cx);
+        if !allowances.is_empty() {
+            entries.push(MenuEntry::Label("Left this period".into()));
+            for row in allowances {
+                let item = MenuItem::new(row.label).icon(row.icon).description(row.detail).trailing_text(row.value);
+                entries.push(if row.url.is_empty() {
+                    item.disabled(true)
+                } else {
+                    item.external().on_select(move |_, cx| cx.open_outbound(&row.url))
+                }.into());
+            }
+            entries.push(MenuEntry::Separator);
+        }
+        entries.push(MenuEntry::Label("Open sessions".into()));
+        let spend = self.session_spend(cx);
+        if spend.is_empty() {
+            entries.push(MenuEntry::Text("No usage reported yet.".into()));
+        }
+        for agent in spend {
+            entries.push(MenuEntry::Text(format!("{} · {} · {}", agent.name, agent.value(), agent.detail()).into()));
+        }
+        let billing = account::urls(cx).billing();
+        let weak = cx.weak_entity();
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuItem::new("Plan & Billing").icon(IconName::CreditCard).external()
+            .on_select(move |_, cx| cx.open_outbound(&billing)).into());
+        entries.push(MenuItem::new("AI settings").icon(IconName::Sparkle)
+            .on_select(move |window, cx| {
+                weak.update(cx, |this, cx| this.open_settings_page(Some("ai"), window, cx)).ok();
+            }).into());
+        entries
+    }
 }
 
 #[cfg(test)]

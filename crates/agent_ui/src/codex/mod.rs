@@ -23,6 +23,112 @@ pub const NAME: &str = "Codex";
 pub const BINARY: &str = "codex";
 pub const ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
 pub const INSTALL_HINT: &str = "npm install -g @openai/codex";
+/// The npm package the CLI is published as, for the update check.
+pub const PACKAGE: &str = "@openai/codex";
+/// How long a read of the newest published version stays fresh, as the agent catalog's own.
+pub const UPDATE_STALE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// What the Codex CLI on this machine is, and what npm publishes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodexUpdate {
+    pub installed: String,
+    pub latest: String,
+}
+
+/// What the last check found, so the menu and the settings page read it without waiting.
+static UPDATE: std::sync::Mutex<Option<Option<CodexUpdate>>> = std::sync::Mutex::new(None);
+/// What npm last said the newest version is. Only this is kept for an hour: which version is
+/// installed is read again every check, so updating Codex takes the row away at the next one.
+static PUBLISHED: std::sync::Mutex<Option<(web_time::Instant, Option<String>)>> = std::sync::Mutex::new(None);
+
+/// The newer published version of the CLI, when there is one. `None` until the check has run
+/// (`check_update`), and `None` when Codex is already current: nothing is read here.
+pub fn update_available() -> Option<CodexUpdate> {
+    UPDATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().flatten()
+}
+
+/// The version `codex --version` printed, as a number alone ("codex-cli 0.163.0" -> "0.163.0").
+pub fn version_number(printed: &str) -> Option<String> {
+    crate::acp::agents::version_number(printed)
+}
+
+/// The command that updates the CLI, read from where this machine's copy is installed: Codex is
+/// the user's own program, not one Athas installs, so the app says what to run rather than
+/// running it (`npm install -g` unless it came from bun or pnpm).
+pub fn update_command_for(binary: Option<&std::path::Path>) -> String {
+    let path = binary.map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    if path.contains("/.bun/") {
+        format!("bun add -g {PACKAGE}")
+    } else if path.contains("/pnpm/") || path.contains("/.pnpm") {
+        format!("pnpm add -g {PACKAGE}")
+    } else {
+        format!("npm install -g {PACKAGE}")
+    }
+}
+
+/// The command that updates the copy this machine runs.
+pub fn update_command() -> String {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        update_command_for(resolve().as_deref())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        update_command_for(None)
+    }
+}
+
+/// The web build runs no local CLI, so there is nothing to be behind.
+#[cfg(target_family = "wasm")]
+pub fn check_update() {}
+
+/// Reads which version is installed and what npm publishes, and remembers what it found for
+/// `update_available`. Blocking: this runs on a background thread.
+#[cfg(not(target_family = "wasm"))]
+pub fn check_update() {
+    let update = read_update();
+    *UPDATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(update);
+}
+
+/// The newest published version, read at most once an hour: it is the slow half of the check
+/// and it is the same answer for everyone.
+#[cfg(not(target_family = "wasm"))]
+fn latest_published() -> Option<String> {
+    {
+        let read = PUBLISHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, latest)) = read.as_ref()
+            && at.elapsed() < UPDATE_STALE
+        {
+            return latest.clone();
+        }
+    }
+    let tools = crate::agent_registry::Tools::find(&crate::acp::agents::search_path());
+    // npm first, so a machine pointed at its own registry is asked about that one; a machine
+    // with only bun has no `npm view` to run, so the registry is read over HTTPS instead.
+    let latest = tools
+        .node_manager()
+        .and_then(|(manager, _)| crate::agent_registry::npm_latest(&manager, PACKAGE, "*", None))
+        .or_else(published_version);
+    *PUBLISHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((web_time::Instant::now(), latest.clone()));
+    latest
+}
+
+/// What the npm registry itself says the newest version is, for a machine without npm.
+#[cfg(not(target_family = "wasm"))]
+fn published_version() -> Option<String> {
+    let url = format!("https://registry.npmjs.org/{PACKAGE}/latest");
+    let mut response = ureq::get(&url).call().ok()?;
+    let text = response.body_mut().with_config().limit(1 << 20).read_to_string().ok()?;
+    serde_json::from_str::<Value>(&text).ok()?.get("version").and_then(Value::as_str).filter(|version| !version.is_empty()).map(str::to_string)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn read_update() -> Option<CodexUpdate> {
+    let binary = resolve()?;
+    let installed = version_number(&probe::read_version(&binary)?)?;
+    let latest = latest_published()?;
+    (crate::agent_registry::version_cmp(&latest, &installed) == std::cmp::Ordering::Greater).then_some(CodexUpdate { installed, latest })
+}
 
 pub const OPEN_PULL_REQUEST_TOOL: &str = "athas_open_pull_request";
 pub const OPEN_ISSUE_TOOL: &str = "athas_open_issue";
@@ -187,23 +293,23 @@ pub(crate) fn apply_thread_settings(params: &mut Map<String, Value>, settings: &
     insert_optional(params, "serviceTier", settings.service_tier.as_ref());
 }
 
-pub(crate) fn apply_turn_settings(params: &mut Map<String, Value>, settings: &CodexSettings) {
+/// `default_model` is what Codex itself calls its default (`model/list`), for the collaboration
+/// mode, which carries the model again. A build's default model changes with every release, so
+/// it is read from the catalog rather than written down here.
+pub(crate) fn apply_turn_settings(params: &mut Map<String, Value>, settings: &CodexSettings, default_model: Option<&str>) {
     insert_optional(params, "model", settings.model.as_ref());
     insert_optional(params, "effort", settings.effort.as_ref());
     insert_optional(params, "personality", settings.personality.as_ref());
     insert_optional(params, "approvalPolicy", settings.approval_policy.as_ref());
     insert_optional(params, "serviceTier", settings.service_tier.as_ref());
     if let Some(mode) = settings.collaboration_mode.as_deref() {
-        params.insert(
-            "collaborationMode".to_string(),
-            json!({
-                "mode": mode,
-                "settings": {
-                    "model": settings.model.as_deref().unwrap_or("gpt-5.6-sol"),
-                    "reasoning_effort": settings.effort,
-                }
-            }),
-        );
+        let mut mode_settings = Map::from_iter([("reasoning_effort".to_string(), json!(settings.effort))]);
+        // Nothing picked and no default read: Codex is left to use its own, rather than pinned
+        // to a model this build may no longer have.
+        if let Some(model) = settings.model.as_deref().or(default_model) {
+            mode_settings.insert("model".to_string(), json!(model));
+        }
+        params.insert("collaborationMode".to_string(), json!({ "mode": mode, "settings": Value::Object(mode_settings) }));
     }
 }
 

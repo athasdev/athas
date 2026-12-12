@@ -1,0 +1,42 @@
+{
+  "antigravity-acp": {
+    "name": "Google Antigravity",
+    "icon": "extensions/icons/athas.agent.antigravity.svg",
+    "monochrome": true
+  },
+  "claude-acp": {
+    "name": "Claude Agent",
+    "icon": "extensions/icons/athas.agent.claude-acp.svg",
+    "monochrome": true
+  },
+  "cursor": {
+    "name": "Cursor",
+    "icon": "extensions/icons/athas.agent.cursor.svg",
+    "monochrome": true
+  },
+  "gemini-cli": {
+    "name": "Gemini CLI",
+    "icon": "extensions/icons/athas.agent.gemini-cli.svg",
+    "monochrome": false
+  },
+  "github-copilot-cli": {
+    "name": "GitHub Copilot",
+    "icon": "extensions/icons/athas.agent.github-copilot.svg",
+    "monochrome": false
+  },
+  "kimi-cli": {
+    "name": "Kimi CLI",
+    "icon": "extensions/icons/athas.agent.kimi-cli.svg",
+    "monochrome": false
+  },
+  "opencode": {
+    "name": "OpenCode",
+    "icon": "extensions/icons/athas.agent.opencode.svg",
+    "monochrome": false
+  },
+  "qwen-code": {
+    "name": "Qwen Code",
+    "icon": "extensions/icons/athas.agent.qwen-code.svg",
+    "monochrome": false
+  }
+}

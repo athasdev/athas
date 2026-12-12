@@ -220,23 +220,6 @@ impl Workbench {
         self.open_session(id, window, cx);
     }
 
-    /// Hands a conversation to another agent: a new session on `agent`, in the same project,
-    /// opened with `prompt` in its composer and nothing sent. The conversation it came from is
-    /// left alone -- an agent cannot take over a thread whose history it does not have.
-    pub(crate) fn hand_off_session(&mut self, from: &SessionId, agent: &str, title: &str, prompt: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let Some(source) = self.state.session(from) else { return };
-        let project = source.project.clone();
-        let mut created = None;
-        self.update_state(cx, |state| {
-            let id = state.new_session(project.clone(), agent);
-            state.rename_session(&id, title);
-            created = Some(id);
-        });
-        let Some(id) = created else { return };
-        self.pending_prompts.insert(id.0.clone(), prompt.to_string());
-        self.open_session(id, window, cx);
-    }
-
     /// Shows or puts away the side column of boxes beside the session.
     fn toggle_session_details(&mut self, cx: &mut Context<Self>) {
         if self.state.focused_session().is_none() {

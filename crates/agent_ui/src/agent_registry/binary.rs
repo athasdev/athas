@@ -29,19 +29,6 @@ pub enum ArchiveKind {
     Raw,
 }
 
-/// The registry platform key for this machine (`darwin-aarch64`, `windows-x86_64`, ...).
-pub fn registry_platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("darwin-aarch64"),
-        ("macos", "x86_64") => Some("darwin-x86_64"),
-        ("linux", "aarch64") => Some("linux-aarch64"),
-        ("linux", "x86_64") => Some("linux-x86_64"),
-        ("windows", "aarch64") => Some("windows-aarch64"),
-        ("windows", "x86_64") => Some("windows-x86_64"),
-        _ => None,
-    }
-}
-
 /// The platform key Athas's extension manifests use for this machine (`darwin-arm64`, ...).
 pub fn manifest_platform() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -455,7 +442,7 @@ mod tests {
 
     #[test]
     fn checksums_are_checked_before_unpacking() {
-        // No checksum is not an error (the ACP Registry publishes none for any binary build);
+        // A missing checksum is allowed;
         // a malformed one still is.
         assert_eq!(checked_sha256(None).unwrap(), None);
         assert!(checked_sha256(Some("abc")).is_err());

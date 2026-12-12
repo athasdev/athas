@@ -304,10 +304,6 @@ fn main() -> Result<()> {
             }
             "skills" => {
                 let view = cx.new(|cx| SkillsView::with_roots(skill_roots.clone().unwrap_or_default(), window, cx));
-                // `ATHAS_SNAPSHOT_MARKETPLACE` opens the catalog tab instead of the library.
-                if let Ok(mode) = std::env::var("ATHAS_SNAPSHOT_MARKETPLACE") {
-                    view.update(cx, |view, cx| view.show_marketplace(mode == "open", cx));
-                }
                 Root { centre: view.into(), dock: None, page: false }
             }
             _ => {

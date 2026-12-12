@@ -97,7 +97,11 @@ async fn play_turn(send: &impl Fn(Value), notify: &impl Fn(&str, Value), incomin
     send(json!({ "id": 102, "method": "item/tool/call", "params": { "threadId": thread, "turnId": "tu-1", "tool": "athas_open_pull_request", "arguments": { "number": 42, "title": "Fix" } } }));
     let opened = next_message(incoming, received).await.unwrap();
     assert_eq!(opened["result"]["contentItems"][0]["text"], "Pull request #42 opened in Athas.");
-    notify("thread/tokenUsage/updated", json!({ "threadId": thread, "turnId": "tu-1", "tokenUsage": { "total": { "totalTokens": 1200 }, "modelContextWindow": 200000 } }));
+    // What Codex sends: everything the thread has spent, and what the last request sent.
+    notify(
+        "thread/tokenUsage/updated",
+        json!({ "threadId": thread, "turnId": "tu-1", "tokenUsage": { "total": { "totalTokens": 9900 }, "last": { "totalTokens": 1200 }, "modelContextWindow": 200000 } }),
+    );
     notify("turn/completed", json!({ "threadId": thread, "turn": { "id": "tu-1", "status": "completed" } }));
 }
 
@@ -227,6 +231,7 @@ fn a_turn_streams_into_the_transcript() {
     assert_eq!(diffs[1], ("/abs/new.txt".into(), None, "hello".into()));
     assert_eq!(run.transcript.agent_title.as_deref(), Some("Fix tests"));
     assert_eq!(run.host_calls, [(OPEN_PULL_REQUEST_TOOL.to_string(), json!({ "number": 42, "title": "Fix" }))]);
+    // The meter shows what is in the context (`last`), not what the thread has spent (`total`).
     assert_eq!(run.transcript.usage.as_ref().map(|usage| (usage.used, usage.size)), Some((1200, 200000)));
 }
 
@@ -255,6 +260,20 @@ fn signed_out_codex_asks_for_a_sign_in() {
 }
 
 #[test]
+fn an_update_is_named_after_the_install_it_would_replace() {
+    assert_eq!(version_number("codex-cli 0.163.0"), Some("0.163.0".to_string()));
+    assert_eq!(version_number("0.177.1"), Some("0.177.1".to_string()));
+    assert_eq!(version_number("codex-cli"), None);
+    // The command is the one that installed this copy, so the update lands where the old one is.
+    assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/.bun/bin/codex"))), "bun add -g @openai/codex");
+    assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/Library/pnpm/codex"))), "pnpm add -g @openai/codex");
+    assert_eq!(update_command_for(Some(std::path::Path::new("/usr/local/bin/codex"))), INSTALL_HINT);
+    assert_eq!(update_command_for(None), INSTALL_HINT);
+    // Nothing has been read yet, and nothing is read here.
+    assert_eq!(update_available(), None);
+}
+
+#[test]
 fn file_changes_become_old_and_new_text() {
     let item = json!({ "type": "fileChange", "changes": [
         { "path": "a.rs", "kind": "delete", "diff": "gone" },
@@ -271,8 +290,17 @@ fn thread_and_turn_settings_carry_only_what_is_set() {
     assert_eq!(thread.get("model"), Some(&json!("gpt-test")));
     assert!(!thread.contains_key("personality"));
     let mut turn = serde_json::Map::new();
-    apply_turn_settings(&mut turn, &settings);
+    apply_turn_settings(&mut turn, &settings, Some("gpt-default"));
     assert_eq!(turn["collaborationMode"]["settings"]["reasoning_effort"], json!("high"));
+    assert_eq!(turn["collaborationMode"]["settings"]["model"], json!("gpt-test"));
+    // Nothing picked: the collaboration mode carries the default this build reported, and
+    // carries no model at all when there is none to carry.
+    let mut chosen = serde_json::Map::new();
+    apply_turn_settings(&mut chosen, &CodexSettings { collaboration_mode: Some("plan".into()), ..CodexSettings::default() }, Some("gpt-default"));
+    assert_eq!(chosen["collaborationMode"]["settings"]["model"], json!("gpt-default"));
+    let mut unknown = serde_json::Map::new();
+    apply_turn_settings(&mut unknown, &CodexSettings { collaboration_mode: Some("plan".into()), ..CodexSettings::default() }, None);
+    assert!(unknown["collaborationMode"]["settings"].get("model").is_none());
     assert_eq!(chat_title(&json!({ "title": "   " })), Err("A chat title is required."));
     assert!(resource_number(&json!({ "number": 0 }), "issue").is_err());
     let models = normalize_models(&json!({ "models": [{ "id": "m", "supportedReasoningEfforts": [{ "reasoningEffort": "low" }], "defaultReasoningEffort": "low" }] }));

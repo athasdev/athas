@@ -306,7 +306,7 @@ impl Render for BlameView {
                     )
                     // A swipe or a shift-wheel slides the lines under the gutter: the rows are
                     // items of a virtual list, so there is no box of their own to scroll.
-                    .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_wheel(event, window, cx))),
+                    .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_wheel(event, window, cx))),
                 )
             }
         }

@@ -11,7 +11,6 @@ pub(crate) fn kind_icon(kind: ExtensionKind) -> IconName {
         ExtensionKind::Language => IconName::Code,
         ExtensionKind::Theme => IconName::Palette,
         ExtensionKind::IconTheme => IconName::Files,
-        ExtensionKind::Ai => IconName::Sparkle,
         ExtensionKind::Integration => IconName::PuzzlePiece,
         ExtensionKind::Mcp => IconName::PlugsConnected,
         ExtensionKind::Skill => IconName::Lightbulb,

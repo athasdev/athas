@@ -94,7 +94,7 @@ fn main() -> Result<()> {
         theme::set_accessibility_reader(cx, snapshot_accessibility);
         match std::env::var("ATHAS_SNAPSHOT_EXTENSIONS_DIR") {
             Ok(dir) => extensions::init_with(cx, Some(dir.into()), None),
-            Err(_) => extensions::init(cx),
+            Err(_) => extensions::init_with(cx, None, None),
         }
         if let Ok(path) = std::env::var("ATHAS_SNAPSHOT_CUSTOM_THEMES") {
             extensions::set_custom_themes_path(Some(path.into()), cx);
@@ -717,11 +717,6 @@ fn scene_state(scene: &str) -> WorkspaceState {
         "extensions" => state.open_resource("extensions", "", "Integrations"),
         "debugger" => state.open_resource("debugger", "", "Run and Debug"),
         "problems" => state.open_resource("problems", "", "Diagnostics"),
-        "dashboard" => {
-            if let Some(project) = state.active_project.clone() {
-                state.open_project_dashboard(&project);
-            }
-        }
         "acp-inspector" => state.open_resource("acp-inspector", "", "ACP Inspector"),
         "team" => state.open_resource("team", "", "Team"),
         "git" => state.layout.sidebar_view = workspace::SidebarView::Git,

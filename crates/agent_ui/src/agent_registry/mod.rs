@@ -1,5 +1,4 @@
-//! ACP agents the user can install: the agents Athas's extension catalog contributes, merged with
-//! the public ACP Registry (https://agentclientprotocol.com/registry), installed into
+//! ACP agents from the Athas extension catalog, installed into
 //! `<data dir>/dev.athas.gpui/agents/` with the Node.js package manager the user already has (npm
 //! or bun); when neither is there, Athas's managed Node.js (`runtime`, downloaded into
 //! `<data dir>/runtimes` as the language tools' is) installs and runs npm agents.
@@ -31,10 +30,6 @@ pub mod binary {
         pub dir: String,
         pub executable: PathBuf,
         pub sha256: Option<String>,
-    }
-
-    pub fn registry_platform() -> Option<&'static str> {
-        None
     }
 
     pub fn manifest_platform() -> Option<&'static str> {
@@ -69,14 +64,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use store::{AgentRegistry, Operation, new_chat_agents};
-use binary::{manifest_platform, registry_platform};
+use binary::manifest_platform;
 
-pub const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
-/// How long a downloaded registry is used before it is fetched again.
+/// How long to reuse package version checks.
 pub const REFRESH_SECS: u64 = 60 * 60;
-/// Registry ids that Athas's manifests name differently.
-const ATHAS_AGENT_IDS: &[(&str, &str)] = &[("gemini", "gemini-cli"), ("kimi", "kimi-cli")];
-
 /// How an agent installs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -112,10 +103,6 @@ pub struct InstallSpec {
     /// The build to download, for binary installs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<String>,
-    /// The build's SHA-256 (lowercase hex), checked before it is unpacked. Published by neither
-    /// the ACP Registry (which gives one for no binary build today) nor the extension manifests
-    /// (whose catalog is itself checksummed), so it is usually filled in by the install itself:
-    /// the hash of what was downloaded, which every later install of that archive must match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
 }
@@ -124,8 +111,7 @@ pub struct InstallSpec {
 pub enum Source {
     /// Athas's extension catalog.
     Extension,
-    /// Only the ACP Registry lists it.
-    Registry,
+    Local,
 }
 
 /// An agent the catalog offers.
@@ -296,162 +282,6 @@ pub fn from_extensions(agents: &[(String, extensions::AgentContribution)]) -> Ve
             }
         })
         .collect()
-}
-
-#[derive(Debug, Deserialize)]
-struct RegistryAgent {
-    id: String,
-    name: String,
-    version: String,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    distribution: Distribution,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct Distribution {
-    #[serde(default)]
-    binary: BTreeMap<String, BinaryTarget>,
-    #[serde(default)]
-    npx: Option<PackageDistribution>,
-    #[serde(default)]
-    uvx: Option<PackageDistribution>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BinaryTarget {
-    archive: String,
-    #[serde(default)]
-    sha256: Option<String>,
-    cmd: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
-}
-
-/// An HTTPS build for this platform, or why there is none. A build the registry publishes no
-/// checksum for is still offered: it is pinned to what the first install downloads, after the
-/// user is told it is unverified ([`CatalogAgent::unverified_download`]).
-fn binary_install(agent: &RegistryAgent) -> Option<Result<InstallSpec, String>> {
-    let target = registry_platform().and_then(|platform| agent.distribution.binary.get(platform))?;
-    if !target.archive.starts_with("https://") {
-        return Some(Err("The registry build is not served over HTTPS".into()));
-    }
-    Some(binary::checked_sha256(target.sha256.as_deref()).map(|sha256| InstallSpec {
-        runtime: Runtime::Binary,
-        package: agent.id.clone(),
-        version: Some(agent.version.clone()),
-        range: None,
-        command: target.cmd.clone(),
-        args: target.args.clone(),
-        env: target.env.clone(),
-        archive: Some(target.archive.clone()),
-        sha256,
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-struct PackageDistribution {
-    package: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
-}
-
-/// The agents in a `registry.json`; entries that do not parse or have unsafe ids are skipped.
-pub fn parse_registry(body: &str) -> Result<Vec<CatalogAgent>, String> {
-    #[derive(Deserialize)]
-    struct Raw {
-        #[serde(default)]
-        agents: Vec<Value>,
-    }
-    let raw: Raw = serde_json::from_str(body).map_err(|error| format!("Invalid ACP registry: {error}"))?;
-    Ok(raw
-        .agents
-        .into_iter()
-        .filter_map(|value| serde_json::from_value::<RegistryAgent>(value).ok())
-        .filter(|agent| is_valid_agent_id(&agent.id))
-        .map(|agent| {
-            let id = ATHAS_AGENT_IDS.iter().find(|(registry, _)| *registry == agent.id).map_or(agent.id.clone(), |(_, athas)| athas.to_string());
-            let binary = binary_install(&agent);
-            let binary_problem = binary.as_ref().and_then(|result| result.as_ref().err().cloned());
-            let (install, unavailable) = if let Some(Ok(spec)) = binary {
-                (Some(spec), None)
-            } else if let Some(npx) = &agent.distribution.npx {
-                let (name, pinned) = split_npm_spec(&npx.package);
-                let version = pinned.unwrap_or(&agent.version);
-                if !is_valid_npm_name(name) || !is_exact_version(version) {
-                    (None, Some(format!("The registry package {:?} is not pinned to an exact version", npx.package)))
-                } else {
-                    let command = name.rsplit('/').next().unwrap_or(name).to_string();
-                    let spec = InstallSpec {
-                        runtime: Runtime::Node,
-                        package: name.to_string(),
-                        version: Some(version.to_string()),
-                        // The ACP Registry's pin is part of what it publishes: it stays exact.
-                        range: None,
-                        command,
-                        args: npx.args.clone(),
-                        env: npx.env.clone(),
-                        archive: None,
-                        sha256: None,
-                    };
-                    (Some(spec), None)
-                }
-            } else if let Some(uvx) = &agent.distribution.uvx {
-                let valid = !uvx.package.is_empty()
-                    && !uvx.package.starts_with('-')
-                    && uvx.package.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '[' | ']' | ',' | '=' | '<' | '>' | '!' | '~' | '@'));
-                if valid {
-                    let spec = InstallSpec {
-                        runtime: Runtime::Uvx,
-                        package: uvx.package.clone(),
-                        version: Some(agent.version.clone()),
-                        range: None,
-                        command: "uvx".into(),
-                        args: uvx.args.clone(),
-                        env: uvx.env.clone(),
-                        archive: None,
-                        sha256: None,
-                    };
-                    (Some(spec), None)
-                } else {
-                    (None, Some(format!("The registry package {:?} is not valid", uvx.package)))
-                }
-            } else if let Some(problem) = binary_problem {
-                (None, Some(problem))
-            } else if !agent.distribution.binary.is_empty() {
-                (None, Some("The registry has no build for this platform".to_string()))
-            } else {
-                (None, Some("The registry lists no distribution this app can install".to_string()))
-            };
-            CatalogAgent { id, name: agent.name, description: agent.description, source: Source::Registry, binary: None, install, unavailable }
-        })
-        .collect())
-}
-
-/// The catalog with the registry merged in: a catalog agent the registry can install takes the
-/// registry's newer install; registry-only agents are added after.
-pub fn merge(mut catalog: Vec<CatalogAgent>, registry: Vec<CatalogAgent>) -> Vec<CatalogAgent> {
-    for agent in registry {
-        match catalog.iter_mut().find(|known| known.id == agent.id) {
-            Some(known) => {
-                if let Some(mut install) = agent.install {
-                    // The manifest knows the package's program; the registry only its package.
-                    if let Some(own) = known.install.as_ref().filter(|own| own.runtime == install.runtime) {
-                        install.command = own.command.clone();
-                    }
-                    known.install = Some(install);
-                    known.unavailable = None;
-                }
-            }
-            None => catalog.push(agent),
-        }
-    }
-    catalog
 }
 
 /// The installs on this machine.
@@ -931,40 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_merges_into_the_catalog() {
-        // The fixture's build is for whatever machine the test runs on.
-        let body = r#"{"agents":[
-                {"id":"gemini","name":"Gemini","version":"9.9.9","distribution":{"npx":{"package":"@google/gemini-cli@9.9.9","args":["--acp"]}}},
-                {"id":"goose","name":"Goose","version":"1.0.0","distribution":{"binary":{"PLATFORM":{"archive":"https://x/a.tgz","cmd":"./goose"}}}},
-                {"id":"fast-agent","name":"fast-agent","version":"0.3.1","distribution":{"uvx":{"package":"fast-agent-acp","args":["-x"]}}},
-                {"id":"Bad Id","name":"x","version":"1"},
-                {"id":"floating","name":"Floating","version":"latest","distribution":{"npx":{"package":"floating"}}}
-            ]}"#
-        .replace("PLATFORM", binary::registry_platform().unwrap_or("darwin-aarch64"));
-        let registry = parse_registry(&body).unwrap();
-        assert_eq!(registry.len(), 4);
-        assert_eq!(registry[0].id, "gemini-cli");
-        // The registry publishes no checksum for any of its builds. One is still offered: the
-        // first install pins the hash of what it downloads, after saying that it is unverified.
-        match registry[1].install.as_ref() {
-            Some(install) => {
-                assert_eq!(install.sha256, None);
-                assert!(registry[1].unverified_download() && registry[1].unavailable.is_none());
-            }
-            // A machine the fixture's platform key is not for.
-            None => assert!(registry[1].unavailable.is_some()),
-        }
-        assert_eq!(registry[2].install.as_ref().unwrap().runtime, Runtime::Uvx);
-        assert!(registry[3].unavailable.is_some());
-
-        let catalog = vec![CatalogAgent { id: "gemini-cli".into(), unavailable: Some("x".into()), install: None, ..node_agent("gemini-cli", "1.0.0") }];
-        let merged = merge(catalog, registry);
-        assert_eq!(merged.len(), 4);
-        assert_eq!(merged[0].available_version(), Some("9.9.9"));
-        assert!(merged[0].unavailable.is_none());
-    }
-
-    #[test]
     fn manifest_installs_are_read() {
         let manifest: extensions::AgentContribution = serde_json::from_value(serde_json::json!({
             "id": "qwen-code", "name": "Qwen Code", "binaryName": "qwen", "args": ["--acp"],
@@ -987,16 +783,6 @@ mod tests {
         .unwrap();
         let agents = from_extensions(&[("athas.agent.qwen-code".into(), manifest)]);
         assert_eq!(agents[0].install.as_ref().unwrap().range.as_deref(), Some("~0.22"));
-    }
-
-    #[test]
-    fn a_binary_agent_stays_pinned_to_its_checksummed_build() {
-        let registry = parse_registry(
-            r#"{"agents":[{"id":"goose","name":"Goose","version":"1.0.0","distribution":{"npx":{"package":"goose@1.0.0"}}}]}"#,
-        )
-        .unwrap();
-        // The ACP Registry publishes its own pin: Athas does not widen it.
-        assert_eq!(registry[0].install.as_ref().unwrap().range, None);
     }
 
     #[test]
@@ -1057,9 +843,6 @@ mod tests {
         assert!(!dir.path().join("test-agent").exists());
     }
 
-    /// The ACP Registry publishes a checksum for none of its binary builds, so Athas pins one
-    /// itself: the hash of the build the first install downloaded, kept in `install.json` and
-    /// checked on every install from that address after.
     #[test]
     fn a_build_with_no_published_checksum_is_pinned_by_the_first_install() {
         thread_local!(static BUILD: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
@@ -1082,7 +865,7 @@ mod tests {
             id: "devin".into(),
             name: "Devin".into(),
             description: None,
-            source: Source::Registry,
+            source: Source::Extension,
             binary: None,
             install: Some(spec.clone()),
             unavailable: None,

@@ -139,7 +139,7 @@ impl SidebarListItem {
         self
     }
 
-    /// For the same row in content, such as a project's dashboard: it fills on hover.
+    /// For the same row on the content plane, such as a row on a page: it fills on hover.
     pub fn in_content(mut self) -> Self {
         self.on_page = false;
         self

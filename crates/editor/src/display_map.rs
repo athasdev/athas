@@ -392,10 +392,6 @@ pub fn wrap_boundaries_indented(text: &str, columns: usize, tab_size: usize, ind
     starts
 }
 
-pub fn wrap_boundaries(text: &str, columns: usize, tab_size: usize) -> Vec<usize> {
-    wrap_boundaries_indented(text, columns, tab_size, 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,9 +410,9 @@ mod tests {
 
     #[test]
     fn wraps_at_word_boundaries() {
-        let starts = wrap_boundaries("hello world again", 10, 4);
+        let starts = wrap_boundaries_indented("hello world again", 10, 4, 0);
         assert_eq!(starts, vec![0, 6, 12]);
-        let starts = wrap_boundaries("abcdefghijklmnopqrstuvwxyz", 10, 4);
+        let starts = wrap_boundaries_indented("abcdefghijklmnopqrstuvwxyz", 10, 4, 0);
         assert_eq!(starts, vec![0, 10, 20]);
     }
 
@@ -498,7 +494,7 @@ mod wrapping_indent_tests {
         assert!(pushed.len() >= flat.len(), "less room per row cannot mean fewer rows: {flat:?} then {pushed:?}");
         assert_eq!(flat[0], 0);
         assert_eq!(pushed[0], 0, "the first row starts where the line does either way");
-        assert_eq!(wrap_boundaries(line, 20, 4), flat, "no indent is the old behaviour");
+        assert_eq!(wrap_boundaries_indented(line, 20, 4, 0), flat, "no indent is the old behaviour");
     }
 
     #[test]

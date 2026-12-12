@@ -525,14 +525,6 @@ impl Workbench {
                         .active(side_shown)
                         .on_click(|_, _, cx| agent_ui::toggle_session_side_panel(cx)),
                 )
-                .child({
-                    let has_server = self.session_panes.get(&id.0).is_some_and(|panes| panes.server.is_some());
-                    let session = id.0.clone();
-                    Button::icon(gpui::ElementId::Name(format!("session-browser-{}", id.0).into()), IconName::Globe)
-                        .size(ButtonSize::Small)
-                        .tooltip(if has_server { "Open dev server" } else { "Open browser" })
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_session_browser_for(&session, None, true, window, cx)))
-                })
             })
             .when(split, |this| {
                 this.child(
@@ -621,10 +613,9 @@ impl Workbench {
 
         let body = match tabs.active_item().cloned() {
             _ if welcome_active => div().flex().flex_1().min_h_0().children(welcome).into_any_element(),
-            Some(TabItem::ProjectDashboard { id }) => self.render_project_dashboard(&id, window, cx),
-            Some(item) => self.render_tab_content(group_id, &item, cx),
+            Some(item) => self.render_tab_content(group_id, &item),
             None if split => div().flex_1().into_any_element(),
-            None => self.render_no_tabs(window, cx),
+            None => self.render_no_tabs(cx),
         };
         let body = match self.docked_outline(group_id, layout, cx) {
             Some(outline) => div()
@@ -1009,11 +1000,8 @@ impl Workbench {
                 IconName::Sparkle,
             ),
             TabItem::File { path } => (project_name(path), IconName::File),
-            TabItem::ProjectDashboard { id } => (
-                self.state.project(id).map_or("Project".to_string(), |project| project.name.clone()),
-                IconName::Folder,
-            ),
-            TabItem::Welcome => ("Welcome".to_string(), IconName::File),
+            // A tab kind this build dropped is gone before the layout is drawn.
+            TabItem::Gone => ("Closed".to_string(), IconName::File),
             TabItem::Resource { kind, title, .. } => (
                 // The catalog's buffer is "Integrations" (`SINGLETON_TOOL_BUFFER_METADATA`), whatever
                 // older callers titled it.
@@ -1064,7 +1052,7 @@ impl Workbench {
         (!tab_open).then(|| outline.clone().into_any_element())
     }
 
-    fn render_tab_content(&self, group: u64, item: &TabItem, cx: &App) -> AnyElement {
+    fn render_tab_content(&self, group: u64, item: &TabItem) -> AnyElement {
         if let Some(view) = self.centre_views.get(&crate::centre_views::view_key(group, item)) {
             return div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(view.view.clone()).into_any_element();
         }
@@ -1084,8 +1072,8 @@ impl Workbench {
             TabItem::File { path } => EmptyState::new(project_name(path))
                 .icon(IconName::File)
                 .message("The editor arrives with the editor port."),
-            TabItem::ProjectDashboard { .. } | TabItem::Welcome => self.no_tabs_state(cx),
             TabItem::Resource { title, .. } => EmptyState::new(title.clone()).icon(IconName::Square),
+            TabItem::Gone => EmptyState::new("Closed").icon(IconName::Square),
         };
         div().flex().flex_1().items_center().justify_center().child(content).into_any_element()
     }
@@ -1119,16 +1107,12 @@ impl Workbench {
             .action(open_folder)
     }
 
-    /// With every tab closed, the open project's home (its dashboard) while agents are on, else
-    /// a plain starting point.
-    fn render_no_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// With every tab closed. A new session takes the place of the last tab to close while
+    /// agents are on (`Workbench::update_state`), so what is left here is onboarding, or a
+    /// starting point for a window with no agents.
+    fn render_no_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some((view, _)) = &self.onboarding {
             return div().flex().flex_1().min_h_0().child(view.clone()).into_any_element();
-        }
-        if ai_enabled(cx)
-            && let Some(project) = self.state.active_project().map(|project| project.id.clone())
-        {
-            return self.render_project_dashboard(&project, window, cx);
         }
         div()
             .flex()

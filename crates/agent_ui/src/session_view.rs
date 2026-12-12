@@ -51,7 +51,9 @@ pub(crate) enum AgentState {
     Stopped,
     Starting,
     Ready(Rc<RunningAgent>),
-    NotInstalled { name: String, hint: String },
+    /// The agent cannot run: `title` says why in a line ("X is not installed", "the copy on
+    /// your PATH is too old"), `hint` what to do about it.
+    NotInstalled { name: String, title: String, hint: String },
 }
 
 /// One agent process per agent and folder, its connection shared by the sessions there
@@ -240,6 +242,8 @@ pub struct SessionView {
     markdown: RefCell<HashMap<usize, (usize, Rc<Vec<Block>>)>>,
     /// Text the user has selected across the transcript with the mouse.
     pub(crate) text_selection: Option<crate::selection::TextSelection>,
+    /// The image a thumbnail or an attachment chip opened, while it is up.
+    pub(crate) image_preview: Option<crate::image_preview::ImagePreview>,
     /// The Copy/Quote card over that selection, while it is up.
     pub(crate) quote_card: Option<crate::quote::QuoteCard>,
     /// Keeps the card's reply field subscribed for as long as the card is up.
@@ -248,6 +252,7 @@ pub struct SessionView {
     pub(crate) drawn_runs: RefCell<crate::selection::DrawnRuns>,
     /// Decoded thumbnails of the images sent with prompts, by their base64 data.
     pub(crate) thumbnails: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
+    pub(crate) usage_button: Option<Box<dyn Fn(&mut App) -> ui::Button>>,
     pub(crate) open_menu: Option<OpenMenu>,
     /// The sandbox itself, made as soon as one is chosen. The session's, not the host's: it is
     /// started and filled before any agent exists, and handed to the host when one does.
@@ -777,10 +782,12 @@ impl SessionView {
             plan_collapsed: false,
             markdown: RefCell::default(),
             text_selection: None,
+            image_preview: None,
             quote_card: None,
             quote_subscription: None,
             drawn_runs: RefCell::default(),
             thumbnails: RefCell::default(),
+            usage_button: None,
             open_menu: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_runtime: None,
@@ -908,16 +915,23 @@ impl SessionView {
             let missing = cx
                 .background_spawn(async move {
                     if crate::codex::is_codex(&id) {
-                        crate::codex::resolve().is_none().then(|| (crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
+                        crate::codex::resolve()
+                            .is_none()
+                            .then(|| (format!("{} is not installed", crate::codex::NAME), crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
                     } else {
                         match acp::agents::resolve(&id) {
-                            acp::agents::Resolution::NotInstalled { name, hint } => Some((name, hint)),
+                            // A copy too old to speak ACP is shown the same way as one that is
+                            // not there: it cannot run a session, and its hint says what to do.
+                            acp::agents::Resolution::NotInstalled { name, hint } => Some((format!("{name} is not installed"), name, hint)),
+                            // A copy too old to speak ACP cannot run a session either, and the
+                            // same banner says so -- in its own words.
+                            acp::agents::Resolution::TooOld { name, hint, .. } => Some((format!("{name} is installed, but too old"), name, hint)),
                             acp::agents::Resolution::Found(_) => None,
                         }
                     }
                 })
                 .await;
-            let Some((name, hint)) = missing else {
+            let Some((title, name, hint)) = missing else {
                 // A chat not begun starts its agent now, so a sign-in it needs is asked for
                 // before the first prompt is typed rather than after it is sent.
                 this.update(cx, |this, cx| {
@@ -935,7 +949,7 @@ impl SessionView {
                 if this.transcript.entries.is_empty() {
                     this.set_agent(builtin::AGENT_ID.to_string(), cx);
                 } else {
-                    this.agent = AgentState::NotInstalled { name, hint };
+                    this.agent = AgentState::NotInstalled { name, title, hint };
                     cx.notify();
                 }
             })
@@ -962,6 +976,10 @@ impl SessionView {
     /// them gets them as `additionalDirectories` when its session opens.
     pub fn set_workspace_folders(&mut self, folders: Vec<PathBuf>) {
         self.workspace_folders = folders;
+    }
+
+    pub fn set_usage_button(&mut self, render: impl Fn(&mut App) -> ui::Button + 'static) {
+        self.usage_button = Some(Box::new(render));
     }
 
     pub fn info(&self) -> &SessionInfo {
@@ -1156,7 +1174,7 @@ impl SessionView {
                 .update(cx, |this, cx| match &this.agent {
                     AgentState::Ready(agent) if !agent.connection.is_closed() => Some(Ok(agent.connection.clone())),
                     AgentState::Starting => None,
-                    AgentState::NotInstalled { name, hint } => Some(Err(format!("{name} is not installed. {hint}"))),
+                    AgentState::NotInstalled { title, hint, .. } => Some(Err(format!("{title}. {hint}"))),
                     _ if started => Some(Err(format!("{} could not start.", this.agent_name()))),
                     _ => {
                         cx.spawn(async move |this, cx| {
@@ -2152,6 +2170,7 @@ impl SessionView {
     ) -> Result<Rc<RunningAgent>, StartFailure> {
         use crate::codex;
         let program = cx.background_spawn(async { codex::resolve() }).await.ok_or_else(|| StartFailure::NotInstalled {
+            title: format!("{} is not installed", codex::NAME),
             name: codex::NAME.to_string(),
             hint: codex::INSTALL_HINT.to_string(),
         })?;
@@ -2264,7 +2283,12 @@ impl SessionView {
             cx.background_spawn(async move { (acp::agents::resolve(&agent_id), builtin::mcp_servers(&settings)) }).await;
         let command = match resolution {
             Resolution::Found(command) => command,
-            Resolution::NotInstalled { name, hint } => return Err(StartFailure::NotInstalled { name, hint }),
+            Resolution::NotInstalled { name, hint } => {
+                return Err(StartFailure::NotInstalled { title: format!("{name} is not installed"), name, hint });
+            }
+            Resolution::TooOld { name, hint, .. } => {
+                return Err(StartFailure::NotInstalled { title: format!("{name} is installed, but too old"), name, hint });
+            }
         };
         let key = (agent_key, cwd.clone());
         let existing = cx.update(|cx| cx.try_global::<SharedAgents>().and_then(|agents| agents.0.get(&key)).and_then(std::rc::Weak::upgrade)).filter(|shared| !shared.connection.is_closed());
@@ -2351,7 +2375,7 @@ impl SessionView {
         let program = known.map_or(acp::agents::catalog_id(agent_id), |known| known.binary);
         let args: Vec<String> = known.map(|known| known.args.iter().map(|arg| arg.to_string()).collect()).unwrap_or_default();
         let (transport, handle) = remote.start(agent_id, program, &args, &cwd).map_err(|error| match error {
-            RemoteError::NotInstalled(hint) => StartFailure::NotInstalled { name: display_name.clone(), hint },
+            RemoteError::NotInstalled(hint) => StartFailure::NotInstalled { title: format!("{display_name} is not installed"), name: display_name.clone(), hint },
             RemoteError::Failed(message) => StartFailure::Failed(message),
         })?;
         let mcp_servers = builtin::mcp_servers(&settings);
@@ -2769,7 +2793,7 @@ impl SessionView {
         self.auth_signing_in = None;
         self.auth_terminal = None;
         let text = match &failure {
-            StartFailure::NotInstalled { name, hint } => format!("{name} is not installed. {hint}"),
+            StartFailure::NotInstalled { title, hint, .. } => format!("{title}. {hint}"),
             StartFailure::SignIn(methods, program, _) => {
                 let how = if methods.is_empty() { String::new() } else { format!(" ({})", methods.iter().map(|method| method.name.as_str()).collect::<Vec<_>>().join(", ")) };
                 format!("{} needs you to sign in{how}. Sign in from a terminal with `{program}`, then send again.", self.agent_name())
@@ -2778,7 +2802,7 @@ impl SessionView {
         };
         self.call_attention_about(kind, Some(text.clone()), cx);
         self.agent = match failure {
-            StartFailure::NotInstalled { name, hint } => AgentState::NotInstalled { name, hint },
+            StartFailure::NotInstalled { name, title, hint } => AgentState::NotInstalled { name, title, hint },
             StartFailure::SignIn(methods, program, error) => {
                 // A method that failed is not tried again on its own; the user picks again
                 // (`choose` back to `choosing` with the error).
@@ -3313,6 +3337,12 @@ impl SessionView {
         if !self.transcript.entries.is_empty() || self.is_running() || self.info.agent == agent {
             return;
         }
+        self.switch_agent(agent, cx);
+    }
+
+    /// Moves this session onto `agent`: what the last agent reported goes with it (its session
+    /// id, modes, models, commands, usage and sign-in), the thread stays where it is.
+    fn switch_agent(&mut self, agent: String, cx: &mut Context<Self>) {
         self.info.agent = agent;
         // A start still in flight finds `info.agent` has moved on and drops the session it opened.
         self.agent = AgentState::Stopped;
@@ -3398,15 +3428,26 @@ impl SessionView {
             .clone()
     }
 
-    /// Hands the conversation to `agent`: the workbench opens a new session on it with a brief
-    /// of this one in its composer. This session is left as it is.
-    pub(crate) fn hand_off_to(&mut self, agent: &str, cx: &mut Context<Self>) {
+    /// Hands the conversation to `agent` in the tab it is already in: the thread stays on screen,
+    /// the session moves onto the new agent, and the brief of what came before is written into
+    /// the composer for the user to read and send. The new agent has none of the old one's
+    /// history, so nothing is sent for them.
+    pub(crate) fn hand_off_to(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         if agent == self.info.agent {
+            return;
+        }
+        if self.is_running() {
+            notifications::info(cx, "Stop the answer before changing agent");
             return;
         }
         let name = crate::acp::agents::display_name(agent);
         let prompt = crate::handoff::brief(&self.transcript, &self.agent_name(), self.info.cwd.as_deref());
-        cx.emit(crate::SessionViewEvent::HandOff { agent: agent.to_string(), title: crate::handoff::title(&self.info.title, &name), prompt });
+        self.transcript.push_notice(
+            crate::thread::NoticeKind::Info,
+            format!("Handed to {name}. It has not seen what came before: the brief in the composer is what it gets."),
+        );
+        self.switch_agent(agent.to_string(), cx);
+        self.set_prompt(&prompt, window, cx);
     }
 
     /// Writes `text` into the composer without sending it: what a handover opens with.
@@ -4104,7 +4145,7 @@ impl AuthChoice {
 }
 
 pub(crate) enum StartFailure {
-    NotInstalled { name: String, hint: String },
+    NotInstalled { name: String, title: String, hint: String },
     /// The agent wants the user signed in: its sign-in methods, the program to sign in with, and
     /// why the method tried failed.
     SignIn(Vec<AuthChoice>, String, Option<String>),

@@ -153,11 +153,13 @@ impl Owner {
 pub enum TabItem {
     Session { id: SessionId },
     File { path: String },
-    ProjectDashboard { id: ProjectId },
-    Welcome,
     /// A view a tool opens in the centre: a pull request, search results, a database, Docker.
     /// `kind` names the tool's view, `id` what it shows.
     Resource { kind: String, id: String, title: String },
+    /// A kind of tab this build no longer opens -- a layout saved by an older one. It is
+    /// dropped as the layout loads (`forget_gone_tabs`), so nothing else ever sees it.
+    #[serde(other)]
+    Gone,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -663,6 +665,10 @@ impl Panes {
     fn all_tabs(&self) -> impl Iterator<Item = &TabItem> {
         self.groups.iter().flat_map(|group| group.tabs.tabs.iter())
     }
+
+    fn all_sets_mut(&mut self) -> impl Iterator<Item = &mut TabSet> {
+        self.groups.iter_mut().map(|group| &mut group.tabs)
+    }
 }
 
 /// The workbench's columns and what each shows.
@@ -893,9 +899,26 @@ fn normalize_path(path: &str) -> String {
 impl WorkspaceState {
     pub fn from_json(json: &str) -> anyhow::Result<Self> {
         let mut state: Self = serde_json::from_str(json)?;
+        state.forget_gone_tabs();
         state.merge_session_tabs();
         state.drop_unused_sessions();
         Ok(state)
+    }
+
+    /// Drops the tabs this build no longer opens, keeping the active tab on whatever is left of
+    /// the set: a layout saved by another build loads with the rest of it intact rather than
+    /// failing to load at all.
+    fn forget_gone_tabs(&mut self) {
+        for set in self.every_panes_mut().flat_map(|panes| panes.all_sets_mut()) {
+            if !set.tabs.contains(&TabItem::Gone) {
+                continue;
+            }
+            let gone_before = |upto: usize| set.tabs[..upto.min(set.tabs.len())].iter().filter(|tab| **tab == TabItem::Gone).count();
+            let active = set.active.map(|active| active - gone_before(active));
+            set.pinned -= gone_before(set.pinned);
+            set.tabs.retain(|tab| *tab != TabItem::Gone);
+            set.active = active.filter(|_| !set.tabs.is_empty()).map(|active| active.min(set.tabs.len() - 1));
+        }
     }
 
     /// Forgets the sessions that were never used and have no tab left open, so the history keeps
@@ -1936,17 +1959,6 @@ impl WorkspaceState {
         self.follow_active_tab();
     }
 
-    /// Opens a project's dashboard as a tab of the project's own view.
-    pub fn open_project_dashboard(&mut self, id: &ProjectId) {
-        if self.project(id).is_none() {
-            return;
-        }
-        self.active_project = Some(id.clone());
-        let owner = Owner::Project(id.clone());
-        self.tab_sets.entry(owner.key()).or_default().active_set_mut().open(TabItem::ProjectDashboard { id: id.clone() });
-        self.focus = Some(owner);
-    }
-
     /// Renames a tool's tabs wherever they are open, without bringing them to the front.
     pub fn rename_resource(&mut self, kind: &str, id: &str, title: &str) {
         for panes in self.every_panes_mut() {
@@ -2325,8 +2337,24 @@ mod tests {
 
     #[test]
     fn tab_sets_saved_before_pins_still_load() {
-        let set: TabSet = serde_json::from_str(r#"{"tabs":[{"type":"welcome"}],"active":0}"#).unwrap();
+        let set: TabSet = serde_json::from_str(r#"{"tabs":[{"type":"file","path":"/a.rs"}],"active":0}"#).unwrap();
         assert_eq!(set.pinned, 0);
+    }
+
+    #[test]
+    fn a_layout_with_a_tab_this_build_dropped_still_loads() {
+        // "welcome" and "project-dashboard" were tab kinds once; a saved layout still names
+        // them, and the rest of it has to survive their going.
+        let saved = r#"{"tabs":[{"type":"welcome"},{"type":"file","path":"/a.rs"},{"type":"project-dashboard","id":"p1"},{"type":"file","path":"/b.rs"}],"active":3,"pinned":2}"#;
+        let set: TabSet = serde_json::from_str(saved).unwrap();
+        assert_eq!(set.tabs.iter().filter(|tab| **tab == TabItem::Gone).count(), 2);
+        let mut state = WorkspaceState::default();
+        state.tab_sets.insert("centre".into(), Panes { groups: vec![PaneGroup { id: 0, tabs: set, locked: false }], ..Panes::default() });
+        state.forget_gone_tabs();
+        let set = &state.tab_sets["centre"].groups[0].tabs;
+        assert_eq!(set.tabs, [TabItem::File { path: "/a.rs".into() }, TabItem::File { path: "/b.rs".into() }]);
+        assert_eq!(set.active, Some(1), "the tab that was in front is still in front");
+        assert_eq!(set.pinned, 1, "the pinned one that is gone is not pinned any more");
     }
 
     #[test]

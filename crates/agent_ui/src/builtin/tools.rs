@@ -13,6 +13,7 @@ pub const DELETE_FILE: &str = "delete_file";
 pub const RUN_COMMAND: &str = "run_command";
 pub const TODO_WRITE: &str = "todo_write";
 pub const SHOW_VIEW: &str = "show_view";
+pub const RUN_AGENT: &str = "run_agent";
 
 fn string(max: u64) -> Value {
     json!({ "type": "string", "maxLength": max })
@@ -29,8 +30,32 @@ fn spec(name: &str, description: &str, input_schema: Value) -> ToolSpec {
     ToolSpec { name: name.into(), description: description.into(), input_schema }
 }
 
+/// How many models one subagent row offers per provider, recommended ones first.
+pub const SUBAGENT_MODELS_PER_PROVIDER: usize = 6;
+
+/// `run_agent`, offered when there is more than one model to run it on: the session's own and
+/// every other model the user has a key for. `models` is `(provider::model, name)`.
+fn run_agent_spec(models: &[(String, String)]) -> ToolSpec {
+    let listed = models.iter().map(|(value, name)| format!("{value} ({name})")).collect::<Vec<_>>().join(", ");
+    let mut schema = object_schema(&[
+        ("prompt", string(8_000), true),
+        ("description", string(100), false),
+        ("model", json!({ "type": "string", "enum": models.iter().map(|(value, _)| value.as_str()).collect::<Vec<_>>() }), false),
+    ]);
+    schema["properties"]["prompt"]["description"] = json!("The whole task, standing on its own: the subagent sees none of this conversation and answers once.");
+    schema["properties"]["description"]["description"] = json!("Three or four words naming the task, for the user to read.");
+    schema["properties"]["model"]["description"] = json!(format!("Which model answers. Leave it out for this session's own. One of: {listed}."));
+    spec(
+        RUN_AGENT,
+        "Hand a self-contained question to a second agent -- on another model, including one from another provider -- and get its report back. It reads and searches the project but changes nothing, and it answers once: give it the whole task, say what you want back, and expect no follow-up. Use it to look into something in parallel with your own work, or when another model is the better one to ask; do not use it for a step you can take yourself in one tool call.",
+        schema,
+    )
+}
+
 /// The tools for a session: none without a project, the read-only ones in Ask and Plan.
-pub fn workspace_tools(has_root: bool, read_only: bool) -> Vec<ToolSpec> {
+/// `subagent_models` are the models `run_agent` may run on; with fewer than two there is no
+/// choice to make and the tool is left out.
+pub fn workspace_tools(has_root: bool, read_only: bool, subagent_models: &[(String, String)]) -> Vec<ToolSpec> {
     let mut tools = vec![spec(
         TODO_WRITE,
         "Keep a checklist for multi-step work. Send the whole list every time, with at most one item in_progress; the user sees it update live. Skip it for one-step requests.",
@@ -89,6 +114,9 @@ pub fn workspace_tools(has_root: bool, read_only: bool) -> Vec<ToolSpec> {
             object_schema(&[("view", json!({ "type": "object" }), true)]),
         ),
     ]);
+    if subagent_models.len() > 1 {
+        tools.push(run_agent_spec(subagent_models));
+    }
     if read_only {
         return tools;
     }
@@ -133,6 +161,12 @@ pub fn workspace_tools(has_root: bool, read_only: bool) -> Vec<ToolSpec> {
     tools
 }
 
+/// What a subagent may do: read and search the project, and nothing else -- no edits, no
+/// commands, no checklist of its own and no subagent of its own. It answers once.
+pub fn subagent_tools(has_root: bool) -> Vec<ToolSpec> {
+    workspace_tools(has_root, true, &[]).into_iter().filter(|tool| [READ_FILE, LIST_FILES, SEARCH_FILES].contains(&tool.name.as_str())).collect()
+}
+
 /// The transcript's title and kind for a call, before it runs.
 pub fn describe(name: &str, input: &Value) -> (String, &'static str) {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -148,6 +182,10 @@ pub fn describe(name: &str, input: &Value) -> (String, &'static str) {
         DELETE_FILE => (format!("Delete {}", text("path")), "delete"),
         RUN_COMMAND => (text("command"), "execute"),
         TODO_WRITE => ("Update the plan".into(), "think"),
+        RUN_AGENT => {
+            let description = text("description");
+            (if description.is_empty() { "Ask another agent".into() } else { description }, "think")
+        }
         other => match ai_mcp::parse_model_tool_name(other) {
             Some((server, tool)) => (format!("{server}: {tool}"), "other"),
             None => (other.to_string(), "other"),
@@ -163,14 +201,38 @@ mod tests {
         tools.iter().map(|tool| tool.name.as_str()).collect()
     }
 
+    fn models() -> Vec<(String, String)> {
+        vec![("anthropic::claude".into(), "Claude".into()), ("openai::gpt".into(), "GPT".into())]
+    }
+
     #[test]
     fn read_only_modes_and_chats_get_fewer_tools() {
-        assert_eq!(names(&workspace_tools(false, false)), [TODO_WRITE]);
-        let ask = workspace_tools(true, true);
+        assert_eq!(names(&workspace_tools(false, false, &models())), [TODO_WRITE]);
+        let ask = workspace_tools(true, true, &models());
         assert!(names(&ask).contains(&READ_FILE) && !names(&ask).contains(&EDIT_FILE) && !names(&ask).contains(&RUN_COMMAND));
-        assert_eq!(workspace_tools(true, false).len(), 9);
+        assert_eq!(workspace_tools(true, false, &models()).len(), 10);
         assert!(names(&ask).contains(&SHOW_VIEW));
         assert_eq!(describe(EDIT_FILE, &json!({ "path": "src/a.rs" })), ("Edit src/a.rs".into(), "edit"));
         assert_eq!(describe(LIST_FILES, &json!({})).0, "List files");
+    }
+
+    #[test]
+    fn a_subagent_is_offered_only_where_there_is_a_choice_of_model() {
+        // One model is the session's own: there is no second agent to be had.
+        assert!(!names(&workspace_tools(true, true, &models()[..1])).contains(&RUN_AGENT));
+        let ask = workspace_tools(true, true, &models());
+        assert!(names(&ask).contains(&RUN_AGENT));
+        let spec = ask.iter().find(|tool| tool.name == RUN_AGENT).unwrap();
+        assert_eq!(spec.input_schema["properties"]["model"]["enum"], json!(["anthropic::claude", "openai::gpt"]));
+        assert_eq!(spec.input_schema["required"], json!(["prompt"]));
+        assert!(spec.input_schema["properties"]["model"]["description"].as_str().unwrap().contains("openai::gpt (GPT)"));
+        assert_eq!(describe(RUN_AGENT, &json!({ "description": "Audit the parser" })).0, "Audit the parser");
+        assert_eq!(describe(RUN_AGENT, &json!({})).0, "Ask another agent");
+        let sub = subagent_tools(true);
+        assert_eq!(sub.len(), 3);
+        assert!(names(&sub).contains(&READ_FILE) && names(&sub).contains(&SEARCH_FILES) && names(&sub).contains(&LIST_FILES));
+        // A subagent has no subagent of its own, and no checklist to keep.
+        assert!(!names(&sub).contains(&RUN_AGENT) && !names(&sub).contains(&TODO_WRITE));
+        assert!(subagent_tools(false).is_empty());
     }
 }

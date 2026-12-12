@@ -175,7 +175,7 @@ impl ExtensionsView {
             }),
             cx.observe_global::<settings::SettingsStore>(|_, cx| cx.notify()),
         ];
-        if *extensions::get(cx).catalog_source() == CatalogSource::Bundled {
+        if matches!(extensions::get(cx).catalog_source(), CatalogSource::Empty | CatalogSource::Cached) {
             extensions::refresh_catalog(cx).detach();
         }
         let prompt_input = cx.new(|cx| TextInput::new(window, cx).appearance(InputAppearance::Field));
@@ -992,7 +992,13 @@ impl ExtensionsView {
     }
 
     fn render_catalog_notice(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let CatalogSource::Failed(error) = extensions::get(cx).catalog_source().clone() else { return None };
+        let registry = extensions::get(cx);
+        let CatalogSource::Failed(error) = registry.catalog_source().clone() else { return None };
+        let message = if registry.catalog().entries().is_empty() {
+            "Could not load Integrations. Only installed items are available."
+        } else {
+            "Could not refresh Integrations. Showing the last saved catalog."
+        };
         Some(
             div()
                 .flex()
@@ -1011,7 +1017,7 @@ impl ExtensionsView {
                         .min_w_0()
                         .truncate()
                         .text_color(colors.foreground)
-                        .child(format!("Marketplace integrations could not load, showing the built-in ones. {error}")),
+                        .child(format!("{message} {error}")),
                 )
                 .child(
                     Button::new("extensions-retry", "Retry")

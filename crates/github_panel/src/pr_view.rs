@@ -1398,7 +1398,7 @@ impl PullRequestView {
         .size_full()
         // A trackpad swipe or shift-wheel slides the lines under their numbers: the rows are
         // items of a virtual list, so there is no box of their own to scroll.
-        .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_diff_wheel(event, window, cx)))
+        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| this.on_diff_wheel(event, window, cx)))
         .into_any_element();
         let sticky = self.files.sticky_section().map(|file| self.render_file_header(file, cx));
         let header = Header {

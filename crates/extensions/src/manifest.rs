@@ -190,10 +190,22 @@ pub struct SkillContribution {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     /// The skill's Markdown inside the package.
     pub path: String,
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+impl SkillContribution {
+    pub fn registry_url(&self, base: &str, folder: &str) -> Option<String> {
+        let path = format!("{folder}/{}", self.path.strip_prefix("./").unwrap_or(&self.path));
+        if path.split('/').any(|part| matches!(part, "" | "." | "..") || !part.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
+            return None;
+        }
+        Some(format!("{}/{path}", base.trim_end_matches('/')))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -407,6 +419,9 @@ impl ExtensionManifest {
             }
         }
         for skill in self.skills() {
+            if skill.content.as_ref().is_some_and(|text| text.trim().is_empty() || text.len() > 256 * 1024) {
+                bail!("{}: empty or oversized skill {}", self.id, skill.id);
+            }
             if !is_relative_path(&skill.path) {
                 bail!("{}: skill path `{}` leaves the package", self.id, skill.path);
             }

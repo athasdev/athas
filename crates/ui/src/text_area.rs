@@ -1019,17 +1019,6 @@ mod fold {
         at + taken
     }
 
-    /// Content ranges where they are drawn, with the ones that were folded away dropped.
-    pub fn ranges<T>(folds: &[Range<usize>], ranges: Vec<(Range<usize>, T)>) -> Vec<(Range<usize>, T)> {
-        ranges
-            .into_iter()
-            .filter_map(|(range, value)| {
-                let drawn = reduce(folds, range.start)..reduce(folds, range.end);
-                (drawn.start < drawn.end).then_some((drawn, value))
-            })
-            .collect()
-    }
-
     /// The same for the field's styled spans.
     pub fn spans(folds: &[Range<usize>], spans: Vec<super::TextAreaSpan>) -> Vec<super::TextAreaSpan> {
         spans
@@ -1061,10 +1050,6 @@ fn runs_for_range(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
         result.push(TextRun { len: 0, ..run.clone() });
     }
     result
-}
-
-fn rows(lines: &[(usize, WrappedLine, f32)]) -> usize {
-    lines.iter().map(|(_, line, multiple)| (line.wrap_boundaries().len() + 1) * *multiple as usize).sum()
 }
 
 /// How tall the shaped lines are, the same sum `prepaint` lays them out with.
@@ -1334,8 +1319,10 @@ mod fold_tests {
     #[test]
     fn a_style_folded_away_is_not_drawn() {
         let folds = vec![2..4];
-        let styled = vec![(2..4, "marker"), (4..8, "bold")];
-        assert_eq!(fold::ranges(&folds, styled), vec![(2..6, "bold")]);
+        let span = |range: std::ops::Range<usize>| crate::TextAreaSpan::new(range, gpui::HighlightStyle::default());
+        let drawn = fold::spans(&folds, vec![span(2..4), span(4..8)]);
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].range, 2..6);
     }
 }
 

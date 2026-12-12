@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Builds `assets/extensions/` from the Athas checkout next to this repository.
+"""Builds local artwork and the test and snapshot fixture from official extensions.
 
-- `catalog.json`: every official extension manifest (`extensions/official/*/extension.json`),
+- `extensions/catalog.json`: every official extension manifest (`extensions/official/*/extension.json`),
   with the package each one installs from (`extensions/artifacts.json`) and the folder it has on
-  the extensions CDN (`extensions/generated/cdn/manifests.json`). Icon themes keep their names
+  the extensions CDN. Icon themes keep their names
   only; their tables arrive with the installed package.
 - `icons/<id>.svg`: each extension's icon, and whether it is drawn in `currentColor`.
 - `pierre/`: the built-in Pierre icon themes, with their icons pointed at the embedded assets.
@@ -12,9 +12,6 @@
 Run `python3 scripts/generate_extensions_catalog.py` after the official extensions change.
 `extensions::catalog::tests::the_bundled_catalog_matches_the_manifests` fails until you do.
 
-A source this script cannot find leaves what the catalog already holds alone rather than
-dropping it: the CDN folders and the Pierre themes are published elsewhere, and a run without
-them used to quietly rewrite every path and delete `assets/extensions/pierre/`.
 """
 
 import json
@@ -22,13 +19,15 @@ import re
 import shutil
 from pathlib import Path
 
+from skill_catalog import prepare_skills
+
 ROOT = Path(__file__).resolve().parent.parent
-ATHAS = ROOT.parent / "athas"
+ATHAS = ROOT
 OFFICIAL = ATHAS / "extensions" / "official"
 ARTIFACTS = ATHAS / "extensions" / "artifacts.json"
-CDN_MANIFESTS = ATHAS / "extensions" / "generated" / "cdn" / "manifests.json"
 PIERRE = ATHAS / "src" / "extensions" / "bundled" / "icon-themes" / "pierre"
 OUT = ROOT / "assets" / "extensions"
+FIXTURE = ROOT / "extensions" / "catalog.json"
 FILE_ICONS = ROOT / "assets" / "file-icons"
 
 ICON_THEME_TABLES = (
@@ -51,53 +50,55 @@ def is_monochrome(svg: str) -> bool:
     return not (colors - BLACK)
 
 
-def cdn_paths() -> dict:
-    """The CDN folder of each extension, from the published manifests when they are here and
-    from the catalog already written when they are not."""
-    if CDN_MANIFESTS.exists():
-        manifests = json.loads(CDN_MANIFESTS.read_text())
-        return {manifest["id"]: path for path, manifest in manifests.items()}
-    catalog = OUT / "catalog.json"
-    if not catalog.exists():
-        return {}
-    return {entry["manifest"]["id"]: entry["path"] for entry in json.loads(catalog.read_text())["extensions"]}
+def registry_path(folder: Path, manifest: dict) -> str:
+    skill_path = prepare_skills(folder, manifest)
+    if skill_path:
+        return skill_path
+    extension_id = manifest["id"]
+    if manifest.get("agents"):
+        return "agents/" + manifest["agents"][0]["id"]
+    for prefix, directory in (("athas.mcp.", "mcp"), ("athas.icon-theme.", "icon-theme"), ("athas.sandbox.", "sandboxes")):
+        if extension_id.startswith(prefix):
+            return f"{directory}/{extension_id.removeprefix(prefix)}"
+    if "Integration" in manifest["categories"]:
+        return f"integration/{folder.name}"
+    if extension_id == "athas.theme.vercel":
+        return "theme/vercel"
+    return folder.name
 
 
-def installations() -> dict:
-    """Where each extension installs from. Published separately, so a checkout without the file
-    keeps what the catalog already holds."""
-    if ARTIFACTS.exists():
-        return json.loads(ARTIFACTS.read_text())["installations"]
-    catalog = OUT / "catalog.json"
-    if not catalog.exists():
-        return {}
-    return {
-        entry["manifest"]["id"]: entry["manifest"]["installation"]
-        for entry in json.loads(catalog.read_text())["extensions"]
-        if "installation" in entry["manifest"]
-    }
-
-
-def build_catalog() -> int:
-    installed_from = installations()
-    paths = cdn_paths()
-    icons_dir = OUT / "icons"
-    if icons_dir.exists():
-        shutil.rmtree(icons_dir)
-    icons_dir.mkdir(parents=True)
-
-    entries = []
+def official_entries():
+    installed_from = json.loads(ARTIFACTS.read_text())["installations"]
+    seen_ids, seen_paths = set(), set()
     for manifest_path in sorted(OFFICIAL.glob("*/extension.json")):
         folder = manifest_path.parent
         manifest = json.loads(manifest_path.read_text())
         extension_id = manifest["id"]
         if extension_id in installed_from:
             manifest["installation"] = installed_from[extension_id]
+        path = registry_path(folder, manifest)
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*", path) or any(part in (".", "..") for part in path.split("/")):
+            raise ValueError(f"Invalid registry path: {path}")
+        if extension_id in seen_ids or path in seen_paths:
+            raise ValueError(f"Duplicate registry entry: {extension_id} at {path}")
+        seen_ids.add(extension_id)
+        seen_paths.add(path)
+        yield folder, path, manifest
+
+
+def build_catalog() -> int:
+    icons_dir = OUT / "icons"
+    if icons_dir.exists():
+        shutil.rmtree(icons_dir)
+    icons_dir.mkdir(parents=True)
+
+    entries = []
+    for folder, path, manifest in official_entries():
+        extension_id = manifest["id"]
         for theme in manifest.get("icons", []):
             for table in ICON_THEME_TABLES:
                 theme.pop(table, None)
-
-        entry = {"path": paths.get(extension_id, folder.name), "manifest": manifest}
+        entry = {"path": path, "manifest": manifest}
         icon = folder / "icon.svg"
         if icon.exists():
             svg = icon.read_text()
@@ -108,7 +109,15 @@ def build_catalog() -> int:
 
     entries.sort(key=lambda entry: entry["path"])
     catalog = {"version": 1, "extensions": entries}
-    (OUT / "catalog.json").write_text(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n")
+    FIXTURE.write_text(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n")
+    monochrome = sorted(entry["icon"] for entry in entries if entry.get("monochromeIcon"))
+    (OUT / "monochrome-icons.txt").write_text("".join(f"{path}\n" for path in monochrome))
+    marks = {
+        agent["id"]: {"name": agent["name"], "icon": agent.get("icon") or entry.get("icon"), "monochrome": entry.get("monochromeIcon", False)}
+        for entry in entries
+        for agent in entry["manifest"].get("agents", [])
+    }
+    (OUT / "agent-marks.json").write_text(json.dumps(marks, indent=2, ensure_ascii=False) + "\n")
     return len(entries)
 
 

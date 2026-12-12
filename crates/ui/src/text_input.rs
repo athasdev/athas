@@ -10,7 +10,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, Task, TextRun, UTF16Selection, UnderlineStyle, Window, actions,
-    div, fill, point, prelude::*, relative, size,
+    div, fill, point, prelude::*, relative,
 };
 use theme::ActiveTheme;
 use unicode_segmentation::UnicodeSegmentation as _;

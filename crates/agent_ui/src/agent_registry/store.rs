@@ -25,7 +25,7 @@ pub struct AgentRegistry {
     operations: HashMap<String, Operation>,
     errors: HashMap<String, String>,
     installs: Option<Arc<Installs>>,
-    fetch_registry: bool,
+    check_versions: bool,
     loading: Option<Task<()>>,
 }
 
@@ -103,8 +103,8 @@ impl AgentRegistry {
         cx.set_global(GlobalRegistry(registry));
     }
 
-    /// A registry installing under `dir`; `fetch_registry` also downloads the ACP Registry.
-    pub fn new(dir: Option<PathBuf>, fetch_registry: bool, cx: &mut Context<Self>) -> Self {
+    /// Check installed packages for version updates when online.
+    pub fn new(dir: Option<PathBuf>, check_versions: bool, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             agents: Vec::new(),
             states: HashMap::new(),
@@ -112,9 +112,19 @@ impl AgentRegistry {
             operations: HashMap::new(),
             errors: HashMap::new(),
             installs: dir.map(|dir| Arc::new(Installs::new(dir))),
-            fetch_registry,
+            check_versions,
             loading: None,
         };
+        if let Some(extensions) = cx.try_global::<extensions::Extensions>() {
+            let mut revision = extensions.catalog_revision();
+            cx.observe_global::<extensions::Extensions>(move |this: &mut Self, cx| {
+                let next = extensions::get(cx).catalog_revision();
+                if next != revision {
+                    revision = next;
+                    this.refresh(cx);
+                }
+            }).detach();
+        }
         this.refresh(cx);
         this
     }
@@ -148,27 +158,20 @@ impl AgentRegistry {
     }
 
     fn extension_agents(cx: &App) -> Vec<CatalogAgent> {
-        let contributions = match cx.try_global::<extensions::Extensions>() {
-            Some(extensions) => extensions.catalog_agents(),
-            None => extensions::Catalog::bundled()
-                .entries()
-                .iter()
-                .flat_map(|entry| entry.manifest.agents().map(|agent| (entry.manifest.id.clone(), agent.clone())).collect::<Vec<_>>())
-                .collect(),
-        };
-        super::from_extensions(&contributions)
+        cx.try_global::<extensions::Extensions>().map(|store| super::from_extensions(&store.catalog_agents())).unwrap_or_default()
     }
 
-    /// Reloads the catalog (and the ACP Registry, at most hourly) and every agent's state.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let catalog = Self::extension_agents(cx);
         let installs = self.installs.clone();
-        let fetch = self.fetch_registry;
+        let fetch = self.check_versions;
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let registry = if fetch { load_registry(installs.as_ref().map(|installs| installs.dir.clone())).await } else { Vec::new() };
             let (agents, states, tools) = cx
                 .background_spawn(async move {
-                    let agents = super::merge(catalog, registry);
+                    let mut agents = catalog;
+                    if let Some(installs) = &installs {
+                        add_local_agents(&mut agents, installs);
+                    }
                     let search_path = crate::acp::agents::search_path();
                     let tools = Tools::find(&search_path);
                     let latest = if fetch { latest_versions(installs.as_deref(), &agents, &tools) } else { HashMap::new() };
@@ -181,18 +184,17 @@ impl AgentRegistry {
                             (agent.id.clone(), state)
                         })
                         .collect::<HashMap<_, _>>();
+                    agents.retain(|agent| agent.source != super::Source::Local || states[&agent.id].is_installed());
                     (agents, states, tools)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 // The labels read agents by id, without the registry: tell them what it loaded.
                 crate::acp::agents::set_registry_names(agents.iter().map(|agent| (agent.id.clone(), agent.name.clone())).collect());
-                // The catalog page lists every agent the app can install, not only the eight an
-                // extension contributes: hand it the ones that come from the registry alone.
-                extensions::set_agent_catalog(
+                extensions::set_local_agents(
                     agents
                         .iter()
-                        .filter(|agent| agent.source == super::Source::Registry)
+                        .filter(|agent| agent.source == super::Source::Local)
                         .map(|agent| extensions::HostedAgent {
                             id: agent.id.clone(),
                             name: agent.name.clone(),
@@ -246,6 +248,9 @@ impl AgentRegistry {
                 if let (Some(agent), Some(installs)) = (this.agent(&id).cloned(), this.installs.clone()) {
                     // What just installed is the newest npm offered; the next refresh asks again.
                     let state = installs.state(&agent, &crate::acp::agents::search_path(), None);
+                    if agent.source == super::Source::Local && !state.is_installed() {
+                        this.refresh(cx);
+                    }
                     this.states.insert(id, state);
                 }
                 cx.notify();
@@ -292,30 +297,23 @@ fn latest_versions(installs: Option<&Installs>, agents: &[CatalogAgent], tools: 
     latest
 }
 
-/// The ACP Registry: the copy saved within the hour, else a fresh download (saved for next
-/// time), else an older copy. Empty when none of them is there.
-async fn load_registry(dir: Option<PathBuf>) -> Vec<CatalogAgent> {
-    let cache = dir.map(|dir| dir.join("registry.json"));
-    let cached = cache.as_ref().and_then(|cache| {
-        let age = std::fs::metadata(cache).ok()?.modified().ok()?.elapsed().unwrap_or(Duration::MAX);
-        Some((std::fs::read_to_string(cache).ok()?, age))
-    });
-    if let Some((body, age)) = &cached
-        && *age < Duration::from_secs(super::REFRESH_SECS)
-        && let Ok(agents) = super::parse_registry(body)
-    {
-        return agents;
-    }
-    let request = ai_providers::http::HttpRequest { url: super::REGISTRY_URL.into(), headers: Vec::new(), body: None };
-    if let Ok((_, value)) = ai_providers::http::json(request).await {
-        let body = value.to_string();
-        if let Ok(agents) = super::parse_registry(&body) {
-            if let Some(cache) = &cache {
-                let _ = cache.parent().map(std::fs::create_dir_all);
-                let _ = std::fs::write(cache, &body);
-            }
-            return agents;
+fn add_local_agents(agents: &mut Vec<CatalogAgent>, installs: &Installs) {
+    let known = crate::acp::agents::KNOWN_AGENTS.iter().map(|agent| agent.id.to_string());
+    let managed = std::fs::read_dir(&installs.dir).into_iter().flatten().flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|id| super::is_valid_agent_id(id) && installs.installed(id).is_some());
+    for id in known.chain(managed) {
+        if agents.iter().any(|agent| agent.id == id) {
+            continue;
         }
+        agents.push(CatalogAgent {
+            name: crate::acp::agents::display_name(&id),
+            binary: crate::acp::agents::known_agent(&id).map(|agent| agent.binary.to_string()),
+            source: super::Source::Local,
+            description: None,
+            install: None,
+            unavailable: None,
+            id,
+        });
     }
-    cached.and_then(|(body, _)| super::parse_registry(&body).ok()).unwrap_or_default()
 }

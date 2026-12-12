@@ -91,7 +91,6 @@ impl SessionView {
     pub(crate) fn render_quote_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let card = self.quote_card.as_ref()?;
         let quoted = crate::quote::quote_block(&card.text, window, cx);
-        let colors = &cx.theme().colors;
         let body = match &card.reply {
             // The button alone until it is pressed: a reply field nobody asked for would cover
             // the passage it is about.
@@ -129,19 +128,18 @@ impl SessionView {
                 )
                 .into_any_element(),
         };
+        // `Popover`, as every other floating surface: the overlay plane behind it, its shadow
+        // and its radius. A hand-rolled card was drawn on the chrome plane, which is see-through
+        // where the window is (the transcript read through it).
         Some(
             ui::anchored_overlay(
                 card.position,
                 gpui::Anchor::BottomLeft,
                 px(8.),
-                gpui::div()
-                    // The button sizes to itself; only the reply field needs room to write in.
-                    .when(card.reply.is_some(), |card| card.w(px(CARD_WIDTH)))
-                    .bg(colors.surface)
-                    .border_1()
-                    .border_color(colors.border)
-                    .rounded(ui::metrics::radius_lg())
-                    .shadow(cx.theme().shadows.popover.clone())
+                // The button sizes to itself; only the reply field needs room to write in.
+                ui::Popover::new()
+                    .size(if card.reply.is_some() { ui::MenuSize::Exact(px(CARD_WIDTH)) } else { ui::MenuSize::Auto })
+                    .list()
                     .child(body),
             )
             .into_any_element(),

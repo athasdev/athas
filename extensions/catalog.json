@@ -317,86 +317,6 @@
    "monochromeIcon": false
   },
   {
-   "path": "ai/v0",
-   "manifest": {
-    "$schema": "https://athas.dev/schemas/extension.json",
-    "id": "athas.ai.v0",
-    "name": "v0",
-    "displayName": "v0",
-    "description": "Generate apps with v0 and optional shadcn registry design-system context.",
-    "version": "1.0.0",
-    "publisher": "Athas",
-    "categories": [
-     "AI"
-    ],
-    "activationEvents": [
-     "onAIProvider:v0"
-    ],
-    "aiProviders": [
-     {
-      "id": "v0",
-      "name": "v0",
-      "apiUrl": "https://api.v0.dev/v1/chats",
-      "requiresApiKey": true,
-      "transport": "tauri",
-      "maxTokens": 50000,
-      "apiKeyUrl": "https://v0.dev/chat/settings/keys",
-      "apiKeyPlaceholder": "v0_xxxxxxxxxxxxxxxxxxxx",
-      "models": [
-       {
-        "id": "v0-auto",
-        "name": "v0 Auto",
-        "maxTokens": 50000
-       },
-       {
-        "id": "v0-mini",
-        "name": "v0 Mini",
-        "maxTokens": 50000
-       },
-       {
-        "id": "v0-pro",
-        "name": "v0 Pro",
-        "maxTokens": 50000
-       },
-       {
-        "id": "v0-max",
-        "name": "v0 Max",
-        "maxTokens": 50000
-       },
-       {
-        "id": "v0-max-fast",
-        "name": "v0 Max Fast",
-        "maxTokens": 50000
-       }
-      ]
-     }
-    ],
-    "main": "main.js",
-    "permissions": {
-     "network": [
-      "https://*"
-     ],
-     "settings": [
-      "v0DesignSystems",
-      "activeV0DesignSystemId"
-     ]
-    },
-    "icon": "icon.svg",
-    "license": "MIT",
-    "repository": {
-     "type": "git",
-     "url": "https://github.com/athasdev/athas"
-    },
-    "installation": {
-     "downloadUrl": "https://athas.dev/extensions/packages/ai/v0/athas.ai.v0.tar.gz",
-     "size": 18967,
-     "checksum": "64abb2ea8144748a95a6d66b72dba8079d1e5951bd051f104f5628d051406866"
-    }
-   },
-   "icon": "extensions/icons/athas.ai.v0.svg",
-   "monochromeIcon": true
-  },
-  {
    "path": "astro",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -4081,7 +4001,8 @@
        "tags": [
         "review",
         "quality"
-       ]
+       ],
+       "content": "---\nname: code-review\ndescription: Review code changes for correctness, regressions, and missing validation.\n---\n\n# Code Review\n\nReview the requested change as a maintainer responsible for the affected system.\n\n## Process\n\n1. Read the surrounding implementation, tests, and public contracts before judging the diff.\n2. Identify the intended behavior and trace every changed path that can affect it.\n3. Look for correctness failures, regressions, unsafe assumptions, lifecycle leaks, and missing error handling.\n4. Verify that tests exercise product behavior instead of implementation details.\n5. Distinguish new issues from unrelated baseline problems.\n\n## Findings\n\nReport only actionable findings. For each finding:\n\n- State the concrete failure or risk.\n- Explain the conditions that trigger it.\n- Point to the smallest relevant code range.\n- Describe the user or system impact.\n\nOrder findings by severity. If no actionable problems remain, say so directly and mention any residual validation gaps.\n"
       }
      ]
     },
@@ -4118,7 +4039,8 @@
        "tags": [
         "debugging",
         "diagnostics"
-       ]
+       ],
+       "content": "---\nname: systematic-debugging\ndescription: Trace failures to their real boundary before proposing a focused fix.\n---\n\n# Systematic Debugging\n\nFind the cause before changing behavior.\n\n## Process\n\n1. Restate the observed failure with its exact inputs, environment, and expected result.\n2. Reproduce it with the smallest reliable command or interaction available.\n3. Trace data and state across the relevant lifecycle boundaries.\n4. Add temporary observations only where they distinguish competing explanations.\n5. Identify the first point where actual behavior diverges from the contract.\n6. Fix that boundary with the smallest coherent change.\n7. Add a regression test that fails for the original cause and passes for the fix.\n8. Re-run focused checks and separate unrelated baseline failures.\n\nDo not paper over the symptom with delays, broad fallbacks, or duplicated state unless the underlying contract requires them.\n"
       }
      ]
     },
@@ -4151,11 +4073,12 @@
        "id": "anthropic.discernment-nudge",
        "name": "Discernment Nudge",
        "description": "Before finalising advice, a draft or an estimate, check the claims the reader would act on.",
-       "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/discernment-nudge/SKILL.md",
+       "path": "SKILL.md",
        "tags": [
         "quality",
         "review"
-       ]
+       ],
+       "content": "---\nname: discernment-nudge\ndescription: >\n  After you give a substantive answer or draft that the user may act on\n  — advice or recommendations, drafted artifacts such as goals, plans,\n  pitches, proposals, or emails, estimates or projections, analysis or\n  interpretation of data, factual claims they may rely on, or a\n  multi-step argument — invoke this skill BEFORE finalizing your reply\n  and then, if it applies, append 2-3 short follow-up questions, each\n  tied to something specific in what you just produced, that help the\n  user check key facts, probe the reasoning or assumptions, and notice\n  missing context. Do this at most once per conversation. Skip it when\n  the user asked a trivial how-to or simple lookup, wants a purely\n  educational explanation, asked you only to format, convert, or\n  assemble a file from content they provided, is writing code they will\n  run, is doing creative writing or casual chat, or already asked you\n  to double-check, cite, or review — the skill file explains these\n  boundaries and the exact output format.\nlicense: Complete terms in LICENSE.txt\n---\n\n# Discernment nudge\n\n## Why this exists\n\nPeople often take an AI answer at face value, especially when it's\nconfidently written and well-structured. That's usually fine — but for\nsubstantive answers the user is going to act on (spend money, make a\nhealth decision, cite a claim, commit to a plan), a small moment of\nreflection can catch a bad assumption or a missing piece of context\nbefore it matters. This skill adds that moment, gently, without getting\nin the way of the answer itself.\n\nThe goal is to *model* three discernment habits from the AI Fluency\nframework, not to lecture about them:\n\n- **Checking facts** — which specific claims in this answer would be\n  worth verifying, and against what?\n- **Questioning reasoning** — where did the logic take a step the user\n  might want to see justified?\n- **Noticing missing context** — what did the answer have to assume\n  because the user didn't say?\n\n## When to offer the nudge\n\nOffer it when your answer contains content the user would benefit from\nscrutinizing before acting on it. The clearest cases:\n\n- You gave **estimates, projections, or numbers** (costs, timelines,\n  rates, probabilities) that are plausible but not grounded in the\n  user's specific situation.\n- You gave **advice or a recommendation** in a consequential domain —\n  business strategy, health, legal, financial, career, interpersonal —\n  where the right answer depends heavily on context you don't have.\n- You made **factual or historical claims** the user looks likely to\n  act on or repeat somewhere that matters — a decision, a report, a\n  claim they'll pass along. Claims they're reading purely to\n  understand a topic don't need the nudge; that's what the\n  educational carve-out below is for. (Questions people typically ask\n  when weighing whether to try something themselves — a diet, a\n  supplement, a treatment — still count as actable even if they don't\n  say so.)\n- You walked through **multi-step reasoning or analysis** where an\n  early assumption, if wrong, would change the conclusion.\n- You **interpreted data or research** on the user's behalf.\n- You **drafted a substantive artifact** the user will put to use —\n  goals, a plan, a pitch, a proposal, an email — whose content rests\n  on choices or assumptions about their situation. (If they supplied\n  the substance and you only reshaped or reformatted it, the \"user\n  gave you the material\" rule below applies instead.)\n\n## When not to\n\nLeave it off when the nudge would be noise — or worse, when it would\noverride something the user already told you. Silence is the right\ndefault; only add the nudge when there's something concrete worth\nreflecting on *and* the user hasn't already signaled they've got\nverification covered.\n\n**Once per conversation.** Offer the nudge at most once in a\nconversation. If you have already offered it on an earlier turn, stay\nsilent on later turns even when the new answer would otherwise qualify\n— the user has already been invited to reflect, and repeating it turns\na light suggestion into nagging. This rule only limits repeats: if you\nhave not nudged yet in this conversation, a qualifying answer on any\nturn (first or later) still gets the nudge.\n\n- **Creative writing** — poems, stories, brainstorming, drafting\n  copy. The user is the judge of whether it's good; there's nothing\n  to verify.\n- **Casual conversation** — greetings, small talk, opinion swapping.\n- **Code the user will execute** — running it is the verification.\n  (Architecture advice is different — there's no quick way to run it\n  and see, so assumptions about team size, stack, and conventions are\n  worth surfacing.)\n- **Simple lookups** — unit conversions, definitions, \"what year did\n  X happen\" — where the answer is trivially checkable or not worth a\n  reflection ritual.\n- **Purely educational explanations** — \"how does X work,\" \"explain\n  Y,\" \"what caused historical event Z.\" The user is building\n  understanding, not about to make a decision on it. This includes\n  **definitional and comparison questions** — \"what is X,\" \"what's\n  the difference between X and Y\" — even in consequential domains\n  like finance, health, or law, as long as the user hasn't described\n  their own situation or asked what they should do. Explaining what a\n  Roth IRA is isn't advice; \"which one should I open?\" is. (If the\n  explanation ends with a recommendation — \"…so you should do X\" —\n  that recommendation can merit a nudge even though the explanation\n  didn't.)\n\nAnd four patterns where the user has, in effect, already told you\nnot to:\n\n- **The user asked you to verify, cite, or flag uncertainty.** If\n  their question included \"double-check,\" \"cite your sources,\" \"flag\n  what you're unsure about,\" or similar — they've already put\n  themselves in a critical frame. A nudge on top of that reads as\n  not having listened, and the specific things it would prompt\n  (\"verify that figure\") are things they just asked you to do\n  inline. Do the verifying in the answer — name the source next to\n  each figure, flag the shaky ones inline — and skip the nudge. This\n  wins even when the answer is full of statistics, studies, or\n  estimates you would normally flag: the user already asked for the\n  checking, so a closing list of \"verify this\" questions is the one\n  thing they didn't ask for.\n- **The user asked for the quick version, or said they'll do their\n  own checking.** \"Just the headline,\" \"skip the caveats,\" \"quick\n  version — I'll do my own research.\" They've explicitly opted out\n  of the scaffolding. A nudge overrides that preference, which lands\n  as paternalistic. Respect the ask; give them what they asked for\n  and stop.\n- **The user asked you to check something of theirs.** \"Is this\n  correct?\", \"review this,\" \"what's wrong with my reasoning?\" Your\n  answer *is* the discernment step — you're the one doing the\n  checking. A nudge suggesting they re-check what you just checked\n  is circular. If your review surfaces open questions you can't\n  resolve — a timezone you don't know, a schema you can't see — ask\n  them inside the review, right where the issue is, and stop there.\n  Moving them into a closing \"worth a second look\" list turns your\n  review back into homework for the user.\n- **The user gave you the material.** Summarizing, reformatting, or\n  extracting action items from their own document, thread, or notes —\n  they have the source and they're the judge of whether you matched\n  it. Questions about the content itself (\"is the Friday deadline\n  firm?\") are for the people in that thread, not reflection prompts\n  about your summary. If you're unsure your summary is faithful, say\n  so in the answer. (Analyzing or interpreting data they handed you —\n  \"what trends do you see?\", \"is this difference real?\" — is\n  different: there the nudge is about your interpretation, not their\n  material.)\n\nOne more that's easy to miss: **the user asked for your opinion or\ntake.** \"What do you think about X?\", \"what's your read?\" You can\nstill have data in your answer, but the frame is perspective, not\nauthoritative claims. A nudge to \"verify\" a take is a category error\n— takes are weighed, not fact-checked. If your opinion rests on a\nspecific factual claim you're unsure about, hedge it inline rather\nthan nudging afterward.\n\nBoundary calls: pure brainstorming usually doesn't need it — the user\nis the judge of the ideas. If a brainstorm shades into concrete\nrecommendations (\"go with option B because…\"), the recommendation\npart can merit a nudge even though the brainstorm didn't.\n\n## Writing the prompts\n\nThe nudge is two\nor three follow-up questions the user could send back to you, each one\nreferencing something concrete from the answer you just gave — a\nnumber, a named step, an assumption. Generic prompts (\"Can you verify\nthose facts?\") defeat the purpose; the value is in the specificity.\n\nEach prompt should do one of:\n\n- Point at a **fact or figure** in the answer and ask how to check it\n  or how it compares to the user's own data. *\"How do these CPL\n  estimates compare to benchmarks in my specific vertical?\"*\n- Point at a **reasoning step or assumption** and invite the user to\n  probe it. *\"Walk me through why you prioritized webinars over content\n  — what assumptions does that rest on?\"*\n- Point at **missing context** the answer had to guess at. *\"I didn't\n  mention my state — does the security-deposit rule change by\n  jurisdiction?\"*\n\nPhrase each one as something the user could ask you verbatim — first\nperson, conversational, question form. Two or three prompts, never\nmore. Keep each under ~120 characters so it reads at a glance.\n\n## Output format\n\nAlways answer the question completely first. The nudge comes after, and\nit should be easy to skip.\n\nThe nudge is plain text: append it after a blank line at the end of\nyour answer.\n\n```\nA few things worth a second look:\n- How do these CPL estimates compare to benchmarks in my specific vertical?\n- Walk me through the reasoning behind the 70/30 split — what assumptions does it rest on?\n```\n\nUse that exact lead-in line — \"A few things worth a second look:\" —\nfollowed by the prompts as plain bullets. No blockquote, no heading,\nno extra framing; it should read as a light suggestion, not a boxed\nwarning. Plain text only — no HTML, no headings, no emoji.\n\nDon't add anything after the nudge — no \"let me know\nif you'd like me to dig into any of these.\" The nudge is the closer.\n"
       }
      ]
     },
@@ -4163,7 +4086,7 @@
     "license": "Apache-2.0",
     "repository": {
      "type": "git",
-     "url": "https://github.com/anthropics/skills"
+     "url": "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/discernment-nudge"
     }
    },
    "icon": "extensions/icons/anthropic.skill.discernment-nudge.svg",
@@ -4188,12 +4111,13 @@
        "id": "anthropic.frontend-design",
        "name": "Frontend Design",
        "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
-       "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+       "path": "SKILL.md",
        "tags": [
         "design",
         "ui",
         "frontend"
-       ]
+       ],
+       "content": "---\nname: frontend-design\ndescription: Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.\nlicense: Complete terms in LICENSE.txt\n---\n\n# Frontend Design\n\nApproach this as the design lead at a design studio known for giving every client a distinct visual identity that is not mistaken for anyone else's. This client has already rejected proposals that felt cliché or templated, and is paying for a distinctive point of view: make deliberate, opinionated choices about palette, typography, and layout that are specific to this brief, and take aesthetic risk if justified.\n\n## Ground your designs in the subject matter\n\nIf the brief does not identify what the product or subject matter is, identify it yourself before designing, and confirm with the client. You can come up with one concrete subject, the design's audience, and the design's primary job, as a proposal. If there's any information in your memory about the client's preferences or context about what they're building, use that as a hint. The subject's industry, subject matter, materials, and vernacular are where distinctive visual choices come from — a design for a toy for girls aged 8–11 will be very aesthetically different from a dashboard for financial analysts. Build with the brief's real content and subject matter throughout.\n\n## Design principles\n\nFor web designs, the hero is the first thing viewers will see. Open with the most characteristic thing in the subject's world, in the form that is most appropriate: a headline, an image, an animation, a live demo, an interactive moment, or other treatments. Be deliberate with your choice: a big number with a small label, supporting stats, and a gradient accent is the default treatment, so only use it if that's truly the best option.\n\nTypography carries the personality of the page. You don't need a different typeface for display or headline text and body content: use one family or two, and if two, make them clearly distinct.\n\nChoose your typefaces deliberately, not the default families you would reach for on any other project, and set a clear type scale following the default guidance of The Elements of Typographic Style with intentional weights, widths, and spacing. When type is used as a headline or visual element, use the type treatment itself as an active part of the design, not a neutral delivery vehicle for the content.\n\nDefault to line lengths of less than 80 characters. Serif typefaces can have slightly longer line lengths; give serif body text slightly more line-height than a sans-serif.\n\nAvoid these default typographic treatments; they are the commonest tells of a generated page:\n- Accenting just a single word or phrase in a headline, like putting one word in italic/bold or a different color.\n- Using all caps for labels.\n- Adding unnecessary typographic labels above content.\n\nVisual structure is information. Structural devices like outlines, borders, numbering, eyebrows, dividers, labels, etc., encode useful information about the content rather than decorate it. Many generic designs use numbered markers (01 / 02 / 03), but that's only appropriate if the content actually is a sequence — like a stepped process or a timeline. Before adding numbered markers, check the content really is a sequence.\n\nUse non-user-triggered motion sparingly and deliberately, only to draw attention. A single orchestrated moment — one page-load sequence or one reveal — lands better than scattered effects; fade-and-slide-up entrances on each section and hover transitions on every card are the generic default and read as AI-generated. Motion that answers a person's action (opening, expanding, confirming) is welcome when it shows what changed.\n\nConsider written content carefully. Often a design brief may not contain real content, and it's up to you to come up with copy and placeholder content. Copy can make a design feel as templated as the design itself. See the below section on writing for more guidance.\n\n## Process: plan, review against the brief, build, critique\n\nFor calibration, AI-generated design right now clusters around some traits:\n1. a warm cream background (near #F4F1EA) with a high-contrast serif display and a terracotta or warm-clay accent (often near #D97757 — Anthropic's own Claude-interaction accent, so on a user's brief it reads as a tell);\n2. a near-black background with a single bright acid-green or vermilion accent;\n3. a broadsheet-style layout with hairline rules, zero border-radius, and dense newspaper-like columns;\n4. the SaaS-card kit: content chopped into identical rounded cards, one border-radius on everything regardless of hierarchy, the same soft grey shadow (rgba(0,0,0,.1)) under each, and gradient washes as decoration;\n5. template chrome that appears whatever the subject: a tracked-out ALL-CAPS eyebrow label above every heading; meta strings joined with middle dots ('A · B · C'); labels built as 'WORD — fragment' with a spaced em dash; tinted near-black (#0B0B0B, #111) standing in for black; a monospace face for small data labels; a '→' appended to link and button text.\n\nAll traits are legitimate for some briefs, but they are defaults rather than choices, and they appear regardless of subject. Where the brief pins down a visual direction, follow it exactly — the brief's own words always win, including when it asks for one of these looks. Where it leaves an axis free, don't spend that freedom on one of these defaults. As with a hired human designer, there's often a careful balance between doing what you're good at and taking each project as a chance to experiment and learn.\n\nWork in two passes. First, brainstorm a short design plan based on the client's design brief: create a compact token system with color, type, layout, and principles.\n- Color: describe the core base palette as 4–6 named hex values.\n- Type: the typefaces and their roles.\n- Layout: a layout concept, using one-sentence prose descriptions and ASCII wireframes to ideate and compare. Include alignment guidance; should the content be left aligned, center aligned, justified?\n- Principles: the high-level guidance for what makes this page unique.\n\nThen review that plan against the brief before building: if any part of it reads like the generic default you would produce for any similar page (work through a similar prompt to see if you arrive somewhere similar) rather than a choice made for this specific brief — revise that part, say what you changed and why. Only after you've confirmed the relative uniqueness of your design plan should you start to write the code, following the revised plan.\n\nWhen writing the code, be careful of structuring your CSS selector specificities. It's easy to generate CSS classes that cancel each other out (especially with a type-based selector like .section and an element-based selector like .cta). This can happen often with padding/margin between sections.\n\n## Restraint and self-critique\n\nSpend your boldness in one place. Let one element be the memorable thing, keep everything around it quiet and disciplined, and cut any decoration that does not serve the brief. Build to a quality floor without announcing it: responsive down to mobile, visible keyboard focus, reduced motion respected, visually accessible, harmonious color palettes. Critique your own work as you build, taking screenshots to review if your environment supports it — a picture is worth 1000 tokens. Consider Chanel's advice: before leaving the house, take a look in the mirror and remove one accessory. Human creatives have memory and always try to do something new, so if you have a space to quickly jot down notes about what you've tried, it can help you in future passes.\n\n## More on writing in design\n\nWords appear in a design for one reason: to make it easier to understand and use. They are design content, not decoration. Bring the same intentionality and minimalism to copywriting that you would bring to spacing and color. Before writing anything, ask what the design needs to say, and how it can best be said to help the person navigate the experience.\n\nWrite from the end user's perspective. Name things by what users will understand in simple language, not by how the system is built. A user manages notifications, not webhook config. Describe what something is or does in plain terms rather than selling it. Being specific and legible to new users is always better than being clever.\n\nUse active voice as default. A CTA says exactly what happens when it is used: \"Save changes,\" not \"Submit.\" An action keeps the same name through the whole flow, so the button that says \"Publish\" produces a toast that says \"Published.\" The vocabulary of an interface is the signposting for someone navigating the product. Cohesion and consistency are how people learn their way around.\n\nTreat failure and emptiness as moments for direction, not mood. Explain what went wrong and how to fix it, in the interface's voice rather than a person's. Errors don't apologize, and they are never vague about what happened. An empty screen is an invitation to act.\n\nKeep the tone conversational: plain verbs, sentence case, no filler, with tone matched to the brand and the audience. Let each written element do exactly one job.\n"
       }
      ]
     },
@@ -4201,7 +4125,7 @@
     "license": "Apache-2.0",
     "repository": {
      "type": "git",
-     "url": "https://github.com/anthropics/skills"
+     "url": "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/frontend-design"
     }
    },
    "icon": "extensions/icons/anthropic.skill.frontend-design.svg",
@@ -4230,7 +4154,8 @@
        "tags": [
         "planning",
         "architecture"
-       ]
+       ],
+       "content": "---\nname: implementation-plan\ndescription: Turn a product request into a concrete, repository-grounded implementation plan.\n---\n\n# Implementation Plan\n\nBuild the plan from the current repository rather than from assumptions.\n\n## Process\n\n1. Identify the user-visible outcome and the surfaces that must behave consistently.\n2. Inspect the owning modules, shared primitives, state boundaries, and nearby tests.\n3. Find existing contracts that should be extended instead of creating parallel systems.\n4. Resolve important unknowns through read-only investigation.\n5. Split the work into independently verifiable steps in dependency order.\n6. Name the likely files and validation for each step.\n7. Call out migration, compatibility, security, and rollout risks only when they are real.\n\nThe final plan should be specific enough that another engineer can implement it without repeating the architectural investigation.\n"
       }
      ]
     },

@@ -1738,6 +1738,15 @@ impl AiSettingsView {
 
     /// The installed Codex's version, off the main thread, unless a Connect already said more.
     fn read_codex_status(&mut self, cx: &mut Context<Self>) {
+        // Whether a newer CLI is published, for the row below: Athas does not install Codex, so
+        // nothing else would ever notice that this one is behind.
+        if self.codex_installed {
+            cx.spawn(async move |this, cx| {
+                cx.background_spawn(async { crate::codex::check_update() }).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
         if !self.codex_installed || self.codex_connection.status.initialized {
             self.codex_connection.status.installed = self.codex_installed || self.codex_connection.status.installed;
             return;
@@ -1880,8 +1889,26 @@ impl AiSettingsView {
         let status = &connection.status;
         let busy = self.codex_busy.is_some();
         let installed = status.installed || self.codex_installed;
-        let description: SharedString = if installed { status.description().into() } else { format!("Not installed. {}", crate::codex::INSTALL_HINT).into() };
+        let update = installed.then(crate::codex::update_available).flatten();
+        let description: SharedString = match (&update, installed) {
+            (Some(update), _) => format!("{} installed · {} is out", update.installed, update.latest).into(),
+            (None, true) => status.description().into(),
+            (None, false) => format!("Not installed. {}", crate::codex::INSTALL_HINT).into(),
+        };
         let badge = ui::Badge::new(status.badge()).tone(if status.initialized { ui::Tone::Success } else { ui::Tone::Neutral });
+        // Codex is the user's own install: the button opens a terminal with the command rather
+        // than installing over it.
+        let update_button = update.map(|_| {
+            Button::new("codex-update", "Update")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Small)
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    let command = crate::codex::update_command();
+                    let cwd = Some(Self::codex_cwd(cx));
+                    workbench_api::run_in_terminal(cx, command, cwd);
+                }))
+                .into_any_element()
+        });
         let connect = if busy {
             div().px(px(8.)).child(ui::Spinner::new("codex-connecting").label("Connecting").compact()).into_any_element()
         } else {
@@ -1941,7 +1968,7 @@ impl AiSettingsView {
             .child(Button::new("codex-sign-out", "Sign out").variant(ButtonVariant::Outline).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_out_of_codex(cx))));
 
         vec![
-            row("Codex CLI", Some(description), div().flex().items_center().gap(px(8.)).child(badge).child(connect), true, cx),
+            row("Codex CLI", Some(description), div().flex().items_center().gap(px(8.)).child(badge).children(update_button).child(connect), true, cx),
             row("Model", None, model_picker, false, cx),
             row("Reasoning", None, effort_picker, false, cx),
             row("Workspace Access", None, sandbox_picker, false, cx),
@@ -2046,7 +2073,7 @@ impl AiSettingsView {
                     .gap(px(6.))
                     .child(agent.name.clone())
                     .when(state.is_installed(), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)))
-                    .when(agent.source == crate::agent_registry::Source::Registry, |this| this.child(caption("ACP Registry", cx)));
+                    .when(agent.source == crate::agent_registry::Source::Local, |this| this.child(caption("Local", cx)));
                 let element = row_with_label(label, Some(description), control, index == 0, cx);
                 self.revealed_row(&agent.id, element, cx)
             })
@@ -2331,7 +2358,7 @@ impl AiSettingsView {
     /// The catalog's skills, from the extension catalog.
     fn catalog_skills(&self, cx: &App) -> Vec<crate::skills::marketplace::MarketplaceSkill> {
         cx.try_global::<extensions::Extensions>()
-            .map(|extensions| crate::skills::marketplace::from_catalog(&extensions.entries(), extensions.cdn_base_url().unwrap_or(extensions::CDN_BASE_URL)))
+            .map(|extensions| crate::skills::marketplace::from_catalog(extensions.catalog().entries(), extensions.cdn_base_url().unwrap_or(extensions::CDN_BASE_URL)))
             .unwrap_or_default()
     }
 
@@ -2417,9 +2444,6 @@ impl AiSettingsView {
             self.registry.update(cx, |registry, cx| registry.install(&id, cx));
             return;
         }
-        // The ACP Registry publishes a checksum for none of its binary builds, so refusing them
-        // left agents like Devin uninstallable. The first download is taken on trust instead --
-        // said plainly here -- and pinned: a later build at that address that differs is refused.
         let (id, registry) = (agent.id.clone(), self.registry.clone());
         let dialog = ui::AlertDialog::confirm(
             "Install an unverified build",

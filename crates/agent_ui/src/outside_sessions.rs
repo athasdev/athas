@@ -166,7 +166,7 @@ async fn connect(agent: &str, cwd: &std::path::Path, executor: &gpui::Background
     } else {
         let command = match acp::agents::resolve(agent) {
             Resolution::Found(command) => command,
-            Resolution::NotInstalled { .. } => return Ok(None),
+            Resolution::NotInstalled { .. } | Resolution::TooOld { .. } => return Ok(None),
         };
         acp::process::AgentProcess::spawn_recorded(&command, cwd, None).map_err(|error| error.to_string())?
     };

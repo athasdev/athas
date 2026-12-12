@@ -409,17 +409,18 @@ impl Bridge {
             input.push(json!({ "type": "text", "text": text, "text_elements": [] }));
         }
         input.extend(images);
-        let (thread_id, settings, done) = {
+        let (thread_id, settings, done, default_model) = {
             let mut state = lock(&self.state);
             let thread_id = state.thread_id.clone().ok_or_else(|| RpcError::invalid_params("no session"))?;
             let (tx, rx) = oneshot::channel();
             state.turn = Some(tx);
             state.turn_id = None;
             state.interrupt_pending = false;
-            (thread_id, state.settings.clone(), rx)
+            let default_model = state.models.iter().find(|model| model.is_default).map(|model| model.id.clone());
+            (thread_id, state.settings.clone(), rx, default_model)
         };
         let mut params = Map::from_iter([("threadId".to_string(), json!(thread_id)), ("input".to_string(), Value::Array(input))]);
-        super::apply_turn_settings(&mut params, &settings);
+        super::apply_turn_settings(&mut params, &settings, default_model.as_deref());
         match self.codex.request_value("turn/start", Value::Object(params)).await {
             Ok(response) => {
                 if let Some(turn_id) = response.pointer("/turn/id").and_then(Value::as_str) {
@@ -578,7 +579,15 @@ impl Bridge {
                 }));
             }
             "thread/tokenUsage/updated" => {
-                let used = params.pointer("/tokenUsage/total/totalTokens").and_then(Value::as_u64);
+                // `last` is the request that just ran, and what it sent is what sits in the
+                // model's context now. `total` is everything the thread has ever spent: it
+                // keeps climbing and goes past the window, which the context meter then drew
+                // as 100% of a window twice its size. An older build that sends only `total`
+                // still gets a number rather than nothing.
+                let used = params
+                    .pointer("/tokenUsage/last/totalTokens")
+                    .or_else(|| params.pointer("/tokenUsage/total/totalTokens"))
+                    .and_then(Value::as_u64);
                 let size = params.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_u64);
                 if let (Some(used), Some(size)) = (used, size) {
                     self.notify(json!({ "sessionUpdate": "usage_update", "used": used, "size": size }));

@@ -45,9 +45,8 @@ pub(crate) fn tab_key(item: &TabItem) -> String {
     match item {
         TabItem::Session { id } => format!("session:{}", id.0),
         TabItem::File { path } => format!("file:{path}"),
-        TabItem::ProjectDashboard { id } => format!("dashboard:{}", id.0),
-        TabItem::Welcome => "welcome".into(),
         TabItem::Resource { kind, id, .. } => format!("{kind}:{id}"),
+        TabItem::Gone => "gone".into(),
     }
 }
 
@@ -61,6 +60,18 @@ pub(crate) fn view_key(group: u64, item: &TabItem) -> String {
 }
 
 impl Workbench {
+    fn search_sessions(&self) -> Vec<search_panel::SearchSession> {
+        self.state.sessions.iter().filter(|session| session.archived_at.is_none() && !session.is_unused()).map(|session| {
+            search_panel::SearchSession {
+                id: session.id.0.clone(),
+                title: session.title.clone(),
+                agent: session.agent.clone(),
+                project: session.project.as_ref().and_then(|id| self.state.project(id)).map(|project| project.name.clone()),
+                activity: session.last_activity_at,
+            }
+        }).collect()
+    }
+
     /// Opens a terminal as an editor tab (`openTerminalBuffer`) in the group in front.
     pub(crate) fn open_terminal_tab(&mut self, pending: PendingTerminal, title: &str, cx: &mut Context<Self>) -> String {
         self.next_terminal_tab += 1;
@@ -635,17 +646,17 @@ impl Workbench {
                     .unwrap_or_default();
                 let info = SessionInfo { id: id.0.clone(), title: session.title.clone(), agent: session.agent.clone(), cwd };
                 let view = cx.new(|cx| SessionView::new(info, window, cx));
-                view.update(cx, |view, _| view.set_workspace_folders(folders));
+                let workbench = cx.weak_entity();
+                view.update(cx, |view, _| {
+                    view.set_workspace_folders(folders);
+                    view.set_usage_button(move |cx| crate::agent_usage::usage_button(workbench.clone(), cx));
+                });
                 // The session's time (second field) waits on agent_ui taking it for replayed prompts.
                 if let Some((agent_session, _)) = self.pending_imports.remove(&id.0) {
                     view.update(cx, |view, cx| view.import_agent_session(agent_session, cx));
                 }
                 if let Some((path, start, end, text)) = self.pending_selections.remove(&id.0) {
                     view.update(cx, |view, cx| view.add_selection(path, start, end, text, window, cx));
-                }
-                // A handover opens with its brief already written, for the user to read and send.
-                if let Some(prompt) = self.pending_prompts.remove(&id.0) {
-                    view.update(cx, |view, cx| view.set_prompt(&prompt, window, cx));
                 }
                 let session_id: SessionId = id.clone();
                 let subscription = cx.subscribe_in(&view, window, move |this, _, event: &SessionViewEvent, window, cx| {
@@ -656,10 +667,6 @@ impl Workbench {
                         SessionViewEvent::OpenBrowser(url) => browser_view::open_browser_tab(url.as_deref(), cx),
                         SessionViewEvent::Fork { title, transcript } => {
                             this.fork_session(&id, title, transcript, window, cx);
-                        }
-                        SessionViewEvent::HandOff { agent, title, prompt } => {
-                            let (agent, title, prompt) = (agent.clone(), title.clone(), prompt.clone());
-                            this.hand_off_session(&id, &agent, &title, &prompt, window, cx);
                         }
                         SessionViewEvent::TitleChanged(title) => {
                             let title = title.clone();
@@ -707,11 +714,20 @@ impl Workbench {
                 "search" => {
                     let roots = self.state.active_project().map(|project| project.roots().into_iter().map(PathBuf::from).collect()).unwrap_or_default();
                     let query = (!id.is_empty() && id != "project").then(|| id.clone());
-                    let search = cx.new(|cx| SearchView::new(roots, query, window, cx));
+                    let workbench = cx.entity();
+                    let search = cx.new(|cx| {
+                        let mut search = SearchView::new(roots, query, window, cx);
+                        search.set_history(self.search_sessions(), palette::recent_workspace_files(search.roots(), cx), cx);
+                        cx.observe(&workbench, |search, workbench, cx| {
+                            search.set_history(workbench.read(cx).search_sessions(), palette::recent_workspace_files(search.roots(), cx), cx);
+                        }).detach();
+                        search
+                    });
                     if let Some(include) = self.pending_search_include.take() {
                         search.update(cx, |search, cx| search.set_include(include, cx));
                     }
-                    let subscription = cx.subscribe(&search, |this, _, event: &SearchEvent, cx| match event {
+                    let subscription = cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
+                        SearchEvent::OpenSession(id) => this.open_session(SessionId(id.clone()), window, cx),
                         SearchEvent::OpenFile { path, line, column } => this.open_file_at(path.clone(), *line, *column, cx),
                     });
                     CentreView { focus: Some(search.focus_handle(cx)), view: search.into(), _subscription: Some(subscription), editor: None, session: None }
@@ -876,7 +892,7 @@ impl Workbench {
                 }
                 _ => return None,
             },
-            TabItem::ProjectDashboard { .. } | TabItem::Welcome => return None,
+            TabItem::Gone => return None,
         };
         Some(view)
     }

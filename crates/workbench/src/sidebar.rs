@@ -601,7 +601,6 @@ impl Workbench {
             .min_h_0()
             .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
             .child(ui::with_scrollbar_on(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush(), ui::Plane::Page).flex_1())
-            .child(self.render_sessions_footer(cx))
     }
 
     /// What a device's row offers: the name it goes by here. This machine takes the name with
@@ -688,35 +687,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The rows under the session list: Usage and Accounts each open their menu where they were
-    /// clicked, as Source Control's Stashes row does.
-    fn render_sessions_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        let mut add = |id: &'static str, label: &'static str, icon: IconName, which: fn() -> crate::secondary::Secondary| {
-            let item = SidebarListItem::new(id, label)
-                .leading(Icon::new(icon).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .active(self.secondary_is(id))
-                .on_click(cx.listener(move |this, _, window, cx| this.toggle_secondary(which(), window, cx)));
-            rows.push(div().flex_none().px(metrics::sidebar_inset()).child(item).into_any_element());
-        };
-        add("sessions-usage", "Usage", IconName::Activity, || crate::secondary::Secondary::Usage);
-        add("sessions-accounts", "Accounts", IconName::UserCircle, || crate::secondary::Secondary::Accounts);
-        // Archived sits with them, counted the same way whether or not there is anything in it,
-        // and opens in the same column.
-        add("sessions-archived", "Archived", IconName::Archive, || crate::secondary::Secondary::Archived);
-        // Devices was a section the list unfolded; it is a row here with the rest, and the
-        // machines and their sessions are the panel it opens. The web has no machines to list.
-        #[cfg(not(target_family = "wasm"))]
-        add("sessions-devices", "Devices", IconName::Laptop, || crate::secondary::Secondary::Devices);
-        div().flex().flex_col().flex_none().gap(px(2.)).py(px(4.)).children(rows)
-    }
-
-
-
-    /// What the accounts the agents run on have left, and what the sessions open now have spent.
-    /// Allowances come from the accounts that publish one; everything else reports its own spend,
-    /// since ACP agents and the model APIs publish no quota at all.
     /// What the sessions open now have spent, by agent: the tokens and the cost each agent
     /// reports for its session (`Transcript::usage`). Agents that report neither are left out.
     pub(crate) fn session_spend(&self, cx: &App) -> Vec<AgentSpend> {
@@ -834,8 +804,12 @@ impl Workbench {
     /// draw it (`ATHAS_SNAPSHOT_SIDEBAR_MENU`).
     pub fn show_sidebar_menu(&mut self, which: &str, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         match which {
-            // Usage and Accounts are panels in the secondary column now, not menus.
-            "usage" => self.toggle_secondary(crate::secondary::Secondary::Usage, window, cx),
+            "usage" => {
+                let entries = self.usage_entries(cx);
+                self.show_menu("composer-usage", entries, position, Anchor::BottomRight, window, cx);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            "devices" => self.toggle_secondary(crate::secondary::Secondary::Devices, window, cx),
             "accounts" => self.toggle_secondary(crate::secondary::Secondary::Accounts, window, cx),
             "archived" => self.toggle_secondary(crate::secondary::Secondary::Archived, window, cx),
             "archived-filter" => {

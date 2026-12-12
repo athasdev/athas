@@ -15,7 +15,7 @@
     "id": "anthropic.frontend-design",
     "name": "Frontend Design",
     "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one.",
-    "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+    "path": "SKILL.md",
     "tags": [
      "design",
      "ui",
@@ -28,6 +28,6 @@
  "license": "Apache-2.0",
  "repository": {
   "type": "git",
-  "url": "https://github.com/anthropics/skills"
+  "url": "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/frontend-design"
  }
 }

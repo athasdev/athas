@@ -15,7 +15,7 @@
     "id": "anthropic.discernment-nudge",
     "name": "Discernment Nudge",
     "description": "Before finalising advice, a draft or an estimate, check the claims the reader would act on.",
-    "path": "https://raw.githubusercontent.com/anthropics/skills/main/skills/discernment-nudge/SKILL.md",
+    "path": "SKILL.md",
     "tags": [
      "quality",
      "review"
@@ -27,6 +27,6 @@
  "license": "Apache-2.0",
  "repository": {
   "type": "git",
-  "url": "https://github.com/anthropics/skills"
+  "url": "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/discernment-nudge"
  }
 }
