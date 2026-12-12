@@ -73,6 +73,9 @@ jobs:
           cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
 
+      - name: Check language server discovery on a case-sensitive filesystem
+        run: cargo test --locked -p lsp_client --lib -- registry::tests::finds_a_binary_the_archive_spelled_its_own_way
+
   windows-agents:
     name: Test native agents (Windows)
     runs-on: windows-latest
@@ -92,6 +95,12 @@ jobs:
         run: |
           cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
+
+      - name: Check the Windows app
+        run: cargo check --locked -p athas
+
+      - name: Test Windows window restoration
+        run: cargo test --locked -p platform --lib -- windows::tests::
 
   wasm:
     name: Check the web build (wasm)

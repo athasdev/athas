@@ -145,6 +145,15 @@ fn store(id: &str) -> Option<Rc<FileStore>> {
     FileStore::window_location(id).map(Rc::new)
 }
 
+fn launch_options(mut options: WindowOptions) -> WindowOptions {
+    // SetWindowPlacement can dispatch WM_ACTIVATE while GPUI is still drawing the root.
+    if cfg!(windows) {
+        options.show = false;
+        options.focus = false;
+    }
+    options
+}
+
 /// Opens the windows open at the last quit; false when none could open.
 pub(crate) fn restore_all(cx: &mut App) -> bool {
     let entries = cx.global::<PlatformState>().set.to_restore();
@@ -154,7 +163,8 @@ pub(crate) fn restore_all(cx: &mut App) -> bool {
         let restored = window_state::restore_saved(saved.as_ref(), size(px(1280.), px(820.)), cx);
         let id = entry.id.clone();
         let store = store(&id);
-        let opened = open(id.clone(), restored.bounds, restored.display, cx, move |window, cx| {
+        let restored_options = launch_options(options(restored.bounds, restored.display));
+        let opened = open(id.clone(), restored_options, cx, move |window, cx| {
             let store = store.map(|store| store as Rc<dyn StateStore>);
             cx.new(|cx| {
                 let mut workbench = Workbench::new(store, window, cx);
@@ -166,7 +176,16 @@ pub(crate) fn restore_all(cx: &mut App) -> bool {
             eprintln!("athas: could not open the window {id}: {error:#}");
         }
     }
-    !cx.global::<PlatformState>().windows.is_empty()
+    let restored = &cx.global::<PlatformState>().windows;
+    if cfg!(windows) {
+        for entry in restored {
+            let handle = entry.handle;
+            cx.spawn(async move |cx| {
+                handle.update(cx, |_, window, _| window.activate_window()).ok();
+            }).detach();
+        }
+    }
+    !restored.is_empty()
 }
 
 /// Opens a new workbench window for the workbench's New Window, New Window Tab and Open in New
@@ -193,7 +212,7 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
         store.remove();
     }
     let NewWindowRequest { state, as_tab, setup } = request;
-    let opened = open(id.clone(), bounds, None, cx, move |window, cx| {
+    let opened = open(id.clone(), options(bounds, None), cx, move |window, cx| {
         let store = store.map(|store| store as Rc<dyn StateStore>);
         cx.new(|cx| {
             let mut workbench = Workbench::with_state(state, store, window, cx);
@@ -230,12 +249,11 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
 
 fn open(
     id: String,
-    bounds: WindowBounds,
-    display: Option<gpui::DisplayId>,
+    options: WindowOptions,
     cx: &mut App,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<Workbench>,
 ) -> anyhow::Result<WindowHandle<Workbench>> {
-    let handle = cx.open_window(options(bounds, display), build)?;
+    let handle = cx.open_window(options, build)?;
     let state = cx.global_mut::<PlatformState>();
     state.set.ensure(&id);
     state.windows.push(OpenWindow { handle, id: id.clone() });
@@ -380,6 +398,14 @@ mod tests {
 
     fn bounds(x: f32) -> window_state::WindowState {
         window_state::WindowState { display: Some("main".into()), mode: window_state::WindowMode::Windowed, x, y: 0., width: 900., height: 700. }
+    }
+
+    #[test]
+    fn only_restored_windows_on_windows_wait_for_activation() {
+        let launch = launch_options(WindowOptions::default());
+        assert_eq!(launch.show, !cfg!(windows));
+        assert_eq!(launch.focus, !cfg!(windows));
+        assert!(WindowOptions::default().show);
     }
 
     #[test]

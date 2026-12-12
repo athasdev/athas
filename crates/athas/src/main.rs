@@ -59,30 +59,39 @@ fn main() {
         agent_ui::agent_registry::AgentRegistry::global(cx);
 
         logging::startup_milestone("bootstrap:complete");
-        if !primary.start(cx) {
-            eprintln!("athas: could not open a window");
-            cx.quit();
-            return;
-        }
-        logging::startup_milestone("workspace:ready");
-        cx.activate(true);
-        // On a frame the window really drew, not merely a deferred callback: a window that is
-        // created but never presented — the GPU it drew on could not reach the display
-        // (athasdev/athas#795) — used to report a first frame all the same, and the log said
-        // Athas had started normally when no window had appeared.
-        let window = cx.windows().into_iter().next();
-        if let Some(window) = window {
-            window
-                .update(cx, move |_, window, _| {
-                    // As soon as the window exists, not on its first frame: a window that never
-                    // presents is the case this line is for, and it would never reach a frame.
-                    platform::gpu::log_gpu(window);
-                    window.on_next_frame(move |_, cx| {
-                        logging::startup_milestone("workbench:first-frame");
-                        telemetry::record_startup(cx, started.elapsed());
-                    });
-                })
-                .ok();
-        }
+        // Leave the AppKit launch event and GPUI's initial App borrow before restoring windows.
+        #[cfg(any(target_os = "macos", windows))]
+        cx.spawn(async move |cx| cx.update(|cx| open_workspace(primary, started, cx))).detach();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        open_workspace(primary, started, cx);
     });
+}
+
+fn open_workspace(primary: platform::Primary, started: std::time::Instant, cx: &mut App) {
+    logging::startup_milestone("workspace:opening");
+    if !primary.start(cx) {
+        eprintln!("athas: could not open a window");
+        cx.quit();
+        return;
+    }
+    logging::startup_milestone("workspace:ready");
+    cx.activate(true);
+    // On a frame the window really drew, not merely a deferred callback: a window that is
+    // created but never presented — the GPU it drew on could not reach the display
+    // (athasdev/athas#795) — used to report a first frame all the same, and the log said
+    // Athas had started normally when no window had appeared.
+    let window = cx.windows().into_iter().next();
+    if let Some(window) = window {
+        window
+            .update(cx, move |_, window, _| {
+                // As soon as the window exists, not on its first frame: a window that never
+                // presents is the case this line is for, and it would never reach a frame.
+                platform::gpu::log_gpu(window);
+                window.on_next_frame(move |_, cx| {
+                    logging::startup_milestone("workbench:first-frame");
+                    telemetry::record_startup(cx, started.elapsed());
+                });
+            })
+            .ok();
+    }
 }
