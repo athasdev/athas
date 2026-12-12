@@ -2124,12 +2124,19 @@ pub fn github_get_pr_files(
 ) -> Result<Vec<PullRequestFile>, String> {
    let slug = resolve_repo_slug(&repo_path_value)?;
    let api = GitHubApi::new_authenticated(github_token)?;
-   let files: Vec<RestPullRequestFile> = api.get_json_with_query(
-      &repo_path(&slug, &format!("pulls/{pr_number}/files")),
-      &[("per_page", "100".to_string())],
-   )?;
-
-   Ok(files.into_iter().map(pr_file_from_rest).collect())
+   let mut files = Vec::new();
+   for page in 1..=30 {
+      let batch: Vec<RestPullRequestFile> = api.get_json_with_query(
+         &repo_path(&slug, &format!("pulls/{pr_number}/files")),
+         &[("per_page", "100".to_string()), ("page", page.to_string())],
+      )?;
+      let last = batch.len() < 100;
+      files.extend(batch.into_iter().map(pr_file_from_rest));
+      if last {
+         break;
+      }
+   }
+   Ok(files)
 }
 
 pub fn github_get_pr_comments(

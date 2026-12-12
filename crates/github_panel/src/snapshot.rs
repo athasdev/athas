@@ -100,7 +100,7 @@ pub fn scene(scene: &str, root: PathBuf, window: &mut Window, cx: &mut App) -> O
     let state = state.to_string();
     Some(match view {
         "pr" => {
-            let view = cx.new(|cx| PullRequestView::new(root, 41, None, window, cx));
+            let view = cx.new(|cx| PullRequestView::new(root, 41, None, cx));
             let handle = view.clone();
             (view.into(), Box::new(move |window: &mut Window, cx: &mut App| handle.update(cx, |view, cx| view.snapshot(&state, window, cx))) as Settle)
         }

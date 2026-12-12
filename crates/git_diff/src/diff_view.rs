@@ -132,6 +132,7 @@ pub struct DiffView {
     focus_handle: FocusHandle,
     state: State,
     files: Vec<FileDiff>,
+    patch: bool,
     layout: Layout,
     compact: bool,
     folds: Folds,
@@ -214,6 +215,23 @@ fn saved_layout(cx: &App) -> Layout {
 
 impl DiffView {
     pub fn new(root: PathBuf, target: DiffTarget, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(root, target, None, window, cx)
+    }
+
+    pub fn from_patch(root: PathBuf, key: String, files: Vec<FileDiff>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(root, DiffTarget::FileSet { key, title: "Changed files".into() }, Some(files), window, cx)
+    }
+
+    pub fn replace_patch(&mut self, files: Vec<FileDiff>, cx: &mut Context<Self>) {
+        self.files = files;
+        self.state = State::Ready;
+        self.syntax.clear();
+        self.rebuild();
+        self.highlight(cx);
+        cx.notify();
+    }
+
+    fn build(root: PathBuf, target: DiffTarget, patch: Option<Vec<FileDiff>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         init(cx);
         let mut subscriptions = Vec::new();
         // The working tree and the index change behind the view's back: read them again whenever
@@ -243,6 +261,7 @@ impl DiffView {
             focus_handle: cx.focus_handle(),
             state: State::Loading,
             files: Vec::new(),
+            patch: patch.is_some(),
             layout: saved_layout(cx),
             compact: false,
             folds: Folds::default(),
@@ -273,8 +292,12 @@ impl DiffView {
             text_selection: None,
             _subscriptions: subscriptions,
         };
-        view.load(cx);
-        view.load_details(cx);
+        if let Some(files) = patch {
+            view.replace_patch(files, cx);
+        } else {
+            view.load(cx);
+            view.load_details(cx);
+        }
         view
     }
 
@@ -353,6 +376,7 @@ impl DiffView {
 
     /// Reads the diff again, keeping folds and the scroll position.
     pub fn load(&mut self, cx: &mut Context<Self>) {
+        if self.patch { return; }
         self.generation += 1;
         let generation = self.generation;
         let (root, target) = (self.root.clone(), self.target.clone());
@@ -671,6 +695,12 @@ impl DiffView {
         }
     }
 
+    /// Where a pull request's file is in the project, for a diff read from its patch.
+    fn patch_file(&self, file: usize) -> Option<PathBuf> {
+        if !self.patch { return None; }
+        model::repo_path(&self.root, &self.files.get(file)?.path)
+    }
+
     fn open_file_at_commit(&self, file: usize, cx: &mut App) {
         let (Some(commit), Some(file)) = (self.commit_hash(), self.files.get(file)) else { return };
         crate::open_file_at_commit(cx, Some(&self.root), commit, &file.path);
@@ -979,13 +1009,15 @@ impl DiffView {
                 );
             }
         }
-        actions.push(
-            Button::icon("diff-reload", IconName::ArrowClockwise)
-                .size(ButtonSize::Small)
-                .tooltip("Reload")
-                .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
-                .into_any_element(),
-        );
+        if !self.patch {
+            actions.push(
+                Button::icon("diff-reload", IconName::ArrowClockwise)
+                    .size(ButtonSize::Small)
+                    .tooltip("Reload")
+                    .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+                    .into_any_element(),
+            );
+        }
 
         if self.compact {
             let title = div().flex().min_w_0().overflow_hidden().children(diff_numbers(additions, deletions, colors)).into_any_element();
@@ -1116,6 +1148,8 @@ impl DiffView {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file(index, None, cx)))
         } else if !deleted && self.commit_hash().is_some() {
             Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_file_at_commit(index, cx)))
+        } else if let Some(path) = self.patch_file(index).filter(|_| !deleted) {
+            Some(Rc::new(move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| workbench_api::open_file(cx, path.clone(), None)))
         } else {
             None
         };
@@ -1240,8 +1274,9 @@ impl DiffView {
     /// them from either end, `EXPAND_STEP` at a time. A click elsewhere on the row shows them all.
     fn render_gap(&self, file: usize, gap: usize, lines: u32, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let hunks = self.files.get(file).map_or(&[][..], |file| file.hunks());
+        let unfolds = self.files.get(file).is_some_and(|file| file.has_text());
         let context = hunks.get(gap).map(|hunk| hunk.context().to_string()).filter(|context| !context.is_empty());
-        let (down, up) = (gap > 0, gap < hunks.len());
+        let (down, up) = (unfolds && gap > 0, unfolds && gap < hunks.len());
         let step = model::EXPAND_STEP.min(lines);
         let track = self.track_hunk(None, cx);
         let expand = |id: &str, icon: IconName, tooltip: String, expand: Expand| {
@@ -1265,7 +1300,7 @@ impl DiffView {
             .bg(colors.surface)
             .text_size(typography::text_caption())
             .text_color(colors.subtle_foreground)
-            .hover(move |style| style.bg(accent).text_color(hover))
+            .when(unfolds, |this| this.hover(move |style| style.bg(accent).text_color(hover)))
             .child(
                 div()
                     .flex()
@@ -1278,8 +1313,10 @@ impl DiffView {
             )
             .child(div().flex_none().child(format!("{} unchanged {}", lines, if lines == 1 { "line" } else { "lines" })))
             .children(context.map(|context| div().flex_1().min_w_0().truncate().font_family(typography::MONO_FONT).text_color(colors.muted_foreground).child(context)))
-            .tooltip(ui::Tooltip::text(format!("Show all {lines} lines")))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(|folds| folds.expand(file, gap, Expand::All), cx)))
+            .when(unfolds, |this| {
+                this.tooltip(ui::Tooltip::text(format!("Show all {lines} lines")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(|folds| folds.expand(file, gap, Expand::All), cx)))
+            })
             .into_any_element()
     }
 
@@ -1476,6 +1513,7 @@ impl DiffView {
         };
         match notice {
             Notice::Binary => message("Binary file not shown"),
+            Notice::Unavailable => message("GitHub did not provide a patch for this file"),
             Notice::NoContent => message("No content changes"),
             Notice::Truncated => message(&format!("Diff truncated after {} lines to keep the view responsive", model::MAX_LINES)),
             Notice::Image => match self.files.get(file).map(|file| (&file.content, file.path.clone())) {
