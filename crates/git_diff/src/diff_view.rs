@@ -133,6 +133,7 @@ pub struct DiffView {
     state: State,
     files: Vec<FileDiff>,
     layout: Layout,
+    compact: bool,
     folds: Folds,
     rows: Vec<Row>,
     hunk_rows: Vec<usize>,
@@ -239,6 +240,7 @@ impl DiffView {
             state: State::Loading,
             files: Vec::new(),
             layout: saved_layout(cx),
+            compact: false,
             folds: Folds::default(),
             rows: Vec::new(),
             hunk_rows: Vec::new(),
@@ -290,6 +292,12 @@ impl DiffView {
             .ok();
         })
         .detach();
+    }
+
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self.multibuffer.set_navigator_open(false);
+        self
     }
 
     pub fn target(&self) -> &DiffTarget {
@@ -865,7 +873,7 @@ impl DiffView {
         let hunk_count = self.hunk_rows.len();
         let position = self.current_hunk.and_then(|row| self.hunk_rows.iter().position(|&hunk| hunk == row));
         let mut actions: Vec<AnyElement> = Vec::new();
-        if hunk_count > 0 {
+        if !self.compact && hunk_count > 0 {
             actions.push(
                 div()
                     .px(px(4.))
@@ -895,7 +903,7 @@ impl DiffView {
             );
             actions.push(separator(colors));
         }
-        if self.multi_file() && self.files.len() > 1 {
+        if !self.compact && self.multi_file() && self.files.len() > 1 {
             actions.push(
                 Button::icon("diff-expand-all", IconName::ArrowsOut)
                     .size(ButtonSize::Small)
@@ -979,6 +987,10 @@ impl DiffView {
                 .into_any_element(),
         );
 
+        if self.compact {
+            let title = div().flex().min_w_0().overflow_hidden().children(diff_numbers(additions, deletions, colors)).into_any_element();
+            return Header { icon: None, title, detail: None, actions };
+        }
         let mut detail = div().flex().items_center().gap(px(6.));
         if let DiffTarget::Commit { commit } = &self.target {
             detail = detail.child(div().font_family(typography::MONO_FONT).child(crate::target::short_hash(commit).to_string()));

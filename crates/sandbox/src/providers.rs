@@ -72,7 +72,7 @@ pub fn connect(provider: &str) -> Result<Box<dyn Provider>> {
         Some(Auth::None) => Ok(Box::new(crate::docker::Docker::new())),
         Some(Auth::Machine) => crate::machines::provider(provider),
         Some(Auth::ApiKey) => {
-            let key = crate::keys::get(provider)
+            let key = crate::keys::read(provider)?
                 .ok_or_else(|| crate::Error::auth(format!("No key is saved for {provider}. Add one on its page in Integrations.")))?;
             with_key(provider, &key)
                 .ok_or_else(|| crate::Error::unavailable(format!("This build of Athas has no client for {provider}.")))

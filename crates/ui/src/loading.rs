@@ -9,6 +9,7 @@ use gpui::{
     StyledText, Window, canvas, div, point, prelude::*,
 };
 use theme::ActiveTheme;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::typography;
 
@@ -158,21 +159,23 @@ impl Shimmer {
     }
 }
 
+fn shimmer_weights(text: &str, delta: f32) -> impl Iterator<Item = (std::ops::Range<usize>, f32)> + '_ {
+    let count = text.graphemes(true).count() as f32;
+    let radius = (count * 0.3).max(3.);
+    let center = -radius + delta * (count + 2. * radius);
+    text.grapheme_indices(true).enumerate().filter_map(move |(i, (start, grapheme))| {
+        let distance = (i as f32 + 0.5 - center).abs() / radius;
+        if distance >= 1. {
+            return None;
+        }
+        let t = 1. - distance;
+        Some((start..start + grapheme.len(), t * t * (3. - 2. * t)))
+    })
+}
+
 /// The bytes the sweep brightens when it is `delta` of the way across `text`.
 pub fn shimmer_band(text: &str, delta: f32) -> Option<std::ops::Range<usize>> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    if chars.is_empty() {
-        return None;
-    }
-    let width = (chars.len() / 4).max(2) as f32;
-    let center = -width + delta * (chars.len() as f32 + 2. * width);
-    let start = (center - width / 2.).max(0.) as usize;
-    let end = ((center + width / 2.).max(0.) as usize).min(chars.len());
-    if start >= end {
-        return None;
-    }
-    let byte_end = chars.get(end).map(|(index, _)| *index).unwrap_or(text.len());
-    Some(chars[start].0..byte_end)
+    shimmer_weights(text, delta).map(|(range, _)| range).reduce(|first, last| first.start..last.end)
 }
 
 impl RenderOnce for Shimmer {
@@ -184,12 +187,16 @@ impl RenderOnce for Shimmer {
         if theme::accessibility(cx).reduce_motion {
             return div().text_color(colors.subtle_foreground).child(self.text).into_any_element();
         }
+        let base = colors.subtle_foreground;
         let bright = colors.foreground;
         let text = self.text;
         div()
             .text_color(colors.subtle_foreground)
             .with_animation(self.id, Animation::new(self.duration).repeat(), move |this, delta| {
-                let highlights = shimmer_band(&text, delta).map(|band| (band, HighlightStyle { color: Some(bright), ..Default::default() }));
+                let highlights = shimmer_weights(&text, delta).map(|(range, weight)| {
+                    let color = theme::mix(bright.into(), weight, base.into()).into();
+                    (range, HighlightStyle { color: Some(color), ..Default::default() })
+                });
                 this.child(StyledText::new(text.clone()).with_highlights(highlights))
             })
             .into_any_element()
@@ -268,7 +275,23 @@ impl RenderOnce for ThinkingOrb {
 
 #[cfg(test)]
 mod tests {
-    use super::shimmer_band;
+    use super::{shimmer_band, shimmer_weights};
+
+    #[test]
+    fn shimmer_fades_smoothly_on_both_sides() {
+        let weights: Vec<_> = shimmer_weights("abcde", 0.5).map(|(_, weight)| weight).collect();
+        assert!(0. < weights[0] && weights[0] < weights[1] && weights[1] < weights[2]);
+        assert_eq!(weights[2], 1.);
+        assert_eq!(weights[0], weights[4]);
+        assert_eq!(weights[1], weights[3]);
+    }
+
+    #[test]
+    fn shimmer_keeps_combining_marks_and_emoji_together() {
+        let text = "I\u{307}👩‍💻";
+        let parts: Vec<_> = shimmer_weights(text, 0.5).map(|(range, _)| &text[range]).collect();
+        assert_eq!(parts, ["I\u{307}", "👩‍💻"]);
+    }
 
     #[test]
     fn the_band_sweeps_from_before_the_start_to_past_the_end() {

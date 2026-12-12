@@ -36,6 +36,7 @@ pub enum OpenRequest {
     /// A web link clicked inside an agent session: a server the session runs opens in its own
     /// browser, any other page in a browser tab.
     SessionLink { session: String, url: String },
+    BrowserTab { url: String },
     /// Settings > AI > Clear chat history: every agent session goes from the workspace (sidebar,
     /// tabs, dashboard). The caller deletes transcripts and checkpoints itself.
     ClearChatHistory,
@@ -94,6 +95,10 @@ pub fn open_settings(cx: &mut App, page: Option<&str>, query: Option<&str>) {
 
 pub fn run_in_terminal(cx: &mut App, command: impl Into<String>, cwd: Option<PathBuf>) {
     request(cx, OpenRequest::Terminal { command: command.into(), cwd });
+}
+
+pub fn open_browser_tab(cx: &mut App, url: String) {
+    request(cx, OpenRequest::BrowserTab { url });
 }
 
 pub fn open_resource(cx: &mut App, kind: &str, id: &str, title: &str) {

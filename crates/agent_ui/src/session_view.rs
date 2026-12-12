@@ -34,7 +34,7 @@ use crate::{
     composer::{Composer, ComposerEvent},
     history,
     mentions::Attachment,
-    session_input::{Completion, PromptSupport, Queued, QueuedEdit, prompt_blocks},
+    session_input::{Completion, Queued, QueuedEdit, prompt_blocks},
     markdown::{self, Block},
     persistence,
     selection::{SelectPhase, SpanPath, TextPoint, TextSelection},
@@ -132,7 +132,7 @@ fn start_idle_sweep(cx: &mut App) {
 const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct RunningAgent {
-    pub connection: Arc<AgentConnection>,
+    pub connection: crate::session_connection::Connection,
     pub session_id: String,
     /// The machine side of this session, kept so where its commands run can be changed while it
     /// is open. `None` for a session whose commands are not this client's to run.
@@ -272,18 +272,12 @@ pub struct SessionView {
     pub(crate) sandbox_confirm: Option<(Entity<ui::AlertDialog>, gpui::Subscription)>,
     #[cfg(not(target_family = "wasm"))]
     sandbox_task: Option<Task<()>>,
-    /// Each provider's own sandboxes, by provider id, as it last listed them. Asked for when the
-    /// menu opens, so the list is never fetched by a draw. Keyed by provider because two
-    /// providers' accounts have nothing to do with each other, and a flat list showed each
-    /// account's sandboxes under every provider's name.
-    #[cfg(not(target_family = "wasm"))]
-    sandbox_list: HashMap<String, Vec<sandbox::Listed>>,
     /// Everywhere this session could run, read once rather than per draw: the machines come off
     /// disk and the providers out of the extension store, and a frame should do neither.
     #[cfg(not(target_family = "wasm"))]
     environments: Vec<SandboxChoice>,
     #[cfg(not(target_family = "wasm"))]
-    sandbox_list_task: Option<Task<()>>,
+    sandbox_inventory_subscription: Option<gpui::Subscription>,
     pub(crate) effort_popover: Option<(gpui::Point<gpui::Pixels>, String)>,
     /// The `@` or `/` completion menu over the composer.
     pub(crate) completion: Option<Completion>,
@@ -348,8 +342,9 @@ pub struct SessionView {
     pub(crate) side_boxes: Option<Entity<crate::dock_view::SessionDockView>>,
     /// Where the open file's diff is scrolled.
     pub(crate) changes_scroll: gpui::ScrollHandle,
-    /// What the pane beside the rail is showing: one file's diff, or every one of them.
-    pub(crate) changes_pane: Option<crate::changes_panel::ChangesPane>,
+    pub(crate) subagent_panel: crate::subagent_panel::Panel,
+    pub(crate) tools: crate::session_tools::SessionTools,
+    pub(crate) side_pane: Option<crate::changes_panel::SidePane>,
     /// The rail's and its detail pane's widths while the user drags the island's edge, and the
     /// drag in progress.
     pub(crate) side_width: Option<f32>,
@@ -747,7 +742,9 @@ impl SessionView {
             tab_watch: None,
             rules_budget_task: None,
             side_boxes: None,
-            changes_pane: None,
+            subagent_panel: Default::default(),
+            tools: Default::default(),
+            side_pane: None,
             changes_scroll: gpui::ScrollHandle::new(),
             side_width: None,
             detail_width: None,
@@ -807,11 +804,9 @@ impl SessionView {
             #[cfg(not(target_family = "wasm"))]
             sandbox_task: None,
             #[cfg(not(target_family = "wasm"))]
-            sandbox_list: HashMap::new(),
-            #[cfg(not(target_family = "wasm"))]
             environments: Self::sandbox_choices(cx),
             #[cfg(not(target_family = "wasm"))]
-            sandbox_list_task: None,
+            sandbox_inventory_subscription: None,
             effort_popover: None,
             completion: None,
             open_attachment_group: if open_attachments { crate::attachment_groups::groups(&attachments).first().map(|group| group.kind) } else { None },
@@ -926,6 +921,9 @@ impl SessionView {
                         crate::codex::resolve()
                             .is_none()
                             .then(|| (format!("{} is not installed", crate::codex::NAME), crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
+                    } else if let Some(provider) = crate::native_cli::Provider::for_agent(&id) {
+                        let name = acp::agents::display_name(&id);
+                        provider.resolve().is_none().then(|| (format!("{name} is not installed"), name, provider.hint()))
                     } else {
                         match acp::agents::resolve(&id) {
                             // A copy too old to speak ACP is shown the same way as one that is
@@ -1037,7 +1035,7 @@ impl SessionView {
     pub fn close_agent_session(&mut self, cx: &mut Context<Self>) {
         let AgentState::Ready(agent) = &self.agent else { return };
         let timeout = cx.background_executor().timer(SESSION_CLOSE_TIMEOUT);
-        if let Some(close) = agent.connection.close_session(&agent.session_id, Box::pin(async move { timeout.await; })) {
+        if let Some(close) = agent.connection.acp().and_then(|connection| connection.close_session(&agent.session_id, Box::pin(async move { timeout.await; }))) {
             cx.spawn(async move |_, _| close.await).detach();
         }
     }
@@ -1051,7 +1049,7 @@ impl SessionView {
         if self.is_running() || !self.permissions.is_empty() || !self.elicitations.is_empty() || !self.queue.is_empty() {
             return;
         }
-        let connection = &agent.connection;
+        let Some(connection) = agent.connection.acp() else { return };
         let reattach = connection.agent_capabilities().is_some_and(|capabilities| capabilities.load_session) || connection.supports_session_capability("resume");
         if !reattach {
             return;
@@ -1209,7 +1207,7 @@ impl SessionView {
     /// The running agent's connection for a catalog read, starting the agent when it is stopped
     /// and waiting while it starts (`startCodexComposer`); the caller bounds the wait. The flag
     /// says the session opened during the wait, so its catalog is fresh.
-    pub(crate) async fn agent_connection(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(Arc<AgentConnection>, bool), String> {
+    pub(crate) async fn agent_connection(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(crate::session_connection::Connection, bool), String> {
         let mut started = false;
         loop {
             let step = this
@@ -1319,7 +1317,12 @@ impl SessionView {
     /// What the dock's boxes show about the session.
     pub fn summary(&self) -> crate::summary::SessionSummary {
         let mut summary = crate::summary::summarize(&self.transcript, self.info.cwd.as_deref(), self.agent_name(), self.is_running());
-        summary.servers = self.dev_servers.live.iter().cloned().collect();
+        for agent in &mut summary.subagents {
+            if self.subagent_panel.completed.contains(&agent.id) {
+                agent.state = crate::summary::SubagentState::Done;
+            }
+        }
+        summary.servers = self.dev_servers.live.clone();
         summary
     }
 
@@ -1458,6 +1461,7 @@ impl SessionView {
         self.composer.update(cx, |composer, cx| composer.take_text(cx));
         self.refresh_tab_attachments(cx);
         let attachments = std::mem::take(&mut self.attachments);
+        self.attachments = attachments.iter().filter(|item| matches!(item, Attachment::File(path) if self.tools.pinned.contains(path))).cloned().collect();
         self.tab_watch = None;
         self.input_notice = None;
         if self.is_running() {
@@ -1660,14 +1664,12 @@ impl SessionView {
                     return;
                 }
             };
-            let support = agent
-                .connection
-                .agent_capabilities()
-                .map(|capabilities| PromptSupport {
-                    images: capabilities.prompt_capabilities.image,
-                    embedded_context: capabilities.prompt_capabilities.embedded_context,
-                })
-                .unwrap_or_default();
+            let support = agent.connection.support();
+            #[cfg(not(target_family = "wasm"))]
+            if agent.connection.acp().is_none() && this.read_with(cx, |this, _| this.sandbox_target().is_some()).unwrap_or(true) {
+                this.update(cx, |this, cx| this.finish_turn(Some(Err(RpcError::internal("Native agents run locally. Select this machine in Environment before sending."))), cx)).ok();
+                return;
+            }
             let project = info.cwd.clone();
             let memory_agent = info.agent.clone();
             let slash = text.trim_start().starts_with('/');
@@ -2023,6 +2025,9 @@ impl SessionView {
             self.entry_changed(index);
         }
         self.set_status(status, cx);
+        if ended_normally && status != SessionStatus::Failed {
+            cx.emit(SessionViewEvent::TurnCompleted);
+        }
         self.save_now();
         // A turn that ended on its own, or stopped for "Send now", sends the next queued prompt;
         // after a stop or a failure the queue waits for the user, and it waits while its next
@@ -2091,7 +2096,7 @@ impl SessionView {
             .update(cx, |this, cx| {
                 this.agent = AgentState::Starting;
                 cx.notify();
-                let have_history = this.transcript.entries.len() > 1;
+                let have_history = this.transcript.entries.len() > usize::from(this.current_turn.is_some());
                 let settings = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).clone()).unwrap_or_default();
                 (this.info.agent.clone(), session_cwd(&this.info), this.transcript.agent_session_id.clone(), have_history, settings)
             })
@@ -2222,7 +2227,7 @@ impl SessionView {
         let events = Self::pump_events(this.clone(), events, cx);
         let opened = acp::open_session(&connection, &cwd, None, false, &[]).await.map_err(|error| StartFailure::Failed(error.to_string()))?;
         let agent = Rc::new(RunningAgent {
-            connection,
+            connection: crate::session_connection::Connection::Acp(connection),
             session_id: opened.session_id.clone(),
             #[cfg(not(target_family = "wasm"))]
             host: local,
@@ -2246,8 +2251,6 @@ impl SessionView {
         Ok(agent)
     }
 
-    /// Starts `codex app-server` and opens (or resumes) its thread through the in-process ACP
-    /// bridge. Host tools Codex calls run here, on the app.
     #[cfg(not(target_family = "wasm"))]
     async fn start_codex(
         this: &WeakEntity<Self>,
@@ -2289,14 +2292,10 @@ impl SessionView {
             host: Some(host_tx),
             save_settings: Some(Arc::new(|settings: &codex::CodexSettings| settings.save())),
         };
-        let (client_end, agent_end) = acp::rpc::Transport::pair();
-        let server = cx.background_spawn(codex::serve(agent_end, codex_transport, config));
-        let local = local_host(cwd.clone(), folders);
-        let (connection, events, io) = AgentConnection::new(client_end, Some(local.clone() as Arc<dyn acp::host::ClientHost>));
-        connection.set_preferred_auth(this.read_with(cx, |this, _| this.preferred_auth.clone()).ok().flatten());
+        let (connection, events, io) = codex::connect(codex_transport, config);
         let io = cx.background_spawn(io);
         let events = Self::pump_events(this.clone(), events, cx);
-        let opened = match acp::open_session(&connection, &cwd, resume.as_deref(), have_history, &[]).await {
+        let opened = match connection.open(resume, have_history).await {
             Ok(opened) => opened,
             Err(OpenError::AuthRequired(_, error)) => return Err(StartFailure::SignIn(Vec::new(), "codex login".into(), error)),
             Err(OpenError::Failed(error)) => {
@@ -2308,13 +2307,13 @@ impl SessionView {
             }
         };
         let agent = Rc::new(RunningAgent {
-            connection,
+            connection: crate::session_connection::Connection::Codex(connection),
             session_id: opened.session_id.clone(),
-            host: Some(local),
+            host: None,
             _process: Some(process),
             shared: None,
             _route: None,
-            _builtin: Some(server),
+            _builtin: None,
             _io: io,
             _events: events,
         });
@@ -2365,6 +2364,51 @@ impl SessionView {
         cx: &mut AsyncApp,
     ) -> Result<Rc<RunningAgent>, StartFailure> {
         use acp::agents::Resolution;
+        if let Some(provider) = crate::native_cli::Provider::for_agent(agent_id) {
+            let name = acp::agents::display_name(agent_id);
+            let program = cx.background_spawn(async move { provider.resolve() }).await.ok_or_else(|| StartFailure::NotInstalled {
+                title: format!("{name} is not installed"), name, hint: provider.hint(),
+            })?;
+            let folders = this.read_with(cx, |this, _| this.workspace_folders.clone()).unwrap_or_default();
+            let mcp = cx.background_spawn(async move { builtin::mcp_servers(&settings) }).await;
+            let (session, opened, mut events) = crate::native_cli::Session::open(provider, program, cwd, folders, resume.clone(), mcp, cx.background_executor().clone())
+                .map_err(|error| StartFailure::Failed(error.to_string()))?;
+            this.read_with(cx, |this, _| {
+                if let Some(modes) = &this.transcript.modes {
+                    let _ = session.set_mode(&modes.current);
+                }
+                for option in &this.transcript.config_options {
+                    let _ = session.set_config(&option.id, &option.current);
+                }
+            }).map_err(|_| StartFailure::Failed("The session closed".into()))?;
+            if let Some(id) = resume.filter(|_| !have_history) {
+                let reader = session.clone();
+                cx.background_spawn(async move { reader.replay(&id) }).await.map_err(StartFailure::Failed)?;
+                this.update(cx, |this, cx| {
+                    while let Ok(event) = events.try_recv() {
+                        this.on_client_event(event, cx);
+                    }
+                }).map_err(|_| StartFailure::Failed("The session closed".into()))?;
+            }
+            let catalog = session.clone();
+            let agent = Rc::new(RunningAgent {
+                connection: crate::session_connection::Connection::Cli(session),
+                session_id: opened.session_id.clone(),
+                host: None,
+                _process: None,
+                shared: None,
+                _route: None,
+                _builtin: None,
+                _io: cx.background_spawn(async move { catalog.refresh_models().await }),
+                _events: Self::pump_events(this.clone(), events, cx),
+            });
+            this.update(cx, |this, cx| {
+                this.session_opened(opened, have_history, cx);
+                this.agent = AgentState::Ready(agent.clone());
+                cx.notify();
+            }).map_err(|_| StartFailure::Failed("The session closed".into()))?;
+            return Ok(agent);
+        }
         let display_name = acp::agents::display_name(agent_id);
         let catalog_id = acp::agents::catalog_id(agent_id).to_string();
         let agent_id = agent_id.to_string();
@@ -2412,7 +2456,7 @@ impl SessionView {
                 let (events, route) = connection.route_session(&opened.session_id);
                 let events = Self::pump_events(this.clone(), events, cx);
                 let agent = Rc::new(RunningAgent {
-                    connection,
+                    connection: crate::session_connection::Connection::Acp(connection),
                     session_id: opened.session_id.clone(),
                     host: Some(shared.host.clone()),
                     _process: None,
@@ -2474,7 +2518,7 @@ impl SessionView {
         match acp::open_session(&connection, &cwd, resume.as_deref(), have_history, &mcp_servers).await {
             Ok(opened) => {
                 let agent = Rc::new(RunningAgent {
-                    connection,
+                    connection: crate::session_connection::Connection::Acp(connection),
                     session_id: opened.session_id.clone(),
                     _remote: Some(handle),
                     #[cfg(not(target_family = "wasm"))]
@@ -2683,6 +2727,9 @@ impl SessionView {
                 cx.background_spawn(async move { runtime.send_workspace() }).await
             };
             this.update(cx, |this, cx| {
+                if sent.is_ok() {
+                    extensions::sandboxes::SandboxInventory::refresh(runtime.provider(), true, cx);
+                }
                 this.sandbox_error = None;
                 this.sandbox_work = match sent {
                     Ok(0) => None,
@@ -2759,44 +2806,6 @@ impl SessionView {
         Some(SandboxTarget { provider, sandbox: None })
     }
 
-    /// Asks each provider what the account has. The menu shows what was there last time and this
-    /// list when it lands, so opening it never waits on the network.
-    #[cfg(not(target_family = "wasm"))]
-    fn refresh_sandbox_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Machines are left out on purpose: asking one what it has means opening an SSH
-        // connection, and a menu that connects to every saved host the moment it opens would ask
-        // for passwords nobody pressed anything to be asked for.
-        let providers: Vec<String> = self.environments.iter().filter(|choice| !choice.machine).map(|choice| choice.id.clone()).collect();
-        if providers.is_empty() {
-            return;
-        }
-        self.sandbox_list_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let listed = cx
-                .background_spawn(async move {
-                    providers
-                        .into_iter()
-                        .map(|provider| {
-                            let sandboxes = acp::sandbox::list(&provider).unwrap_or_default();
-                            (provider, sandboxes)
-                        })
-                        .collect::<HashMap<_, _>>()
-                })
-                .await;
-            this.update_in(cx, |this, _, cx| {
-                if this.sandbox_list == listed {
-                    return;
-                }
-                this.sandbox_list = listed;
-                if let Some(open) = this.open_menu.as_ref().filter(|menu| menu.key == "session-environment") {
-                    let entries = this.sandbox_menu_entries(cx);
-                    open.menu.update(cx, |menu, cx| menu.refresh_entries(entries, cx));
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
     fn session_opened(&mut self, opened: acp::OpenedSession, have_history: bool, cx: &mut Context<Self>) {
         self.auth_choices = None;
         self.auth_signing_in = None;
@@ -2808,7 +2817,7 @@ impl SessionView {
             self.codex_models_error = None;
         }
         self.skipped_mcp = opened.skipped_mcp;
-        self.transcript.agent_session_id = Some(opened.session_id);
+        self.transcript.agent_session_id = (!opened.session_id.is_empty()).then_some(opened.session_id);
         #[cfg(not(target_family = "wasm"))]
         {
             // A session that has never chosen starts where the settings say; one that has keeps
@@ -2969,6 +2978,10 @@ impl SessionView {
             }
             ClientEvent::OpenTerminal(command) => {
                 workbench_api::run_in_terminal(cx, command.unwrap_or_default(), self.info.cwd.clone());
+            }
+            ClientEvent::SessionId(id) => {
+                self.transcript.agent_session_id = Some(id);
+                self.schedule_save(cx);
             }
             ClientEvent::SetTitle(title) => {
                 // The agent names a chat once; later calls and a renamed chat keep their title.
@@ -3502,9 +3515,14 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Opens the step with this id, as clicking its row does; for previews and snapshots.
     pub fn expand_step(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(index) = self.transcript.entries.iter().position(|entry| matches!(entry, crate::thread::Entry::ToolCall(call) if call.id == id)) else { return };
+        let Some(index) = self.transcript.entries.iter().position(|entry| matches!(entry, Entry::ToolCall(call) if call.id == id)) else { return };
+        if matches!(&self.transcript.entries[index], Entry::ToolCall(call) if call.is_subagent()) {
+            if !matches!(&self.side_pane, Some(crate::changes_panel::SidePane::Subagent(open)) if open == id) {
+                self.toggle_subagent(id, cx);
+            }
+            return;
+        }
         if !self.is_expanded(id, index) {
             self.toggle_expanded(id.to_string(), index, cx);
         }
@@ -3601,7 +3619,7 @@ impl SessionView {
             this.update(cx, |this, cx| {
                 this.elapsed_tick = None;
                 for index in running {
-                    if let Some(run) = crate::tool_groups::run_at(&this.transcript.entries, index) {
+                    if let Some(run) = this.activity_run_at(index) {
                         this.entry_changed(run.start);
                     }
                     this.entry_changed(index);
@@ -3614,7 +3632,7 @@ impl SessionView {
 
     pub(crate) fn terminal_output(&self, id: &str) -> Option<acp::host::TerminalSnapshot> {
         match &self.agent {
-            AgentState::Ready(agent) => agent.connection.terminal_snapshot(id),
+            AgentState::Ready(agent) => agent.connection.acp().and_then(|connection| connection.terminal_snapshot(id)),
             _ => None,
         }
     }
@@ -3699,7 +3717,30 @@ impl SessionView {
         let mut sandboxes = Vec::new();
         for choice in hosted {
             let mut inside: Vec<ui::MenuEntry> = Vec::new();
-            for listed in self.sandbox_list.get(&choice.id).into_iter().flatten().filter(|listed| !listed.id.is_empty()) {
+            let account = extensions::sandboxes::SandboxInventory::get(&choice.id, cx);
+            let missing_key = account.as_ref().is_some_and(|account| account.masked_key.is_none())
+                && sandbox::providers::auth(&choice.id) == Some(sandbox::providers::Auth::ApiKey);
+            if missing_key && account.as_ref().is_some_and(|account| !account.key_unavailable()) && let Some(extension) = choice.extension.clone() {
+                let name = choice.name.clone();
+                inside.push(ui::MenuItem::new("Set up API key…").icon(ui::IconName::Key)
+                    .on_select(move |_, cx| workbench_api::open_resource(cx, "extensions", &extension, &name)).into());
+            }
+            let rows = match account.as_ref().map(|account| account.listed.as_deref()) {
+                Some(Ok(rows)) => rows,
+                Some(Err(error)) => {
+                    let provider = choice.id.clone();
+                    let label = if missing_key { "Retry keychain access" } else { "Retry loading sandboxes" };
+                    inside.push(ui::MenuItem::new(label).icon(ui::IconName::ArrowClockwise).tooltip(error.clone())
+                        .keep_open()
+                        .on_select(move |_, cx| extensions::sandboxes::SandboxInventory::refresh(&provider, true, cx)).into());
+                    &[]
+                }
+                None => {
+                    inside.push(ui::MenuItem::new("Loading sandboxes…").disabled(true).into());
+                    &[]
+                }
+            };
+            for listed in rows.iter().filter(|listed| !listed.id.is_empty()) {
                 let chosen = this.clone();
                 let target = SandboxTarget { provider: choice.id.clone(), sandbox: Some(listed.id.clone()) };
                 let picked = Some(&target) == current.as_ref();
@@ -3722,6 +3763,7 @@ impl SessionView {
             let picked_new = Some(&new_target) == current.as_ref();
             inside.push(
                 ui::MenuItem::new("New sandbox")
+                    .disabled(missing_key || account.is_none())
                     .icon(ui::IconName::Plus)
                     .checked(picked_new)
                     .on_select(move |window, cx| {
@@ -3831,11 +3873,22 @@ impl SessionView {
             gpui::Anchor::TopLeft,
             window,
             cx,
-            |this, _| this.open_menu = None,
+            |this, _| {
+                this.open_menu = None;
+                this.sandbox_inventory_subscription = None;
+            },
         ));
         // What the account has may have changed since the last time it was asked; the menu is
         // rebuilt in place if it has.
-        self.refresh_sandbox_list(window, cx);
+        self.sandbox_inventory_subscription = Some(cx.observe_global::<extensions::sandboxes::SandboxInventory>(|this, cx| {
+            if let Some(open) = this.open_menu.as_ref().filter(|menu| menu.key == "session-environment") {
+                let entries = this.sandbox_menu_entries(cx);
+                open.menu.update(cx, |menu, cx| menu.refresh_entries(entries, cx));
+            }
+        }));
+        for provider in self.environments.iter().filter(|choice| !choice.machine) {
+            extensions::sandboxes::SandboxInventory::refresh(&provider.id, false, cx);
+        }
         cx.notify();
     }
 
@@ -3903,11 +3956,11 @@ impl SessionView {
         let count = self.list.item_count();
         if index >= count {
             self.list.splice(count..count, self.transcript.entries.len() - count);
-            // A new step joins the group above it, which its first entry draws.
-            if let Some(run) = crate::tool_groups::run_at(&self.transcript.entries, count)
+            // A new step can fold previously visible progress rows into the group.
+            if let Some(run) = self.activity_run_at(count)
                 && run.start < count
             {
-                self.list.splice(run.start..run.start + 1, 1);
+                self.list.splice(run.start..count, count - run.start);
             }
         }
         cx.emit(SessionViewEvent::Activity);
@@ -3993,11 +4046,14 @@ impl SessionView {
     }
 
     pub(crate) fn entry_changed(&mut self, index: usize) {
+        if matches!(self.transcript.entries.get(index), Some(Entry::ToolCall(call)) if call.is_subagent()) {
+            self.subagent_panel.checked_len = None;
+        }
         if index < self.list.item_count() {
             self.list.splice(index..index + 1, 1);
         }
         // A step of a group is drawn by the group's first entry.
-        if let Some(run) = crate::tool_groups::run_at(&self.transcript.entries, index)
+        if let Some(run) = self.activity_run_at(index)
             && run.start != index
             && run.start < self.list.item_count()
         {
@@ -4134,6 +4190,11 @@ fn prompt_context(
     let team = team.map(crate::team_context::section);
     if crate::codex::is_codex(&info.agent) {
         return (team, None);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    if crate::native_cli::Provider::for_agent(&info.agent).is_some() {
+        let context = team.into_iter().chain(active_line.map(|line| format!("Currently editing: {line}"))).collect::<Vec<_>>().join("\n");
+        return ((!context.is_empty()).then_some(context), None);
     }
     let mut lines: Vec<String> = team.into_iter().collect();
     lines.push(
@@ -4280,7 +4341,7 @@ fn open_boat(id: String, what: BoatOpen, cx: &mut gpui::App) {
             .await;
         cx.update(|cx| match opened {
             Ok(Opened::Terminal(command)) => workbench_api::run_in_terminal(cx, command, None),
-            Ok(Opened::Url(url)) => cx.open_url(&url),
+            Ok(Opened::Url(url)) => workbench_api::open_browser_tab(cx, url),
             Ok(Opened::Starting(message)) => {
                 notifications::info(cx, message);
             }
@@ -4310,7 +4371,7 @@ pub(crate) fn local_machine_name() -> String {
     }
 }
 
-fn session_cwd(info: &SessionInfo) -> PathBuf {
+pub(crate) fn session_cwd(info: &SessionInfo) -> PathBuf {
     if let Some(cwd) = &info.cwd {
         return cwd.clone();
     }

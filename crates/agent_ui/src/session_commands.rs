@@ -190,7 +190,7 @@ impl SessionView {
             notifications::info(cx, format!("{} can't log out from Athas.", self.agent_name()));
             return;
         }
-        let connection = agent.connection.clone();
+        let Some(connection) = agent.connection.acp().cloned() else { return };
         cx.spawn(async move |_, cx| {
             let result = connection.logout().await;
             cx.update(|cx| match result {

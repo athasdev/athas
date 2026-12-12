@@ -592,10 +592,15 @@ impl Terminal {
 
     /// The scrollback and screen as plain text, wrapped rows joined (`getTerminalExportText`).
     pub fn export_text(&self) -> String {
+        self.recent_text(i32::MAX)
+    }
+
+    pub(crate) fn recent_text(&self, rows: i32) -> String {
         let term = self.term.lock();
         let mut lines: Vec<String> = Vec::new();
         let mut continues = false;
-        for line in term.topmost_line().0..=term.bottommost_line().0 {
+        let start = term.topmost_line().0.max(term.bottommost_line().0.saturating_sub(rows - 1));
+        for line in start..=term.bottommost_line().0 {
             let line = Line(line);
             let text = row_text(&term, line);
             let wraps = term.grid()[line][term.last_column()].flags.contains(Flags::WRAPLINE);

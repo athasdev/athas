@@ -48,17 +48,6 @@ pub struct SandboxRun {
     pub pulled: usize,
 }
 
-/// What `provider` has right now: the account's sandboxes, the machine's own answer, the
-/// containers on this computer. `None` when the provider is not ready to be asked -- no key
-/// saved, no client in this build -- which is different from an account with nothing in it.
-/// Blocking: the caller runs it on a background thread.
-pub fn list(provider: &str) -> Option<Vec<sandbox::Listed>> {
-    if !sandbox::providers::is_ready(provider) {
-        return None;
-    }
-    sandbox::providers::connect(provider).and_then(|client| client.list()).ok()
-}
-
 /// One session's sandbox: made when its first command runs, kept until the session is done.
 pub struct SandboxRuntime {
     provider: String,

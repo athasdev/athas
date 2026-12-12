@@ -164,7 +164,86 @@ struct BundledEntry {
     monochrome_icon: bool,
 }
 
+pub struct NativeAgent {
+    pub extension: &'static str,
+    pub id: &'static str,
+    pub name: &'static str,
+    pub binary: &'static str,
+    pub guide: &'static str,
+}
+
+pub const NATIVE_AGENTS: &[NativeAgent] = if cfg!(target_family = "wasm") {
+    &[]
+} else {
+    &[
+        NativeAgent {
+            extension: "athas.agent.codex-acp",
+            id: "codex",
+            name: "Codex",
+            binary: "codex",
+            guide: "https://developers.openai.com/codex/cli/",
+        },
+        NativeAgent {
+            extension: "athas.agent.claude-acp",
+            id: "claude-acp",
+            name: "Claude Code",
+            binary: "claude",
+            guide: "https://code.claude.com/docs/en/setup",
+        },
+        NativeAgent {
+            extension: "athas.agent.antigravity",
+            id: "antigravity-acp",
+            name: "Google Antigravity",
+            binary: "agy",
+            guide: "https://antigravity.google/docs/getting-started/?tab=cli",
+        },
+    ]
+};
+
+impl CatalogEntry {
+    pub fn native_agent(&self) -> Option<&'static NativeAgent> {
+        NATIVE_AGENTS.iter().find(|native| {
+            self.manifest.id == native.extension && self.manifest.agents().any(|agent| agent.binary_name == native.binary && agent.id == native.id)
+        })
+    }
+}
+
 impl Catalog {
+    pub fn with_native_agents(self) -> Self {
+        if NATIVE_AGENTS.is_empty() {
+            return self;
+        }
+        let mut entries = self.entries;
+        let bundled = Self::bundled();
+        for native in NATIVE_AGENTS {
+            let mut entry = bundled.get(native.extension).expect("bundled native agent").clone();
+            let manifest = Arc::make_mut(&mut entry.manifest);
+            manifest.name = native.name.into();
+            manifest.display_name = native.name.into();
+            manifest.publisher = "Athas".into();
+            manifest.repository = None;
+            manifest.description = format!(
+                "Runs {} directly using the {} CLI installed on this computer. Sign in from your terminal before starting a chat.",
+                native.name, native.binary
+            );
+            let agent = &mut manifest.agents[0];
+            agent.name = native.name.into();
+            agent.id = native.id.into();
+            agent.description = Some(manifest.description.clone());
+            agent.binary_name = native.binary.into();
+            agent.args.clear();
+            agent.args_by_platform.clear();
+            agent.env_vars.clear();
+            agent.install = None;
+            if let Some(existing) = entries.iter_mut().find(|e| e.manifest.id == native.extension) {
+                *existing = entry;
+            } else {
+                entries.push(entry);
+            }
+        }
+        Self::from_entries(entries)
+    }
+
     pub fn bundled() -> Self {
         Self::from_bundled_json(include_str!("../../../extensions/catalog.json")).expect("valid bundled extension catalog")
     }
@@ -180,8 +259,7 @@ impl Catalog {
     }
 
     pub fn fixture() -> Self {
-        let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../extensions/catalog.json")).expect("extension test fixture");
-        Self::from_bundled_json(&json).expect("the extension fixture parses")
+        Self::bundled()
     }
 
     fn from_bundled_json(json: &str) -> Result<Self> {
@@ -250,6 +328,24 @@ const RETIRED: &[&str] = &["athas.database."];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn native_agents_survive_offline_start_and_replace_cached_adapters() {
+        for catalog in [Catalog::default(), Catalog::bundled()] {
+            let catalog = catalog.with_native_agents().with_native_agents();
+            for native in NATIVE_AGENTS {
+                let entry = catalog.get(native.extension).unwrap();
+                let agent = entry.manifest.agents().next().unwrap();
+                assert_eq!(agent.id, native.id);
+                assert_eq!(agent.binary_name, native.binary);
+                assert!(agent.install.is_none() && agent.args_by_platform.is_empty());
+                assert_eq!(catalog.entries().iter().filter(|e| e.manifest.id == native.extension).count(), 1);
+                assert!(!entry.manifest.description.contains("ACP"));
+            }
+        }
+        assert!(Catalog::bundled().get("athas.agent.codex-acp").unwrap().manifest.agents[0].install.is_some());
+    }
 
     #[test]
     fn legacy_ai_tab_opens_agents() {

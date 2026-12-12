@@ -188,6 +188,7 @@ impl Workbench {
                 workbench_api::OpenRequest::RemoteConnection { id } => self.open_remote_connection(&id, None, window, cx),
                 workbench_api::OpenRequest::AddRemoteConnection => self.show_remote_form(window, cx),
                 workbench_api::OpenRequest::SessionLink { session, url } => self.route_session_link(&session, &url, window, cx),
+                workbench_api::OpenRequest::BrowserTab { url } => browser_view::open_browser_tab(Some(&url), cx),
                 workbench_api::OpenRequest::ClearChatHistory => self.update_state(cx, |state| state.clear_sessions()),
                 workbench_api::OpenRequest::ProviderApiKey { provider } => {
                     let dialog = cx.new(|cx| agent_ui::provider_key_dialog::ProviderKeyDialog::new(provider.as_deref(), window, cx));
@@ -603,6 +604,7 @@ impl Workbench {
                 let view = cx.new(|cx| SessionView::new(info, window, cx));
                 let workbench = cx.weak_entity();
                 view.update(cx, |view, _| {
+                    view.set_terminal_starter(crate::remote_projects::terminal_starter());
                     view.set_workspace_folders(folders);
                     view.set_usage_button(move |cx| crate::agent_usage::usage_button(workbench.clone(), cx));
                 });
@@ -615,7 +617,6 @@ impl Workbench {
                     match event {
                         SessionViewEvent::DevServer { url, open } => this.session_dev_server(&id.0, url.clone(), *open, window, cx),
                         SessionViewEvent::DevServerStopped(url) => this.session_dev_server_stopped(&id.0, url, cx),
-                        SessionViewEvent::OpenBrowser(url) => browser_view::open_browser_tab(url.as_deref(), cx),
                         SessionViewEvent::Fork { title, transcript } => {
                             this.fork_session(&id, title, transcript, window, cx);
                         }
@@ -631,6 +632,9 @@ impl Workbench {
                             let status = *status;
                             this.update_state(cx, |state| state.set_session_status(&id, status));
                             announce_remotely(&id, cx);
+                        }
+                        SessionViewEvent::TurnCompleted => {
+                            this.update_state(cx, |state| state.set_session_unread(&id, true));
                         }
                         SessionViewEvent::Activity => {
                             if this.state.session_draft() == Some(&id)

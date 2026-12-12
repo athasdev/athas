@@ -1,10 +1,7 @@
-//! Codex, through its own app-server protocol rather than ACP: `codex app-server` speaks
-//! JSON-RPC on stdio with native threads, approvals, skills and review. [`server`] puts an ACP
-//! face on it in-process, as the built-in agent does, so a session runs Codex like any other agent.
-//!
-//! Ported from Athas's `crates/ai/src/codex/*` and `features/ai/integrations/codex/*`.
+//! Codex uses its own app-server protocol over stdio.
 
 pub mod probe;
+#[cfg(not(target_family = "wasm"))]
 mod server;
 
 #[cfg(test)]
@@ -15,9 +12,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-pub use server::{CodexConfig, HostCall, HostCalls, serve};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use server::{Codex, connect};
+#[cfg(not(target_family = "wasm"))]
+pub use server::{CodexConfig, HostCall, HostCalls};
 
-/// The agent id Codex sessions carry. `codex-acp` is the ACP adapter, a different agent.
+/// The canonical id for new Codex sessions.
 pub const AGENT_ID: &str = "codex";
 pub const NAME: &str = "Codex";
 pub const BINARY: &str = "codex";
@@ -199,7 +199,7 @@ pub fn normalize_skills(value: &Value) -> (Vec<CodexSkill>, Vec<String>) {
 }
 
 pub fn is_codex(agent: &str) -> bool {
-    agent == AGENT_ID
+    agent == AGENT_ID || (cfg!(not(target_family = "wasm")) && matches!(agent, "codex-acp" | "codex-cli"))
 }
 
 /// What a thread and its turns start with (`athas-codex-integration-settings`).

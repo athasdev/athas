@@ -1,7 +1,4 @@
-//! Codex as an in-process ACP agent: ACP requests from the session view on one side, the Codex
-//! app-server's JSON-RPC on the other. Prompts become turns, item events become message chunks
-//! and tool calls, approvals become permission questions, and Athas's dynamic tools are answered
-//! by the app through [`HostCall`]s.
+//! Direct connection to the Codex app-server.
 
 use std::{
     collections::HashMap,
@@ -73,8 +70,9 @@ struct State {
     outputs: HashMap<String, String>,
 }
 
-struct Bridge {
-    acp: Arc<RpcConnection>,
+pub(crate) struct Codex {
+    events: crate::session_connection::Events,
+    cancel: mpsc::UnboundedSender<()>,
     codex: Arc<RpcConnection>,
     cwd: PathBuf,
     folders: Vec<PathBuf>,
@@ -102,131 +100,135 @@ pub(super) fn plain_json_rpc(transport: Transport) -> (Transport, impl Future<Ou
     (Transport { outgoing: tx, incoming }, forward)
 }
 
-/// Serves ACP on `client`, driving the Codex app-server on `codex`, until either side hangs up.
-pub async fn serve(client: Transport, codex: Transport, config: CodexConfig) {
+pub(crate) fn connect(
+    codex: Transport,
+    config: CodexConfig,
+) -> (
+    Arc<Codex>,
+    mpsc::UnboundedReceiver<crate::acp::client::ClientEvent>,
+    BoxFuture<'static, ()>,
+) {
+    let (events, receiver) = mpsc::unbounded();
+    let (cancel, mut cancelled) = mpsc::unbounded();
     let (codex, forward) = plain_json_rpc(codex);
-    let (acp_rpc, mut acp_in, acp_reader) = RpcConnection::new(client);
     let (codex_rpc, mut codex_in, codex_reader) = RpcConnection::new(codex);
-    let bridge = Arc::new(Bridge {
-        acp: acp_rpc.clone(),
+    let bridge = Arc::new(Codex {
+        events,
+        cancel,
         codex: codex_rpc.clone(),
         cwd: config.cwd,
         folders: config.folders,
         browser_tool: config.browser_tool,
         host: config.host,
         save_settings: config.save_settings,
-        state: Mutex::new(State { settings: config.settings, ..Default::default() }),
+        state: Mutex::new(State {
+            settings: config.settings,
+            ..Default::default()
+        }),
     });
-    let mut handlers: FuturesUnordered<BoxFuture<'static, ()>> = FuturesUnordered::new();
-    let mut acp_reader = acp_reader.boxed().fuse();
-    let mut codex_reader = codex_reader.boxed().fuse();
-    let mut forward = forward.boxed().fuse();
-    let mut codex_closed = false;
-    loop {
-        futures::select! {
-            _ = acp_reader => {}
-            _ = codex_reader => {}
-            _ = forward => {}
-            message = acp_in.next() => match message {
-                Some(Incoming::Response { id, result }) => acp_rpc.resolve(id, result),
-                Some(Incoming::Notification { method, .. }) => {
-                    if method == "session/cancel" {
-                        handlers.push(bridge.clone().interrupt().boxed());
+    let client = bridge.clone();
+    let io = async move {
+        let mut handlers: FuturesUnordered<BoxFuture<'static, ()>> = FuturesUnordered::new();
+        let mut codex_reader = codex_reader.boxed().fuse();
+        let mut forward = forward.boxed().fuse();
+        loop {
+            futures::select! {
+                _ = codex_reader => {}
+                _ = forward => {}
+                _ = cancelled.select_next_some() => handlers.push(bridge.clone().interrupt().boxed()),
+                message = codex_in.next() => match message {
+                    Some(Incoming::Response { id, result }) => codex_rpc.resolve(id, result),
+                    Some(Incoming::Notification { method, params }) => bridge.on_notification(&method, &params),
+                    Some(Incoming::Request { id, method, params }) => handlers.push(bridge.clone().on_request(id, method, params).boxed()),
+                    None => {
+                        break;
                     }
-                }
-                Some(Incoming::Request { id, method, params }) => {
-                    let bridge = bridge.clone();
-                    handlers.push(async move {
-                        let result = bridge.clone().handle(&method, params).await;
-                        bridge.acp.respond(id, result);
-                    }.boxed());
-                }
-                None => break,
-            },
-            message = codex_in.next() => match message {
-                Some(Incoming::Response { id, result }) => codex_rpc.resolve(id, result),
-                Some(Incoming::Notification { method, params }) => bridge.on_notification(&method, &params),
-                Some(Incoming::Request { id, method, params }) => handlers.push(bridge.clone().on_request(id, method, params).boxed()),
-                None => {
-                    codex_closed = true;
-                    codex_rpc.fail_pending();
-                    bridge.finish_turn(Err(RpcError::new(RpcError::DISCONNECTED, "Codex app-server exited")));
-                }
-            },
-            _ = handlers.select_next_some() => {}
+                },
+                _ = handlers.select_next_some() => {}
+            }
         }
-        if codex_closed && handlers.is_empty() {
-            break;
-        }
-    }
-    bridge.finish_turn(Err(RpcError::new(RpcError::DISCONNECTED, "The session closed")));
-    acp_rpc.fail_pending();
-    codex_rpc.fail_pending();
-    codex_rpc.close();
+        bridge.finish_turn(Err(RpcError::new(RpcError::DISCONNECTED, "Codex app-server exited")));
+        bridge.cancel.close_channel();
+        bridge.events.close_channel();
+        codex_rpc.fail_pending();
+        codex_rpc.close();
+    }.boxed();
+    (client, receiver, io)
 }
 
-impl Bridge {
-    async fn handle(self: Arc<Self>, method: &str, params: Value) -> Result<Value, RpcError> {
-        match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": 1,
-                "agentCapabilities": {
-                    "loadSession": true,
-                    "sessionCapabilities": { "list": {}, "delete": {} },
-                    "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
-                    "mcpCapabilities": { "http": false, "sse": false },
-                },
-                "authMethods": [],
-                "agentInfo": { "name": "codex", "title": super::NAME, "version": env!("CARGO_PKG_VERSION") },
-            })),
-            "authenticate" => Ok(json!({})),
-            "session/new" => self.open(None).await,
-            "session/list" => self.list_threads(params).await,
-            "session/delete" => {
-                self.ensure_initialized().await?;
-                let id = params.get("sessionId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
-                self.codex.request_value("thread/delete", json!({ "threadId": id })).await?;
-                Ok(json!({}))
-            }
-            "session/load" => {
-                let id = params.get("sessionId").and_then(Value::as_str).ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
-                self.open(Some(id.to_string())).await
-            }
-            "session/set_mode" => {
-                let mode = params.get("modeId").and_then(Value::as_str).filter(|mode| ["default", "plan"].contains(mode)).ok_or_else(|| RpcError::invalid_params("unknown mode"))?;
-                self.change_settings(|settings| settings.collaboration_mode = Some(mode.to_string()));
-                Ok(json!({}))
-            }
-            "session/set_config_option" => {
-                let option = params.get("configId").and_then(Value::as_str).unwrap_or_default();
-                let value = params.get("value").and_then(Value::as_str).unwrap_or_default().to_string();
-                match option {
-                    MODEL_OPTION => {
-                        let models = lock(&self.state).models.clone();
-                        self.change_settings(|settings| {
-                            settings.model = (value != DEFAULT_MODEL).then(|| value.clone());
-                            let model = models.iter().find(|model| if value == DEFAULT_MODEL { model.is_default } else { model.id == value });
-                            if let Some(effort) = model.and_then(|model| super::effort_for_model(model, settings.effort.as_deref())) {
-                                settings.effort = Some(effort);
-                            }
-                        });
+impl Codex {
+    pub(crate) fn cancel(&self) {
+        let _ = self.cancel.unbounded_send(());
+    }
+    pub(crate) fn is_closed(&self) -> bool {
+        self.cancel.is_closed()
+    }
+
+    pub(crate) fn set_mode(&self, mode: &str) -> Result<(), RpcError> {
+        if !["default", "plan"].contains(&mode) {
+            return Err(RpcError::invalid_params("unknown mode"));
+        }
+        self.change_settings(|settings| settings.collaboration_mode = Some(mode.to_string()));
+        Ok(())
+    }
+    pub(crate) fn set_config(
+        &self,
+        option: &str,
+        value: &str,
+    ) -> Result<acp::SetSessionConfigOptionResponse, RpcError> {
+        let value = value.to_owned();
+        match option {
+            MODEL_OPTION => {
+                let models = lock(&self.state).models.clone();
+                self.change_settings(|settings| {
+                    settings.model = (value != DEFAULT_MODEL).then(|| value.clone());
+                    let model = models.iter().find(|model| {
+                        if value == DEFAULT_MODEL {
+                            model.is_default
+                        } else {
+                            model.id == value
+                        }
+                    });
+                    if let Some(effort) = model.and_then(|model| {
+                        super::effort_for_model(model, settings.effort.as_deref())
+                    }) {
+                        settings.effort = Some(effort);
                     }
-                    EFFORT_OPTION => self.change_settings(|settings| settings.effort = Some(value)),
-                    other => return Err(RpcError::invalid_params(format!("unknown option {other}"))),
-                }
-                Ok(json!({ "configOptions": self.config_options() }))
+                });
             }
-            "session/prompt" => self.prompt(params).await,
+            EFFORT_OPTION => self.change_settings(|settings| settings.effort = Some(value)),
+            other => return Err(RpcError::invalid_params(format!("unknown option {other}"))),
+        }
+
+        serde_json::from_value(json!({"configOptions":self.config_options()}))
+            .map_err(RpcError::invalid_params)
+    }
+    pub(crate) async fn ext_request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        match method {
             super::MODELS_METHOD => {
                 self.ensure_initialized().await?;
-                let models = self.codex.request_value("model/list", json!({ "limit": 100, "includeHidden": false })).await?;
+                let models = self
+                    .codex
+                    .request_value(
+                        "model/list",
+                        json!({ "limit": 100, "includeHidden": false }),
+                    )
+                    .await?;
                 lock(&self.state).models = super::normalize_models(&models);
                 Ok(json!({ "configOptions": self.config_options() }))
             }
             super::SKILLS_METHOD => {
                 self.ensure_initialized().await?;
-                let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
-                self.codex.request_value("skills/list", json!({ "cwds": [self.cwd.to_string_lossy()], "forceReload": force })).await
+                let force = params
+                    .get("force")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.codex
+                    .request_value(
+                        "skills/list",
+                        json!({ "cwds": [self.cwd.to_string_lossy()], "forceReload": force }),
+                    )
+                    .await
             }
             other => Err(RpcError::method_not_found(other)),
         }
@@ -268,18 +270,61 @@ impl Bridge {
         Ok(())
     }
 
-    /// Starts a thread, or resumes `resume`.
-    async fn open(&self, resume: Option<String>) -> Result<Value, RpcError> {
+    pub(crate) async fn open(
+        &self,
+        resume: Option<String>,
+        have_history: bool,
+    ) -> Result<crate::acp::OpenedSession, crate::acp::OpenError> {
+        use crate::acp::OpenError;
+        let mut lost = false;
+        let result = match self.start(resume.clone(), !have_history).await {
+            Err(error)
+                if resume.is_some()
+                    && have_history
+                    && error.code == RpcError::RESOURCE_NOT_FOUND =>
+            {
+                lost = true;
+                self.start(None, false).await
+            }
+            other => other,
+        };
+        let session_id = result.map_err(|e| {
+            if e.code == RpcError::AUTH_REQUIRED {
+                OpenError::AuthRequired(Vec::new(), None)
+            } else {
+                OpenError::Failed(e)
+            }
+        })?;
+        Ok(crate::acp::OpenedSession {
+            session_id,
+            modes: Some(
+                serde_json::from_value(self.modes())
+                    .map_err(|e| OpenError::Failed(RpcError::invalid_params(e)))?,
+            ),
+            config_options: Some(
+                serde_json::from_value(self.config_options())
+                    .map_err(|e| OpenError::Failed(RpcError::invalid_params(e)))?,
+            ),
+            context_lost: lost,
+            skipped_mcp: vec![],
+        })
+    }
+    async fn start(&self, resume: Option<String>, replay: bool) -> Result<String, RpcError> {
         self.ensure_initialized().await?;
         let resuming = resume.is_some();
         let mut params = Map::new();
         if !self.folders.is_empty() {
-            params.insert("config".into(), json!({ "sandbox_workspace_write.writable_roots": self.folders }));
+            params.insert(
+                "config".into(),
+                json!({ "sandbox_workspace_write.writable_roots": self.folders }),
+            );
         }
         let result = match resume {
             Some(thread_id) => {
                 params.insert("threadId".into(), json!(thread_id));
-                self.codex.request_value("thread/resume", Value::Object(params)).await
+                self.codex
+                    .request_value("thread/resume", Value::Object(params))
+                    .await
                     .map_err(|error| RpcError::new(RpcError::RESOURCE_NOT_FOUND, error.message))?
             }
             None => {
@@ -288,11 +333,16 @@ impl Bridge {
                     ("serviceName".to_string(), json!("athas")),
                     ("cwd".to_string(), json!(self.cwd.to_string_lossy())),
                     ("ephemeral".to_string(), json!(false)),
-                    ("dynamicTools".to_string(), super::dynamic_tools(self.browser_tool.clone())),
+                    (
+                        "dynamicTools".to_string(),
+                        super::dynamic_tools(self.browser_tool.clone()),
+                    ),
                 ]);
                 super::apply_thread_settings(&mut params, &settings);
                 super::apply_athas_developer_instructions(&mut params);
-                self.codex.request_value("thread/start", Value::Object(params)).await?
+                self.codex
+                    .request_value("thread/start", Value::Object(params))
+                    .await?
             }
         };
         let thread_id = result
@@ -304,33 +354,55 @@ impl Bridge {
             let mut state = lock(&self.state);
             state.thread_id = Some(thread_id.clone());
             if state.settings.model.is_none() {
-                state.thread_default_model = result.get("model").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+                state.thread_default_model = result
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
             }
         }
-        if resuming {
+        if resuming && replay {
             let mut updates = super::thread_history_updates(&result);
             if updates.is_empty() {
-                let thread = self.codex.request_value("thread/read", json!({ "threadId": thread_id, "includeTurns": true })).await?;
+                let thread = self
+                    .codex
+                    .request_value(
+                        "thread/read",
+                        json!({ "threadId": thread_id, "includeTurns": true }),
+                    )
+                    .await?;
                 updates = super::thread_history_updates(&thread);
             }
             for update in updates {
-                self.acp.notify("session/update", json!({ "sessionId": thread_id, "update": update }));
+                self.notify(update);
             }
         }
-        Ok(json!({ "sessionId": thread_id, "modes": self.modes(), "configOptions": self.config_options() }))
+        Ok(thread_id)
     }
 
-    /// The project's Codex threads as ACP sessions (`session/list` over `thread/list`).
-    async fn list_threads(&self, params: Value) -> Result<Value, RpcError> {
+    pub(crate) async fn list_threads(&self) -> Result<Vec<acp::SessionInfo>, RpcError> {
         self.ensure_initialized().await?;
-        let cwd = params.get("cwd").and_then(Value::as_str).map_or_else(|| self.cwd.to_string_lossy().into_owned(), str::to_string);
-        let mut request = Map::from_iter([("limit".to_string(), json!(super::THREAD_LIMIT)), ("cwd".to_string(), json!(cwd))]);
-        if let Some(cursor) = params.get("cursor").filter(|cursor| !cursor.is_null()) {
-            request.insert("cursor".to_string(), cursor.clone());
+        let cwd = self.cwd.to_string_lossy();
+        let mut request = json!({"limit":super::THREAD_LIMIT,"cwd":cwd});
+        let mut sessions = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let threads = self
+                .codex
+                .request_value("thread/list", request.clone())
+                .await?;
+            for row in super::threads_as_sessions(&threads, &cwd) {
+                sessions.push(serde_json::from_value(row).map_err(RpcError::invalid_params)?);
+            }
+            let Some(cursor) = threads["nextCursor"]
+                .as_str()
+                .filter(|cursor| !cursor.is_empty() && seen.insert(cursor.to_string()))
+            else {
+                break;
+            };
+            request["cursor"] = json!(cursor);
         }
-        let threads = self.codex.request_value("thread/list", Value::Object(request)).await?;
-        let next = threads.get("nextCursor").and_then(Value::as_str).filter(|cursor| !cursor.is_empty());
-        Ok(json!({ "sessions": super::threads_as_sessions(&threads, &cwd), "nextCursor": next }))
+        Ok(sessions)
     }
 
     fn modes(&self) -> Value {
@@ -400,15 +472,16 @@ impl Bridge {
     }
 
     fn notify(&self, update: Value) {
-        let Some(session) = lock(&self.state).thread_id.clone() else { return };
-        self.acp.notify("session/update", json!({ "sessionId": session, "update": update }));
+        crate::session_connection::update(&self.events, update);
     }
 
-    async fn prompt(&self, params: Value) -> Result<Value, RpcError> {
-        let request: acp::PromptRequest = serde_json::from_value(params).map_err(RpcError::invalid_params)?;
+    pub(crate) async fn prompt(
+        &self,
+        prompt: Vec<acp::ContentBlock>,
+    ) -> Result<acp::PromptResponse, RpcError> {
         let mut text = String::new();
         let mut images = Vec::new();
-        for block in &request.prompt {
+        for block in &prompt {
             match block {
                 acp::ContentBlock::Text(block) => text.push_str(&block.text),
                 acp::ContentBlock::Image(image) => images.push(json!({ "type": "image", "url": format!("data:{};base64,{}", image.mime_type, image.data) })),
@@ -465,9 +538,13 @@ impl Bridge {
             }
         }
         match done.await {
-            Ok(Ok(stop)) => Ok(json!({ "stopReason": stop })),
+            Ok(Ok(stop)) => serde_json::from_value(json!({ "stopReason": stop }))
+                .map_err(RpcError::invalid_params),
             Ok(Err(error)) => Err(error),
-            Err(_) => Err(RpcError::new(RpcError::DISCONNECTED, "Codex app-server stopped")),
+            Err(_) => Err(RpcError::new(
+                RpcError::DISCONNECTED,
+                "Codex app-server stopped",
+            )),
         }
     }
 
@@ -529,6 +606,22 @@ impl Bridge {
             return;
         }
         match method {
+            "turn/plan/updated" => {
+                let entries = params["plan"].as_array().into_iter().flatten().filter_map(|step| {
+                    let status = match step["status"].as_str() {
+                        Some("completed") => "completed",
+                        Some("inProgress" | "in_progress") => "in_progress",
+                        _ => "pending",
+                    };
+                    Some(json!({"content":step["step"].as_str()?, "priority":"medium", "status":status}))
+                }).collect::<Vec<_>>();
+                self.notify(json!({"sessionUpdate":"plan","entries":entries}));
+            }
+            "mcpServer/elicitation/completed" => {
+                if let Some(id) = params["elicitationId"].as_str() {
+                    let _ = self.events.unbounded_send(crate::acp::client::ClientEvent::ElicitationComplete(id.to_owned()));
+                }
+            }
             "turn/started" => {
                 if let Some(turn_id) = params.pointer("/turn/id").and_then(Value::as_str) {
                     let mut state = lock(&self.state);
@@ -656,7 +749,22 @@ impl Bridge {
     }
 
     async fn on_request(self: Arc<Self>, id: Value, method: String, params: Value) {
-        let result = if method.ends_with("/requestApproval") {
+        let result = if params["threadId"].is_string() && !self.is_current(&params) {
+            Err(RpcError::invalid_params("Request for an inactive turn"))
+        } else if matches!(method.as_str(), "item/tool/requestUserInput" | "tool/requestUserInput") {
+            let answers = crate::native_questions::ask(&self.events, &params, false).await.unwrap_or_else(|| json!({}));
+            Ok(json!({ "answers": answers }))
+        } else if method == "mcpServer/elicitation/request" {
+            Ok(crate::native_questions::elicit(&self.events, params).await)
+        } else if method == "item/permissions/requestApproval" {
+            let requested = &params["permissions"];
+            let reason = params["reason"].as_str().unwrap_or("Grant permissions for this turn");
+            let allow = requested.is_object() && crate::session_connection::approve(&self.events, json!({
+                "toolCallId": params["itemId"], "title": format!("{reason}: {requested}"), "kind":"other",
+                "status":"pending", "rawInput":requested
+            })).await;
+            Ok(json!({"permissions":if allow { requested.clone() } else {json!({})}, "scope":"turn"}))
+        } else if method.ends_with("/requestApproval") {
             Ok(self.approve(&id, &method, &params).await)
         } else if method == "item/tool/call" {
             Ok(self.dynamic_tool(&id, &params).await)
@@ -669,34 +777,31 @@ impl Bridge {
     /// Asks the user whether Codex may run a command or change files.
     async fn approve(&self, id: &Value, method: &str, params: &Value) -> Value {
         let file_change = method.contains("fileChange");
-        let tool_call_id = params.get("itemId").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("codex-approval-{id}"));
+        let tool_call_id = params
+            .get("itemId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("codex-approval-{id}"));
         let title = params
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .or_else(|| params.get("reason").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_else(|| if file_change { "Apply file changes".into() } else { "Run a command".into() });
-        let session = lock(&self.state).thread_id.clone().unwrap_or_default();
-        let request = json!({
-            "sessionId": session,
-            "toolCall": {
-                "toolCallId": tool_call_id,
-                "title": title,
-                "kind": if file_change { "edit" } else { "execute" },
-                "status": "pending",
-            },
-            "options": [
-                { "optionId": "accept", "name": "Allow", "kind": "allow_once" },
-                { "optionId": "decline", "name": "Deny", "kind": "reject_once" },
-            ],
-        });
-        let answer = self.acp.request_value("session/request_permission", request).await.ok();
-        let accepted = answer
-            .as_ref()
-            .and_then(|answer| answer.get("outcome"))
-            .filter(|outcome| outcome.get("outcome").and_then(Value::as_str) == Some("selected"))
-            .and_then(|outcome| outcome.get("optionId").and_then(Value::as_str))
-            == Some("accept");
+            .or_else(|| {
+                params
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| {
+                if file_change {
+                    "Apply file changes".into()
+                } else {
+                    "Run a command".into()
+                }
+            });
+        let accepted = crate::session_connection::approve(&self.events, json!({
+            "toolCallId":tool_call_id, "title": title, "kind": if file_change {"edit"} else {"execute"}, "status":"pending", "rawInput":params
+        })).await;
         json!({ "decision": if accepted { "accept" } else { "decline" } })
     }
 

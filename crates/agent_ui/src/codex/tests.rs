@@ -1,6 +1,3 @@
-//! Codex end to end: the real ACP client on one side, the bridge in the middle, and a scripted
-//! app-server in-process on the other. No `codex` program runs.
-
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 
 use futures::{StreamExt as _, channel::mpsc, executor::LocalPool, task::LocalSpawnExt as _};
@@ -9,8 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     acp::{
-        client::{AgentConnection, ClientEvent},
-        open_session,
+        client::ClientEvent,
         rpc::Transport,
         schema as acp,
     },
@@ -76,6 +72,10 @@ async fn play_turn(send: &impl Fn(Value), notify: &impl Fn(&str, Value), incomin
     notify("item/agentMessage/delta", json!({ "threadId": thread, "turnId": "tu-1", "itemId": "m1", "delta": "Looking" }));
     notify("item/agentMessage/delta", json!({ "threadId": thread, "turnId": "tu-1", "itemId": "m1", "delta": " now." }));
     notify("item/agentMessage/delta", json!({ "threadId": "other", "turnId": "tu-9", "itemId": "x", "delta": "not ours" }));
+    notify("turn/plan/updated", json!({"threadId":thread,"turnId":"tu-1","plan":[{"step":"Inspect changes","status":"inProgress"}]}));
+    send(json!({"id":99,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":"tu-1","questions":[{"id":"color","question":"Color?","options":[{"label":"Blue"}]}]}}));
+    let response = next_message(incoming,received).await.unwrap();
+    assert_eq!(response["result"]["answers"]["color"]["answers"],json!(["Blue"]));
     let command = json!({ "type": "commandExecution", "id": "c1", "command": "cargo test" });
     notify("item/started", json!({ "threadId": thread, "turnId": "tu-1", "item": command }));
     send(json!({ "id": 100, "method": "item/commandExecution/requestApproval", "params": { "threadId": thread, "turnId": "tu-1", "itemId": "c1", "command": "cargo test" } }));
@@ -123,7 +123,6 @@ fn run(answer: Option<&str>, signed_in: bool, change_model: Option<&str>) -> Run
 fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>, resume: Option<&str>) -> Run {
     let mut pool = LocalPool::new();
     let spawner = pool.spawner();
-    let (client_end, agent_end) = Transport::pair();
     let (bridge_codex, server_codex) = Transport::pair();
     let received = Received::default();
     spawner.spawn_local(fake_app_server(server_codex, received.clone(), signed_in)).unwrap();
@@ -151,8 +150,7 @@ fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>
         host: Some(host_tx),
         save_settings: Some(Arc::new(move |settings: &CodexSettings| saved_sink.lock().unwrap().push(settings.clone()))),
     };
-    spawner.spawn_local(serve(agent_end, bridge_codex, config)).unwrap();
-    let (connection, mut events, io) = AgentConnection::new(client_end, None);
+    let (connection, mut events, io) = connect(bridge_codex, config);
     spawner.spawn_local(io).unwrap();
     let transcript = Rc::new(RefCell::new(Transcript::default()));
     let asked = Rc::new(RefCell::new(Vec::new()));
@@ -166,6 +164,9 @@ fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>
                         ClientEvent::Update(update) => {
                             transcript.borrow_mut().apply(update);
                         }
+                        ClientEvent::Elicitation(request) => {
+                            request.respond.send(json!({"action":"accept","content":{"q0000":"Blue"}})).unwrap();
+                        }
                         ClientEvent::Permission(request) => {
                             asked.borrow_mut().push(request.tool_call.fields.title.clone().unwrap_or_default());
                             let _ = request.respond.send(answer.clone().map(acp::PermissionOptionId::new));
@@ -178,7 +179,7 @@ fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>
     }
     let change_model = change_model.map(str::to_string);
     let stop = pool.run_until(async move {
-        let opened = open_session(&connection, std::path::Path::new("/work"), resume, false, &[]).await.map_err(|error| error.to_string())?;
+        let opened = connection.open(resume.map(str::to_owned),false).await.map_err(|error| error.to_string())?;
         assert_eq!(opened.session_id, "th-1");
         let options = opened.config_options.unwrap();
         assert_eq!(options.iter().map(|option| option.id.0.to_string()).collect::<Vec<_>>(), ["model", "effort"]);
@@ -186,13 +187,13 @@ fn run_session(answer: Option<&str>, signed_in: bool, change_model: Option<&str>
         assert_eq!(model.current, "default");
         assert_eq!(model.current_name(), if resume.is_some() { "GPT B" } else { "GPT A" });
         if let Some(model) = change_model {
-            connection.set_config_option(&opened.session_id, "model", &model).await.map_err(|error| error.to_string())?;
+            connection.set_config("model", &model).map_err(|error| error.to_string())?;
         }
         let prompt = vec![
             acp::ContentBlock::Text(acp::TextContent::new("Fix the tests")),
             acp::ContentBlock::Image(acp::ImageContent::new("aGk=", "image/png")),
         ];
-        connection.prompt(&opened.session_id, prompt).await.map(|response| response.stop_reason).map_err(|error| error.to_string())
+        connection.prompt(prompt).await.map(|response| response.stop_reason).map_err(|error| error.to_string())
     });
     pool.run_until_stalled();
     let transcript = transcript.borrow().clone();
@@ -219,6 +220,7 @@ fn resume_uses_the_original_thread_and_its_history() {
 fn a_turn_streams_into_the_transcript() {
     let run = run(Some("accept"), true, None);
     assert_eq!(run.stop, Ok(acp::StopReason::EndTurn));
+    assert_eq!(run.transcript.plan[0].content, "Inspect changes");
     let methods: Vec<&str> = run.received.iter().map(|(method, _)| method.as_str()).collect();
     assert_eq!(&methods[..6], ["initialize", "initialized", "account/read", "model/list", "thread/start", "turn/start"]);
 

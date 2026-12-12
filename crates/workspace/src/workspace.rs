@@ -1423,12 +1423,11 @@ impl WorkspaceState {
         }
     }
 
-    /// Marks activity in a session; one that is not in front shows as unread.
+    /// Tracks activity without marking a partial reply unread.
     pub fn touch_session(&mut self, id: &SessionId, at: u64) {
         if self.session_draft() == Some(id) {
             self.open_session(id);
         }
-        let in_front = self.focus == Some(Owner::Session(id.clone()));
         if let Some(session) = self.session_mut(id) {
             // An agent writing a reply reports activity for every chunk of it — several times a
             // second — and the lists are ordered by what happened last. Moving the stamp each
@@ -1438,13 +1437,10 @@ impl WorkspaceState {
                 session.last_activity_at = at;
             }
             session.message_count += 1;
-            if !in_front {
-                session.unread = true;
-            }
         }
     }
 
-    /// Marks a session unread by hand, as Mark as Unread does: the row keeps its dot until the
+    /// Marks a session unread on completion or by hand: the row keeps its dot until the
     /// session is opened again. Marking the session in front does nothing -- opening it clears
     /// the dot on the next frame, so the mark would never be seen.
     pub fn set_session_unread(&mut self, id: &SessionId, unread: bool) {
@@ -2331,6 +2327,24 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_activity_stays_read_until_the_reply_finishes() {
+        let mut state = WorkspaceState::default();
+        let id = state.new_session(None, "claude");
+        state.touch_session(&id, now_ms());
+        state.set_session_status(&id, SessionStatus::Running);
+        state.new_session(None, "claude");
+        state.touch_session(&id, now_ms());
+        assert!(!state.session(&id).unwrap().unread);
+        state.set_session_status(&id, SessionStatus::Idle);
+        state.set_session_unread(&id, true);
+        assert!(state.session(&id).unwrap().unread);
+        state.open_session(&id);
+        assert!(!state.session(&id).unwrap().unread);
+        state.set_session_unread(&id, true);
+        assert!(!state.session(&id).unwrap().unread);
+    }
 
     /// A working agent reports activity many times a second; the lists are ordered by it, so the
     /// stamp only moves once the session has been quiet for a moment.

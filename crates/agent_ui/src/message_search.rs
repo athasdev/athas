@@ -73,9 +73,10 @@ impl SessionView {
     }
 
     fn close_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.message_search.take().map(|search| search.matches);
-        for index in previous.unwrap_or_default() {
-            self.entry_changed(index);
+        if self.message_search.take().is_some_and(|search| !search.matches.is_empty()) {
+            for index in 0..self.list.item_count() {
+                self.list.splice(index..index + 1, 1);
+            }
         }
         self.composer.update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();

@@ -27,6 +27,7 @@ pub struct AgentRegistry {
     installs: Option<Arc<Installs>>,
     check_versions: bool,
     loading: Option<Task<()>>,
+    version_check: Option<Task<()>>,
 }
 
 struct GlobalRegistry(Entity<AgentRegistry>);
@@ -37,6 +38,9 @@ impl Global for GlobalRegistry {}
 /// then each installed agent, as (id, name, description).
 pub fn new_chat_agents(cx: &mut App) -> Vec<(String, String, String)> {
     let mut agents = vec![(crate::builtin::AGENT_ID.to_string(), crate::builtin::NAME.to_string(), "Runs on your models, with Athas tools".to_string())];
+    if crate::codex::is_installed() {
+        agents.push((crate::codex::AGENT_ID.into(), crate::codex::NAME.into(), "Uses your local Codex app-server".into()));
+    }
     let registry = AgentRegistry::global(cx);
     let registry = registry.read(cx);
     for agent in registry.agents() {
@@ -64,13 +68,18 @@ impl AgentRegistry {
     /// only place that state is kept.
     fn host_extensions(registry: &Entity<Self>, cx: &mut App) {
         let (status, install, uninstall) = (registry.downgrade(), registry.downgrade(), registry.downgrade());
+        let refresh = registry.downgrade();
         extensions::set_agent_host(
             extensions::AgentHost {
+                refresh: std::rc::Rc::new(move |cx| {
+                    refresh.update(cx, |registry, cx| registry.refresh(cx)).ok();
+                }),
                 status: std::rc::Rc::new(move |id, cx| {
                     let Some(registry) = status.upgrade() else { return extensions::AgentInstall::default() };
                     let registry = registry.read(cx);
                     let state = registry.state(id);
                     let unavailable = match registry.agent(id) {
+                        _ if extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id) => None,
                         Some(agent) => agent.install_issue(registry.tools(), settings::get(cx)),
                         None => Some("Agent catalog unavailable".into()),
                     };
@@ -122,6 +131,7 @@ impl AgentRegistry {
             installs: dir.map(|dir| Arc::new(Installs::new(dir))),
             check_versions,
             loading: None,
+            version_check: None,
         };
         if let Some(extensions) = cx.try_global::<extensions::Extensions>() {
             let mut revision = extensions.catalog_revision();
@@ -172,7 +182,7 @@ impl AgentRegistry {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let catalog = Self::extension_agents(cx);
         let installs = self.installs.clone();
-        let fetch = self.check_versions;
+        self.version_check = None;
         self.loading = Some(cx.spawn(async move |this, cx| {
             let (agents, states, tools) = cx
                 .background_spawn(async move {
@@ -180,15 +190,29 @@ impl AgentRegistry {
                     if let Some(installs) = &installs {
                         add_local_agents(&mut agents, installs);
                     }
+                    #[cfg(not(target_family = "wasm"))]
+                    agents.retain(|agent| !crate::codex::is_codex(&agent.id) || agent.id == crate::codex::AGENT_ID);
                     let search_path = crate::acp::agents::search_path();
+                    #[cfg(not(target_family = "wasm"))]
+                    for agent in &mut agents {
+                        if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
+                            agent.install = None;
+                            agent.unavailable = Some(format!("Install {} and run {} in a terminal to sign in.", native.name, native.binary));
+                        }
+                    }
                     let tools = Tools::find(&search_path);
-                    let latest = if fetch { latest_versions(installs.as_deref(), &agents, &tools) } else { HashMap::new() };
                     let states = agents
                         .iter()
                         .map(|agent| {
+                            #[cfg(not(target_family = "wasm"))]
+                            if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
+                                let state = crate::acp::agents::find_on_path(native.binary, &search_path)
+                                    .map_or(InstallState::NotInstalled, InstallState::External);
+                                return (agent.id.clone(), state);
+                            }
                             let state = installs
                                 .as_ref()
-                                .map_or(InstallState::NotInstalled, |installs| installs.state(agent, &search_path, latest.get(&agent.id).map(String::as_str)));
+                                .map_or(InstallState::NotInstalled, |installs| installs.state(agent, &search_path, None));
                             (agent.id.clone(), state)
                         })
                         .collect::<HashMap<_, _>>();
@@ -216,6 +240,23 @@ impl AgentRegistry {
                 this.states = states;
                 this.tools = tools;
                 this.loading = None;
+                if this.check_versions {
+                    let agents = this.agents.clone();
+                    let tools = this.tools.clone();
+                    let installs = this.installs.clone();
+                    this.version_check = Some(cx.spawn(async move |this, cx| {
+                        let latest = cx.background_spawn(async move { latest_versions(installs.as_deref(), &agents, &tools) }).await;
+                        this.update(cx, |this, cx| {
+                            for (id, candidate) in latest {
+                                let Some(InstallState::Managed { version, update }) = this.states.get_mut(&id) else { continue };
+                                if version.iter().chain(update.iter()).all(|current| super::version_cmp(&candidate, current).is_gt()) {
+                                    *update = Some(candidate);
+                                }
+                            }
+                            cx.notify();
+                        }).ok();
+                    }));
+                }
                 cx.notify();
             })
             .ok();

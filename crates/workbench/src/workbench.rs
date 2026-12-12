@@ -1740,6 +1740,7 @@ impl Workbench {
             .iter()
             .map(|(terminal, _)| terminal.clone())
             .chain(self.session_panes.values().filter_map(|panes| panes.terminal_panel()))
+            .chain(self.front_session_view().and_then(|session| session.read(cx).visible_session_terminal()))
             .find(|terminal| terminal.focus_handle(cx).contains_focused(window, cx))
     }
 

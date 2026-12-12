@@ -52,6 +52,7 @@ pub fn catalog_id(agent: &str) -> &str {
     match agent {
         "claude-code" | "claude" => "claude-acp",
         "gemini" => "gemini-cli",
+        "antigravity" => "antigravity-acp",
         "codex-cli" => "codex-acp",
         other => other,
     }
@@ -98,6 +99,14 @@ pub fn catalog_mark(agent: &str) -> Option<&'static CatalogMark> {
 /// A readable name for an agent id: the catalog's, else the launch table's, else the id itself.
 pub fn display_name(agent: &str) -> String {
     let id = catalog_id(agent);
+    if !cfg!(target_family = "wasm") {
+        if crate::codex::is_codex(agent) {
+            return crate::codex::NAME.into();
+        }
+        if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == id) {
+            return native.name.into();
+        }
+    }
     if let Some(name) = registry_name(id).or_else(|| catalog_mark(agent).map(|mark| mark.name.clone())) {
         return name;
     }
@@ -279,7 +288,7 @@ fn launcher_targets_exist(script: &str) -> bool {
             parts.next();
         }
     }
-    quoted.iter().filter(|text| text.starts_with('/')).all(|path| Path::new(path).exists())
+    quoted.iter().map(Path::new).filter(|path| path.is_absolute()).all(Path::exists)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -289,10 +298,23 @@ fn launcher_targets_exist(script: &str) -> bool {
 pub fn search_path() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
     let mut extra: Vec<PathBuf> = Vec::new();
+    for key in ["PNPM_HOME", "NVM_SYMLINK"] {
+        extra.extend(std::env::var_os(key).map(PathBuf::from).filter(|path| path.is_absolute()));
+    }
+    #[cfg(windows)]
+    for (key, folder) in [("APPDATA", "npm"), ("LOCALAPPDATA", "pnpm"), ("ProgramFiles", "nodejs")] {
+        if let Some(root) = std::env::var_os(key).map(PathBuf::from).filter(|path| path.is_absolute()) {
+            extra.push(root.join(folder));
+        }
+    }
     #[cfg(not(windows))]
     extra.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
     if let Some(home) = dirs::home_dir() {
-        extra.extend([".local/bin", ".bun/bin", ".npm-global/bin", ".volta/bin", ".cargo/bin"].map(|dir| home.join(dir)));
+        #[cfg(windows)]
+        extra.extend(["scoop/shims", "AppData/Local/Microsoft/WinGet/Links"].map(|dir| home.join(dir)));
+        #[cfg(not(windows))]
+        extra.extend([".asdf/shims", ".local/share/pnpm", "Library/pnpm", ".nvm/current/bin"].map(|dir| home.join(dir)));
+        extra.extend([".local/bin", ".local/share/mise/shims", ".bun/bin", ".npm-global/bin", ".volta/bin", ".cargo/bin"].map(|dir| home.join(dir)));
     }
     for dir in extra {
         if !dirs.contains(&dir) {
@@ -302,14 +324,15 @@ pub fn search_path() -> Vec<PathBuf> {
     dirs
 }
 
-/// The endings Windows runs a program by, newest `PATHEXT` first. A bare name is tried first so
-/// an extensionless program still wins where there is one.
+/// Only direct executables and command wrappers can be launched by the process host.
 #[cfg(windows)]
 fn executable_endings() -> Vec<String> {
     let listed = std::env::var("PATHEXT").unwrap_or_default();
-    let mut endings: Vec<String> = listed.split(';').map(|ending| ending.trim().to_lowercase()).filter(|ending| ending.starts_with('.')).collect();
-    if endings.is_empty() {
-        endings = [".com", ".exe", ".bat", ".cmd"].map(str::to_string).to_vec();
+    let mut endings: Vec<String> = listed.split(';').map(|ending| ending.trim().to_lowercase()).filter(|ending| matches!(ending.as_str(), ".com" | ".exe" | ".bat" | ".cmd")).collect();
+    for suffix in [".exe", ".cmd", ".bat", ".com"] {
+        if !endings.iter().any(|ext| ext == suffix) {
+            endings.push(suffix.into());
+        }
     }
     endings
 }
@@ -413,17 +436,38 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_sessions_run_the_claude_acp_agent() {
+    fn native_cli_names_resolve_in_paths_with_spaces_and_unicode() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("Örnek Kullanıcı");
+        std::fs::create_dir(&bin).unwrap();
+        for native in extensions::catalog::NATIVE_AGENTS {
+            let program = bin.join(native.binary).with_extension(if cfg!(windows) { "exe" } else { "" });
+            let paths = std::slice::from_ref(&bin);
+            assert!(find_on_path(native.binary, paths).is_none());
+            std::fs::write(&program, b"test").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert!(find_on_path(native.binary, paths).is_none());
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            assert_eq!(find_on_path(native.binary, paths), Some(program));
+        }
+    }
+
+    #[test]
+    fn legacy_claude_ids_keep_their_catalog_metadata() {
         assert_eq!(catalog_id("claude-code"), "claude-acp");
         assert_eq!(known_agent("claude-code").unwrap().binary_name, "claude-agent-acp");
-        assert_eq!(display_name("claude-code"), "Claude Agent");
+        assert_eq!(display_name("claude-code"), "Claude Code");
+        assert_eq!(display_name("antigravity"), "Google Antigravity");
         assert_eq!(display_name("my-agent"), "My Agent");
     }
 
     #[test]
-    fn native_codex_and_the_acp_adapter_keep_distinct_sessions() {
+    fn legacy_codex_sessions_show_the_native_name_and_keep_remote_metadata() {
         assert_eq!(display_name("codex"), "Codex");
-        assert_eq!(display_name("codex-acp"), "Codex ACP");
+        assert_eq!(display_name("codex-acp"), "Codex");
         assert!(known_agent("codex").is_none());
         assert_eq!(known_agent("codex-acp").unwrap().binary_name, "codex-acp");
     }
@@ -472,9 +516,17 @@ mod tests {
         std::fs::create_dir_all(&acp).unwrap();
         let target = dir.path().join("agent-binary");
         std::fs::write(&target, "").unwrap();
-        std::fs::write(acp.join("good"), format!("#!/bin/sh\nexec '{}' \"$@\"\n", target.display())).unwrap();
-        std::fs::write(acp.join("stale"), "#!/bin/sh\nexec '/nowhere/agent' \"$@\"\n").unwrap();
-        assert_eq!(managed_launcher(dir.path(), "good"), Some(acp.join("good")));
+        let launcher = |id: &str| acp.join(if cfg!(windows) { format!("{id}.cmd") } else { id.to_owned() });
+        let script = |path: &Path| {
+            if cfg!(windows) {
+                format!("@echo off\r\n\"{}\" %*\r\n", path.display())
+            } else {
+                format!("#!/bin/sh\nexec '{}' \"$@\"\n", path.display())
+            }
+        };
+        std::fs::write(launcher("good"), script(&target)).unwrap();
+        std::fs::write(launcher("stale"), script(&dir.path().join("missing binary"))).unwrap();
+        assert_eq!(managed_launcher(dir.path(), "good"), Some(launcher("good")));
         assert_eq!(managed_launcher(dir.path(), "stale"), None);
         assert_eq!(managed_launcher(dir.path(), "missing"), None);
     }

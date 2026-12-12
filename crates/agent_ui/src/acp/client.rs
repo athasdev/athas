@@ -27,6 +27,7 @@ use super::{
 
 /// What the client hears from the agent, for the session's view.
 pub enum ClientEvent {
+    SessionId(String),
     Update(acp::SessionUpdate),
     Permission(PermissionRequest),
     /// The agent wrote this file through the client: what it held before (`None` when it did

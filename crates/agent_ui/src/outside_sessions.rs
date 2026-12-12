@@ -1,9 +1,3 @@
-//! Conversations an agent keeps for a project that no Athas session holds, such as a Claude Code
-//! CLI run (`services/outside-agent-sessions.ts`, `lib/import-agent-session.ts`). The agent lists
-//! them over `session/list`; importing one opens a session that loads it with `session/load`, so
-//! the agent replays its history into the transcript. Codex threads come the same way, through
-//! the Codex bridge's `session/list` over `thread/list`.
-
 use std::path::PathBuf;
 
 #[cfg(not(target_family = "wasm"))]
@@ -139,51 +133,23 @@ pub fn list(_cwd: PathBuf, _cx: &mut App) -> Task<Vec<OutsideSession>> {
     Task::ready(Vec::new())
 }
 
-/// Deletes one of an agent's own sessions with `session/delete` (`agent-sessions-dialog.tsx`).
-
-/// An agent started only to answer about its sessions; dropping it stops it.
-#[cfg(not(target_family = "wasm"))]
-struct ListingAgent {
-    connection: std::sync::Arc<crate::acp::client::AgentConnection>,
-    _tasks: Vec<gpui::Task<()>>,
-    _process: crate::acp::process::AgentProcess,
-}
-
-/// Starts `agent` in `cwd` and initializes it; `None` when it is not installed. Codex runs as
-/// its app-server behind the in-process ACP bridge, as its sessions do.
-#[cfg(not(target_family = "wasm"))]
-async fn connect(agent: &str, cwd: &std::path::Path, executor: &gpui::BackgroundExecutor) -> Result<Option<ListingAgent>, String> {
-    use crate::acp::{self, agents::Resolution, client::AgentConnection};
-    let mut tasks = Vec::new();
-    let (process, transport) = if crate::codex::is_codex(agent) {
-        let Some(program) = crate::codex::resolve() else { return Ok(None) };
-        let command = acp::agents::AgentCommand { program, args: crate::codex::ARGS.iter().map(|arg| arg.to_string()).collect(), env: Vec::new() };
-        let (process, codex_transport) = acp::process::AgentProcess::spawn(&command, cwd).map_err(|error| error.to_string())?;
-        let config = crate::codex::CodexConfig { cwd: cwd.to_path_buf(), folders: Vec::new(), settings: crate::codex::CodexSettings::load(), browser_tool: None, host: None, save_settings: None };
-        let (client_end, agent_end) = acp::rpc::Transport::pair();
-        tasks.push(executor.spawn(crate::codex::serve(agent_end, codex_transport, config)));
-        (process, client_end)
-    } else {
-        let command = match acp::agents::resolve(agent) {
-            Resolution::Found(command) => command,
-            Resolution::NotInstalled { .. } | Resolution::TooOld { .. } => return Ok(None),
-        };
-        acp::process::AgentProcess::spawn_recorded(&command, cwd, None).map_err(|error| error.to_string())?
-    };
-    let (connection, _events, io) = AgentConnection::new(transport, None);
-    tasks.push(executor.spawn(io));
-    connection.initialize().await.map_err(|error| error.to_string())?;
-    Ok(Some(ListingAgent { connection, _tasks: tasks, _process: process }))
-}
-
 #[cfg(not(target_family = "wasm"))]
 async fn list_agent(agent: &str, cwd: &std::path::Path, executor: &gpui::BackgroundExecutor) -> Result<Vec<OutsideSession>, String> {
-    let Some(listing) = connect(agent, cwd, executor).await? else { return Ok(Vec::new()) };
-    let connection = &listing.connection;
-    let result = if connection.supports_session_list() { connection.list_sessions(cwd).await.map_err(|error| error.to_string()) } else { Ok(Vec::new()) };
-    let deletable = connection.supports_session_delete();
-    connection.close();
-    Ok(outside(agent, result?, deletable))
+    use crate::{acp, codex};
+    if !codex::is_codex(agent) {
+        return Ok(if crate::native_cli::Provider::Claude.resolve().is_some() {
+            crate::native_cli::list_claude(cwd)
+        } else {
+            Vec::new()
+        });
+    }
+    let Some(program) = codex::resolve() else { return Ok(Vec::new()) };
+    let command = acp::agents::AgentCommand { program, args: codex::ARGS.iter().map(|arg| arg.to_string()).collect(), env: Vec::new() };
+    let (_process, transport) = acp::process::AgentProcess::spawn(&command, cwd).map_err(|error| error.to_string())?;
+    let config = codex::CodexConfig { cwd: cwd.to_path_buf(), folders: Vec::new(), settings: codex::CodexSettings::load(), browser_tool: None, host: None, save_settings: None };
+    let (connection, _events, io) = codex::connect(transport, config);
+    let _io = executor.spawn(io);
+    Ok(outside(agent, connection.list_threads().await.map_err(|error| error.to_string())?, true))
 }
 
 #[cfg(not(target_family = "wasm"))]

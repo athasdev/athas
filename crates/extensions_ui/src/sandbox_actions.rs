@@ -33,6 +33,7 @@ pub(crate) struct Prompt {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PromptKind {
+    Create,
     /// Which port to put on a URL.
     Port,
     /// What to call the snapshot.
@@ -56,6 +57,7 @@ pub(crate) struct SnapshotRow {
 enum Done {
     Notice(String),
     OpenUrl { url: String, notice: String },
+    Desktop { url: String, id: String },
     Terminal { command: String, notice: String },
 }
 
@@ -65,7 +67,7 @@ impl ExtensionsView {
     }
 
     pub(crate) fn sandbox_busy(&self, sandbox: &str) -> Option<SharedString> {
-        self.sandbox_busy.as_ref().filter(|(id, _)| id == sandbox).map(|(_, what)| what.clone())
+        self.sandbox_busy.get(sandbox).cloned()
     }
 
     pub(crate) fn sandbox_notice(&self) -> Option<&(SharedString, bool)> {
@@ -133,7 +135,7 @@ impl ExtensionsView {
         let (placeholder, text) = match kind {
             PromptKind::Port => ("Port, such as 3000", String::new()),
             PromptKind::Snapshot => ("Name, such as before-upgrade", String::new()),
-            PromptKind::Delete | PromptKind::DeleteSnapshot => ("", String::new()),
+            PromptKind::Create | PromptKind::Delete | PromptKind::DeleteSnapshot => ("", String::new()),
         };
         self.prompt_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, cx);
@@ -155,6 +157,17 @@ impl ExtensionsView {
         let Some(prompt) = self.sandbox_prompt.clone() else { return };
         let text = self.prompt_input.read(cx).text().trim().to_string();
         match prompt.kind {
+            PromptKind::Create => {
+                self.sandbox_prompt = None;
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.boat("", "Creating sandbox…", cx, |boat, _| {
+                        use sandbox::Provider;
+                        let created = boat.create(&sandbox::Spec::default())?;
+                        Ok(Done::Notice(format!("Created {}. Open Terminal here or select it in a new session under Sandboxes → Boat.", created.id)))
+                    });
+                }
+            }
             PromptKind::Port => match text.parse::<u16>().ok().filter(|port| *port > 0) {
                 Some(port) => {
                     self.sandbox_prompt = None;
@@ -200,7 +213,7 @@ impl ExtensionsView {
         #[cfg(not(target_family = "wasm"))]
         self.boat(id, "Starting the desktop…", cx, |boat, id| {
             Ok(match boat.desktop(&id)? {
-                sandbox::boat::Desktop::Ready(url) => Done::OpenUrl { url, notice: format!("Opened {id}'s desktop in the browser.") },
+                sandbox::boat::Desktop::Ready(url) => Done::Desktop { url, id },
                 sandbox::boat::Desktop::Starting(message) => Done::Notice(message),
             })
         });
@@ -279,9 +292,18 @@ impl ExtensionsView {
     /// Boat's page as a signed-in account sees it, for the snapshot tool: a running sandbox
     /// with a question open under it, a stopped one, and saved snapshots.
     #[doc(hidden)]
-    pub fn show_boat_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_boat_fixture(&mut self, scene: &str, window: &mut Window, cx: &mut Context<Self>) {
         let provider = "boat".to_string();
-        self.sandbox_keys.insert(provider.clone(), Some("boat_…a1b2".into()));
+        let masked_key = Some("boat_…a1b2".into());
+        if matches!(scene, "empty" | "create") {
+            extensions::sandboxes::SandboxInventory::publish(&provider, extensions::sandboxes::Account { masked_key, listed: Ok(Vec::new()) }, cx);
+            self.saved_snapshots = Some(Vec::new());
+            if scene == "create" {
+                self.ask("", PromptKind::Create, window, cx);
+            }
+            cx.notify();
+            return;
+        }
         let running = sandbox::Listed {
             id: "bx_f7k2q9hd".into(),
             template: "default".into(),
@@ -291,7 +313,7 @@ impl ExtensionsView {
             ..Default::default()
         };
         let stopped = sandbox::Listed { id: "bx_m3p8w2ka".into(), template: "large".into(), state: "stopped".into(), cpus: 8, memory_mb: 16 * 1024, ..Default::default() };
-        self.sandboxes.insert(provider, vec![running, stopped]);
+        extensions::sandboxes::SandboxInventory::publish(&provider, extensions::sandboxes::Account { masked_key, listed: Ok(vec![running, stopped]) }, cx);
         self.saved_snapshots = Some(vec![
             SnapshotRow { name: "before-upgrade".into(), ready: true, detail: "1.4 GB · from bx_f7k2q9hd".into() },
             SnapshotRow { name: "node-22-base".into(), ready: false, detail: "saving · from bx_m3p8w2ka".into() },
@@ -331,8 +353,11 @@ impl ExtensionsView {
         cx: &mut Context<Self>,
         job: impl FnOnce(&sandbox::boat::Boat, String) -> sandbox::Result<Done> + Send + 'static,
     ) {
+        if self.sandbox_busy.contains_key(target) {
+            return;
+        }
         let target = target.to_string();
-        self.sandbox_busy = Some((target.clone(), what.into()));
+        self.sandbox_busy.insert(target.clone(), what.into());
         self.sandbox_notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -341,11 +366,10 @@ impl ExtensionsView {
                 cx.background_spawn(async move { sandbox::boat::from_keychain().and_then(|boat| job(&boat, target)) }).await
             };
             this.update(cx, |this, cx| {
-                if this.sandbox_busy.as_ref().is_some_and(|(id, _)| *id == target) {
-                    this.sandbox_busy = None;
-                }
+                this.sandbox_busy.remove(&target);
                 this.sandbox_notice = Some(match done {
                     Ok(Done::Notice(notice)) => (notice.into(), false),
+                    Ok(Done::Desktop { url, id }) => (open_desktop_tab(&id, url, cx), false),
                     Ok(Done::OpenUrl { url, notice }) => {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                         cx.open_url(&url);
@@ -395,6 +419,11 @@ fn size_label(bytes: u64) -> String {
 /// The question under a row: a field and its button, or a sentence and a button that deletes.
 pub(crate) fn render_prompt(view: &ExtensionsView, prompt: &Prompt, colors: &ThemeColors, cx: &mut Context<ExtensionsView>) -> AnyElement {
     let (question, confirm, variant): (SharedString, &str, ButtonVariant) = match prompt.kind {
+        PromptKind::Create => (
+            format!("Start a sandbox with a {}-minute timeout? Boat charges may apply.", sandbox::DEFAULT_TIMEOUT_SECONDS / 60).into(),
+            "Create sandbox",
+            ButtonVariant::Accent,
+        ),
         PromptKind::Port => ("Put a port on a link. The link carries a token: only someone with all of it gets in.".into(), "Open", ButtonVariant::Accent),
         PromptKind::Snapshot => ("Keep this disk under a name. A new sandbox can start from it.".into(), "Save", ButtonVariant::Accent),
         PromptKind::Delete => (format!("Delete {} and its disk for good? Saved snapshots stay.", prompt.sandbox).into(), "Delete", ButtonVariant::Destructive),
@@ -429,8 +458,25 @@ pub(crate) fn render_prompt(view: &ExtensionsView, prompt: &Prompt, colors: &The
         .into_any_element()
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn open_desktop_tab(id: &str, url: String, cx: &mut gpui::App) -> SharedString {
+    workbench_api::open_browser_tab(cx, url);
+    format!("Opened {id}’s desktop in an Athas tab.").into()
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn desktop_opens_one_athas_tab_with_the_complete_url() {
+        gpui::TestAppContext::single().update(|cx| {
+            let url = "https://desktop.example.test/?token=a%2Bb#connect".to_string();
+            let notice = super::open_desktop_tab("bx_test", url.clone(), cx);
+            assert_eq!(workbench_api::take(cx), vec![workbench_api::OpenRequest::BrowserTab { url }]);
+            assert!(!notice.contains("token"));
+        });
+    }
+
     #[test]
     fn a_size_reads_in_the_unit_that_fits_it() {
         assert_eq!(super::size_label(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");

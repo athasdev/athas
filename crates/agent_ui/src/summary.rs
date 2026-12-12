@@ -22,6 +22,7 @@ pub struct SessionSummary {
     pub context: Option<ContextUsage>,
     pub changes: Changes,
     pub running: Vec<RunningCommand>,
+    pub subagents: Vec<SubagentRun>,
     /// Dev servers the session's commands started that answer.
     pub servers: Vec<String>,
     pub plan: Option<Plan>,
@@ -105,6 +106,78 @@ pub struct FileChange {
     pub edits: usize,
     /// The status of the latest edit: a failed or cancelled one stays in the list, as in Athas.
     pub status: ToolStatus,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubagentRun {
+    pub id: String,
+    pub task: String,
+    pub kind: String,
+    pub state: SubagentState,
+    pub duration: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubagentState {
+    Launched,
+    Done,
+    Failed,
+    Cancelled,
+    Interrupted,
+    Waiting,
+    Pending,
+    Running,
+}
+
+impl SubagentState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Launched => "Launched",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+            Self::Interrupted => "Interrupted",
+            Self::Waiting => "Waiting",
+            Self::Pending => "Pending",
+            Self::Running => "Running",
+        }
+    }
+}
+
+fn subagents(transcript: &Transcript, turn_running: bool) -> Vec<SubagentRun> {
+    let mut current = turn_running;
+    let mut runs = Vec::new();
+    for entry in transcript.entries.iter().rev() {
+        match entry {
+            Entry::User(_) => current = false,
+            Entry::ToolCall(call) => {
+                let Some(agent) = call.subagent() else { continue };
+                let state = match call.status {
+                    ToolStatus::Completed if agent.background => SubagentState::Launched,
+                    ToolStatus::Completed => SubagentState::Done,
+                    ToolStatus::Failed => SubagentState::Failed,
+                    ToolStatus::Canceled => SubagentState::Cancelled,
+                    _ if !current => SubagentState::Interrupted,
+                    ToolStatus::WaitingForPermission => SubagentState::Waiting,
+                    ToolStatus::Pending => SubagentState::Pending,
+                    ToolStatus::InProgress => SubagentState::Running,
+                };
+                let task = agent.description
+                    .or_else(|| agent.prompt.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_owned))
+                    .unwrap_or_else(|| call.title.clone());
+                runs.push(SubagentRun {
+                    id: call.id.clone(),
+                    task,
+                    kind: agent.kind,
+                    state,
+                    duration: if agent.background { None } else { crate::tool_groups::format_duration(call.duration_ms) },
+                });
+            }
+            _ => {}
+        }
+    }
+    runs.reverse();
+    runs
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,6 +289,7 @@ pub fn summarize(transcript: &Transcript, workspace: Option<&Path>, agent: Strin
         context: usage.filter(|usage| usage.used > 0 || usage.size > 0).map(|usage| ContextUsage { used: usage.used, size: usage.size }),
         changes: changes(transcript),
         running: running(transcript),
+        subagents: subagents(transcript, turn_running),
         servers: Vec::new(),
         plan: (!transcript.plan.is_empty()).then(|| Plan {
             done: transcript.plan.iter().filter(|entry| entry.status == PlanStatus::Completed).count(),
@@ -399,6 +473,32 @@ pub fn format_cost(cost: &Cost) -> String {
 mod tests {
     use super::*;
     use crate::thread::{ToolCall, ToolContent, Usage};
+
+    #[test]
+    fn subagent_rows_track_tasks_without_treating_a_launch_as_completion() {
+        let task = |id: &str, status, background| Entry::ToolCall(ToolCall {
+            id: id.into(),
+            status,
+            raw_input: Some(serde_json::json!({"subagent_type":"Explore", "prompt": "Count crates", "run_in_background":background})),
+            duration_ms: Some(3000),
+            ..Default::default()
+        });
+        let transcript = Transcript {
+            entries: vec![
+                task("one", ToolStatus::Completed, false),
+                Entry::ToolCall(ToolCall::default()),
+                task("two", ToolStatus::Completed, true),
+                task("three", ToolStatus::InProgress, false),
+            ],
+            ..Default::default()
+        };
+        let rows = subagents(&transcript, true);
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].task.as_str(), rows[0].state.label(), rows[0].duration.as_deref()), ("Count crates", "Done", Some("3s")));
+        assert_eq!((rows[1].state.label(), rows[1].duration.as_deref()), ("Launched", None));
+        assert_eq!(rows[2].state, SubagentState::Running);
+        assert_eq!(subagents(&transcript, false)[2].state, SubagentState::Interrupted);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

@@ -13,6 +13,7 @@ pub mod icon_theme;
 pub mod installer;
 pub mod languages;
 pub mod manifest;
+pub mod sandboxes;
 pub mod skills;
 pub mod store;
 pub mod tools;
@@ -167,6 +168,7 @@ pub const AGENT_ID_PREFIX: &str = "acp.";
 /// The one place that knows whether an agent is installed: the host that runs agents. An agent
 /// extension keeps no install record of its own, so the two cannot disagree; it asks here.
 pub struct AgentHost {
+    pub refresh: std::rc::Rc<dyn Fn(&mut App)>,
     pub status: std::rc::Rc<dyn Fn(&str, &App) -> AgentInstall>,
     pub install: std::rc::Rc<dyn Fn(&str, &mut App)>,
     pub uninstall: std::rc::Rc<dyn Fn(&str, &mut App)>,
@@ -202,7 +204,7 @@ impl Extensions {
             },
         };
         let mut extensions = Self {
-            catalog,
+            catalog: catalog.with_native_agents(),
             revision: 0,
             source,
             cdn_base_url,
@@ -521,7 +523,7 @@ impl Extensions {
             .collect()
     }
 
-    /// Every ACP agent the catalog offers; the agent host decides which it can run.
+    /// Every agent the catalog offers; the agent host decides which it can run.
     pub fn catalog_agents(&self) -> Vec<(String, AgentContribution)> {
         self.catalog
             .entries()
@@ -664,7 +666,7 @@ pub fn refresh_catalog(cx: &mut App) -> Task<()> {
         let loaded = result.is_ok();
         cx.update_global::<Extensions, _>(|extensions, _| match result {
             Ok(catalog) => {
-                extensions.catalog = catalog;
+                extensions.catalog = catalog.with_native_agents();
                 extensions.revision += 1;
                 extensions.source = CatalogSource::Remote;
                 extensions.rebuild();
@@ -1292,7 +1294,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn only_published_and_installed_entries_survive_restart(cx: &mut TestAppContext) {
+    async fn native_published_and_installed_entries_survive_restart(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         setup(cx, Some(dir.path().into()));
         cx.executor().allow_parking();
@@ -1306,7 +1308,11 @@ mod tests {
         cx.update(restart);
         cx.update(|cx| {
             assert_eq!(get(cx).catalog_source(), &CatalogSource::Empty);
-            assert_eq!(get(cx).entries().len(), 1);
+            assert_eq!(get(cx).entries().len(), 1 + catalog::NATIVE_AGENTS.len());
+            for native in catalog::NATIVE_AGENTS {
+                let entry = get(cx).entry(native.extension).unwrap();
+                assert_eq!(entry.manifest.agents[0].binary_name, native.binary);
+            }
         });
         cx.update(refresh_catalog).await;
         cx.update(|cx| assert_eq!(get(cx).catalog_source(), &CatalogSource::Remote));
@@ -1314,7 +1320,11 @@ mod tests {
         cx.update(|cx| {
             let store = get(cx);
             assert_eq!(store.catalog_source(), &CatalogSource::Cached);
-            assert_eq!(store.entries().len(), 2);
+            assert_eq!(store.entries().len(), 2 + catalog::NATIVE_AGENTS.len());
+            for native in catalog::NATIVE_AGENTS {
+                let entry = store.catalog.get(native.extension).unwrap();
+                assert!(entry.manifest.agents[0].install.is_none());
+            }
             assert!(store.catalog.get(&published.manifest.id).is_some());
             assert!(store.catalog.get(installed).is_none());
             assert!(store.installed.contains_key(installed));
@@ -1483,6 +1493,7 @@ mod tests {
             let (status, install, uninstall) = (programs.clone(), programs.clone(), programs.clone());
             set_agent_host(
                 AgentHost {
+                    refresh: Rc::new(|_| {}),
                     status: Rc::new(move |agent, _| AgentInstall { installed: status.borrow().iter().any(|id| id == agent), ..AgentInstall::default() }),
                     install: Rc::new(move |agent, _| install.borrow_mut().push(agent.to_string())),
                     uninstall: Rc::new(move |agent, _| uninstall.borrow_mut().retain(|id| id != agent)),

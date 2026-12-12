@@ -543,6 +543,23 @@ mod boat {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn boat_keeps_application_support_as_one_ssh_host_file() {
+        let access = crate::boat::SshAccess {
+            alias: "bx_a".into(),
+            user: "user".into(),
+            host: "203.0.113.4".into(),
+            port: 2201,
+            key: "/Library/Application Support/boat/id_ed25519".into(),
+            known_hosts: "/Library/Application Support/boat/known_hosts_bx_a".into(),
+        };
+        assert_eq!(
+            access.command(),
+            r"ssh -i '/Library/Application Support/boat/id_ed25519' -p 2201 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='/Library/Application\ Support/boat/known_hosts_bx_a' -o HostKeyAlias=bx_a user@203.0.113.4"
+        );
+    }
+
+    #[test]
     fn a_failure_boat_sends_with_a_200_is_still_a_failure() {
         let server = MockServer::start(|_| Response::json(200, json!({ "ok": false, "status": 404, "message": "sandbox not found" })));
         let client = Boat::new("boat_key").with_base(server.url());

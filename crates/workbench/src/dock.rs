@@ -8,7 +8,7 @@ use crate::Workbench;
 const MAX_SERVERS_PER_SESSION: usize = 8;
 
 /// A session's tools. Its details are the boxes in the session view's side column; its changes,
-/// terminal and browser open in tabs (`session-panel/components/session-dock-panes.tsx`).
+/// terminal and browser open beside the session (`session-panel/components/session-dock-panes.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SessionPane {
     Details,
@@ -84,12 +84,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn front_session_cwd(&self) -> Option<std::path::PathBuf> {
-        let session = self.state.focused_session()?;
-        session.workspace_path.clone().or_else(|| session.project.as_ref().and_then(|id| self.state.project(id)).map(|project| project.path.clone())).map(std::path::PathBuf::from)
-    }
-
-    /// The session's tool commands: Details shows or hides the side column, and the changes, a terminal in the session's folder and its browser open in tabs.
+    /// The session's tool commands: Details shows or hides the side column, and the session's tools open beside it.
     pub(crate) fn toggle_session_pane(&mut self, pane: SessionPane, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.state.focused_session().map(|session| session.id.0.clone()) else {
             notifications::info(cx, "Open an agent session first.");
@@ -98,7 +93,11 @@ impl Workbench {
         match pane {
             SessionPane::Details => agent_ui::toggle_session_side_panel(cx),
             SessionPane::Changes => window.dispatch_action(Box::new(agent_ui::review::ReviewAgentChanges), cx),
-            SessionPane::Terminal => self.open_session_terminal(cx),
+            SessionPane::Terminal => {
+                if let Some(view) = self.ensure_session_view(&workspace::SessionId(id.clone()), window, cx) {
+                    view.update(cx, |session, cx| session.show_session_terminal(window, cx));
+                }
+            }
             SessionPane::Browser => self.open_session_browser(None, true, window, cx),
         }
         if let Some(panes) = self.session_panes.get_mut(&id) {
@@ -106,22 +105,14 @@ impl Workbench {
         }
     }
 
-    /// A terminal in the session's folder, in a tab ("Agent Terminal").
-    pub(crate) fn open_session_terminal(&mut self, cx: &mut Context<Self>) {
-        let cwd = self.front_session_cwd();
-        self.open_terminal_tab(crate::centre_views::PendingTerminal::In(cwd), "Agent Terminal", cx);
-        cx.notify();
-    }
-
-    /// Opens the session's browser at `url` (its dev server when `None`).
     pub(crate) fn open_session_browser(&mut self, url: Option<String>, show: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.state.focused_session().map(|session| session.id.0.clone()) else { return };
         self.open_session_browser_for(&id, url, show, window, cx);
     }
 
-    /// Remembers the page the session serves; `show` opens it in a browser tab, otherwise the
+    /// Remembers the page the session serves; `show` shows it beside the session, otherwise the
     /// session's browser is marked as having something new.
-    pub(crate) fn open_session_browser_for(&mut self, id: &str, url: Option<String>, show: bool, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_session_browser_for(&mut self, id: &str, url: Option<String>, show: bool, window: &mut Window, cx: &mut Context<Self>) {
         let panes = self.session_panes.entry(id.to_string()).or_default();
         if let Some(url) = &url {
             panes.server.get_or_insert_with(|| url.clone());
@@ -129,7 +120,13 @@ impl Workbench {
         if show {
             panes.attention.remove(&SessionPane::Browser);
             let url = url.or_else(|| panes.server.clone());
-            browser_view::open_browser_tab(url.as_deref(), cx);
+            if let Some(url) = url
+                && let Some(view) = self.ensure_session_view(&workspace::SessionId(id.to_string()), window, cx)
+            {
+                view.update(cx, |session, cx| session.show_session_server(url, window, cx));
+            } else {
+                browser_view::open_browser_tab(None, cx);
+            }
         } else {
             panes.attention.insert(SessionPane::Browser);
         }
@@ -154,7 +151,7 @@ impl Workbench {
             tools.update(cx, |tools, cx| tools.set_servers(servers, cx));
         }
         // The session's first server is remembered, not opened: its Running box and More actions
-        // open it in a tab.
+        // open it beside the conversation.
         self.open_session_browser_for(id, open.then_some(url), false, window, cx);
     }
 
@@ -190,10 +187,15 @@ impl Workbench {
     }
 
     pub(crate) fn session_dev_server_stopped(&mut self, id: &str, url: &str, cx: &mut Context<Self>) {
-        if let Some(panes) = self.session_panes.get_mut(id)
-            && panes.server.as_deref() == Some(url)
-        {
-            panes.server = None;
+        if let Some(panes) = self.session_panes.get_mut(id) {
+            panes.servers.retain(|item| item != url);
+            if panes.server.as_deref() == Some(url) {
+                panes.server = panes.servers.first().cloned();
+            }
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(tools) = &panes.browser_tools {
+                tools.update(cx, |tools, cx| tools.set_servers(panes.servers.clone(), cx));
+            }
             cx.notify();
         }
     }

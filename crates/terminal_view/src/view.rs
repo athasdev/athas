@@ -44,6 +44,7 @@ const SEARCH_REFRESH_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalViewEvent {
+    Output,
     TitleChanged,
     Exited,
     CloseRequested,
@@ -233,6 +234,7 @@ impl TerminalView {
         match event {
             TerminalEvent::Wakeup => {
                 self.terminal.wakeup_pending.store(false, Ordering::Release);
+                cx.emit(TerminalViewEvent::Output);
                 if self.hovered_link.take().is_some() {
                     self.hover_cell = None;
                 }

@@ -238,7 +238,7 @@ impl RenderOnce for SidebarListItem {
             .items_center()
             .gap(metrics::chrome_gap())
             .min_h(metrics::list_row())
-            .px(px(6.))
+            .px(metrics::chrome_padding_inline())
             .py(px(2.))
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())

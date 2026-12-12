@@ -430,11 +430,12 @@ impl ToolCall {
         let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
         let kind = text("subagent_type").or_else(|| text("subagentType"))?;
         let prompt = text("prompt").unwrap_or_default();
-        let background = input.get("run_in_background").or_else(|| input.get("runInBackground")).and_then(Value::as_bool).unwrap_or(false);
         let result = self.content.iter().find_map(|content| match content {
             ToolContent::Text { text } => Some(text.as_str()),
             _ => None,
         });
+        let background = input.get("run_in_background").or_else(|| input.get("runInBackground")).and_then(Value::as_bool) == Some(true)
+            || result.is_some_and(|text| text.trim_start().starts_with("Async agent launched successfully."));
         Some(Subagent {
             kind,
             description: text("description"),
@@ -1131,6 +1132,9 @@ mod tests {
         assert!(subagent.background);
         assert_eq!(subagent.agent_id.as_deref(), Some("ac2c09c06bd36"));
         assert_eq!(subagent.transcript_path, Some(PathBuf::from("/tmp/claude/tasks/ac2c09c06bd36.output")));
+        let mut replayed = call.clone();
+        replayed.raw_input = Some(json!({ "subagent_type": "Explore", "description": "Audit the run lifecycle" }));
+        assert!(replayed.subagent().unwrap().background);
 
         // A tool that takes a prompt but starts no agent is not one (a fetch, a search).
         let mut other = ToolCall { raw_input: Some(json!({ "prompt": "Summarise this", "url": "https://example.com" })), ..Default::default() };

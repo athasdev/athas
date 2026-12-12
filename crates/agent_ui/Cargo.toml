@@ -37,6 +37,8 @@ file_tree.workspace = true
 # Syntax colours of the inline edit's preview lines.
 editor.workspace = true
 # A step's one-file change opens in the Source Control diff tab (`tool_diff.rs`).
+terminal_view.workspace = true
+browser_view.workspace = true
 git_diff.workspace = true
 git_panel.workspace = true
 # The pull request of a session's branch (`pull_request.rs`), natively or through the server relay.
@@ -61,6 +63,7 @@ project.workspace = true
 runtime.workspace = true
 tooling.workspace = true
 dirs = "6"
+dunce.workspace = true
 tempfile.workspace = true
 libc.workspace = true
 # Agent download builds: verified, then unpacked (`agent_registry::binary`).

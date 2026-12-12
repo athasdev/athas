@@ -258,6 +258,9 @@ impl Render for SessionView {
             .children(self.render_image_preview(cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .children(self.render_sandbox_confirm(cx))
+            .children(self.tools.confirm.as_ref().map(|(dialog, _)| {
+                gpui::deferred(div().id("rerun-confirm-layer").absolute().inset_0().bg(colors.scrim).flex().items_center().justify_center().occlude().child(dialog.clone()))
+            }))
     }
 }
 
@@ -415,12 +418,13 @@ impl SessionView {
     fn render_entry(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.transcript.entries.get(index).cloned() else { return div().into_any_element() };
         // A step of a group is drawn by the group's first entry, which also notes its text.
-        if self.folded_away(index) {
+        let run = self.activity_run_at(index);
+        if run.as_ref().is_some_and(|run| run.start != index) {
             return div().into_any_element();
         }
         // The runs of text this entry draws are noted as they are drawn, for the selection.
         self.forget_drawn_runs(index);
-        if let Some(run) = crate::tool_groups::run_at(&self.transcript.entries, index) {
+        if let Some(run) = run.clone() {
             for step in run {
                 self.forget_drawn_runs(step);
             }
@@ -442,25 +446,33 @@ impl SessionView {
         };
         let content = match entry {
             Entry::User(message) => self.render_user_message(index, &message, cx),
-            Entry::Agent(message) => self.render_agent_message(index, &message.text, window, cx),
+            Entry::Agent(message) if run.is_none() => self.render_agent_message(index, &message.text, window, cx),
             // A step that starts a subagent is drawn on its own, not behind a run's summary:
             // "Worked for 2s" is how another agent starting went unnoticed.
-            Entry::ToolCall(call) if call.is_subagent() => self.render_tool_call(index, &call, false, window, cx),
-            Entry::Thought(_) | Entry::ToolCall(_) => {
-                match self.render_group_header(index, cx) {
+            Entry::ToolCall(call) if run.is_none() => self.render_tool_call(index, &call, false, window, cx),
+            Entry::Agent(_) | Entry::Thought(_) | Entry::ToolCall(_) => {
+                match run {
                     // A group: its summary, and while open all its steps in one box that shows
                     // about eight rows and scrolls the rest. It follows the newest step while the
                     // agent works.
-                    Some(header) => {
+                    Some(run) => {
+                        let open = self.group_open(&run);
+                        let header = self.render_group_header(run.clone(), open, cx);
                         let fold = ("tool-group-fold", index);
-                        let amount = ui::disclosure_frame(fold, self.open_run_at(index).is_some(), window, cx);
-                        let steps: Vec<AnyElement> = self
-                            .run_for_header(index)
-                            .filter(|_| amount > 0.)
+                        let amount = ui::disclosure_frame(fold, open, window, cx);
+                        let steps: Vec<AnyElement> = (amount > 0.).then_some(run)
                             .into_iter()
                             .flatten()
                             .filter_map(|step| match self.transcript.entries.get(step) {
                                 Some(Entry::ToolCall(call)) => Some(self.render_tool_call(step, call, false, window, cx)),
+                                Some(Entry::Agent(message)) => {
+                                    let (text, _) = crate::follow_ups::extract(&message.text);
+                                    let blocks = self.markdown(step, &text);
+                                    let sel = self.selecting(cx);
+                                    Some(div().flex().flex_col().min_w_0().line_height(px(20.))
+                                        .children(render_blocks(&blocks, &SpanPath::entry(step).child(0), &sel, cx))
+                                        .into_any_element())
+                                }
                                 Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, window, cx)),
                                 _ => None,
                             })
@@ -979,12 +991,6 @@ impl SessionView {
     }
 
     /// The row under a reply, on hover: Copy, Fork chat from here, and when it arrived.
-    ///
-    /// It used to belong to the *turn* and was drawn under whichever entry happened to end it —
-    /// an agent message, or an error notice — and only when the turn had text. An agent that
-    /// writes, runs a tool, then writes again makes one turn of several replies, so the row
-    /// appeared under the last of them and nowhere else, which read as it appearing at random.
-    /// Every reply carries its own row now, and each control means the same thing: this reply.
     fn render_reply_actions(&self, index: usize, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.reply_text(index);
         if text.is_empty() {
@@ -1183,24 +1189,28 @@ impl SessionView {
     fn render_tool_call(&self, index: usize, call: &ToolCall, capped: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::tool_summary::Phase;
         let colors = cx.theme().colors.clone();
-        let expanded = self.is_expanded(&call.id, index);
         let subagent = call.subagent();
+        let expanded = if subagent.is_some() {
+            matches!(&self.side_pane, Some(crate::changes_panel::SidePane::Subagent(id)) if id == &call.id)
+        } else {
+            self.is_expanded(&call.id, index)
+        };
         let body = self.tool_call_body(index, call, window, cx);
-        let has_body = !body.is_empty();
+        let has_body = subagent.is_some() || !body.is_empty();
         // A `!` command runs on its own, not with the agent's turn.
         let user_command = call.id.starts_with(crate::session_view::USER_COMMAND_PREFIX);
         let command_running = user_command && self.user_commands.contains_key(&call.id);
         let summary = crate::tool_summary::summarize(call, if user_command { command_running } else { self.is_running() }, self.info.cwd.as_deref());
         let waiting = call.status == ToolStatus::WaitingForPermission;
         let icon: AnyElement = match summary.phase {
+            _ if subagent.is_some() => crate::model_vendor::agent_mark(&self.info.agent, IconSize::Small.pixels(), colors.muted_foreground),
             Phase::Background => div().size(px(14.)).flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(colors.success)).into_any_element(),
             // The step is working: the arc turns, rather than a ring of dots standing still.
             Phase::Running if !waiting => busy_spinner(("tool-call", index), colors.muted_foreground),
             phase => {
                 let (icon, color) = match phase {
                     Phase::Running => (IconName::Key, colors.warning),
-                    Phase::Failed => (IconName::WarningCircle, colors.destructive),
-                    _ if subagent.is_some() => (IconName::Users, colors.subtle_foreground),
+                    Phase::Failed if user_command => (IconName::WarningCircle, colors.destructive),
                     _ => (kind_icon(summary.kind), colors.subtle_foreground),
                 };
                 Icon::new(icon).size(IconSize::Small).color(color).into_any_element()
@@ -1208,7 +1218,7 @@ impl SessionView {
         };
         let caption = |text: String, color: Hsla| div().flex_none().text_size(typography::text_caption()).text_color(color).child(text).into_any_element();
         let status: Option<AnyElement> = match summary.phase {
-            Phase::Failed => Some(caption("Failed".into(), colors.destructive)),
+            Phase::Failed => Some(caption(call.exit_code.map_or_else(|| "Failed".into(), |code| format!("Exit {code}")), colors.subtle_foreground)),
             Phase::Declined => Some(caption("Declined".into(), colors.subtle_foreground)),
             Phase::Cancelled => Some(caption("Cancelled".into(), colors.subtle_foreground)),
             Phase::Running if waiting => Some(caption("Waiting for you".into(), colors.warning)),
@@ -1263,7 +1273,7 @@ impl SessionView {
         // A thought reads "Thought" with its first line; one on its own reads "Thought for 3s"
         // (`ThoughtRow`).
         let thought = summary.kind == ToolKind::Think && subagent.is_none();
-        let lone_thought = thought && crate::tool_groups::run_at(&self.transcript.entries, index).is_none();
+        let lone_thought = thought && self.activity_run_at(index).is_none();
         let thought_text = call
             .content
             .iter()
@@ -1294,10 +1304,12 @@ impl SessionView {
         // The step finishes the moment a background agent starts; the agent itself is still out
         // there, and its answer goes back to the agent that sent it, not to this step.
         let (status, duration) = match &subagent {
-            Some(subagent) if subagent.background => (Some(caption("In the background".into(), colors.subtle_foreground)), None),
+            Some(_) if self.subagent_panel.completed.contains(&call.id) => (Some(caption("Done".into(), colors.subtle_foreground)), None),
+            Some(subagent) if subagent.background && call.status == ToolStatus::Completed => (Some(caption("Launched".into(), colors.subtle_foreground)), None),
             _ => (status, duration),
         };
         let running_text = summary.phase == Phase::Running && !waiting;
+        let is_agent = subagent.is_some();
         div()
             .w_full()
             .min_w_0()
@@ -1306,6 +1318,11 @@ impl SessionView {
             .child(
                 div()
                     .id(("tool-call", index))
+                    .when(is_agent, |row| {
+                        let name = format!("Open transcript for {}", target.as_deref().unwrap_or(&verb));
+                        row.role(gpui::Role::Button).aria_label(name.clone()).aria_expanded(expanded)
+                            .children(ui::inspect::mark(ui::inspect::Role::Button, || name.into()))
+                    })
                     .group("tool-row")
                     .flex()
                     .items_center()
@@ -1317,7 +1334,13 @@ impl SessionView {
                     .text_color(colors.muted_foreground)
                     .when(has_body, |this| {
                         this.hover(|style| style.text_color(colors.foreground))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_expanded(toggle_id.clone(), index, cx)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if is_agent {
+                                    this.toggle_subagent(&toggle_id, cx);
+                                } else {
+                                    this.toggle_expanded(toggle_id.clone(), index, cx);
+                                }
+                            }))
                     })
                     .child(icon)
                     .child(
@@ -1348,7 +1371,8 @@ impl SessionView {
                     )
                     .children(status)
                     .children(duration.map(|duration| div().flex_none().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(duration)))
-                    .when(has_body, |this| this.child(disclosure(("tool-call-fold", index), expanded && has_body, colors.subtle_foreground, window, cx)))
+                    .when(is_agent, |this| this.child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(colors.subtle_foreground)))
+                    .when(has_body && !is_agent, |this| this.child(disclosure(("tool-call-fold", index), expanded, colors.subtle_foreground, window, cx)))
                     .when(command_running || command_output.is_some(), |this| {
                         let call_id = call.id.clone();
                         this.child(
@@ -1405,7 +1429,7 @@ impl SessionView {
             )
             .children({
                 let key = ("tool-call-fold", index);
-                let amount = ui::disclosure_frame(key, expanded && has_body, window, cx);
+                let amount = ui::disclosure_frame(key, expanded && !body.is_empty(), window, cx);
                 // One height for every open step; longer output scrolls inside it.
                 let body = (amount > 0.).then(|| {
                     div()
@@ -1440,8 +1464,8 @@ impl SessionView {
         if self.permissions.iter().any(|permission| permission.tool_call_id == call.id) {
             return body;
         }
-        if let Some(subagent) = call.subagent() {
-            return self.subagent_body(index, &subagent, call, cx);
+        if call.is_subagent() {
+            return body;
         }
         if let Some(command) = call.command()
             && call.kind == ToolKind::Execute
@@ -1522,12 +1546,10 @@ impl SessionView {
                                 (None, Some(code)) => format!("Exited with code {code}"),
                                 (None, None) => "Exited".to_string(),
                             };
-                            let failed = exit.signal.is_some() || exit.code.is_some_and(|code| code != 0);
-                            let palette = colors(cx);
                             body.push(
                                 div()
                                     .text_size(typography::text_sm())
-                                    .text_color(if failed { palette.destructive } else { palette.subtle_foreground })
+                                    .text_color(colors(cx).subtle_foreground)
                                     .child(reason)
                                     .into_any_element(),
                             );
@@ -1575,93 +1597,6 @@ impl SessionView {
                     body.push(view.into_any_element());
                 }
             }
-        }
-        body
-    }
-
-    /// What a subagent was sent to do, and what came back: the step's own body, in place of the
-    /// adapter's internal metadata. A background agent has no answer here -- it reports to the
-    /// agent that started it -- so what it leaves instead is its transcript, which opens as a
-    /// file.
-    fn subagent_body(&self, index: usize, subagent: &crate::thread::Subagent, call: &ToolCall, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let palette = colors(cx);
-        let mut body: Vec<AnyElement> = Vec::new();
-        let label = |text: &str, cx: &mut Context<Self>| {
-            div()
-                .flex_none()
-                .text_size(typography::text_caption())
-                .text_color(colors(cx).subtle_foreground)
-                .child(text.to_string())
-                .into_any_element()
-        };
-        let prose = |text: String, path: SpanPath, sel: &crate::selection::Selecting, cx: &mut Context<Self>| {
-            div()
-                .text_size(typography::text_sm())
-                .line_height(px(19.))
-                .text_color(colors(cx).muted_foreground)
-                .child(selectable_text(text.trim(), path, sel, cx))
-                .into_any_element()
-        };
-        if !subagent.prompt.trim().is_empty() {
-            body.push(label("Prompt", cx));
-            let path = self.part_path(index, &body);
-            let sel = self.selecting(cx);
-            body.push(prose(subagent.prompt.clone(), path, &sel, cx));
-        }
-        // What it answered. A background agent's step holds the adapter's metadata instead, and
-        // that is never shown: it is addressed to the agent, not to the person reading this.
-        let answer = (!subagent.background)
-            .then(|| {
-                call.content
-                    .iter()
-                    .find_map(|content| match content {
-                        ToolContent::Text { text } => Some(text.clone()),
-                        _ => None,
-                    })
-                    .or_else(|| call.raw_output.as_ref().map(crate::tool_summary::raw_output_text))
-            })
-            .flatten()
-            .filter(|text| !text.trim().is_empty());
-        if let Some(answer) = answer {
-            body.push(label("Answer", cx));
-            let blocks = Rc::new(crate::markdown::parse(&answer));
-            let path = self.part_path(index, &body);
-            let sel = self.selecting(cx);
-            body.push(
-                div()
-                    .text_size(typography::text_sm())
-                    .line_height(px(19.))
-                    .text_color(palette.muted_foreground)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .children(render_blocks(&blocks, &path, &sel, cx))
-                    .into_any_element(),
-            );
-        } else if subagent.background {
-            body.push(
-                div()
-                    .text_size(typography::text_sm())
-                    .text_color(palette.subtle_foreground)
-                    .child("Working on its own. What it finds goes back to the agent that started it.")
-                    .into_any_element(),
-            );
-        }
-        // Its own thread -- every step it took, as the adapter wrote it down. It is a file, and
-        // it opens as one: the transcript cannot draw another agent's steps inside this row.
-        if let Some(path) = subagent.transcript_path.clone().filter(|path| path.is_file()) {
-            body.push(
-                div()
-                    .flex()
-                    .child(
-                        Button::new(("open-subagent-transcript", index), "Open its transcript")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::XSmall)
-                            .leading_icon(IconName::FileText)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_location(path.clone(), None, cx))),
-                    )
-                    .into_any_element(),
-            );
         }
         body
     }
@@ -3717,13 +3652,13 @@ fn render_notice(kind: NoticeKind, text: &str, path: SpanPath, sel: &Selecting, 
 }
 
 /// A run of plain text the mouse can select, as the transcript's runs all are.
-fn selectable_text(text: &str, path: SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> gpui::Div {
+pub(crate) fn selectable_text(text: &str, path: SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> gpui::Div {
     let styled = StyledText::new(text.to_string()).with_highlights(sel.highlights(&path, text, Vec::new()));
     let layout = styled.layout().clone();
     crate::selection::draggable(div().min_w_0(), path, layout, cx).child(styled)
 }
 
-fn code_box(text: &str, path: SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> AnyElement {
+pub(crate) fn code_box(text: &str, path: SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> AnyElement {
     let colors = colors(cx);
     div()
         .w_full()
@@ -3794,7 +3729,7 @@ use util::format::display_path;
 
 /// Draws Markdown blocks. `path` keeps element ids unique across the transcript and places
 /// each run of text in the selection (`selection::SpanPath`).
-fn render_blocks(blocks: &[Block], path: &SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> Vec<AnyElement> {
+pub(crate) fn render_blocks(blocks: &[Block], path: &SpanPath, sel: &Selecting, cx: &mut Context<SessionView>) -> Vec<AnyElement> {
     blocks.iter().enumerate().map(|(index, block)| render_block(block, &path.child(index), sel, cx)).collect()
 }
 

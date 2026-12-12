@@ -402,7 +402,9 @@ impl SessionView {
 
     pub(crate) fn remove_attachment(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.attachments.len() {
-            self.attachments.remove(index);
+            if let Attachment::File(path) = self.attachments.remove(index) {
+                self.tools.pinned.remove(&path);
+            }
             cx.notify();
         }
     }
@@ -414,7 +416,9 @@ impl SessionView {
         indices.dedup();
         for index in indices.into_iter().rev() {
             if index < self.attachments.len() {
-                self.attachments.remove(index);
+                if let Attachment::File(path) = self.attachments.remove(index) {
+                    self.tools.pinned.remove(&path);
+                }
             }
         }
         if attachment_groups_closed(&self.attachments, self.open_attachment_group) {

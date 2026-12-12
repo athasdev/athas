@@ -448,6 +448,8 @@ pub struct TerminalPanel {
     _save_subscription: Option<Subscription>,
 }
 
+pub struct OutputChanged;
+impl EventEmitter<OutputChanged> for TerminalPanel {}
 impl EventEmitter<TerminalPanelEvent> for TerminalPanel {}
 
 impl Focusable for TerminalPanel {
@@ -492,6 +494,14 @@ impl TerminalPanel {
             (None, None) => panel.new_terminal(None, window, cx),
         }
         panel
+    }
+
+    pub fn recent_output(&self, cx: &App) -> Option<String> {
+        Some(self.active_view()?.read(cx).terminal.recent_text(100))
+    }
+
+    pub fn selected_output(&self, cx: &App) -> Option<String> {
+        self.active_view()?.read(cx).terminal.selection_or_last_command_output()
     }
 
     /// The title of the terminal in front.
@@ -981,6 +991,7 @@ impl TerminalPanel {
 
     fn handle_view_event(&mut self, id: usize, event: &TerminalViewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            TerminalViewEvent::Output => cx.emit(OutputChanged),
             TerminalViewEvent::TitleChanged => {
                 if self.buffer && self.active == Some(id) {
                     let title = self.title(cx).unwrap_or_default();
@@ -1170,7 +1181,7 @@ impl TerminalPanel {
         self.close_unpinned(ids, window, cx);
     }
 
-    fn close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.tabs.iter().map(|tab| tab.id).collect();
         self.close_unpinned(ids, window, cx);
     }

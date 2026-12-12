@@ -51,7 +51,7 @@ const NO_SESSION: &str = "Open an agent session first.";
 
 impl Workbench {
     /// The view of the session in front, once it is open.
-    fn front_session_view(&self) -> Option<Entity<SessionView>> {
+    pub(crate) fn front_session_view(&self) -> Option<Entity<SessionView>> {
         let id = &self.state.focused_session()?.id.0;
         self.centre_views.get(&format!("session:{id}"))?.session.clone()
     }

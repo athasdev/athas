@@ -18,7 +18,6 @@ use crate::{
 pub struct ActivitySummary {
     /// Kinds in the order the agent first used them, with distinct files (file kinds) or calls.
     pub steps: Vec<(ToolKind, usize)>,
-    pub failed: usize,
     /// The title of the step still running.
     pub running: Option<String>,
     /// What a command that outlived its turn runs, such as a dev server.
@@ -74,25 +73,28 @@ pub fn format_duration(ms: Option<u64>) -> Option<String> {
     ms.filter(|ms| *ms >= 1000).map(|ms| format_elapsed((ms + 500) / 1000))
 }
 
-/// The run of tool calls and thoughts in a row that holds `index`: one group, however short.
-pub fn run_at(entries: &[Entry], index: usize) -> Option<Range<usize>> {
-    // A step that starts a subagent is not folded into a run: another agent starting is not
-    // one of "ran 4 commands", and a run it was counted into is where it went unnoticed.
-    let is_call = |index: usize| match entries.get(index) {
-        Some(Entry::ToolCall(call)) => !call.is_subagent(),
-        Some(Entry::Thought(_)) => true,
+/// Plain progress updates belong to the work that follows them. Leave the trailing
+/// answer and messages with interactive content in the transcript.
+fn activity_run(entries: &[Entry], index: usize, include_progress: bool) -> Option<Range<usize>> {
+    let belongs = |entry: &Entry| match entry {
+        Entry::ToolCall(call) => !call.is_subagent() && !call.id.starts_with(crate::session_view::USER_COMMAND_PREFIX),
+        Entry::Thought(_) => true,
+        Entry::Agent(message) => include_progress && message.images.is_empty() && message.ui.is_empty()
+            && !crate::plan_block::has_plan_block(&message.text),
         _ => false,
     };
-    if !is_call(index) {
+    let mut end = index;
+    for (offset, entry) in entries.get(index..)?.iter().take_while(|entry| belongs(entry)).enumerate() {
+        if !matches!(entry, Entry::Agent(_)) {
+            end = index + offset + 1;
+        }
+    }
+    if end == index {
         return None;
     }
     let mut start = index;
-    while start > 0 && is_call(start - 1) {
+    while start > 0 && belongs(&entries[start - 1]) {
         start -= 1;
-    }
-    let mut end = index + 1;
-    while is_call(end) {
-        end += 1;
     }
     Some(start..end)
 }
@@ -126,14 +128,13 @@ pub fn summarize_live<'a>(calls: impl IntoIterator<Item = &'a ToolCall>, streami
                 ended_at = Some(ended_at.map_or(start + duration, |latest| latest.max(start + duration)));
             }
         }
-        match (phase, call.status) {
-            (StepPhase::Running, _) => {
+        match phase {
+            StepPhase::Running => {
                 summary.running.get_or_insert_with(|| call.label());
             }
-            (StepPhase::Background, _) => {
+            StepPhase::Background => {
                 summary.background.get_or_insert_with(|| call.label());
             }
-            (_, ToolStatus::Failed) => summary.failed += 1,
             _ => {}
         }
         for (_, old, new) in call.diffs() {
@@ -213,34 +214,21 @@ pub(crate) fn group_key(entries: &[Entry], run: &Range<usize>) -> String {
 }
 
 impl SessionView {
-    /// Whether `index` belongs to a group but is not its first entry: the first entry draws the
-    /// whole group (header and, while open, every step in one scrolling box), so it draws nothing.
-    pub(crate) fn folded_away(&self, index: usize) -> bool {
-        run_at(&self.transcript.entries, index).is_some_and(|run| index != run.start)
+    pub(crate) fn activity_run_at(&self, index: usize) -> Option<Range<usize>> {
+        // Search needs each message to have its own scroll target and highlight.
+        activity_run(&self.transcript.entries, index, self.message_search.as_ref().is_none_or(|search| search.matches.is_empty()))
     }
 
     /// The last entry that draws something: the first of a group that ends the transcript.
     pub(crate) fn last_drawn_entry(&self) -> Option<usize> {
         let last = self.transcript.entries.len().checked_sub(1)?;
-        Some(run_at(&self.transcript.entries, last).map_or(last, |run| run.start))
+        Some(self.activity_run_at(last).map_or(last, |run| run.start))
     }
 
-    /// The group starting at `index`, when it is open: its steps in order.
-    pub(crate) fn open_run_at(&self, index: usize) -> Option<Range<usize>> {
-        run_at(&self.transcript.entries, index).filter(|run| run.start == index && self.group_open(run))
-    }
-
-    /// The run a group header stands for, open or not: the steps are still drawn while the box
-    /// is folding away.
-    pub(crate) fn run_for_header(&self, index: usize) -> Option<Range<usize>> {
-        run_at(&self.transcript.entries, index).filter(|run| run.start == index)
-    }
-
-    fn group_open(&self, run: &Range<usize>) -> bool {
+    pub(crate) fn group_open(&self, run: &Range<usize>) -> bool {
         let key = group_key(&self.transcript.entries, run);
         let entries = &self.transcript.entries[run.clone()];
-        // Only a step asking for permission opens its run on its own; failed steps and edits stay
-        // folded until the user opens them (the summary line shows "N failed" and +/-).
+        // Only a step asking for permission opens its run on its own.
         let waiting = entries.iter().any(|entry| matches!(entry, Entry::ToolCall(call) if call.status == ToolStatus::WaitingForPermission));
         waiting || self.expanded.contains(&key)
     }
@@ -261,15 +249,14 @@ impl SessionView {
     }
 
     /// The summary row a group starts with, at its first entry.
-    pub(crate) fn render_group_header(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let run = run_at(&self.transcript.entries, index).filter(|run| run.start == index)?;
+    pub(crate) fn render_group_header(&self, run: Range<usize>, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let index = run.start;
         let calls = self.transcript.entries[run.clone()].iter().filter_map(|entry| match entry {
             Entry::ToolCall(call) => Some(call),
             _ => None,
         });
         let live = self.is_running() && run.end == self.transcript.entries.len();
         let summary = summarize_live(calls, live);
-        let open = self.group_open(&run);
         let colors = cx.theme().colors.clone();
         let (mut started, mut ended) = (summary.started_at, summary.started_at.zip(summary.duration_ms).map(|(start, ms)| start + ms));
         for entry in &self.transcript.entries[run.clone()] {
@@ -294,70 +281,61 @@ impl SessionView {
         let dot = !live && summary.background.is_some();
         // `canReview`: the run changed lines and the chat has edits waiting for review.
         let can_review = self.review_totals.0 > 0 && summary.additions + summary.deletions > 0;
-        Some(
-            div()
-                .id(("tool-group", index))
-                .role(gpui::Role::Button)
-                .aria_label(title.clone())
-                .aria_expanded(open)
-                .children(ui::inspect::mark(ui::inspect::Role::Button, || title.clone().into()))
-                .group("tool-group")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .py(px(2.))
-                .text_size(typography::text_sm())
-                .text_color(colors.muted_foreground)
-                .hover(|style| style.text_color(colors.foreground))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(run.clone(), cx)))
-                .child(if dot {
-                    div().flex_none().size(px(14.)).flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(colors.success)).into_any_element()
-                } else if running {
-                    // A spinner while it works, the error mark once a step failed, else the list.
-                    crate::render::busy_spinner(("tool-group", index), if summary.failed > 0 { colors.destructive } else { colors.muted_foreground })
-                } else {
-                    let (icon, color) = if summary.failed > 0 {
-                        (IconName::WarningCircle, colors.destructive)
-                    } else {
-                        (IconName::ListChecks, colors.subtle_foreground)
-                    };
-                    Icon::new(icon).size(IconSize::Small).color(color).into_any_element()
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .items_baseline()
-                        .overflow_hidden()
-                        .child(div().min_w_0().truncate().child(title))
-                        // The live step's text shimmers (`<Shimmer active={isRunning}>`).
-                        .children(detail.map(|detail| {
-                            div().min_w_0().truncate().child(ui::Shimmer::new(("tool-group-detail", index), format!(" · {detail}")).active(running))
-                        })),
+        div()
+            .id(("tool-group", index))
+            .role(gpui::Role::Button)
+            .aria_label(title.clone())
+            .aria_expanded(open)
+            .children(ui::inspect::mark(ui::inspect::Role::Button, || title.clone().into()))
+            .group("tool-group")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .py(px(2.))
+            .text_size(typography::text_sm())
+            .text_color(colors.muted_foreground)
+            .hover(|style| style.text_color(colors.foreground))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(run.clone(), cx)))
+            .child(if dot {
+                div().flex_none().size(px(14.)).flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(colors.success)).into_any_element()
+            } else if running {
+                crate::render::busy_spinner(("tool-group", index), colors.muted_foreground)
+            } else {
+                Icon::new(IconName::ListChecks).size(IconSize::Small).color(colors.subtle_foreground).into_any_element()
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .overflow_hidden()
+                    .child(div().min_w_0().truncate().child(title))
+                    // The live step's text shimmers (`<Shimmer active={isRunning}>`).
+                    .children(detail.map(|detail| {
+                        div().min_w_0().truncate().child(ui::Shimmer::new(("tool-group-detail", index), format!(" · {detail}")).active(running))
+                    })),
+            )
+            .when(summary.additions + summary.deletions > 0, |this| {
+                this.child(div().text_color(colors.git_added).child(format!("+{}", summary.additions)))
+                    .child(div().text_color(colors.git_deleted).child(format!("-{}", summary.deletions)))
+            })
+            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(colors.subtle_foreground))
+            .when(can_review, |this| {
+                this.child(
+                    div().flex_none().invisible().group_hover("tool-group", |style| style.visible()).child(
+                        ui::Button::new(("tool-group-review", index), "Review")
+                            .leading_icon(IconName::GitDiff)
+                            .variant(ui::ButtonVariant::Ghost)
+                            .size(ui::ButtonSize::XSmall)
+                            .tooltip("Review the chat's unreviewed changes")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_review(cx);
+                            })),
+                    ),
                 )
-                .when(summary.additions + summary.deletions > 0, |this| {
-                    this.child(div().text_color(colors.git_added).child(format!("+{}", summary.additions)))
-                        .child(div().text_color(colors.git_deleted).child(format!("-{}", summary.deletions)))
-                })
-                .when(summary.failed > 0, |this| this.child(div().text_color(colors.destructive).child(format!("{} failed", summary.failed))))
-                .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .when(can_review, |this| {
-                    this.child(
-                        div().flex_none().invisible().group_hover("tool-group", |style| style.visible()).child(
-                            ui::Button::new(("tool-group-review", index), "Review")
-                                .leading_icon(IconName::GitDiff)
-                                .variant(ui::ButtonVariant::Ghost)
-                                .size(ui::ButtonSize::XSmall)
-                                .tooltip("Review the chat's unreviewed changes")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_review(cx);
-                                })),
-                        ),
-                    )
-                })
-                .into_any_element(),
-        )
+            })
+            .into_any_element()
     }
 }
 
@@ -365,6 +343,10 @@ impl SessionView {
 mod tests {
     use super::*;
     use crate::thread::{Location, ToolContent};
+
+    fn run_at(entries: &[Entry], index: usize) -> Option<Range<usize>> {
+        activity_run(entries, index, true)
+    }
 
     fn call(id: &str, kind: ToolKind, path: &str, status: ToolStatus) -> ToolCall {
         ToolCall { id: id.into(), title: format!("{kind:?} {path}"), kind, status, locations: vec![Location { path: path.into(), line: None }], ..Default::default() }
@@ -402,7 +384,7 @@ mod tests {
         assert_eq!(run_at(&entries, 2), Some(0..5));
         let summary = summarize(entries.iter().filter_map(|entry| if let Entry::ToolCall(call) = entry { Some(call) } else { None }));
         assert_eq!(describe(&summary), "Read 2 files, edited 1 file, ran 1 command");
-        assert_eq!((summary.additions, summary.deletions, summary.failed), (2, 1, 1));
+        assert_eq!((summary.additions, summary.deletions), (2, 1));
         assert_eq!(summary.duration_ms, None);
     }
 
@@ -435,15 +417,34 @@ mod tests {
     }
 
     #[test]
-    fn thoughts_and_calls_share_one_group() {
+    fn progress_joins_steps_only_after_more_work_arrives() {
         let entries = vec![
             Entry::Thought(Default::default()),
             Entry::ToolCall(call("1", ToolKind::Read, "/p/a.rs", ToolStatus::Completed)),
             Entry::Agent(Default::default()),
             Entry::ToolCall(call("2", ToolKind::Read, "/p/b.rs", ToolStatus::Completed)),
         ];
-        assert_eq!(run_at(&entries, 1), Some(0..2));
-        assert_eq!(run_at(&entries, 3), Some(3..4));
+        assert_eq!(run_at(&entries[..3], 2), None);
+        for index in 0..4 {
+            assert_eq!(run_at(&entries, index), Some(0..4));
+        }
+        assert_eq!(activity_run(&entries, 2, false), None);
+    }
+
+    #[test]
+    fn answers_and_user_prompts_stay_outside_activity() {
+        let entries = vec![
+            Entry::Agent(Default::default()),
+            Entry::Thought(Default::default()),
+            Entry::Agent(Default::default()),
+            Entry::User(Default::default()),
+            Entry::ToolCall(call("2", ToolKind::Read, "/p/b.rs", ToolStatus::Completed)),
+            Entry::Agent(Default::default()),
+        ];
+        assert_eq!(run_at(&entries, 0), Some(0..2));
         assert_eq!(run_at(&entries, 2), None);
+        assert_eq!(run_at(&entries, 3), None);
+        assert_eq!(run_at(&entries, 4), Some(4..5));
+        assert_eq!(run_at(&entries, 5), None);
     }
 }

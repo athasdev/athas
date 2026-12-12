@@ -105,7 +105,7 @@ const DETACHED_POLL: Duration = Duration::from_secs(2);
 
 /// The account's key, for a caller that wants Boat itself rather than a [`Provider`].
 pub fn from_keychain() -> Result<Boat> {
-    crate::keys::get(ID).map(Boat::new).ok_or_else(|| Error::auth("Boat is not signed in. Sign in on Boat's page in Integrations."))
+    crate::keys::read(ID)?.map(Boat::new).ok_or_else(|| Error::auth("Boat is not signed in. Sign in on Boat's page in Integrations."))
 }
 
 impl Boat {
@@ -334,12 +334,19 @@ impl SshAccess {
     /// The command line for a terminal. The host key is checked strictly against the pinned
     /// one: it came over the API, so a mismatch is a real warning, not a new machine.
     pub fn command(&self) -> String {
-        let path = |path: &std::path::Path| quote_arg(&path.to_string_lossy());
+        // OpenSSH parses UserKnownHostsFile as a list after the shell removes its quotes.
+        let mut known_hosts = String::new();
+        for ch in self.known_hosts.to_string_lossy().chars() {
+            if matches!(ch, ' ' | '\t' | '\\' | '"' | '\'') {
+                known_hosts.push('\\');
+            }
+            known_hosts.push(ch);
+        }
         format!(
             "ssh -i {} -p {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={} -o HostKeyAlias={} {}@{}",
-            path(&self.key),
+            quote_arg(&self.key.to_string_lossy()),
             self.port,
-            path(&self.known_hosts),
+            quote_arg(&known_hosts),
             quote_arg(&self.alias),
             self.user,
             self.host

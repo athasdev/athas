@@ -296,7 +296,10 @@ impl DetachedWindow {
                 };
                 let folders = session.folders.clone();
                 let view = cx.new(|cx| agent_ui::SessionView::new(info, window, cx));
-                view.update(cx, |view, _| view.set_workspace_folders(folders));
+                view.update(cx, |view, _| {
+                    view.set_terminal_starter(crate::remote_projects::terminal_starter());
+                    view.set_workspace_folders(folders);
+                });
                 // What the session says goes to the workbench that owns it, as it does for a
                 // session in a tab: file links open there, and its title and status (which the
                 // quit guard reads for running agents) stay current.
@@ -313,6 +316,9 @@ impl DetachedWindow {
                             let status = *status;
                             with_session_owner(&session_id, cx, move |workbench, cx| workbench.update_state(cx, |state| state.set_session_status(&id, status)));
                         }
+                        SessionViewEvent::TurnCompleted => {
+                            with_session_owner(&session_id, cx, move |workbench, cx| workbench.update_state(cx, |state| state.set_session_unread(&id, true)));
+                        }
                         SessionViewEvent::Activity => {
                             with_session_owner(&session_id, cx, move |workbench, cx| workbench.update_state(cx, |state| state.touch_session(&id, workspace::now_ms())));
                         }
@@ -320,7 +326,6 @@ impl DetachedWindow {
                             let path = path.to_string_lossy().into_owned();
                             with_session_owner(&session_id, cx, move |workbench, cx| workbench.update_state(cx, |state| state.open_file(&path)));
                         }
-                        SessionViewEvent::OpenBrowser(url) => browser_view::open_browser_tab(url.as_deref(), cx),
                         _ => {}
                     }
                 }));

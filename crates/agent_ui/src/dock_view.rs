@@ -20,6 +20,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, metrics, t
 
 use crate::{
     SessionView, builtin,
+    changes_panel::{ChangesPane, SidePane, SideResource},
     context_budget::estimate_tokens,
     summary::{self, SessionSummary},
     thread::{Entry, PlanStatus, ToolContent, ToolStatus},
@@ -132,8 +133,11 @@ impl SessionView {
     /// The conversation with the side column beside it, when the view is wide enough and the
     /// column is on. The view's width is measured each frame; crossing the threshold redraws.
     pub(crate) fn with_side_column(&mut self, body: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(not(target_family = "wasm"))]
+        self.watch_subagents(cx);
         let wide = self.side_wide.unwrap_or_else(|| window.viewport_size().width >= side_min_view_width() + px(300.));
         let on = wide && side_panel_shown(cx);
+        let narrow_detail = !wide && side_panel_shown(cx) && self.side_pane.is_some();
         // The column slides out of the session's right edge rather than appearing between two
         // frames. It is still drawn on the way out, so `show` outlives the toggle by the motion.
         let amount = self.side_motion.get_or_insert_with(|| ui::Transition::new(on)).frame(on, window);
@@ -142,7 +146,7 @@ impl SessionView {
         let detail_width = self.detail_width.unwrap_or_else(|| side_detail_width(cx));
         // The rail is the sidebar of what it opens: the detail pane stands beside it in the same
         // island, and the edge the pointer grabs resizes whichever pane that edge belongs to.
-        let detail = self.changes_pane.clone().filter(|_| show).map(|pane| self.render_changes_detail(&pane, cx));
+        let detail = self.side_pane.clone().filter(|_| show && !narrow_detail).map(|pane| self.render_side_detail(pane, window, cx));
         let open = detail.is_some();
         let dragging = self.side_drag.is_some();
         let colors = cx.theme().colors.clone();
@@ -345,13 +349,16 @@ impl SessionView {
                 .absolute()
                 .size_full(),
             )
-            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(body))
+            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(match self.side_pane.clone() {
+                Some(pane) if narrow_detail => self.render_side_detail(pane, window, cx),
+                _ => body,
+            }))
             .children(side)
             // The transcript's bar runs down the session's own right edge, the whole height of
             // it: past the column beside the conversation and past the composer below it, so it
             // is where a window's scrollbar is rather than stopping short against the box the
             // prompt is typed into. The fades stay on the transcript, which is what is clipped.
-            .child(ui::Scrollbar::list("transcript-scrollbar", &self.list))
+            .when(!narrow_detail, |this| this.child(ui::Scrollbar::list("transcript-scrollbar", &self.list)))
             .into_any_element()
     }
 }
@@ -370,25 +377,33 @@ struct ContextState {
     running: bool,
 }
 
+fn entry_tokens(entry: &Entry) -> u64 {
+    let tokens = match entry {
+        Entry::User(message) => estimate_tokens(&message.text),
+        Entry::Agent(message) => estimate_tokens(&message.text),
+        Entry::Thought(thought) => estimate_tokens(&thought.text),
+        Entry::ToolCall(call) => {
+            let content = call.content.iter().map(|content| match content {
+                ToolContent::Text { text } => estimate_tokens(text),
+                ToolContent::Diff { old_text, new_text, .. } => estimate_tokens(new_text) + old_text.as_deref().map_or(0, estimate_tokens),
+                ToolContent::Terminal { .. } => 0,
+            }).sum::<usize>();
+            estimate_tokens(&call.title) + content + call.terminal_output.as_deref().map_or(0, estimate_tokens)
+        }
+        Entry::Notice(_) => 0,
+    };
+    tokens as u64
+}
+
 impl ContextState {
     fn of(session: &SessionView, summary: &SessionSummary) -> Option<Self> {
         let (mut messages, mut tools, mut thinking) = (0u64, 0u64, 0u64);
         for entry in &session.transcript.entries {
+            let tokens = entry_tokens(entry);
             match entry {
-                Entry::User(message) => messages += estimate_tokens(&message.text) as u64,
-                Entry::Agent(message) => messages += estimate_tokens(&message.text) as u64,
-                Entry::Thought(thought) => thinking += estimate_tokens(&thought.text) as u64,
-                Entry::ToolCall(call) => {
-                    tools += estimate_tokens(&call.title) as u64;
-                    for content in &call.content {
-                        tools += match content {
-                            ToolContent::Text { text } => estimate_tokens(text) as u64,
-                            ToolContent::Diff { old_text, new_text, .. } => (estimate_tokens(new_text) + old_text.as_deref().map_or(0, estimate_tokens)) as u64,
-                            ToolContent::Terminal { .. } => 0,
-                        };
-                    }
-                    tools += call.terminal_output.as_deref().map_or(0, estimate_tokens) as u64;
-                }
+                Entry::User(_) | Entry::Agent(_) => messages += tokens,
+                Entry::Thought(_) => thinking += tokens,
+                Entry::ToolCall(_) => tools += tokens,
                 Entry::Notice(_) => {}
             }
         }
@@ -426,6 +441,7 @@ impl ContextState {
 pub struct SessionDockView {
     session: WeakEntity<SessionView>,
     summary: SessionSummary,
+    agent_id: String,
     /// Where this session's commands run, and what else they could run on. Read from the session
     /// when the boxes refresh, never during a draw.
     #[cfg(not(target_family = "wasm"))]
@@ -440,12 +456,13 @@ pub struct SessionDockView {
     sandbox_work: Option<gpui::SharedString>,
     #[cfg(not(target_family = "wasm"))]
     sandbox_error: Option<gpui::SharedString>,
+    terminals: Vec<usize>,
     context: Option<ContextState>,
     skipped_mcp: Vec<String>,
     pull_request: Option<crate::pull_request::BranchPullRequest>,
     /// The file the rail has open beside itself, so its row can show as the open one. Read off
     /// the session when the boxes refresh, never during a draw.
-    changes_pane: Option<crate::changes_panel::ChangesPane>,
+    side_pane: Option<SidePane>,
     selected: Vec<PathBuf>,
     touched: Vec<PathBuf>,
     folders: Vec<EnvironmentFolder>,
@@ -461,6 +478,7 @@ impl SessionDockView {
         let mut this = Self {
             session: session.downgrade(),
             summary: SessionSummary::default(),
+            agent_id: current.info.agent.clone(),
             #[cfg(not(target_family = "wasm"))]
             sandbox: None,
             #[cfg(not(target_family = "wasm"))]
@@ -471,10 +489,11 @@ impl SessionDockView {
             sandbox_work: None,
             #[cfg(not(target_family = "wasm"))]
             sandbox_error: None,
+            terminals: Vec::new(),
             context: None,
             skipped_mcp: Vec::new(),
             pull_request: None,
-            changes_pane: None,
+            side_pane: None,
             selected: current.selected_folders(),
             touched: Vec::new(),
             folders: Vec::new(),
@@ -513,12 +532,14 @@ impl SessionDockView {
                 || sandbox_error != self.sandbox_error;
         #[cfg(target_family = "wasm")]
         let sandbox_changed = false;
-        let changes_pane = session.changes_pane.clone();
-        let changed = folders_changed || summary != self.summary
+        let terminals = session.tools.terminal_ids();
+        let side_pane = session.side_pane.clone();
+        let changed = folders_changed || summary != self.summary || self.agent_id != session.info.agent
+            || terminals != self.terminals
             || context != self.context
             || session.skipped_mcp != self.skipped_mcp
             || pull_request != self.pull_request
-            || changes_pane != self.changes_pane
+            || side_pane != self.side_pane
             || sandbox_changed;
         if changed {
             #[cfg(not(target_family = "wasm"))]
@@ -529,11 +550,13 @@ impl SessionDockView {
                 self.sandbox_work = work;
                 self.sandbox_error = sandbox_error;
             }
+            self.agent_id = session.info.agent.clone();
             self.summary = summary;
+            self.terminals = terminals;
             self.context = context;
             self.skipped_mcp = session.skipped_mcp.clone();
             self.pull_request = pull_request;
-            self.changes_pane = changes_pane;
+            self.side_pane = side_pane;
         }
         (changed, folders_changed)
     }
@@ -591,7 +614,7 @@ impl SessionDockView {
             // The provider's own mark where the laptop would be, so the row looks like the place
             // it names.
             let leading: AnyElement = match chosen.and_then(|choice| choice.icon.as_ref()) {
-                Some(icon) => icon.render(IconSize::Small.pixels(), cx.theme().colors.foreground),
+                Some(icon) => icon.render(IconSize::XSmall.pixels(), cx.theme().colors.foreground),
                 None => Icon::new(match chosen {
                     // Somebody's computer, a sandbox, or this machine -- three places, three marks.
                     Some(choice) if choice.machine => IconName::Monitor,
@@ -630,9 +653,12 @@ impl SessionDockView {
             // opens, not pushed to the far edge of the box by a row that fills the space.
             return div()
                 .id("env-location")
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .px(metrics::chrome_padding_inline())
+                .gap(metrics::chrome_gap())
                 .min_w_0()
                 .min_h(px(24.))
                 .rounded(ui::metrics::radius_md())
@@ -649,7 +675,7 @@ impl SessionDockView {
                 })
                 .into_any_element();
         }
-        row(Some(icon), place, None, None, cx).into_any_element()
+        row(Some(icon), place, None, None, cx).px(metrics::chrome_padding_inline()).into_any_element()
     }
 
     /// Streaming changes the session many times a second; the boxes follow a few times a second.
@@ -720,12 +746,17 @@ impl SessionDockView {
             .flex()
             .flex_col()
             .min_w_0()
-            .px(px(10.))
-            .py(px(8.))
+            .px(metrics::pane_inset() - metrics::chrome_padding_inline())
+            .py(metrics::space_md())
             .child(
                 div()
                     .id(SharedString::from(format!("side-box-title-{id}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(title)
+                    .aria_expanded(expanded)
+                    .children(ui::inspect::mark(ui::inspect::Role::Button, || title.into()))
                     .group(group.clone())
+                    .px(metrics::chrome_padding_inline())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -799,7 +830,7 @@ fn touched_paths(session: &SessionView) -> Vec<PathBuf> {
 }
 
 impl EnvironmentFolder {
-    fn row(&self, index: usize, fallback: Option<String>, cx: &App) -> AnyElement {
+    fn row(&self, index: usize, fallback: Option<String>, pane: &Option<SidePane>, cx: &Context<SessionDockView>) -> AnyElement {
         let name = self.path.file_name().unwrap_or(self.path.as_os_str()).to_string_lossy().into_owned();
         let mut row = ui::SidebarListItem::new(("env-folder", index), name).leading_icon(IconName::Folder);
         let store = self.git.as_ref().map(|(store, _)| store.read(cx));
@@ -813,9 +844,10 @@ impl EnvironmentFolder {
                 let (added, deleted) = tree.stats.iter().fold((0, 0), |(a, d), stat| (a + stat.additions, d + stat.deletions));
                 row = row.trailing(diff_stats(added, deleted, true, cx));
             }
-            row = row.on_click(move |_, _, cx| {
-                git_diff::open_diff(cx, Some(&root), &git_diff::DiffTarget::WorkingTree { scope: git_diff::Scope::All });
-            });
+            let resource = SideResource::Repository(root);
+            row = row.active(resource.selected(pane)).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.with_session(cx, |session, cx| session.toggle_resource(resource.clone(), window, cx));
+            }));
         }
         row.into_any_element()
     }
@@ -828,7 +860,7 @@ fn row_with(icon: Option<IconName>, label: impl Into<SharedString>, detail: Opti
 
 /// A changed file's row: the icon theme's icon for it, its name and folder on one line.
 fn file_row(name: String, folder: Option<String>, trailing: Option<AnyElement>, cx: &App) -> gpui::Div {
-    let icon = extensions::file_icon(&name, px(14.), cx)
+    let icon = extensions::file_icon(&name, IconSize::XSmall.pixels(), cx)
         .unwrap_or_else(|| Icon::new(IconName::File).size(IconSize::XSmall).color(cx.theme().colors.subtle_foreground).into_any_element());
     row_parts(Some(icon), name, folder, true, trailing, cx)
 }
@@ -839,7 +871,7 @@ fn row_parts(leading: Option<AnyElement>, label: impl Into<SharedString>, detail
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(metrics::chrome_gap())
         .min_w_0()
         .min_h(px(24.))
         .text_size(typography::text_sm())
@@ -889,7 +921,7 @@ fn segmented_bar(segments: &[(f32, Hsla)], cx: &App) -> AnyElement {
 }
 
 fn dot(color: Hsla) -> AnyElement {
-    div().size(px(14.)).flex().items_center().justify_center().child(div().size(px(6.)).rounded_full().bg(color)).into_any_element()
+    div().size(IconSize::XSmall.pixels()).flex_none().flex().items_center().justify_center().child(div().size(metrics::space()).rounded_full().bg(color)).into_any_element()
 }
 
 fn location_of(workspace: &std::path::Path) -> (IconName, String) {
@@ -916,28 +948,52 @@ impl Render for SessionDockView {
             environment.push(self.location_row(icon, place, cx));
             for (index, folder) in self.folders.iter().enumerate() {
                 let fallback = if folder.path == info.workspace { info.branch.clone() } else { None };
-                environment.push(folder.row(index, fallback, cx));
+                environment.push(folder.row(index, fallback, &self.side_pane, cx));
             }
             if let Some(pull_request) = self.pull_request.clone() {
-                let (number, title) = (pull_request.number, pull_request.title.clone());
+                let resource = SideResource::PullRequest(pull_request.number);
                 environment.push(
-                    row(
-                        Some(IconName::GitPullRequest),
-                        pull_request.title.clone(),
-                        Some(format!("#{} · {}", pull_request.number, pull_request.head_ref)),
-                        Some(reading(pull_request.state_label(), cx)),
-                        cx,
-                    )
-                    .id("env-pull-request")
-                    .rounded(ui::metrics::radius_md())
-                    .hover(|style| style.text_color(colors.foreground))
-                    .on_click(move |_, _, cx| workbench_api::open_resource(cx, "github-pr", &number.to_string(), &format!("#{number} {title}")))
-                    .into_any_element(),
+                    ui::SidebarListItem::new("env-pull-request", pull_request.title.clone())
+                        .leading_icon(IconName::GitPullRequest)
+                        .detail(format!("#{} · {}", pull_request.number, pull_request.head_ref))
+                        .trailing(reading(pull_request.state_label(), cx))
+                        .active(resource.selected(&self.side_pane))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.with_session(cx, |session, cx| session.toggle_resource(resource.clone(), window, cx));
+                        }))
+                        .into_any_element(),
                 );
             }
         }
         if !environment.is_empty() {
             boxes.push(self.section("environment", "Environment", None, environment, &collapsed, window, cx));
+        }
+
+        if !summary.subagents.is_empty() {
+            let count = ui::Badge::new(summary.subagents.len().to_string()).into_any_element();
+            let rows = summary.subagents.iter().enumerate().map(|(index, agent)| {
+                let id = agent.id.clone();
+                let selected = matches!(&self.side_pane, Some(SidePane::Subagent(open)) if open == &id);
+                let state = match agent.state {
+                    summary::SubagentState::Running => crate::render::busy_spinner(("side-subagent-spinner", index), colors.primary),
+                    summary::SubagentState::Done => Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success).into_any_element(),
+                    _ => reading(agent.state.label(), cx),
+                };
+                let mut hint = format!("{} · {} · {}", agent.task, agent.kind, agent.state.label());
+                if let Some(duration) = &agent.duration {
+                    hint.push_str(&format!(" · {duration}"));
+                }
+                ui::SidebarListItem::new(("side-subagent", index), agent.task.clone())
+                    .leading(crate::model_vendor::agent_mark(&self.agent_id, IconSize::XSmall.pixels(), colors.muted_foreground))
+                    .active(selected)
+                    .text_tooltip(hint)
+                    .trailing(state)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_subagent(&id, cx));
+                    }))
+                    .into_any_element()
+            }).collect();
+            boxes.push(self.section("subagents", "Subagents", Some(count), rows, &collapsed, window, cx));
         }
 
         if let Some(context) = self.context.clone() {
@@ -951,25 +1007,27 @@ impl Render for SessionDockView {
             };
             let amount = (context.size > 0).then(|| format!("{} / {}", summary::format_tokens(context.used), summary::format_tokens(context.size)));
             rows.push(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .text_size(typography::text_sm())
-                    .child(div().text_color(colors.foreground).child(headline))
-                    .child(div().flex_1())
-                    .children(amount.map(|amount| div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(amount)))
+                ui::SidebarListItem::new("inspect-context", headline)
+                    .active(self.side_pane == Some(SidePane::Context))
+                    .trailing(div().flex().items_center().gap(metrics::space_sm())
+                        .children(amount.map(|value| reading(value, cx)))
+                        .child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(colors.subtle_foreground)))
+                    .text_tooltip("Inspect context")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_tool(SidePane::Context, cx));
+                    }))
                     .into_any_element(),
             );
             let total = if context.size > 0 { context.size } else { context.used.max(1) };
             let segments: Vec<(f32, Hsla)> = context.parts.iter().enumerate().map(|(index, (_, tokens))| (*tokens as f32 / total as f32, palette[index % palette.len()])).collect();
-            rows.push(div().pt(px(6.)).pb(px(8.)).child(segmented_bar(&segments, cx)).into_any_element());
+            rows.push(div().px(metrics::chrome_padding_inline()).pt(metrics::space()).pb(metrics::space_md()).child(segmented_bar(&segments, cx)).into_any_element());
             for (index, (label, tokens)) in context.parts.iter().enumerate() {
                 rows.push(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(2.))
+                        .px(metrics::chrome_padding_inline())
+                        .gap(metrics::chrome_gap())
                         .min_w_0()
                         .child(dot(palette[index % palette.len()]))
                         .child(row(None, *label, None, Some(reading(summary::format_tokens(*tokens), cx)), cx).min_h(px(22.)).flex_1())
@@ -981,7 +1039,8 @@ impl Render for SessionDockView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(2.))
+                        .px(metrics::chrome_padding_inline())
+                        .gap(metrics::chrome_gap())
                         .child(dot(colors.divider))
                         .child(row(None, "Free space", None, Some(reading(summary::format_tokens(context.size - context.used), cx)), cx).min_h(px(22.)).flex_1())
                         .into_any_element(),
@@ -990,11 +1049,12 @@ impl Render for SessionDockView {
             if let Some(cost) = &summary.cost {
                 if let Some(total) = cost.cost.as_ref() {
                     rows.push(div().h(px(6.)).into_any_element());
-                    rows.push(row(None, "Cost", None, Some(reading(summary::format_cost(total), cx)), cx).min_h(px(22.)).into_any_element());
+                    rows.push(row(None, "Cost", None, Some(reading(summary::format_cost(total), cx)), cx).px(metrics::chrome_padding_inline()).min_h(px(22.)).into_any_element());
                 }
                 if let (Some(input), Some(output)) = (cost.input_tokens, cost.output_tokens) {
                     rows.push(
                         row(None, "Read / written", None, Some(reading(format!("{} / {}", summary::format_tokens(input), summary::format_tokens(output)), cx)), cx)
+                            .px(metrics::chrome_padding_inline())
                             .min_h(px(22.))
                             .into_any_element(),
                     );
@@ -1005,7 +1065,8 @@ impl Render for SessionDockView {
                 rows.push(
                     div()
                         .flex()
-                        .pt(px(8.))
+                        .px(metrics::chrome_padding_inline())
+                        .pt(metrics::space_md())
                         .child(
                             Button::new("compact-session", "Compact session")
                                 .leading_icon(IconName::ArrowsIn)
@@ -1045,13 +1106,12 @@ impl Render for SessionDockView {
                 .unwrap_or_default();
             let path: PathBuf = change.path.clone();
             let failed = change.status == ToolStatus::Failed;
-            let open = self.changes_pane.as_ref().is_some_and(|pane| matches!(pane, crate::changes_panel::ChangesPane::File(open) if open == &change.path));
+            let open = self.side_pane.as_ref().is_some_and(|pane| matches!(pane, SidePane::Changes(ChangesPane::File(open)) if open == &change.path));
             let click = path.clone();
             change_rows.push(
                 file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, false, cx)), cx)
                     .id(("side-change", index))
-                    .px(px(4.))
-                    .mx(px(-4.))
+                    .px(metrics::chrome_padding_inline())
                     .rounded(ui::metrics::radius_md())
                     .when(failed, |this| this.text_color(colors.destructive))
                     .when(open, |this| this.bg(colors.selected).text_color(colors.foreground))
@@ -1069,6 +1129,7 @@ impl Render for SessionDockView {
             change_rows.push(
                 row(Some(IconName::GitDiff), label, None, None, cx)
                     .id("side-changes-more")
+                    .px(metrics::chrome_padding_inline())
                     .hover(|style| style.text_color(colors.foreground))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.with_session(cx, |session, cx| session.toggle_all_changes(cx));
@@ -1079,7 +1140,7 @@ impl Render for SessionDockView {
         if !change_rows.is_empty() {
             // The totals open every change in the pane beside the rail, as a row opens its own
             // file there: the sum of the rows opens what the rows open, not a tab of its own.
-            let all_open = self.changes_pane == Some(crate::changes_panel::ChangesPane::All);
+            let all_open = self.side_pane == Some(SidePane::Changes(ChangesPane::All));
             let change_reading = (!changes.files.is_empty()).then(|| {
                 div()
                     .id("side-changes-total")
@@ -1102,7 +1163,7 @@ impl Render for SessionDockView {
         if let Some(plan) = &summary.plan {
             let total = plan.entries.len();
             let streaming = summary.turn_running;
-            let mut rows = vec![div().pb(px(6.)).child(segmented_bar(&[(plan.done as f32 / total.max(1) as f32, colors.success)], cx)).into_any_element()];
+            let mut rows = vec![div().px(metrics::chrome_padding_inline()).pb(metrics::space()).child(segmented_bar(&[(plan.done as f32 / total.max(1) as f32, colors.success)], cx)).into_any_element()];
             for (index, entry) in plan.entries.iter().enumerate() {
                 let done = entry.status == PlanStatus::Completed;
                 let running = entry.status == PlanStatus::InProgress;
@@ -1119,12 +1180,13 @@ impl Render for SessionDockView {
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(8.))
+                        .px(metrics::chrome_padding_inline())
+                        .gap(metrics::chrome_gap())
                         .min_w_0()
                         .py(px(2.))
                         .text_size(typography::text_sm())
                         .text_color(if done { colors.subtle_foreground } else if running { colors.foreground } else { colors.muted_foreground })
-                        .child(div().mt(px(2.)).flex().flex_none().size(px(14.)).items_center().justify_center().child(mark))
+                        .child(div().mt(metrics::space_xs()).flex().flex_none().size(IconSize::XSmall.pixels()).items_center().justify_center().child(mark))
                         .child(div().flex_1().min_w_0().child(entry.content.clone()))
                         .into_any_element(),
                 );
@@ -1132,33 +1194,73 @@ impl Render for SessionDockView {
             boxes.push(self.section("plan", "Plan", Some(reading(format!("{} of {total} done", plan.done), cx)), rows, &collapsed, window, cx));
         }
 
-        let mut running_rows: Vec<AnyElement> = Vec::new();
-        for (index, url) in summary.servers.iter().enumerate() {
-            let label = url.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string();
-            let url = url.clone();
-            running_rows.push(
-                div()
-                    .id(("side-server", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .rounded(ui::metrics::radius_md())
-                    .hover(|style| style.bg(colors.accent))
-                    .child(dot(colors.success))
-                    .child(row(None, label, None, Some(Icon::new(IconName::Globe).size(IconSize::XSmall).color(colors.subtle_foreground).into_any_element()), cx).flex_1())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let url = url.clone();
-                        this.with_session(cx, |_, cx| cx.emit(crate::SessionViewEvent::OpenBrowser(Some(url))));
-                    }))
-                    .into_any_element(),
-            );
+        let mut running_rows = Vec::new();
+        if crate::render::terminal_enabled(cx) {
+            if self.terminals.is_empty() {
+                running_rows.push(ui::SidebarListItem::new("session-terminal", "Terminal")
+                    .leading_icon(IconName::TerminalWindow)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.with_session(cx, |session, cx| session.new_session_terminal(None, window, cx));
+                    })).into_any_element());
+            }
+            for &id in &self.terminals {
+                running_rows.push(ui::SidebarListItem::new(("session-terminal", id), format!("Terminal {id}"))
+                    .leading_icon(IconName::TerminalWindow)
+                    .active(self.side_pane == Some(SidePane::Terminal(id)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_terminal(id, window, cx));
+                    })).into_any_element());
+            }
         }
-        for command in &summary.running {
-            let short: String = command.command.lines().next().unwrap_or_default().chars().take(60).collect();
-            running_rows.push(div().flex().items_center().gap(px(2.)).child(dot(colors.success)).child(row(None, short, None, None, cx).flex_1()).into_any_element());
+        let mut recent = 0;
+        for (index, command) in summary.commands.iter().enumerate() {
+            let id = command.tool_call_id.clone();
+            let active = self.side_pane == Some(SidePane::Command(id.clone()));
+            if !command.status.is_running() {
+                recent += 1;
+                if recent > 3 && !active {
+                    continue;
+                }
+            }
+            let (label, icon, color) = crate::session_tools::command_status(command.status, &colors);
+            let mut short = crate::shell_command::first_line(&command.command).to_owned();
+            if let Some(root) = self.selected.first().and_then(|root| root.to_str()).filter(|root| !root.is_empty()) {
+                short = short.replace(&format!("{root}/"), "");
+            }
+            if short.chars().count() > 34 {
+                let end = short.chars().rev().take(10).collect::<Vec<_>>();
+                short = format!("{}…{}", short.chars().take(21).collect::<String>(), end.into_iter().rev().collect::<String>());
+            }
+            running_rows.push(ui::SidebarListItem::new(("session-command", index), short)
+                .leading(Icon::new(icon).size(IconSize::XSmall).color(color))
+                .text_tooltip(format!("{label} · {}", command.command))
+                .active(active)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.with_session(cx, |session, cx| session.toggle_tool(SidePane::Command(id.clone()), cx));
+                })).into_any_element());
         }
         if !running_rows.is_empty() {
-            boxes.push(self.section("running", "Running", None, running_rows, &collapsed, window, cx));
+            let add = crate::render::terminal_enabled(cx).then(|| Button::icon("new-session-terminal", IconName::Plus)
+                .size(ButtonSize::XSmall)
+                .tooltip("New terminal")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.with_session(cx, |session, cx| session.new_session_terminal(None, window, cx));
+                })).into_any_element());
+            boxes.push(self.section("running", "Running", add, running_rows, &collapsed, window, cx));
+        }
+        if !summary.servers.is_empty() {
+            let rows = summary.servers.iter().enumerate().map(|(index, url)| {
+                let resource = SideResource::Server(url.clone());
+                ui::SidebarListItem::new(("side-server", index), resource.title())
+                    .leading(dot(colors.success))
+                    .trailing(Icon::new(IconName::Globe).size(IconSize::XSmall).color(colors.subtle_foreground))
+                    .active(resource.selected(&self.side_pane))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.with_session(cx, |session, cx| session.toggle_resource(resource.clone(), window, cx));
+                    })).into_any_element()
+            }).collect();
+            boxes.push(self.section("servers", "Dev servers", None, rows, &collapsed, window, cx));
         }
 
         let connectors = connectors(cx);
@@ -1168,6 +1270,7 @@ impl Render for SessionDockView {
                 .map(|name| {
                     let skipped = self.skipped_mcp.contains(name);
                     row(Some(IconName::PlugsConnected), name.clone(), skipped.then(|| "This agent cannot use it".to_string()), None, cx)
+                        .px(metrics::chrome_padding_inline())
                         .when(skipped, |this| this.text_color(colors.subtle_foreground))
                         .into_any_element()
                 })
@@ -1211,5 +1314,137 @@ impl Render for SessionDockView {
             .text_size(typography::text_sm())
             .text_color(colors.foreground)
             .children(sections)
+    }
+}
+
+impl SessionView {
+    pub(crate) fn render_context_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::mentions::Attachment;
+        let colors = cx.theme().colors.clone();
+        let header = self.tools_header("Context", cx);
+        let summary = self.summary();
+        let mut body = div().flex().flex_col().min_w_0().p(metrics::space_xl()).gap(metrics::space_md()).text_color(colors.foreground);
+        let heading = |title: &'static str| div().mt(metrics::space_md()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(title);
+        if let Some(context) = ContextState::of(self, &summary) {
+            let mut usage = summary::format_token_count(context.used);
+            if context.size > 0 {
+                usage.push_str(&format!(" / {}", summary::format_token_count(context.size)));
+            }
+            body = body.child(div().font_weight(typography::MEDIUM).child(format!("{usage} tokens")))
+                .child(reading(if context.estimated { "Estimated from this conversation" } else { "Reported usage · category sizes are estimates" }, cx));
+            let palette = [colors.primary, colors.merged, colors.warning, colors.success, colors.info];
+            let total = context.size.max(context.used).max(1);
+            let parts = context.parts.iter().enumerate().map(|(i, (_, tokens))| (*tokens as f32 / total as f32, palette[i % palette.len()])).collect::<Vec<_>>();
+            body = body.child(segmented_bar(&parts, cx));
+            for (i, (label, tokens)) in context.parts.iter().enumerate() {
+                body = body.child(div().flex().items_center().gap(metrics::space_md()).child(dot(parts[i].1))
+                    .child(row(None, *label, None, Some(reading(summary::format_token_count(*tokens), cx)), cx).flex_1()));
+            }
+            if context.size > context.used {
+                body = body.child(row(None, "Free space", None, Some(reading(summary::format_token_count(context.size - context.used), cx)), cx));
+            }
+            if context.can_compact {
+                body = body.child(Button::new("inspect-compact", "Compact session").size(ButtonSize::Small).leading_icon(IconName::ArrowsIn)
+                    .disabled(context.running).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if builtin::is_builtin(&this.info.agent) {
+                            this.compact(cx);
+                        } else {
+                            this.send("/compact".into(), cx);
+                        }
+                    })));
+            }
+        }
+        let mut largest = self.transcript.entries.iter().enumerate()
+            .filter(|(_, entry)| matches!(entry, Entry::ToolCall(_) | Entry::User(_) | Entry::Agent(_)))
+            .map(|(index, entry)| (entry_tokens(entry), index)).filter(|(tokens, _)| *tokens > 0).collect::<Vec<_>>();
+        largest.sort_unstable_by(|a, b| b.cmp(a));
+        if !largest.is_empty() {
+            body = body.child(heading("Largest transcript entries · estimated tokens"));
+        }
+        for (tokens, index) in largest.into_iter().take(5) {
+            let entry = &self.transcript.entries[index];
+            let (icon, label) = match entry {
+                Entry::ToolCall(call) => (IconName::Stack, call.title.as_str()),
+                Entry::User(message) => (IconName::ChatBubbleText, message.text.as_str()),
+                Entry::Agent(message) => (IconName::Text, message.text.as_str()),
+                _ => continue,
+            };
+            let label = label.lines().find(|line| !line.trim().is_empty()).unwrap_or("Message").chars().take(120).collect::<String>();
+            body = body.child(ui::SidebarListItem::new(("context-entry", index), label)
+                .in_content().leading_icon(icon).trailing(reading(summary::format_token_count(tokens), cx))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let Some(entry) = this.transcript.entries.get(index) else { return };
+                    let id = match entry {
+                        Entry::ToolCall(call) => Some(call.id.clone()),
+                        _ => None,
+                    };
+                    let target = if let Some(run) = this.activity_run_at(index) {
+                        if !this.group_open(&run) {
+                            this.toggle_group(run.clone(), cx);
+                        }
+                        run.start
+                    } else {
+                        index
+                    };
+                    if this.side_wide == Some(false) {
+                        this.set_side_pane(None, cx);
+                    }
+                    if let Some(id) = id {
+                        this.expand_step(&id, cx);
+                    }
+                    this.list.scroll_to_reveal_item(target);
+                    cx.notify();
+                })));
+        }
+        let enabled = connectors(cx).into_iter().filter(|name| !self.skipped_mcp.contains(name)).collect::<Vec<_>>();
+        if !enabled.is_empty() {
+            body = body.child(heading("Enabled MCP servers")).child(enabled.join(", "));
+        }
+        if let Some((_, rules)) = &self.rules_budget && !rules.trim().is_empty() {
+            body = body.child(heading("Project rules")).child(div().text_color(colors.muted_foreground).child(rules.clone()));
+        }
+        if !self.attachments.is_empty() {
+            body = body.child(heading("Next message"));
+            for (index, attachment) in self.attachments.iter().enumerate() {
+                let mut line = div().flex().items_center().gap(metrics::space_sm())
+                    .child(div().flex_1().min_w_0().truncate().child(attachment.label()));
+                if let Attachment::File(path) = attachment {
+                    let path = path.clone();
+                    let pinned = self.tools.pinned.contains(&path);
+                    line = line.child(Button::icon(("pin-context", index), if pinned { IconName::PinSlash } else { IconName::Pin })
+                        .size(ButtonSize::XSmall).active(pinned).tooltip(if pinned { "Unpin file" } else { "Include in future messages" })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if !this.tools.pinned.remove(&path) {
+                                this.tools.pinned.insert(path.clone());
+                            }
+                            cx.notify();
+                        })));
+                }
+                body = body.child(line.child(Button::icon(("remove-context", index), IconName::X).size(ButtonSize::XSmall).tooltip("Remove attachment")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_attachment(index, cx)))));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let files = self.transcript.entries.iter().rev().filter_map(|entry| match entry {
+            Entry::User(message) => Some(message.attachments.iter()),
+            _ => None,
+        }).flatten().chain(summary.files.iter()).chain(summary.changes.files.iter().map(|file| &file.path));
+        for file in files {
+            let path = self.info.cwd.as_ref().map_or_else(|| file.clone(), |root| root.join(file));
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if seen.len() == 1 {
+                body = body.child(heading("Files referenced in this session"));
+            }
+            let label = self.info.cwd.as_ref().and_then(|root| path.strip_prefix(root).ok()).unwrap_or(&path).display().to_string();
+            let attached = self.attachments.contains(&Attachment::File(path.clone()));
+            body = body.child(div().flex().items_center().gap(metrics::space_sm())
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(Button::icon(("attach-context", seen.len()), if attached { IconName::CheckCircle } else { IconName::Paperclip })
+                    .size(ButtonSize::XSmall).disabled(attached).tooltip("Attach to next message")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.attach_paths(vec![path.clone()], cx)))));
+        }
+        self.tool_body(header, body, cx)
     }
 }

@@ -202,8 +202,8 @@ pub(crate) struct DevServerWatch {
     considered: HashSet<String>,
     /// Long-running commands whose port is being looked for.
     probed: HashSet<String>,
-    /// The server found answering last.
-    pub live: Option<String>,
+    pub live: Vec<String>,
+    pub sources: HashMap<String, crate::changes_panel::SidePane>,
     scan: Option<Task<()>>,
     tasks: Vec<Task<()>>,
     liveness: Option<Task<()>>,
@@ -262,30 +262,35 @@ impl SessionView {
                 continue;
             }
             self.dev_servers.scanned.insert(call.id.clone(), text.len());
-            found.extend(extract_local_server_urls(&text));
+            found.extend(extract_local_server_urls(&text).into_iter().map(|url| (url, call.id.clone())));
         }
-        for url in found {
-            self.consider_dev_server(url, cx);
+        for (id, text) in self.terminal_logs(cx) {
+            for url in extract_local_server_urls(&text) {
+                self.consider_dev_server(url, Some(crate::changes_panel::SidePane::Terminal(id)), cx);
+            }
+        }
+        for (url, id) in found {
+            self.consider_dev_server(url, Some(crate::changes_panel::SidePane::Command(id)), cx);
         }
         for (id, command) in long_running {
-            self.dev_servers.probed.insert(id);
-            self.probe_command_port(command, cx);
+            self.dev_servers.probed.insert(id.clone());
+            self.probe_command_port(id, command, cx);
         }
     }
 
     /// A long-running command printed no address yet: tries the port it names, else common ones.
-    fn probe_command_port(&mut self, command: String, cx: &mut Context<Self>) {
+    fn probe_command_port(&mut self, id: String, command: String, cx: &mut Context<Self>) {
         let ports: Vec<u16> = command_port(&command).map_or_else(|| COMMON_DEV_PORTS.to_vec(), |port| vec![port]);
         let task = cx.spawn(async move |this, cx| {
             for delay in PORT_PROBE_DELAYS {
                 cx.background_executor().timer(delay).await;
-                if this.read_with(cx, |this, _| this.dev_servers.live.is_some()).unwrap_or(true) {
+                if this.read_with(cx, |this, _| !this.dev_servers.live.is_empty() && ports.len() > 1).unwrap_or(true) {
                     return;
                 }
                 let ports = ports.clone();
                 let open = cx.background_spawn(async move { ports.into_iter().find(|port| is_reachable(&format!("http://localhost:{port}/"))) }).await;
                 if let Some(port) = open {
-                    this.update(cx, |this, cx| this.consider_dev_server(format!("http://localhost:{port}/"), cx)).ok();
+                    this.update(cx, |this, cx| this.consider_dev_server(format!("http://localhost:{port}/"), Some(crate::changes_panel::SidePane::Command(id.clone())), cx)).ok();
                     return;
                 }
             }
@@ -295,9 +300,12 @@ impl SessionView {
 
     /// Checks `url` until it answers, then marks it live and opens the browser for the session's
     /// first server.
-    fn consider_dev_server(&mut self, url: String, cx: &mut Context<Self>) {
-        if !self.dev_servers.considered.insert(url.clone()) {
+    fn consider_dev_server(&mut self, url: String, source: Option<crate::changes_panel::SidePane>, cx: &mut Context<Self>) {
+        if self.dev_servers.considered.len() >= 8 || !self.dev_servers.considered.insert(url.clone()) {
             return;
+        }
+        if let Some(source) = source {
+            self.dev_servers.sources.insert(url.clone(), source);
         }
         let task = cx.spawn(async move |this, cx| {
             let mut answered = false;
@@ -312,12 +320,16 @@ impl SessionView {
                 }
             }
             if !answered {
-                this.update(cx, |this, _| this.dev_servers.considered.remove(&url)).ok();
+                this.update(cx, |this, _| {
+                    this.dev_servers.considered.remove(&url);
+                    this.dev_servers.sources.remove(&url);
+                }).ok();
                 return;
             }
             let open = this
                 .update(cx, |this, cx| {
-                    this.dev_servers.live = Some(url.clone());
+                    this.dev_servers.live.insert(0, url.clone());
+                    cx.notify();
                     this.watch_live_server(cx);
                     !this.transcript.browser_auto_opened
                 })
@@ -328,6 +340,7 @@ impl SessionView {
                 }
             }
             this.update(cx, |this, cx| {
+                if !this.dev_servers.live.contains(&url) { return; }
                 let open = open && !this.transcript.browser_auto_opened;
                 if open {
                     this.transcript.browser_auto_opened = true;
@@ -348,29 +361,37 @@ impl SessionView {
         self.dev_servers.liveness = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(LIVENESS_INTERVAL).await;
-                let Ok(Some(url)) = this.read_with(cx, |this, _| this.dev_servers.live.clone()) else { return };
-                let probe = url.clone();
-                if cx.background_spawn(async move { is_reachable(&probe) }).await {
+                let Ok(urls) = this.read_with(cx, |this, _| this.dev_servers.live.clone()) else { return };
+                let stopped = cx.background_spawn(async move {
+                    urls.into_iter().filter(|url| !is_reachable(url)).collect::<Vec<_>>()
+                }).await;
+                if stopped.is_empty() {
                     continue;
                 }
-                this.update(cx, |this, cx| {
-                    if this.dev_servers.live.as_deref() == Some(url.as_str()) {
-                        this.dev_servers.live = None;
+                let keep_watching = this.update(cx, |this, cx| {
+                    for url in stopped {
+                        this.dev_servers.live.retain(|item| *item != url);
                         this.dev_servers.considered.remove(&url);
-                        this.dev_servers.liveness = None;
-                        cx.emit(SessionViewEvent::DevServerStopped(url.clone()));
-                        cx.notify();
+                        this.dev_servers.sources.remove(&url);
+                        cx.emit(SessionViewEvent::DevServerStopped(url));
                     }
-                })
-                .ok();
-                return;
+                    cx.notify();
+                    if this.dev_servers.live.is_empty() {
+                        this.dev_servers.liveness = None;
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(keep_watching, Ok(true)) {
+                    return;
+                }
             }
         }));
     }
 
     /// The dev server the session's commands started, while it answers.
     pub fn live_dev_server(&self) -> Option<&str> {
-        self.dev_servers.live.as_deref()
+        self.dev_servers.live.first().map(String::as_str)
     }
 }
 

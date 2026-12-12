@@ -50,7 +50,7 @@ pub enum BrowserPageEvent {
 }
 
 pub struct BrowserPage {
-    id: String,
+    id: Option<String>,
     state: PageState,
     zoom: f64,
     host: HostRef,
@@ -115,6 +115,14 @@ impl BrowserPage {
         let saved = pages::with_store(|store| store.get(&id).cloned()).unwrap_or_default();
         let url = if saved.url.is_empty() { crate::address::BLANK_PAGE_URL.to_string() } else { saved.url };
         let zoom = saved.zoom.unwrap_or(1.0);
+        Self::build(Some(id), url, zoom, window, cx).with_pending_dialog(window, cx)
+    }
+
+    pub fn embedded(url: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(None, url, 1.0, window, cx)
+    }
+
+    fn build(id: Option<String>, url: String, zoom: f64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (events, mut receiver) = mpsc::unbounded();
         let host = Host::new(events, zoom);
         {
@@ -176,13 +184,12 @@ impl BrowserPage {
             profile: PageProfile::default(),
             _subscriptions: vec![address_events, focus_blank],
         }
-        .with_pending_dialog(window, cx)
     }
 
     fn with_pending_dialog(self, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let open = OPEN_ON_SHOW.with(|pending| {
             let mut pending = pending.borrow_mut();
-            if pending.as_ref().is_some_and(|(_, id)| *id == self.id) { pending.take().map(|(open, _)| open) } else { None }
+            if pending.as_ref().is_some_and(|(_, id)| Some(id) == self.id.as_ref()) { pending.take().map(|(open, _)| open) } else { None }
         });
         #[cfg(all(debug_assertions, feature = "webview", any(target_os = "macos", target_os = "windows")))]
         if let Ok(kind) = std::env::var("ATHAS_SNAPSHOT_PASSKEY") {
@@ -298,9 +305,10 @@ impl BrowserPage {
     }
 
     fn remember(&self) {
+        let Some(id) = &self.id else { return };
         let (url, zoom) = (self.state.url.clone(), self.zoom);
         pages::with_store(|store| {
-            store.update(&self.id, |page| {
+            store.update(id, |page| {
                 page.url = url;
                 page.zoom = (zoom != 1.0).then_some(zoom);
             })
@@ -314,7 +322,9 @@ impl BrowserPage {
         }
         if changed.name {
             let name = self.state.tab_name();
-            workbench_api::rename_resource(cx, crate::BROWSER_KIND, &self.id, &name);
+            if let Some(id) = &self.id {
+                workbench_api::rename_resource(cx, crate::BROWSER_KIND, id, &name);
+            }
             cx.emit(BrowserPageEvent::TitleChanged(name));
         }
         cx.notify();

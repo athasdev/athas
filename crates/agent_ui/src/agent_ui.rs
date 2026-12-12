@@ -83,16 +83,23 @@ pub mod pull_request;
 mod quote;
 mod render;
 mod changes_panel;
+mod session_tools;
 pub mod review;
 mod selection;
 pub mod session_commands;
 pub mod shell_command;
 mod session_input;
 mod session_view;
+mod session_connection;
+#[cfg(not(target_family = "wasm"))]
+mod native_cli;
+#[cfg(not(target_family = "wasm"))]
+mod native_questions;
 pub mod memory;
 mod resources;
 pub mod skills;
 pub mod stop_notice;
+mod subagent_panel;
 pub mod summary;
 pub mod tab_completion;
 pub mod team_context;
@@ -136,6 +143,7 @@ pub enum SessionViewEvent {
     AgentChanged(String),
     /// Something happened in the session: a message arrived or was sent.
     Activity,
+    TurnCompleted,
     /// Open a file the agent touched, in the session's tabs.
     OpenFile(PathBuf),
     ChooseProjects(Vec<PathBuf>),
@@ -144,8 +152,6 @@ pub enum SessionViewEvent {
     DevServer { url: String, open: bool },
     /// The dev server at this address stopped answering.
     DevServerStopped(String),
-    /// Open a page (a dev server the session runs, or a blank one) in a browser tab.
-    OpenBrowser(Option<String>),
     /// Start a session of this one's history up to and including a reply, so the conversation
     /// can go another way from there without losing this one. The transcript is the fork's own
     /// copy, already cut.

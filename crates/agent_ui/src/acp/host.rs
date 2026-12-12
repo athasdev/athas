@@ -127,6 +127,13 @@ impl LocalHost {
         self.sandbox.lock().unwrap_or_else(|p| p.into_inner()).get(session).map(|runtime| runtime.provider().to_string())
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn stop_session_terminal(&self, session: &str, id: &str) {
+        if let Ok(terminal) = self.terminal(id) && terminal.session == session {
+            terminal.kill();
+        }
+    }
+
     fn terminal(&self, id: &str) -> Result<Arc<TerminalState>, RpcError> {
         self.terminals
             .lock()

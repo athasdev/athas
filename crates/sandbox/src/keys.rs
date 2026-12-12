@@ -29,10 +29,16 @@ pub fn store(provider: &str, key: &str) -> Result<(), String> {
 /// The key for `provider`, or `None` when there is none. A keychain that refuses is `None` too:
 /// to the caller there is no key either way.
 pub fn get(provider: &str) -> Option<String> {
+    read(provider).ok().flatten()
+}
+
+pub fn read(provider: &str) -> crate::Result<Option<String>> {
     if !allowed() {
-        return None;
+        return Ok(None);
     }
-    secure_storage::get_secret(SERVICE, &entry(provider)).ok().flatten().filter(|key| !key.trim().is_empty())
+    secure_storage::get_secret_checked(SERVICE, &entry(provider))
+        .map(|value| value.filter(|key| !key.trim().is_empty()))
+        .map_err(|_| crate::Error::auth("Couldn’t read the API key. Allow keychain access and try again."))
 }
 
 pub fn clear(provider: &str) -> Result<(), String> {

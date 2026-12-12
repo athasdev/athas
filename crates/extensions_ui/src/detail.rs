@@ -189,6 +189,23 @@ fn render_actions(
     }
 
     if !status.installed {
+        if let Some(native) = entry.native_agent() {
+            let guide = native.guide;
+            return row
+                .child(Button::new("native-install-guide", "Installation guide")
+                    .variant(ButtonVariant::Accent)
+                    .size(ButtonSize::Small)
+                    .on_click(move |_: &ClickEvent, _, cx| cx.open_outbound(guide)))
+                .child(Button::new("native-detect", "Check again")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Small)
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        if let Some(refresh) = cx.try_global::<extensions::AgentHost>().map(|host| host.refresh.clone()) {
+                            refresh(cx);
+                        }
+                    }))
+                .into_any_element();
+        }
         if let Some(reason) = &status.unavailable {
             return row.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(reason.clone())).into_any_element();
         }
@@ -265,10 +282,12 @@ fn render_actions(
         // A sandbox provider is installed the moment its manifest is: the provider itself is
         // built into Athas. What is still missing is the key, so that is the action an installed
         // one offers. Making the key is a trip to the provider's dashboard.
-        if let Some(url) = manifest.sandbox_providers().find_map(|provider| provider.api_key_url.clone()) {
+        if let Some((provider, url)) = manifest.sandbox_providers().find_map(|provider| Some((provider, provider.api_key_url.clone()?))) {
+            let signed_in = crate::sandbox_actions::has_actions(&provider.id) && extensions::sandboxes::SandboxInventory::get(&provider.id, cx).is_some_and(|account| account.masked_key.is_some());
+            let (label, icon) = if signed_in { ("Boat dashboard", IconName::OpenExternal) } else { ("Get a Key", IconName::Key) };
             actions.push(
-                Button::new("extension-sandbox-key", "Get a Key")
-                    .leading_icon(IconName::Key)
+                Button::new("extension-sandbox-key", label)
+                    .leading_icon(icon)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Small)
                     .on_click(move |_: &ClickEvent, _, cx| cx.open_outbound(&url))
@@ -424,7 +443,9 @@ fn render_sandbox_keys(
     let rows = providers.into_iter().enumerate().map(|(index, provider)| {
         let id = provider.id.clone();
         let editing = view.editing_key() == Some(id.as_str());
-        let saved = view.sandbox_key(&id);
+        let account = extensions::sandboxes::SandboxInventory::get(&id, cx);
+        let saved = account.as_ref().map(|account| account.masked_key.clone());
+        let unavailable = account.as_ref().is_some_and(|account| account.key_unavailable());
         #[cfg(not(target_family = "wasm"))]
         let signs_in = sandbox::providers::signs_in(&id);
         #[cfg(target_family = "wasm")]
@@ -438,6 +459,8 @@ fn render_sandbox_keys(
             _ if view.checking_key() => format!("Checking the key with {}…", provider.name).into(),
             _ if editing => "The key is kept in this computer's keychain, never in settings.".into(),
             Some(Some(mask)) => format!("Saved in the keychain · {mask}").into(),
+            Some(None) if unavailable => "Couldn’t read the API key. Allow keychain access and try again.".into(),
+            Some(None) if signs_in => "Sign in to create and manage Linux sandboxes here.".into(),
             Some(None) => "Not set. Athas cannot reach this provider without it.".into(),
             None => "Checking the keychain…".into(),
         };
@@ -477,6 +500,14 @@ fn render_sandbox_keys(
                         .size(ButtonSize::Small)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_sign_in(cx))),
                 )
+                .into_any_element()
+        } else if unavailable {
+            let provider = id.clone();
+            Button::new(("sandbox-retry-key", index), "Retry")
+                .leading_icon(IconName::ArrowClockwise)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.refresh_sandboxes(&provider, cx)))
                 .into_any_element()
         } else {
             let has_key = matches!(saved, Some(Some(_)));
@@ -592,10 +623,10 @@ fn render_running_sandboxes(
     let needs_key = sandbox::providers::auth(&id) == Some(sandbox::providers::Auth::ApiKey);
     #[cfg(target_family = "wasm")]
     let needs_key = true;
-    if needs_key && view.sandbox_key(&id).flatten().is_none() {
+    let account = extensions::sandboxes::SandboxInventory::get(&id, cx);
+    if needs_key && account.as_ref().is_none_or(|account| account.masked_key.is_none()) {
         return None;
     }
-    let listed = view.provider_sandboxes(&id)?;
     let line = |content: AnyElement| {
         div()
             .flex()
@@ -611,19 +642,50 @@ fn render_running_sandboxes(
     };
     let has_actions = crate::sandbox_actions::has_actions(&id);
     // What the last action came to, above the rows it was about.
-    let notice = view.sandbox_notice().map(|(message, failed)| {
+    let notice = view.sandbox_notice().filter(|_| has_actions).map(|(message, failed)| {
         line(div().text_color(if *failed { colors.destructive } else { colors.muted_foreground }).child(message.clone()).into_any_element()).into_any_element()
     });
-    if listed.is_empty() {
-        return Some(
-            div()
-                .flex()
-                .flex_col()
-                .children(notice)
-                .child(line(div().text_color(colors.muted_foreground).child("No sandboxes right now.").into_any_element()))
-                .into_any_element(),
-        );
-    }
+    let section = div().flex().flex_col().children(notice);
+    let listed = match account.as_ref().map(|account| account.listed.as_deref()) {
+        Some(Ok(listed)) => listed,
+        result => {
+            let message = match result {
+                Some(Err(error)) => format!("Couldn’t load sandboxes. {error}"),
+                _ => "Loading sandboxes…".to_string(),
+            };
+            return Some(section.child(line(div().text_color(colors.muted_foreground).child(message).into_any_element())).into_any_element());
+        }
+    };
+    let section = if !status.enabled {
+        section.child(line(div().text_color(colors.muted_foreground).child(format!("Enable {} to use it in a chat.", provider.name)).into_any_element()))
+    } else if has_actions {
+        use crate::sandbox_actions::PromptKind;
+        if let Some(prompt) = view.sandbox_prompt().filter(|prompt| prompt.kind == PromptKind::Create) {
+            section.child(crate::sandbox_actions::render_prompt(view, prompt, colors, cx))
+        } else {
+            let create = Button::new("boat-new-sandbox", view.sandbox_busy("").unwrap_or_else(|| "New sandbox".into()))
+                .leading_icon(IconName::Plus)
+                .variant(ButtonVariant::Accent)
+                .size(ButtonSize::Small)
+                .disabled(view.sandbox_busy("").is_some())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.ask("", PromptKind::Create, window, cx)));
+            if listed.is_empty() {
+                let empty = ui::EmptyState::new("No Boat sandboxes yet")
+                    .message("Create a Linux sandbox here. Open its terminal or select it from the environment menu in a new chat under Sandboxes → Boat.")
+                    .action(create);
+                section.child(div().flex().justify_center().py(metrics::space_lg()).child(empty))
+            } else {
+                let hint = div().flex_1().min_w_0().text_color(colors.muted_foreground)
+                    .child("In a new chat, open the environment menu and choose Sandboxes → Boat.");
+                section.child(line(hint.into_any_element()).child(create))
+            }
+        }
+    } else if listed.is_empty() {
+        let hint = format!("In a new chat, open the environment menu and choose Sandboxes → {} → New sandbox.", provider.name);
+        section.child(line(div().text_color(colors.muted_foreground).child(hint).into_any_element()))
+    } else {
+        section
+    };
     let rows = listed.iter().enumerate().flat_map(|(index, sandbox)| {
         let stop_id = sandbox.id.clone();
         let provider_id = id.clone();
@@ -705,7 +767,7 @@ fn render_running_sandboxes(
             .map(|prompt| crate::sandbox_actions::render_prompt(view, &prompt, colors, cx));
         std::iter::once(row).chain(prompt).collect::<Vec<_>>()
     });
-    Some(div().flex().flex_col().children(notice).children(rows).into_any_element())
+    Some(section.children(rows).into_any_element())
 }
 
 /// `archived` as a row says it: `Archived`.
@@ -739,7 +801,7 @@ fn render_saved_snapshots(view: &ExtensionsView, entry: &CatalogEntry, colors: &
             line(
                 div()
                     .text_color(colors.muted_foreground)
-                    .child("None yet. Save Snapshot in a sandbox's menu keeps its disk under a name.")
+                    .child("Choose Save Snapshot from a sandbox’s ⋯ menu to keep a copy of its disk.")
                     .into_any_element(),
             )
             .into_any_element(),
@@ -937,7 +999,7 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
             .and_then(|value| value.as_str())
             .map(|package| format!("Catalog package · {package}"));
         items.push(item(
-            "ACP agent",
+            if entry.native_agent().is_some() { "Native agent" } else { "ACP agent" },
             div().flex().flex_col().gap(px(2.)).child(agent.name.clone()).child(mono(agent.binary_name.clone(), colors)),
             install.map(Into::into),
             colors,

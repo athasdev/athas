@@ -68,6 +68,31 @@ jobs:
       - name: Check the workspace
         run: cargo check --workspace --all-targets --locked
 
+      - name: Test native agent discovery and protocols
+        run: |
+          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p extensions -p extensions_ui --lib -- native_
+
+  windows-agents:
+    name: Test native agents (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui-ci-windows-agents
+
+      - name: Test native agent discovery and protocols
+        shell: bash
+        run: |
+          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p extensions -p extensions_ui --lib -- native_
+
   wasm:
     name: Check the web build (wasm)
     runs-on: ubuntu-latest

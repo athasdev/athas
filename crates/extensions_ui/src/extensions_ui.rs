@@ -12,6 +12,7 @@ mod tool_watch;
 pub mod ui_extensions;
 mod widgets;
 
+use extensions::sandboxes::{Account, SandboxInventory};
 use extensions::{CatalogEntry, CatalogSource, ExtensionKind, ExtensionStatus, Extensions};
 use ui::scale::px;
 use gpui::{
@@ -128,10 +129,6 @@ pub struct ExtensionsView {
     page_scroll: Option<ScrollHandle>,
     /// The catalog size the search placeholder was written for.
     placeholder_total: Option<usize>,
-    /// What the keychain holds for each sandbox provider whose page has been opened, masked.
-    /// `None` is "asked, and there is none"; a missing entry is "not asked yet", so `render`
-    /// never has to go to the keychain itself.
-    sandbox_keys: std::collections::HashMap<String, Option<SharedString>>,
     /// The provider whose key is being typed, if any.
     editing_key: Option<String>,
     key_input: gpui::Entity<TextInput>,
@@ -152,13 +149,11 @@ pub struct ExtensionsView {
     sandbox_prompt: Option<sandbox_actions::Prompt>,
     prompt_input: gpui::Entity<TextInput>,
     /// The sandbox (or snapshot) an action is running on, and what the row says meanwhile.
-    sandbox_busy: Option<(String, SharedString)>,
+    sandbox_busy: std::collections::HashMap<String, SharedString>,
     /// What the last action came to; `true` when it failed.
     sandbox_notice: Option<(SharedString, bool)>,
     /// The provider's saved snapshots, once asked.
     saved_snapshots: Option<Vec<sandbox_actions::SnapshotRow>>,
-    /// What each provider says the account has, once a key has been checked.
-    sandboxes: std::collections::HashMap<String, Vec<sandbox::Listed>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,7 +173,27 @@ impl ExtensionsView {
                 .appearance(InputAppearance::Search)
                 .leading_icon(IconName::Search)
         });
+        #[cfg(not(target_family = "wasm"))]
+        let mut last_boat = std::rc::Weak::new();
         let mut subscriptions = vec![
+            cx.observe_global::<SandboxInventory>(move |this, cx| {
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(account) = SandboxInventory::get(sandbox::boat::ID, cx)
+                    && !last_boat.ptr_eq(&std::rc::Rc::downgrade(&account))
+                    && this.selected.as_ref().and_then(|id| extensions::get(cx).entry(id))
+                        .is_some_and(|entry| entry.manifest.sandbox_providers().any(|provider| sandbox_actions::has_actions(&provider.id)))
+                {
+                    last_boat = std::rc::Rc::downgrade(&account);
+                    if account.masked_key.is_some() {
+                        this.refresh_snapshots(cx);
+                    } else {
+                        this.saved_snapshots = None;
+                    }
+                }
+                #[cfg(target_family = "wasm")]
+                let _ = this;
+                cx.notify();
+            }),
             cx.observe_global::<ui_extensions::UiExtensions>(|_, cx| cx.notify()),
             cx.subscribe(&search, |this, input, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed(_) => {
@@ -210,8 +225,6 @@ impl ExtensionsView {
             focus_handle: cx.focus_handle(),
             search,
             key_input,
-            sandbox_keys: std::collections::HashMap::new(),
-            sandboxes: std::collections::HashMap::new(),
             key_error: None,
             checking_key: false,
             signing_in: None,
@@ -220,7 +233,7 @@ impl ExtensionsView {
             confirm: None,
             sandbox_prompt: None,
             prompt_input,
-            sandbox_busy: None,
+            sandbox_busy: Default::default(),
             sandbox_notice: None,
             saved_snapshots: None,
             editing_key: None,
@@ -262,7 +275,10 @@ impl ExtensionsView {
         let Some(entry) = extensions::get(cx).entry(id) else { return };
         self.selected = Some(id.to_string());
         self.editing_key = None;
-        self.load_sandbox_keys(&entry, cx);
+        #[cfg(not(target_family = "wasm"))]
+        for provider in entry.manifest.sandbox_providers() {
+            SandboxInventory::refresh(&provider.id, false, cx);
+        }
         self.page_scroll.as_ref().unwrap_or(&self.detail_scroll).set_offset(Default::default());
         extensions::refresh_tool_status(id, cx).detach();
         cx.emit(ExtensionsViewEvent::TitleChanged(entry.manifest.display_name.clone().into()));
@@ -307,59 +323,6 @@ impl ExtensionsView {
     fn on_focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.back(cx);
         self.search.update(cx, |input, cx| input.focus(window, cx));
-    }
-
-    /// Asks the keychain for this extension's provider keys, off the main thread: a keychain can
-    /// take a moment, and on Linux it can be a prompt. `render` only ever reads the answer.
-    fn load_sandbox_keys(&mut self, entry: &CatalogEntry, cx: &mut Context<Self>) {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let providers: Vec<String> = entry
-                .manifest
-                .sandbox_providers()
-                .map(|provider| provider.id.clone())
-                .filter(|id| !self.sandbox_keys.contains_key(id))
-                .collect();
-            if providers.is_empty() {
-                return;
-            }
-            cx.spawn(async move |this, cx| {
-                let read = cx
-                    .background_spawn(async move {
-                        providers
-                            .into_iter()
-                            .map(|id| {
-                                let masked = sandbox::keys::get(&id).map(|key| SharedString::from(sandbox::keys::mask(&key)));
-                                (id, masked)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .await;
-                this.update(cx, |this, cx| {
-                    // Every provider that can be asked, which is the ones with a key and the
-                    // ones that never wanted one.
-                    let askable: Vec<String> = read
-                        .iter()
-                        .filter(|(id, masked)| masked.is_some() || sandbox::providers::auth(id) == Some(sandbox::providers::Auth::None))
-                        .map(|(id, _)| id.clone())
-                        .collect();
-                    this.sandbox_keys.extend(read);
-                    for provider in askable {
-                        this.refresh_sandboxes(&provider, cx);
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        }
-        #[cfg(target_family = "wasm")]
-        let _ = entry;
-    }
-
-    /// What is known about `provider`'s key: `None` while it is still being read.
-    pub(crate) fn sandbox_key(&self, provider: &str) -> Option<Option<SharedString>> {
-        self.sandbox_keys.get(provider).cloned()
     }
 
     pub(crate) fn editing_key(&self) -> Option<&str> {
@@ -418,11 +381,7 @@ impl ExtensionsView {
                 match asked {
                     // The provider answered: the key works, so it is worth keeping.
                     Some(Ok(listed)) => {
-                        this.keep_key(&provider, &key, cx);
-                        this.sandboxes.insert(provider.clone(), listed);
-                        if sandbox_actions::has_actions(&provider) {
-                            this.refresh_snapshots(cx);
-                        }
+                        this.keep_key(&provider, &key, Ok(listed), cx);
                     }
                     // Refused. Keeping it would only hide the problem until the first command.
                     Some(Err(error)) if error.kind == sandbox::ErrorKind::Auth => {
@@ -431,8 +390,7 @@ impl ExtensionsView {
                     // Could not be checked -- offline, or the provider is down. The key may well
                     // be right, so it is kept, and the page says it is unchecked rather than good.
                     Some(Err(error)) => {
-                        this.keep_key(&provider, &key, cx);
-                        this.key_error = Some(format!("Saved, but it could not be checked. {}", error.message).into());
+                        this.keep_key(&provider, &key, Err(error.message.into()), cx);
                     }
                     None => this.key_error = Some("Athas has no client for this provider.".into()),
                 }
@@ -447,10 +405,10 @@ impl ExtensionsView {
 
     /// Puts a key in the keychain and shows it as saved.
     #[cfg(not(target_family = "wasm"))]
-    fn keep_key(&mut self, provider: &str, key: &str, _cx: &mut Context<Self>) {
+    fn keep_key(&mut self, provider: &str, key: &str, listed: Result<Vec<sandbox::Listed>, SharedString>, cx: &mut Context<Self>) {
         match sandbox::keys::store(provider, key) {
             Ok(()) => {
-                self.sandbox_keys.insert(provider.to_string(), Some(SharedString::from(sandbox::keys::mask(key))));
+                SandboxInventory::publish(provider, Account { masked_key: Some(sandbox::keys::mask(key).into()), listed }, cx);
                 self.editing_key = None;
             }
             Err(error) => {
@@ -595,36 +553,11 @@ impl ExtensionsView {
         self.checking_key
     }
 
-    pub(crate) fn provider_sandboxes(&self, provider: &str) -> Option<&[sandbox::Listed]> {
-        self.sandboxes.get(provider).map(Vec::as_slice)
-    }
-
-    /// Asks the provider what the account has. Called when a page with a saved key opens, and
-    /// after a sandbox is stopped.
     pub(crate) fn refresh_sandboxes(&mut self, provider: &str, cx: &mut Context<Self>) {
-        if sandbox_actions::has_actions(provider) {
-            self.refresh_snapshots(cx);
-        }
         #[cfg(not(target_family = "wasm"))]
-        {
-            let provider = provider.to_string();
-            cx.spawn(async move |this, cx| {
-                let listed = {
-                    let provider = provider.clone();
-                    cx.background_spawn(async move { sandbox::providers::connect(&provider).and_then(|client| client.list()).ok() }).await
-                };
-                this.update(cx, |this, cx| {
-                    if let Some(listed) = listed {
-                        this.sandboxes.insert(provider, listed);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            })
-            .detach();
-        }
+        SandboxInventory::refresh(provider, true, cx);
         #[cfg(target_family = "wasm")]
-        let _ = provider;
+        let _ = (provider, cx);
     }
 
     /// Stops one sandbox, then asks again rather than guessing what the list became.
@@ -662,8 +595,16 @@ impl ExtensionsView {
         #[cfg(not(target_family = "wasm"))]
         if let Err(error) = sandbox::keys::clear(provider) {
             log::error!("The sandbox key could not be removed: {error}");
+            self.key_error = Some("Could not remove the sandbox key.".into());
+            cx.notify();
+            return;
         }
-        self.sandbox_keys.insert(provider.to_string(), None);
+        SandboxInventory::publish(provider, Account { masked_key: None, listed: Ok(Vec::new()) }, cx);
+        if sandbox_actions::has_actions(provider) {
+            self.sandbox_prompt = None;
+            self.sandbox_notice = None;
+            self.saved_snapshots = None;
+        }
         self.editing_key = None;
         cx.notify();
     }
@@ -919,8 +860,8 @@ impl ExtensionsView {
     fn render_catalog_notice(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let registry = extensions::get(cx);
         let CatalogSource::Failed(error) = registry.catalog_source().clone() else { return None };
-        let message = if registry.catalog().entries().is_empty() {
-            "Could not load Integrations. Only installed items are available."
+        let message = if registry.catalog().entries().iter().all(|entry| entry.native_agent().is_some()) {
+            "Could not load Integrations. Only built-in and installed items are available."
         } else {
             "Could not refresh Integrations. Showing the last saved catalog."
         };
@@ -966,14 +907,19 @@ impl ExtensionsView {
         if !update && let Some(badge) = widgets::status_badge(status, colors) {
             return badge;
         }
-        let label = if update { "Update" } else { "Install" };
+        let setup = entry.native_agent().is_some();
+        let label = if setup { "Set up" } else if update { "Update" } else { "Install" };
         Button::new(SharedString::from(format!("integration-action-{id}")), label)
             .variant(if update { ButtonVariant::Accent } else { ButtonVariant::Outline })
             .size(ButtonSize::Small)
             .tooltip(format!("{label} {}", entry.manifest.display_name))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.install(&id, window, cx);
+                if setup {
+                    this.open_extension(&id, cx);
+                } else {
+                    this.install(&id, window, cx);
+                }
             }))
             .into_any_element()
     }
@@ -1176,7 +1122,11 @@ fn has_tool_issue(id: &str, cx: &App) -> bool {
 
 fn matches_query(entry: &CatalogEntry, query: &str) -> bool {
     let manifest = &entry.manifest;
+    let native = entry.native_agent().is_some();
     query.split_whitespace().all(|word| {
+        if entry.kind == ExtensionKind::Agent && matches!(word, "native" | "acp") {
+            return native == (word == "native");
+        }
         let contains = |text: &str| text.to_lowercase().contains(word);
         contains(&manifest.display_name)
             || contains(&manifest.description)
@@ -1189,7 +1139,7 @@ fn matches_query(entry: &CatalogEntry, query: &str) -> bool {
                     || contains(&format!("/{}", extensions::skills::command_name(&skill.name)))
             })
             || manifest.mcp_servers().any(|server| contains(&server.id))
-            || manifest.agents().any(|agent| contains(&agent.id) || contains(&agent.binary_name) || contains("acp"))
+            || manifest.agents().any(|agent| contains(&agent.binary_name) || contains(&agent.id))
     })
 }
 
@@ -1314,6 +1264,20 @@ mod catalog_tests {
         let agent = catalog.get("athas.agent.gemini-cli").unwrap();
         assert!(matches_query(agent, "acp   google gemini"));
         assert!(!matches_query(agent, "acp google unrelated"));
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn native_search_ignores_legacy_protocol_suffixes() {
+        let catalog = extensions::Catalog::bundled().with_native_agents();
+        let results: Vec<_> = catalog.entries().iter().filter(|entry| entry.kind == ExtensionKind::Agent && matches_query(entry, "native")).collect();
+        assert_eq!(results.len(), 3);
+        for entry in results {
+            assert!(entry.native_agent().is_some());
+            assert!(matches_query(entry, "native cli"));
+            assert!(!matches_query(entry, "acp"));
+            assert!(matches_query(entry, &entry.manifest.agents[0].binary_name));
+        }
     }
 
     #[test]

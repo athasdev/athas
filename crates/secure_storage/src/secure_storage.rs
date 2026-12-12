@@ -49,26 +49,33 @@ pub fn store_secret(service: &str, key: &str, value: &str) -> Result<(), String>
 
 /// The value under `key`: from the keychain, else from `secure.json`.
 pub fn get_secret(service: &str, key: &str) -> Result<Option<String>, String> {
+    read_secret(service, key, false)
+}
+
+/// Preserve an access failure when neither the keychain nor the fallback could supply a value.
+pub fn get_secret_checked(service: &str, key: &str) -> Result<Option<String>, String> {
+    read_secret(service, key, true)
+}
+
+fn read_secret(service: &str, key: &str, report_failure: bool) -> Result<Option<String>, String> {
     get_secret_with_cache(&SECRET_CACHE, service, key, || {
         let fallback_key = fallback_key(service, key);
-        match keyring::Entry::new(service, key) {
-            Ok(entry) => match entry.get_password() {
-                Ok(value) => {
-                    if let Err(error) = store_delete(&fallback_key) {
-                        log::warn!("Failed to remove stale secure.json fallback for key '{key}': {error}");
-                    }
-                    return Ok(Some(value));
+        match get_keychain_password(service, key) {
+            Ok(Some(value)) => {
+                if let Err(error) = store_delete(&fallback_key) {
+                    log::warn!("Failed to remove stale secure.json fallback for key '{key}': {error}");
                 }
-                Err(keyring::Error::NoEntry) => {}
-                Err(error) => {
-                    log::warn!("Failed to read key '{key}' from keychain, falling back to secure.json: {error}");
-                }
-            },
+                Ok(Some(value))
+            }
+            Ok(None) => store_get(&fallback_key),
             Err(error) => {
-                log::warn!("Keychain entry initialization failed for key '{key}', falling back to secure.json: {error}");
+                log::warn!("Failed to read key '{key}' from keychain, falling back to secure.json: {error}");
+                match store_get(&fallback_key)? {
+                    None if report_failure => Err(error),
+                    value => Ok(value),
+                }
             }
         }
-        store_get(&fallback_key)
     })
 }
 

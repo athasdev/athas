@@ -12,6 +12,7 @@ path = "src/extensions.rs"
 marketplace-preview = []
 
 [dependencies]
+sandbox.workspace = true
 paths.workspace = true
 web-time.workspace = true
 gpui.workspace = true

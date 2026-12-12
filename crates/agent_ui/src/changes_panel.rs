@@ -28,31 +28,137 @@ pub(crate) enum ChangesPane {
     File(std::path::PathBuf),
 }
 
-impl ChangesPane {
+#[derive(Clone, PartialEq)]
+pub(crate) enum SidePane {
+    Terminal(usize),
+    Command(String),
+    Context,
+    Subagent(String),
+    Changes(ChangesPane),
+    Resource(SideResource, gpui::AnyView),
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum SideResource {
+    Repository(std::path::PathBuf),
+    Server(String),
+    PullRequest(i64),
+}
+
+impl SideResource {
+    pub(crate) fn selected(&self, pane: &Option<SidePane>) -> bool {
+        matches!(pane, Some(SidePane::Resource(resource, _)) if resource == self)
+    }
+
+    pub(crate) fn title(&self) -> String {
+        match self {
+            Self::Repository(_) => "Uncommitted Changes".into(),
+            Self::Server(url) => url.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string(),
+            Self::PullRequest(number) => format!("Pull request #{number}"),
+        }
+    }
+}
+
+impl SidePane {
     fn file(&self) -> Option<&Path> {
         match self {
-            Self::All => None,
-            Self::File(path) => Some(path),
+            Self::Changes(ChangesPane::File(path)) => Some(path),
+            _ => None,
         }
+    }
+}
+
+impl SideResource {
+    fn toggle(self, current: &Option<SidePane>, cwd: Option<&Path>, window: &mut gpui::Window, cx: &mut gpui::App) -> Option<SidePane> {
+        if self.selected(current) {
+            return None;
+        }
+        let view = match &self {
+            SideResource::Repository(root) => {
+                let target = git_diff::DiffTarget::WorkingTree { scope: git_diff::Scope::All };
+                cx.new(|cx| git_diff::DiffView::new(root.clone(), target, window, cx).compact()).into()
+            }
+            SideResource::Server(url) => cx.new(|cx| browser_view::BrowserPage::embedded(url.clone(), window, cx)).into(),
+            SideResource::PullRequest(number) => {
+                let root = cwd?.to_owned();
+                github_panel::open_resource("github-pr", &number.to_string(), root, window, cx)?
+            }
+        };
+        Some(SidePane::Resource(self, view))
+    }
+}
+
+impl SessionView {
+    pub(crate) fn toggle_resource(&mut self, resource: SideResource, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let pane = resource.toggle(&self.side_pane, self.info.cwd.as_deref(), window, cx);
+        self.set_side_pane(pane, cx);
+    }
+
+    pub(crate) fn render_side_detail(&mut self, pane: SidePane, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let (resource, view) = match pane {
+            SidePane::Terminal(id) => return self.render_session_terminal(id, cx),
+            SidePane::Command(id) => return self.render_command_panel(&id, cx),
+            SidePane::Context => return self.render_context_panel(cx),
+            SidePane::Subagent(id) => return self.render_subagent_panel(&id, window, cx),
+            SidePane::Changes(changes) => return self.render_changes_detail(&changes, cx),
+            SidePane::Resource(resource, view) => (resource, view),
+        };
+        let colors = cx.theme().colors.clone();
+        let mut header = self.tools_header(resource.title(), cx);
+        if let SideResource::Server(url) = &resource {
+            if let Some(source) = self.dev_servers.sources.get(url).cloned() {
+                header = header.child(Button::icon("server-log", IconName::TerminalWindow).size(ButtonSize::XSmall).tooltip("Show server output")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| match &source {
+                        SidePane::Terminal(id) => this.toggle_terminal(*id, window, cx),
+                        SidePane::Command(_) => this.toggle_tool(source.clone(), cx),
+                        _ => {}
+                    })));
+            }
+            let url = url.clone();
+            header = header.child(Button::icon("server-copy", IconName::Copy).size(ButtonSize::XSmall).tooltip("Copy server URL")
+                .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))));
+        }
+        let header = header.child(self.changes_close_button(cx));
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .bg(colors.background)
+            .child(header)
+            .child(div().flex().flex_1().min_h_0().min_w_0().overflow_hidden().child(view))
+            .into_any_element()
     }
 }
 
 impl SessionView {
     /// Opens `path` in the pane beside the rail, or closes it when it is the one already open.
     pub(crate) fn toggle_changes_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let open = self.changes_pane.as_ref().and_then(ChangesPane::file) == Some(path);
-        self.set_changes_pane((!open).then(|| ChangesPane::File(path.to_path_buf())), cx);
+        let open = self.side_pane.as_ref().and_then(SidePane::file) == Some(path);
+        self.set_side_pane((!open).then(|| SidePane::Changes(ChangesPane::File(path.to_path_buf()))), cx);
     }
 
     /// Opens every change in that same pane, or closes it when it is the one already open. The
     /// totals read as the sum of the rows under them, so they open what the rows open.
     pub(crate) fn toggle_all_changes(&mut self, cx: &mut Context<Self>) {
-        let open = self.changes_pane == Some(ChangesPane::All);
-        self.set_changes_pane((!open).then_some(ChangesPane::All), cx);
+        let open = self.side_pane == Some(SidePane::Changes(ChangesPane::All));
+        self.set_side_pane((!open).then_some(SidePane::Changes(ChangesPane::All)), cx);
     }
 
-    fn set_changes_pane(&mut self, pane: Option<ChangesPane>, cx: &mut Context<Self>) {
-        self.changes_pane = pane;
+    pub(crate) fn set_side_pane(&mut self, pane: Option<SidePane>, cx: &mut Context<Self>) {
+        self.clear_subagent_panel();
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(SidePane::Subagent(id)) = &pane {
+            self.subagent_panel.reset_task(id);
+        }
+        self.tools.command_watch = None;
+        if let Some(SidePane::Command(id)) = &pane {
+            self.watch_command(id.clone(), cx);
+        }
+        self.tools.present(&pane, cx);
+        self.side_pane = pane;
         self.changes_scroll = gpui::ScrollHandle::new();
         cx.notify();
     }
@@ -62,7 +168,7 @@ impl SessionView {
         if crate::summary::changes(&self.transcript).files.is_empty() {
             return;
         }
-        self.changes_pane = Some(ChangesPane::All);
+        self.set_side_pane(Some(SidePane::Changes(ChangesPane::All)), cx);
         crate::dock_view::reveal_box("changes", cx);
         cx.notify();
     }
@@ -72,7 +178,7 @@ impl SessionView {
     pub fn show_changes_panel(&mut self, cx: &mut Context<Self>) {
         let first = crate::summary::changes(&self.transcript).files.first().map(|file| file.path.clone());
         if let Some(path) = first {
-            self.changes_pane = Some(ChangesPane::File(path));
+            self.set_side_pane(Some(SidePane::Changes(ChangesPane::File(path))), cx);
             crate::dock_view::reveal_box("changes", cx);
             cx.notify();
         }
@@ -113,7 +219,7 @@ impl SessionView {
                 // The file left the summary (the session was compacted): the pane has nothing to
                 // show, so it closes rather than standing there empty.
                 None => {
-                    self.changes_pane = None;
+                    self.side_pane = None;
                     return div().into_any_element();
                 }
             },
@@ -245,7 +351,7 @@ impl SessionView {
             .into_any_element()
     }
 
-    fn changes_header(&self, colors: &theme::ThemeColors) -> gpui::Div {
+    pub(crate) fn changes_header(&self, colors: &theme::ThemeColors) -> gpui::Div {
         div()
             .flex()
             .flex_none()
@@ -258,10 +364,9 @@ impl SessionView {
             .border_color(colors.divider)
     }
 
-    fn changes_close_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn changes_close_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         Button::icon("changes-detail-close", IconName::X).size(ButtonSize::XSmall).tooltip("Close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.changes_pane = None;
-            cx.notify();
+            this.set_side_pane(None, cx);
         }))
     }
 
@@ -375,5 +480,30 @@ fn changes_line(index: usize, row: &NumberedRow, spans: &crate::render::LineSpan
                 )
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn server_replaces_file_in_place_and_toggles_closed(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+        cx.update(|window, cx| {
+            let file = Some(SidePane::Changes(ChangesPane::File("app.rs".into())));
+            let url = "http://localhost:5173/preview?q=1";
+            let server = SideResource::Server(url.into());
+            let pane = server.clone().toggle(&file, None, window, cx);
+            assert!(server.selected(&pane));
+            let Some(SidePane::Resource(_, view)) = &pane else { panic!("missing server pane") };
+            let page = view.clone().downcast::<browser_view::BrowserPage>().ok().unwrap();
+            assert_eq!(page.read(cx).url(), url);
+            assert!(server.toggle(&pane, None, window, cx).is_none());
+        });
     }
 }

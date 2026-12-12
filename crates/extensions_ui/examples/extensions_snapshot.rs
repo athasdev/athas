@@ -3,7 +3,7 @@
 //! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg]`
 //! Scenes: `catalog` (default), `category <kind>`, `search <query>`, `detail <extension id>`,
 //! `icons` (the icon theme picker), `boat` (Boat's page signed in, with sandboxes, snapshots and
-//! a question open under a row). A few data-only extensions are installed into a temporary
+//! a question open under a row), `boat empty` and `boat create`. A few data-only extensions are installed into a temporary
 //! folder first, so badges and the installed state show.
 
 use std::sync::Arc;
@@ -83,7 +83,7 @@ fn main() -> Result<()> {
                     "search" => view.search_for(&argument, window, cx),
                     "boat" => {
                         view.open_extension("athas.sandbox.boat", cx);
-                        view.show_boat_fixture(window, cx);
+                        view.show_boat_fixture(&argument, window, cx);
                     }
                     _ => {}
                 })
@@ -96,7 +96,7 @@ fn main() -> Result<()> {
         if scene == "boat" {
             cx.update_window(window, |view, window, cx| {
                 if let Ok(view) = view.downcast::<ExtensionsView>() {
-                    view.update(cx, |view, cx| view.show_boat_fixture(window, cx));
+                    view.update(cx, |view, cx| view.show_boat_fixture(&argument, window, cx));
                 }
             })?;
         }
