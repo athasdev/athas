@@ -1450,7 +1450,10 @@ impl PullRequestView {
 
     fn render_file_entry(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.files.entry(index) {
-            Some(Entry::Header(file)) => self.render_file_header(file, cx),
+            Some(Entry::Header(file)) => {
+                let header = self.render_file_header(file, cx);
+                self.files.separated(file, header, cx)
+            }
             Some(Entry::Row(file, line)) => self.render_diff_row(file, line, cx),
             _ => div().into_any_element(),
         }

@@ -928,7 +928,10 @@ impl SearchView {
     fn render_entry(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.focus_handle.is_focused(window) || self.query_input.focus_handle(cx).is_focused(window);
         match self.multibuffer.entry(index) {
-            Some(Entry::Header(file)) => self.render_file_header(file, cx),
+            Some(Entry::Header(file)) => {
+                let header = self.render_file_header(file, cx);
+                self.multibuffer.separated(file, header, cx)
+            }
             Some(Entry::Row(file, line)) => self.render_line(file, line, focused, cx),
             Some(Entry::Footer) => self.render_load_more(cx),
             None => div().into_any_element(),
