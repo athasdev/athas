@@ -47,6 +47,7 @@ pub struct SidebarListItem {
     on_secondary: Option<MouseHandler>,
     clipped: Option<Rc<Cell<bool>>>,
     text_tooltip: Option<SharedString>,
+    indent: Pixels,
 }
 
 impl SidebarListItem {
@@ -70,7 +71,14 @@ impl SidebarListItem {
             on_secondary: None,
             clipped: None,
             text_tooltip: None,
+            indent: px(0.),
         }
+    }
+
+    /// Room before the leading element, for a row nested in a tree.
+    pub fn indent(mut self, indent: Pixels) -> Self {
+        self.indent = indent;
+        self
     }
 
     pub fn leading(mut self, element: impl IntoElement) -> Self {
@@ -239,6 +247,7 @@ impl RenderOnce for SidebarListItem {
             .gap(metrics::chrome_gap())
             .min_h(metrics::list_row())
             .px(metrics::chrome_padding_inline())
+            .pl(metrics::chrome_padding_inline() + self.indent)
             .py(px(2.))
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
@@ -515,6 +524,7 @@ pub struct FolderRow {
     trailing: Option<AnyElement>,
     on_toggle: Option<ClickHandler>,
     on_secondary: Option<MouseHandler>,
+    indent: Pixels,
 }
 
 impl FolderRow {
@@ -532,7 +542,14 @@ impl FolderRow {
             trailing: None,
             on_toggle: None,
             on_secondary: None,
+            indent: px(0.),
         }
+    }
+
+    /// Room before the chevron, for a folder nested in a tree.
+    pub fn indent(mut self, indent: Pixels) -> Self {
+        self.indent = indent;
+        self
     }
 
     pub fn count(mut self, count: usize) -> Self {
@@ -607,6 +624,7 @@ impl RenderOnce for FolderRow {
         };
         let note = self.note.clone();
         fold_row(self.id, self.expanded, cx)
+            .pl(px(6.) + self.indent)
             .role(gpui::Role::Button)
             .aria_label(self.label.clone())
             .aria_expanded(self.expanded)
