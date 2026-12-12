@@ -5559,8 +5559,12 @@ dependencies = [
 name = "multibuffer"
 version = "0.1.0"
 dependencies = [
+ "dirs 6.0.0",
  "extensions",
  "gpui-pre",
+ "paths",
+ "serde",
+ "serde_json",
  "theme",
  "ui",
 ]

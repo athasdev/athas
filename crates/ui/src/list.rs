@@ -47,6 +47,7 @@ pub struct SidebarListItem {
     on_secondary: Option<MouseHandler>,
     clipped: Option<Rc<Cell<bool>>>,
     text_tooltip: Option<SharedString>,
+    indent: Pixels,
 }
 
 impl SidebarListItem {
@@ -70,7 +71,14 @@ impl SidebarListItem {
             on_secondary: None,
             clipped: None,
             text_tooltip: None,
+            indent: px(0.),
         }
+    }
+
+    /// Room before the leading element, for a row nested in a tree.
+    pub fn indent(mut self, indent: Pixels) -> Self {
+        self.indent = indent;
+        self
     }
 
     pub fn leading(mut self, element: impl IntoElement) -> Self {
@@ -239,6 +247,7 @@ impl RenderOnce for SidebarListItem {
             .gap(metrics::chrome_gap())
             .min_h(metrics::list_row())
             .px(px(6.))
+            .pl(px(6.) + self.indent)
             .py(px(2.))
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
@@ -498,11 +507,18 @@ pub struct FolderRow {
     count: Option<usize>,
     expanded: bool,
     on_toggle: Option<ClickHandler>,
+    indent: Pixels,
 }
 
 impl FolderRow {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, expanded: bool) -> Self {
-        Self { id: id.into(), label: label.into(), count: None, expanded, on_toggle: None }
+        Self { id: id.into(), label: label.into(), count: None, expanded, on_toggle: None, indent: px(0.) }
+    }
+
+    /// Room before the chevron, for a folder nested in a tree.
+    pub fn indent(mut self, indent: Pixels) -> Self {
+        self.indent = indent;
+        self
     }
 
     pub fn count(mut self, count: usize) -> Self {
@@ -523,6 +539,7 @@ impl RenderOnce for FolderRow {
         let folder = if self.expanded { IconName::FolderOpen } else { IconName::Folder };
         let mark = crate::inspect::mark(crate::inspect::Role::Row, || self.label.clone());
         fold_row(self.id, self.expanded, cx)
+            .pl(px(6.) + self.indent)
             .role(gpui::Role::Button)
             .aria_label(self.label.clone())
             .aria_expanded(self.expanded)
