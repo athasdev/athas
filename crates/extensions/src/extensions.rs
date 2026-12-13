@@ -172,6 +172,8 @@ pub const AGENT_ID_PREFIX: &str = "acp.";
 /// extension keeps no install record of its own, so the two cannot disagree; it asks here.
 pub struct AgentHost {
     pub rollback: std::rc::Rc<dyn Fn(&str, &str, &mut App)>,
+    pub dismiss_error: std::rc::Rc<dyn Fn(&str, &mut App)>,
+    pub sign_in: std::rc::Rc<dyn Fn(&str, &mut App)>,
     pub refresh: std::rc::Rc<dyn Fn(&mut App)>,
     pub status: std::rc::Rc<dyn Fn(&str, &App) -> AgentInstall>,
     pub install: std::rc::Rc<dyn Fn(&str, &mut App)>,
@@ -997,6 +999,10 @@ pub fn schedule_update_checks(cx: &mut App) {
 }
 
 pub fn dismiss_error(id: &str, cx: &mut App) {
+    if let Some(agent) = get(cx).hosted_agent(id, cx) {
+        let dismiss = cx.global::<AgentHost>().dismiss_error.clone();
+        dismiss(&agent, cx);
+    }
     cx.update_global::<Extensions, _>(|extensions, _| {
         extensions.errors.remove(id);
     });
@@ -1501,6 +1507,8 @@ mod tests {
             let (status, install, uninstall) = (programs.clone(), programs.clone(), programs.clone());
             set_agent_host(
                 AgentHost {
+                    dismiss_error: Rc::new(|_, _| {}),
+                    sign_in: Rc::new(|_, _| {}),
                     refresh: Rc::new(|_| {}),
                     rollback: Rc::new(|_, _, _| {}),
                     status: Rc::new(move |agent, _| AgentInstall { installed: status.borrow().iter().any(|id| id == agent), ..AgentInstall::default() }),

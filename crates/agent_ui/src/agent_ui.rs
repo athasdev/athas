@@ -182,6 +182,9 @@ pub fn agent_is_usable(agent: &str, cx: &mut App) -> bool {
         return builtin::available_provider(cx).is_some();
     }
     if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == canonical_agent(agent)) {
+        #[cfg(not(target_family = "wasm"))]
+        return agent_registry::native::resolve(native.binary).is_some();
+        #[cfg(target_family = "wasm")]
         return acp::agents::find_on_path(native.binary, &acp::agents::search_path()).is_some();
     }
     let registry = agent_registry::AgentRegistry::global(cx);

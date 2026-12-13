@@ -2,7 +2,7 @@
 //!
 //! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg]`
 //! Scenes: `catalog` (default), `category <kind>`, `search <query>`, `detail <extension id>`,
-//! `icons` (the icon theme picker), `boat` (Boat's page signed in, with sandboxes, snapshots and
+//! `managed <agent extension id>` (update available), `icons` (the icon theme picker), `boat` (Boat's page signed in, with sandboxes, snapshots and
 //! a question open under a row), `boat empty` and `boat create`. A few data-only extensions are installed into a temporary
 //! folder first, so badges and the installed state show.
 
@@ -53,6 +53,22 @@ fn main() -> Result<()> {
         }
         settings::init(cx, settings, None);
         extensions::init_with(cx, Some(installed.path().to_path_buf()), None);
+        if scene == "managed" {
+            use std::rc::Rc;
+            extensions::set_agent_host(extensions::AgentHost {
+                status: Rc::new(|_, _| extensions::AgentInstall {
+                    installed: true,
+                    version: Some("1.0.0".into()),
+                    update_version: Some("1.1.0".into()),
+                    ..Default::default()
+                }),
+                refresh: Rc::new(|_| {}),
+                sign_in: Rc::new(|_, _| {}),
+                dismiss_error: Rc::new(|_, _| {}),
+                install: Rc::new(|_, _| {}),
+                uninstall: Rc::new(|_, _| {}),
+            }, cx);
+        }
         extensions::init_theme(cx, None, appearance, false);
         Ok(())
     })?;
@@ -79,7 +95,7 @@ fn main() -> Result<()> {
         cx.update(|cx| {
             handle
                 .update(cx, |view, window, cx| match scene.as_str() {
-                    "detail" => view.open_extension(&argument, cx),
+                    "detail" | "managed" => view.open_extension(&argument, cx),
                     "search" => view.search_for(&argument, window, cx),
                     "boat" => {
                         view.open_extension("athas.sandbox.boat", cx);

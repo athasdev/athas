@@ -166,6 +166,9 @@ fn render_actions(
     let mut row = div().flex().flex_wrap().items_center().gap(metrics::space_md());
 
     if let Some(operation) = status.operation {
+        if entry.native_agent().is_some() {
+            return ui::Spinner::new("native-operation").label(operation_label(operation)).compact().into_any_element();
+        }
         let fraction = match operation {
             Operation::Installing(fraction) => fraction,
             Operation::Uninstalling => 1.,
@@ -191,9 +194,18 @@ fn render_actions(
     if !status.installed {
         if let Some(native) = entry.native_agent() {
             let guide = native.guide;
-            return row
-                .child(Button::new("native-install-guide", "Installation guide")
+            if status.unavailable.is_none() {
+                let install_id = id.clone();
+                row = row.child(Button::new("extension-install", "Install")
+                    .leading_icon(IconName::Download)
                     .variant(ButtonVariant::Accent)
+                    .size(ButtonSize::Small)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.install(&install_id, window, cx))));
+            }
+            return row
+                .children(status.unavailable.clone().map(|reason| div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(reason)))
+                .child(Button::new("native-install-guide", "Installation guide")
+                    .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Small)
                     .on_click(move |_: &ClickEvent, _, cx| cx.open_outbound(guide)))
                 .child(Button::new("native-detect", "Check again")
@@ -257,6 +269,19 @@ fn render_actions(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.install(&repair_id, window, cx)))
                 .into_any_element(),
         );
+    }
+
+    if let Some(native) = entry.native_agent().filter(|_| status.installed && !status.blocked) {
+        let agent = native.id;
+        actions.push(Button::new("native-sign-in", "Sign in")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Small)
+            .on_click(move |_: &ClickEvent, _, cx| {
+                if let Some(sign_in) = cx.try_global::<extensions::AgentHost>().map(|host| host.sign_in.clone()) {
+                    sign_in(agent, cx);
+                }
+            })
+            .into_any_element());
     }
 
     if status.can_update() {
@@ -392,6 +417,11 @@ fn platform() -> String {
 }
 
 fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Context<ExtensionsView>) -> AnyElement {
+    let heading = if extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.extension == id) {
+        "Agent setup failed"
+    } else {
+        "The extension could not be installed"
+    };
     let id = id.to_string();
     div()
         .flex()
@@ -410,7 +440,7 @@ fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Co
                 .min_w_0()
                 .gap(px(2.))
                 .text_size(typography::text_sm())
-                .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child("The extension could not be installed"))
+                .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(heading))
                 .child(div().text_color(colors.muted_foreground).child(error)),
         )
         .child(

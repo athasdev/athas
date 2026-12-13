@@ -75,7 +75,7 @@ jobs:
 
       - name: Test native agent discovery and protocols
         run: |
-          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p agent_ui --lib -- agent_registry::native:: native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
 
       - name: Check language server discovery on a case-sensitive filesystem
@@ -99,7 +99,7 @@ jobs:
       - name: Test native agent discovery and protocols
         shell: bash
         run: |
-          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p agent_ui --lib -- agent_registry::native:: native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
 
       - name: Check the Windows app
