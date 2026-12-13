@@ -584,7 +584,11 @@ impl SessionView {
             cx.observe(&registry, |this: &mut Self, registry, cx| {
                 let (known, installed) = {
                     let registry = registry.read(cx);
-                    let id = acp::agents::catalog_id(&this.info.agent);
+                    let id = if crate::codex::is_codex(&this.info.agent) {
+                        crate::codex::AGENT_ID
+                    } else {
+                        acp::agents::catalog_id(&this.info.agent)
+                    };
                     (registry.agent(id).is_some() && !registry.is_loading(), registry.state(id).is_installed())
                 };
                 // An agent that was missing may be installed now: the next prompt starts it.

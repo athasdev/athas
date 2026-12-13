@@ -22,7 +22,7 @@ pub const AGENT_ID: &str = "codex";
 pub const NAME: &str = "Codex";
 pub const BINARY: &str = "codex";
 pub const ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
-pub const INSTALL_HINT: &str = "npm install -g @openai/codex";
+pub const INSTALL_HINT: &str = "Install Codex from Integrations, then choose Sign in.";
 /// The npm package the CLI is published as, for the update check.
 pub const PACKAGE: &str = "@openai/codex";
 /// How long a read of the newest published version stays fresh, as the agent catalog's own.
@@ -52,9 +52,7 @@ pub fn version_number(printed: &str) -> Option<String> {
     crate::acp::agents::version_number(printed)
 }
 
-/// The command that updates the CLI, read from where this machine's copy is installed: Codex is
-/// the user's own program, not one Athas installs, so the app says what to run rather than
-/// running it (`npm install -g` unless it came from bun or pnpm).
+/// The package manager command for a copy installed outside Athas.
 pub fn update_command_for(binary: Option<&std::path::Path>) -> String {
     let path = binary.map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
     if path.contains("/.bun/") {
@@ -124,6 +122,9 @@ fn published_version() -> Option<String> {
 
 #[cfg(not(target_family = "wasm"))]
 fn read_update() -> Option<CodexUpdate> {
+    if crate::agent_registry::native::managed(BINARY).is_some() {
+        return None;
+    }
     let binary = resolve()?;
     let installed = version_number(&probe::read_version(&binary)?)?;
     let latest = latest_published()?;
@@ -237,7 +238,7 @@ pub const APPROVAL_OPTIONS: &[(&str, &str)] = &[("on-request", "Ask when needed"
 /// The `codex` program on the search path.
 #[cfg(not(target_family = "wasm"))]
 pub fn resolve() -> Option<PathBuf> {
-    crate::acp::agents::find_on_path(BINARY, &crate::acp::agents::search_path())
+    crate::agent_registry::native::resolve(BINARY)
 }
 
 pub fn is_installed() -> bool {

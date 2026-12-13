@@ -68,9 +68,31 @@ impl AgentRegistry {
     /// only place that state is kept.
     fn host_extensions(registry: &Entity<Self>, cx: &mut App) {
         let (status, install, uninstall) = (registry.downgrade(), registry.downgrade(), registry.downgrade());
+        let dismiss = registry.downgrade();
         let refresh = registry.downgrade();
+        #[cfg(not(target_family = "wasm"))]
+        let login = registry.downgrade();
         extensions::set_agent_host(
             extensions::AgentHost {
+                dismiss_error: std::rc::Rc::new(move |id, cx| {
+                    dismiss.update(cx, |registry, cx| {
+                        registry.errors.remove(id);
+                        cx.notify();
+                    }).ok();
+                }),
+                sign_in: std::rc::Rc::new(move |id, cx| {
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Some(native) = super::native::provider(id)
+                        && let Err(error) = super::native::login(native, cx)
+                    {
+                        login.update(cx, |registry, cx| {
+                            registry.errors.insert(id.to_owned(), error.to_string());
+                            cx.notify();
+                        }).ok();
+                    }
+                    #[cfg(target_family = "wasm")]
+                    let _ = (id, cx);
+                }),
                 refresh: std::rc::Rc::new(move |cx| {
                     refresh.update(cx, |registry, cx| registry.refresh(cx)).ok();
                 }),
@@ -79,7 +101,6 @@ impl AgentRegistry {
                     let registry = registry.read(cx);
                     let state = registry.state(id);
                     let unavailable = match registry.agent(id) {
-                        _ if extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id) => None,
                         Some(agent) => agent.install_issue(registry.tools(), settings::get(cx)),
                         None => Some("Agent catalog unavailable".into()),
                     };
@@ -193,21 +214,13 @@ impl AgentRegistry {
                     #[cfg(not(target_family = "wasm"))]
                     agents.retain(|agent| !crate::codex::is_codex(&agent.id) || agent.id == crate::codex::AGENT_ID);
                     let search_path = crate::acp::agents::search_path();
-                    #[cfg(not(target_family = "wasm"))]
-                    for agent in &mut agents {
-                        if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
-                            agent.install = None;
-                            agent.unavailable = Some(format!("Install {} and run {} in a terminal to sign in.", native.name, native.binary));
-                        }
-                    }
                     let tools = Tools::find(&search_path);
                     let states = agents
                         .iter()
                         .map(|agent| {
                             #[cfg(not(target_family = "wasm"))]
-                            if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
-                                let state = crate::acp::agents::find_on_path(native.binary, &search_path)
-                                    .map_or(InstallState::NotInstalled, InstallState::External);
+                            if let Some(native) = super::native::provider(&agent.id) {
+                                let state = super::native::state(installs.as_deref(), native, &search_path);
                                 return (agent.id.clone(), state);
                             }
                             let state = installs
@@ -245,7 +258,16 @@ impl AgentRegistry {
                     let tools = this.tools.clone();
                     let installs = this.installs.clone();
                     this.version_check = Some(cx.spawn(async move |this, cx| {
-                        let latest = cx.background_spawn(async move { latest_versions(installs.as_deref(), &agents, &tools) }).await;
+                        let latest = cx.background_spawn(async move {
+                            let latest = latest_versions(installs.as_deref(), &agents, &tools);
+                            #[cfg(not(target_family = "wasm"))]
+                            if let Some(installs) = &installs {
+                                let mut latest = latest;
+                                latest.extend(super::native::updates(installs));
+                                return latest;
+                            }
+                            latest
+                        }).await;
                         this.update(cx, |this, cx| {
                             for (id, candidate) in latest {
                                 let Some(InstallState::Managed { version, update }) = this.states.get_mut(&id) else { continue };
@@ -263,8 +285,7 @@ impl AgentRegistry {
         }));
     }
 
-    /// Installs or updates the agent with npm or bun, or with Athas's managed Node.js when the
-    /// machine has neither.
+    /// Installs the provider CLI or the extension's declared agent package.
     pub fn install(&mut self, id: &str, cx: &mut Context<Self>) {
         let (Some(agent), Some(installs)) = (self.agent(id).cloned(), self.installs.clone()) else { return };
         if self.operations.contains_key(id) {
@@ -273,6 +294,14 @@ impl AgentRegistry {
         if let Some(reason) = agent.install_issue(&self.tools, settings::get(cx)) {
             self.errors.insert(id.to_string(), reason);
             cx.notify();
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(native) = super::native::provider(id) {
+            if matches!(self.state(id), InstallState::External(_)) {
+                return;
+            }
+            self.run(id, Operation::Installing, cx, move || super::native::install(&installs, native).map_err(|error| format!("{error:#}")));
             return;
         }
         let tools = self.tools.clone();
@@ -298,9 +327,11 @@ impl AgentRegistry {
                 this.operations.remove(&id);
                 if let Err(error) = result {
                     this.errors.insert(id.clone(), error);
+                    cx.notify();
+                    return;
                 }
                 if let (Some(agent), Some(installs)) = (this.agent(&id).cloned(), this.installs.clone()) {
-                    // What just installed is the newest npm offered; the next refresh asks again.
+                    // The next registry refresh checks for updates again.
                     let state = installs.state(&agent, &crate::acp::agents::search_path(), None);
                     if agent.source == super::Source::Local && !state.is_installed() {
                         this.refresh(cx);

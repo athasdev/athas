@@ -11,6 +11,8 @@
 
 #[cfg(not(target_family = "wasm"))]
 pub mod binary;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod native;
 mod store;
 
 /// The web build installs no agents on this machine.
@@ -134,6 +136,10 @@ impl CatalogAgent {
         }
         if let Some(reason) = &self.unavailable {
             return Some(reason.clone());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if native::provider(&self.id).is_some() {
+            return manifest_platform().is_none().then(|| "No native build for this platform".into());
         }
         let Some(spec) = &self.install else { return Some("No installer for this platform".into()) };
         tools.missing_for(&spec.runtime).map(|missing| format!("{missing} to install"))
@@ -322,6 +328,10 @@ impl Installs {
     /// asked (see [`AgentRegistry::refresh`]); an update is offered for whichever of it and the
     /// catalog's own version is newer than what is installed.
     pub fn state(&self, agent: &CatalogAgent, search_path: &[PathBuf], latest: Option<&str>) -> InstallState {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(provider) = native::provider(&agent.id) {
+            return native::state(Some(self), provider, search_path);
+        }
         if let Some(installed) = self.installed(&agent.id) {
             let current = installed.spec.version.clone();
             let update = [agent.available_version(), latest]
@@ -486,6 +496,10 @@ impl Installs {
     }
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(provider) = native::provider(id) {
+            return native::uninstall(self, provider).map_err(|error| format!("{error:#}"));
+        }
         if !is_valid_agent_id(id) {
             return Err(format!("{id:?} is not a valid agent id"));
         }

@@ -223,7 +223,7 @@ impl Catalog {
             manifest.publisher = "Athas".into();
             manifest.repository = None;
             manifest.description = format!(
-                "Runs {} directly using the {} CLI installed on this computer. Sign in from your terminal before starting a chat.",
+                "Run {} with the {} CLI. Install it here or use an existing copy, then choose Sign in.",
                 native.name, native.binary
             );
             let agent = &mut manifest.agents[0];

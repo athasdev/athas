@@ -288,8 +288,8 @@ fn an_update_is_named_after_the_install_it_would_replace() {
     // The command is the one that installed this copy, so the update lands where the old one is.
     assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/.bun/bin/codex"))), "bun add -g @openai/codex");
     assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/Library/pnpm/codex"))), "pnpm add -g @openai/codex");
-    assert_eq!(update_command_for(Some(std::path::Path::new("/usr/local/bin/codex"))), INSTALL_HINT);
-    assert_eq!(update_command_for(None), INSTALL_HINT);
+    assert_eq!(update_command_for(Some(std::path::Path::new("/usr/local/bin/codex"))), "npm install -g @openai/codex");
+    assert_eq!(update_command_for(None), "npm install -g @openai/codex");
     // Nothing has been read yet, and nothing is read here.
     assert_eq!(update_available(), None);
 }
