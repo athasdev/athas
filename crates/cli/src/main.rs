@@ -1,5 +1,7 @@
 //! `athas`: hands paths, lines and commands to a running Athas, starting it when needed.
 
+mod commands;
+
 use std::{path::Path, process::ExitCode, time::Duration};
 
 use cli::{
@@ -69,10 +71,14 @@ fn dev(args: &[String]) -> ExitCode {
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let cwd = std::env::current_dir().map_err(|error| format!("could not read the working directory: {error}"))?;
-    let parsed = parse_cli(args, &cwd)
-        .ok_or("invalid arguments or a path that does not exist. Run athas --help for usage.")?;
+    if commands::local(args)? {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut parsed = parse_cli(args, &cwd)
+        .ok_or("invalid arguments, URL or path. Run athas --help for usage.")?;
     let socket = transport::socket_path().ok_or("could not find the Athas data folder")?;
 
+    commands::prepare_files(&mut parsed.requests)?;
     if !parsed.wait {
         open(&socket, parsed.requests)?;
         return Ok(ExitCode::SUCCESS);
@@ -96,16 +102,28 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn open(socket: &Path, requests: Vec<CliRequest>) -> Result<(), String> {
+    let status = matches!(requests.as_slice(), [CliRequest::Status]);
     let message = Message::Open { requests };
-    let reply = match protocol::send(socket, &message) {
-        Ok(reply) => reply,
+    let mut stream = match transport::connect(socket) {
+        Ok(stream) => stream,
+        Err(error) if status && matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {
+            println!("Athas is not running");
+            return Ok(());
+        }
+        Err(error) if status => return Err(error.to_string()),
         Err(_) => {
             launch::launch_and_wait(socket, LAUNCH_TIMEOUT).map_err(|error| format!("could not start Athas: {error}"))?;
-            protocol::send(socket, &message).map_err(|error| format!("could not reach Athas: {error}"))?
+            transport::connect(socket).map_err(|error| format!("could not reach Athas: {error}"))?
         }
     };
+    // Once sent, a request may already be running even if the reply is lost.
+    let reply = protocol::exchange(&mut stream, &message).map_err(|error| format!("could not confirm the request: {error}"))?;
     match reply {
         Reply::Ok | Reply::Dev { .. } => Ok(()),
+        Reply::Output { text } => {
+            println!("{text}");
+            Ok(())
+        }
         Reply::Error { message } => Err(message),
     }
 }

@@ -1635,7 +1635,23 @@ impl Workbench {
         });
     }
 
-    fn open_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_prompt(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.tool_available(SidebarView::Agents, cx) {
+            return Err("AI features are disabled".into());
+        }
+        let agent = self.new_session_agent(cx);
+        let mut started = None;
+        self.update_state(cx, |state| {
+            started = Some(state.new_session(state.active_project.clone(), &agent));
+        });
+        let id = started.ok_or("Could not start a session")?;
+        let view = self.ensure_session_view(&id, window, cx).ok_or("Could not open the agent")?;
+        self.pending_session_focus = Some(id);
+        view.update(cx, |session, cx| session.send(prompt, cx));
+        Ok(())
+    }
+
+    pub fn open_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         if Self::is_narrow(window) {
             self.sidebar_overlay_open = false;
         }

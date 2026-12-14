@@ -1508,6 +1508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "url",
  "windows-sys 0.61.2",
 ]
 
@@ -6919,9 +6920,11 @@ dependencies = [
  "base64 0.22.1",
  "cli",
  "dirs 6.0.0",
+ "extensions",
  "flate2",
  "futures",
  "gif",
+ "git_diff",
  "gpui-pre",
  "image",
  "keymap",

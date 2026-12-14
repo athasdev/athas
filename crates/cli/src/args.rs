@@ -10,16 +10,23 @@ pub const HELP_TEXT: &str = r#"Athas CLI
 Usage:
   athas [--new-window | --reuse-window] [paths...]
   athas open [--new-window | --reuse-window] <paths...>
-  athas --wait <files...>
+  athas --wait [--new-window | --reuse-window] <files...>
+  athas -                              Read stdin into a temporary file
+  athas diff <old-file> <new-file>
+  athas agent "<prompt>" [--cwd <directory>]   Start a session and send the prompt
+  athas sessions [resume <id>]
+  athas status
+  athas doctor
+  athas completions <bash|zsh|fish>
   athas window
   athas terminal [--cwd <directory>] [--reuse-window] [--] [command...]
   athas settings
-  athas extensions
+  athas extensions [install <id>]
   athas pr <number> [--cwd <repository>]
   athas issue <number> [--cwd <repository>]
   athas action <run-id> [--cwd <repository>]
   athas remote [--new-window] <connection-id> [name]
-  athas web <url>
+  athas web <http-or-https-url>
 
 Options:
   -n, --new-window     Open each target in a new window
@@ -31,7 +38,8 @@ Options:
   -v, --version       Print the version
 
 Paths take an optional :line or :line:column suffix, such as src/main.rs:120:4.
-Pass shell expressions as one quoted command string.
+A single missing file is created if its parent directory exists.
+Use ./ before a file name that matches a command. Pass shell expressions as one quoted command string.
 
 Without -n or -r, a folder follows the Open Folders in New Window setting: on (the
 default) it opens a window of its own whenever the window in front already has a
@@ -62,6 +70,12 @@ pub enum CliRequest {
         resource_id: Option<u64>,
     },
     Empty,
+    Diff { old: String, new: String },
+    Agent { prompt: String, working_directory: String },
+    Sessions,
+    Resume { id: String },
+    Status,
+    Install { id: String },
     Path {
         path: String,
         is_directory: bool,
@@ -81,6 +95,16 @@ pub enum CliRequest {
         connection_id: String,
         name: Option<String>,
     },
+}
+
+impl CliRequest {
+    pub fn target_mut(&mut self) -> &mut Self {
+        let mut target = self;
+        while let Self::NewWindow { request } | Self::ReuseWindow { request } = target {
+            target = request;
+        }
+        target
+    }
 }
 
 /// Splits `:<positive number>` off the end of `arg`.
@@ -170,15 +194,43 @@ fn canonical_string(path: &Path) -> String {
     dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
 }
 
-fn parse_paths(args: &[&str], cwd: &Path) -> Option<Vec<CliRequest>> {
+fn parse_paths(args: &[&str], cwd: &Path, allow_input: bool) -> Option<Vec<CliRequest>> {
+    if allow_input && let [arg] = args {
+        if *arg == "-" {
+            return Some(vec![CliRequest::Path {
+                path: "-".into(), is_directory: false, line: None, column: None, wait_marker: None,
+            }]);
+        }
+        let (name, line, column) = split_path_position(arg);
+        let path = cwd.join(name);
+        if !name.is_empty() && !name.ends_with(std::path::is_separator)
+            && !path.try_exists().ok()? && path.parent()?.is_dir()
+        {
+            return Some(vec![CliRequest::Path {
+                path: path.to_str()?.into(), is_directory: false, line, column, wait_marker: None,
+            }]);
+        }
+    }
     args.iter().map(|arg| parse_open_arg(arg, cwd)).collect()
 }
 
-fn parse_reused_cli_args(args: &[&str], cwd: &Path) -> Option<Vec<CliRequest>> {
+pub fn valid_web_url(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, rest)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && !rest.starts_with(['/', '\\'])
+            && !value.chars().any(char::is_whitespace)
+            && url::Url::parse(value).is_ok_and(|url| url.has_host())
+    })
+}
+
+fn parse_reused_cli_args(args: &[&str], cwd: &Path, allow_input: bool) -> Option<Vec<CliRequest>> {
     let Some(first) = args.first() else { return Some(Vec::new()) };
     match *first {
-        "open" => parse_paths(&args[1..], cwd),
-        "web" if args.len() == 2 => Some(vec![CliRequest::Web { url: args[1].to_string() }]),
+        "open" => if args.len() > 1 { parse_paths(&args[1..], cwd, allow_input) } else { None },
+        "web" => match args {
+            [_, url] if valid_web_url(url) => Some(vec![CliRequest::Web { url: url.to_string() }]),
+            _ => None,
+        },
         "terminal" | "term" => {
             let command = match args.len() {
                 1 => None,
@@ -192,7 +244,8 @@ fn parse_reused_cli_args(args: &[&str], cwd: &Path) -> Option<Vec<CliRequest>> {
             let name = (args.len() > 2).then(|| args[2..].join(" "));
             Some(vec![CliRequest::Remote { connection_id: connection_id.to_string(), name }])
         }
-        _ => parse_paths(args, cwd),
+        "window" | "doctor" | "completions" => None,
+        _ => parse_paths(args, cwd, allow_input),
     }
 }
 
@@ -204,8 +257,12 @@ pub struct ParsedCli {
 }
 
 /// Parses the arguments after the program name. `None` when they are not valid: an unknown
-/// option, a missing value, a path that does not exist, or `--wait` without files.
+/// option, a missing value, an invalid path, or `--wait` without files.
 pub fn parse_cli(args: &[String], cwd: &Path) -> Option<ParsedCli> {
+    parse_args(args, cwd, true)
+}
+
+fn parse_args(args: &[String], cwd: &Path, allow_input: bool) -> Option<ParsedCli> {
     let mut args = args.to_vec();
     let mut new_window = None;
     let mut wait = false;
@@ -222,10 +279,12 @@ pub fn parse_cli(args: &[String], cwd: &Path) -> Option<ParsedCli> {
                 args.remove(index);
             }
             "--new-window" | "-n" => {
+                if new_window == Some(false) { return None; }
                 new_window = Some(true);
                 args.remove(index);
             }
             "--reuse-window" | "-r" => {
+                if new_window == Some(true) { return None; }
                 new_window = Some(false);
                 args.remove(index);
             }
@@ -237,15 +296,44 @@ pub fn parse_cli(args: &[String], cwd: &Path) -> Option<ParsedCli> {
                 args.drain(index..=index + 1);
             }
             "terminal" | "term" if index == 0 => index += 1,
-            value if value.starts_with('-') => return None,
+            value if value != "-" && value.starts_with('-') => return None,
             _ if index > 0 && matches!(args.first().map(String::as_str), Some("terminal" | "term")) => break,
             _ => index += 1,
         }
     }
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     let command = args.first().copied().unwrap_or("");
-    let standalone = matches!(command, "terminal" | "term" | "settings" | "extensions" | "pr" | "issue" | "action");
+    let standalone = matches!(command, "terminal" | "term" | "settings" | "pr" | "issue" | "action")
+        || args.as_slice() == ["extensions"];
+    if new_window.is_some() && (matches!(command, "sessions" | "status") || (command == "extensions" && args.len() > 1)) {
+        return None;
+    }
     let requests = match command {
+        "diff" => {
+            let [_, old, new] = args.as_slice() else { return None };
+            let file = |arg: &str| {
+                let path = dunce::canonicalize(working_directory.join(arg)).ok()?;
+                let value = path.to_str()?;
+                (path.is_file() && !value.contains('\n')).then(|| value.to_string())
+            };
+            vec![CliRequest::Diff { old: file(old)?, new: file(new)? }]
+        }
+        "agent" => {
+            let [_, prompt] = args.as_slice() else { return None };
+            if prompt.trim().is_empty() { return None; }
+            vec![CliRequest::Agent { prompt: prompt.to_string(), working_directory: canonical_string(&working_directory) }]
+        }
+        "status" | "sessions" => match args.as_slice() {
+            ["status"] => vec![CliRequest::Status],
+            ["sessions"] => vec![CliRequest::Sessions],
+            ["sessions", "resume", id] if !id.is_empty() => vec![CliRequest::Resume { id: id.to_string() }],
+            _ => return None,
+        },
+        "extensions" if args.len() > 1 => {
+            let [_, "install", id] = args.as_slice() else { return None };
+            if id.trim().is_empty() { return None; }
+            vec![CliRequest::Install { id: id.to_string() }]
+        }
         "help" | "-h" | "--help" => return None,
         "window" if args.len() == 1 => vec![CliRequest::Empty],
         "" if new_window == Some(true) => vec![CliRequest::Empty],
@@ -261,16 +349,15 @@ pub fn parse_cli(args: &[String], cwd: &Path) -> Option<ParsedCli> {
                 resource_id,
             }]
         }
-        _ => parse_reused_cli_args(&args, &working_directory)?,
+        _ => parse_reused_cli_args(&args, &working_directory, allow_input)?,
     };
     if wait {
-        // Waiting needs files the editor can close: no folders, terminals or new windows.
+        // Waiting needs files the editor can close: no folders or terminals.
         let only_files =
             requests.iter().all(|request| matches!(request, CliRequest::Path { is_directory: false, .. }));
         if requests.is_empty() || !only_files {
             return None;
         }
-        return Some(ParsedCli { requests, wait });
     }
     let requests = match new_window.unwrap_or(standalone || command == "window") {
         true => requests.into_iter().map(|request| CliRequest::NewWindow { request: Box::new(request) }).collect(),
@@ -285,20 +372,18 @@ pub fn parse_cli(args: &[String], cwd: &Path) -> Option<ParsedCli> {
 
 /// Parses a full argv, dropping the executable, as a cold start of the app sees it.
 pub fn parse_cli_argv(argv: &[String], cwd: &Path) -> Option<ParsedCli> {
-    parse_cli(argv.get(1..).unwrap_or_default(), cwd)
+    parse_args(argv.get(1..).unwrap_or_default(), cwd, false)
 }
 
 /// Marks every file request with the marker `athas --wait` watches.
 pub fn with_wait_marker(requests: Vec<CliRequest>, marker: &str) -> Vec<CliRequest> {
+    let mut requests = requests;
+    for request in &mut requests {
+        if let CliRequest::Path { wait_marker, .. } = request.target_mut() {
+            *wait_marker = Some(marker.to_string());
+        }
+    }
     requests
-        .into_iter()
-        .map(|request| match request {
-            CliRequest::Path { path, is_directory, line, column, .. } => {
-                CliRequest::Path { path, is_directory, line, column, wait_marker: Some(marker.to_string()) }
-            }
-            request => request,
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -447,6 +532,35 @@ mod tests {
     }
 
     #[test]
+    fn rejects_empty_open_invalid_urls_and_conflicting_flags() {
+        for args in [vec!["open"], vec!["open", "-n"], vec!["-n", "--reuse-window", "."], vec!["-r", "--new-window"]] {
+            assert!(parse_cli(&strings(&args), manifest_dir()).is_none(), "{args:?}");
+        }
+        for url in ["invalid-url", "file:///tmp", "https://", "https:///path", "http://a:bad", "https://bad host"] {
+            assert!(parse_cli(&strings(&["web", url]), manifest_dir()).is_none(), "{url}");
+        }
+        assert!(valid_web_url("http://localhost:3000/path?q=1"));
+    }
+
+    #[test]
+    fn wait_preserves_window_flags_and_marks_each_file() {
+        for flag in ["-n", "-r"] {
+            let parsed = parse_cli(&strings(&[flag, "--wait", "Cargo.toml", "src/main.rs"]), manifest_dir()).unwrap();
+            assert!(parsed.wait);
+            let marked = with_wait_marker(parsed.requests, "marker");
+            assert_eq!(marked.len(), 2);
+            for wrapped in marked {
+                let file = match wrapped {
+                    CliRequest::NewWindow { request } if flag == "-n" => request,
+                    CliRequest::ReuseWindow { request } if flag == "-r" => request,
+                    _ => panic!("lost {flag}"),
+                };
+                assert!(matches!(*file, CliRequest::Path { wait_marker: Some(ref m), .. } if m == "marker"));
+            }
+        }
+    }
+
+    #[test]
     fn wait_needs_files() {
         let parsed = parse_cli(&strings(&["--wait", "Cargo.toml:4"]), manifest_dir()).unwrap();
         assert!(parsed.wait);
@@ -483,6 +597,24 @@ mod tests {
             vec!["help"],
         ] {
             assert!(parse_cli(&strings(&args), manifest_dir()).is_none(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn parses_desktop_commands_without_creating_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new.txt");
+        assert!(matches!(requests(&["new.txt:2"], dir.path()).as_slice(), [CliRequest::Path { line: Some(2), .. }]));
+        assert!(!file.exists());
+        assert!(parse_cli_argv(&strings(&["athas", "new.txt"]), dir.path()).is_none());
+        assert!(matches!(requests(&["-"], dir.path()).as_slice(), [CliRequest::Path { path, .. }] if path == "-"));
+        assert!(matches!(requests(&["diff", "Cargo.toml", "src/main.rs"], manifest_dir()).as_slice(), [CliRequest::Diff { .. }]));
+        assert!(matches!(requests(&["sessions", "resume", "abc"], dir.path()).as_slice(), [CliRequest::Resume { id }] if id == "abc"));
+        assert!(matches!(requests(&["extensions", "install", "rust"], dir.path()).as_slice(), [CliRequest::Install { .. }]));
+        assert!(matches!(requests(&["agent", "hello"], dir.path()).as_slice(), [CliRequest::Agent { .. }]));
+        for args in [vec!["diff"], vec!["diff", ".", "."], vec!["agent", " "], vec!["sessions", "resume"],
+            vec!["extensions", "install"], vec!["status", "extra"], vec!["--wait", "sessions"], vec!["missing/file"]] {
+            assert!(parse_cli(&strings(&args), dir.path()).is_none(), "{args:?}");
         }
     }
 

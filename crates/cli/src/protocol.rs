@@ -32,6 +32,7 @@ pub enum Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Ok,
+    Output { text: String },
     Error { message: String },
     /// What a `Message::Dev` reported.
     Dev { data: serde_json::Value },

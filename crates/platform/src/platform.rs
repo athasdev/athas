@@ -21,7 +21,7 @@ pub mod waits;
 pub mod window_state;
 pub mod windows;
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::mpsc, time::Duration};
 
 use cli::{
     CliRequest,
@@ -59,7 +59,7 @@ actions!(
 
 /// Something to open, from the socket, the app's own arguments, or the OS.
 pub enum OpenEvent {
-    Requests(Vec<CliRequest>),
+    Requests { requests: Vec<CliRequest>, reply: Option<mpsc::Sender<Reply>> },
     /// `athas://` and `file://` URLs.
     Urls(Vec<String>),
 }
@@ -94,6 +94,10 @@ pub fn startup(argv: &[String]) -> Startup {
             Ok(Bound::AlreadyRunning) => {
                 match protocol::send(&socket, &Message::Open { requests: requests.clone() }) {
                     Ok(Reply::Ok | Reply::Dev { .. }) => return Startup::HandedOver,
+                    Ok(Reply::Output { text }) => {
+                        println!("{text}");
+                        return Startup::HandedOver;
+                    }
                     Ok(Reply::Error { message }) => {
                         eprintln!("athas: the running Athas refused the request: {message}");
                         return Startup::HandedOver;
@@ -105,9 +109,19 @@ pub fn startup(argv: &[String]) -> Startup {
         }
     }
     if !requests.is_empty() {
-        sender.unbounded_send(OpenEvent::Requests(requests)).ok();
+        sender.unbounded_send(OpenEvent::Requests { requests, reply: None }).ok();
     }
     Startup::Primary(Primary { sender, receiver })
+}
+
+fn dispatch_requests(sender: &UnboundedSender<OpenEvent>, requests: Vec<CliRequest>) -> Reply {
+    let (reply, answer) = mpsc::channel();
+    if sender.unbounded_send(OpenEvent::Requests { requests, reply: Some(reply) }).is_err() {
+        return Reply::Error { message: "Athas is quitting".into() };
+    }
+    answer.recv_timeout(Duration::from_secs(4)).unwrap_or_else(|_| Reply::Error {
+        message: "Athas did not confirm the request in time".into(),
+    })
 }
 
 /// Answers clients on a thread of its own and passes their requests to the app.
@@ -124,10 +138,7 @@ fn serve(listener: transport::Listener, sender: UnboundedSender<OpenEvent>) {
             };
             // Clients that only check whether Athas runs close without a message; that is fine.
             protocol::serve(&mut stream, |message| match message {
-                Message::Open { requests } => match sender.unbounded_send(OpenEvent::Requests(requests)) {
-                    Ok(()) => Reply::Ok,
-                    Err(_) => Reply::Error { message: "Athas is quitting".into() },
-                },
+                Message::Open { requests } => dispatch_requests(&sender, requests),
                 Message::Ping => Reply::Ok,
                 #[cfg(feature = "dev-bridge")]
                 Message::Dev { window, command } => dev_bridge::request(window, command),
@@ -172,6 +183,7 @@ impl Primary {
         }
         cx.on_window_closed(|cx, window| {
             windows::closed(window, cx);
+            dispatch::check_waits(cx);
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -248,8 +260,8 @@ pub(crate) fn watch_window(handle: WindowHandle<Workbench>, id: String, cx: &mut
 pub(crate) fn target_window(cx: &App) -> Option<WindowHandle<Workbench>> {
     let state = cx.try_global::<PlatformState>()?;
     let ours = |id: gpui::WindowId| state.windows.iter().find(|open| open.handle.window_id() == id).map(|open| open.handle);
-    workbench::front_window(cx)
-        .and_then(ours)
+    state.focus
+        .or_else(|| workbench::front_window(cx).and_then(ours))
         .or_else(|| cx.active_window().and_then(|handle| ours(handle.window_id())))
         .or_else(|| cx.window_stack().and_then(|stack| stack.into_iter().find_map(|handle| ours(handle.window_id()))))
         .or_else(|| state.windows.first().map(|open| open.handle))
@@ -373,5 +385,22 @@ pub fn uninstall_shell_command(cx: &mut App) {
         Err(error) => {
             notifications::error(cx, "Could not remove the athas command", Some(error.into()));
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn socket_reply_carries_dispatch_errors() {
+        let (sender, mut receiver) = unbounded();
+        let client = std::thread::spawn(move || dispatch_requests(&sender, vec![CliRequest::Empty]));
+        let OpenEvent::Requests { reply: Some(reply), .. } = futures::executor::block_on(receiver.next()).unwrap() else {
+            panic!("missing reply channel");
+        };
+        let error = Reply::Error { message: "window unavailable".into() };
+        reply.send(error.clone()).unwrap();
+        assert_eq!(client.join().unwrap(), error);
     }
 }

@@ -112,7 +112,11 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn open_file_at(&mut self, path: PathBuf, line: Option<u32>, column: Option<u32>, cx: &mut Context<Self>) {
+    pub fn open_resource_tab(&mut self, kind: &str, id: &str, title: &str, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| state.open_resource(kind, id, title));
+    }
+
+    pub fn open_file_at(&mut self, path: PathBuf, line: Option<u32>, column: Option<u32>, cx: &mut Context<Self>) {
         palette::track_file_access(&path, cx);
         let path = path.to_string_lossy().into_owned();
         if let Some(line) = line {
@@ -175,7 +179,7 @@ impl Workbench {
                 }
                 workbench_api::OpenRequest::Resource { kind, id, .. } if kind == ui::WORKTREE_KIND => self.open_project_path(PathBuf::from(id), cx),
                 workbench_api::OpenRequest::Resource { kind, id, title } => {
-                    self.update_state(cx, |state| state.open_resource(&kind, &id, &title))
+                    self.open_resource_tab(&kind, &id, &title, cx)
                 }
                 workbench_api::OpenRequest::RenameResource { kind, id, title } => {
                     self.update_state(cx, |state| state.rename_resource(&kind, &id, &title))

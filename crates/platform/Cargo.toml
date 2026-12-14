@@ -24,6 +24,8 @@ semver = "1"
 url.workspace = true
 ureq = { workspace = true, features = ["rustls"] }
 cli.workspace = true
+extensions.workspace = true
+git_diff.workspace = true
 keymap.workspace = true
 logging.workspace = true
 notifications.workspace = true
