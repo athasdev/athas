@@ -907,19 +907,14 @@ impl ExtensionsView {
         if !update && let Some(badge) = widgets::status_badge(status, colors) {
             return badge;
         }
-        let setup = entry.native_agent().is_some();
-        let label = if setup { "Set up" } else if update { "Update" } else { "Install" };
+        let label = if update { "Update" } else { "Install" };
         Button::new(SharedString::from(format!("integration-action-{id}")), label)
             .variant(if update { ButtonVariant::Accent } else { ButtonVariant::Outline })
             .size(ButtonSize::Small)
             .tooltip(format!("{label} {}", entry.manifest.display_name))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                if setup {
-                    this.open_extension(&id, cx);
-                } else {
-                    this.install(&id, window, cx);
-                }
+                this.install(&id, window, cx);
             }))
             .into_any_element()
     }

@@ -309,7 +309,18 @@ impl AiSettingsView {
                 TextInputEvent::Cancelled => input.update(cx, |input, cx| input.set_text("", cx)),
                 _ => {}
             }),
-            cx.observe(&registry, |_, _, cx| cx.notify()),
+            cx.observe(&registry, |this, registry, cx| {
+                let registry = registry.read(cx);
+                if registry.agent(crate::codex::AGENT_ID).is_some() {
+                    let installed = registry.state(crate::codex::AGENT_ID).is_installed();
+                    if installed != this.codex_installed {
+                        this.codex_installed = installed;
+                        this.codex_connection = Default::default();
+                        this.read_codex_status(cx);
+                    }
+                }
+                cx.notify();
+            }),
             cx.observe_global::<ProviderKeyChanged>(|this, cx| {
                 let provider = cx.global::<ProviderKeyChanged>().0;
                 this.remote_models.remove(provider);
@@ -1665,8 +1676,7 @@ impl AiSettingsView {
 
     /// The installed Codex's version, off the main thread, unless a Connect already said more.
     fn read_codex_status(&mut self, cx: &mut Context<Self>) {
-        // Whether a newer CLI is published, for the row below: Athas does not install Codex, so
-        // nothing else would ever notice that this one is behind.
+        // External CLI updates are separate from managed downloads in Integrations.
         if self.codex_installed {
             cx.spawn(async move |this, cx| {
                 cx.background_spawn(async { crate::codex::check_update() }).await;
@@ -1682,7 +1692,7 @@ impl AiSettingsView {
         cx.spawn(async move |this, cx| {
             let status = cx.background_spawn(async move { crate::codex::probe::status() }).await;
             this.update(cx, |this, cx| {
-                if !this.codex_connection.status.initialized {
+                if this.codex_installed && !this.codex_connection.status.initialized {
                     this.codex_connection.status = status;
                     cx.notify();
                 }
@@ -1823,8 +1833,7 @@ impl AiSettingsView {
             (None, false) => format!("Not installed. {}", crate::codex::INSTALL_HINT).into(),
         };
         let badge = ui::Badge::new(status.badge()).tone(if status.initialized { ui::Tone::Success } else { ui::Tone::Neutral });
-        // Codex is the user's own install: the button opens a terminal with the command rather
-        // than installing over it.
+        // Only external installs use the package manager in a terminal.
         let update_button = update.map(|_| {
             Button::new("codex-update", "Update")
                 .variant(ButtonVariant::Outline)
