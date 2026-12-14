@@ -235,10 +235,15 @@ impl Workbench {
             .w(shown)
             .overflow_hidden()
             .flex_row()
-            .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
-            // The column has no surface: it is the window plane the rail is on. The centre's own
-            // border is the line between the two, so the resize edge draws nothing of its own.
-            .child(crate::resize_edge(
+            .child(
+                div().flex().flex_col().flex_none().w(width - metrics::workbench_gap()).h_full().child(
+                    ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
+                        .flex_col()
+                        .bg(cx.theme().colors.surface)
+                        .child(self.render_sidebar(false, window, cx)),
+                ),
+            )
+            .child(div().flex().flex_none().justify_center().w(metrics::workbench_gap()).h_full().child(crate::resize_edge(
                 true,
                 gpui::transparent_black(),
                 div()
@@ -272,7 +277,7 @@ impl Workbench {
                             });
                         }
                     })),
-            ))
+            )))
     }
 
     /// In a narrow window the sidebar floats over the centre, below the title row.

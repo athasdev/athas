@@ -2978,9 +2978,8 @@ impl Render for Workbench {
             .children(self.render_title_sign_in(cx))
             .children(self.render_window_controls(window, cx));
         let title_row = self.drag_region(title_row, cx);
-        // The chrome panels (the sidebar, the secondary column) sit on the window plane beside
-        // the rail, with no surface of their own: the rail, the sidebar and the title strip read
-        // as one page. Only the centre is a panel, and its border is what divides the two.
+        // The sidebar is a panel of its own beside the centre, keeping the chrome's fill; the
+        // secondary column still sits on the window plane.
         let centre_card = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32)).child(self.render_centre(window, cx));
         let shell = div()
             .relative()
@@ -2992,7 +2991,7 @@ impl Render for Workbench {
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
             .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
             .child(centre_card)
-            .when(!pane_fullscreen && (sidebar_column || (narrow && self.sidebar_overlay_open && self.secondary.is_none())), |shell| {
+            .when(!pane_fullscreen && !sidebar_column && narrow && self.sidebar_overlay_open && self.secondary.is_none(), |shell| {
                 let line = cx.theme().colors.divider;
                 let clear = gpui::Hsla { a: 0., ..line };
                 let fade = |angle| div().w_full().h(gpui::relative(0.16)).bg(gpui::linear_gradient(
