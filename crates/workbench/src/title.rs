@@ -248,7 +248,7 @@ impl Workbench {
             let verb = if status.download_only { "Download" } else { "Install" };
             return Some(
                 Button::new("app-update", "Update available")
-                    .size(ButtonSize::Medium)
+                    .size(ButtonSize::Small)
                     .leading_icon(IconName::Download)
                     .variant(ui::ButtonVariant::Accent)
                     .tooltip(tooltip)

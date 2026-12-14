@@ -106,24 +106,28 @@ impl OnboardingView {
         Self { step: 0, release_notes: None, cli_installed: cli_installed(), open_menu: None, focus_handle: cx.focus_handle(), staged: Default::default() }
     }
 
-    /// What's New for `version`: the notes kept for it, completed from the update manifest or
-    /// GitHub, and marked read.
-    /// The notes already in hand, for a headless shot of the page (`ATHAS_SNAPSHOT_WHATS_NEW`).
     pub fn whats_new_with(info: WhatsNewInfo, cx: &mut Context<Self>) -> Self {
-        let mut view = Self::new(cx);
-        view.release_notes = Some(ReleaseNotes { info, loading: false });
-        view
+        Self::load_release_notes(info, None, cx)
     }
 
     pub fn whats_new(version: &str, cx: &mut Context<Self>) -> Self {
         let store = WhatsNewStore::default_location();
-        let info = store.hydrate(version);
+        Self::load_release_notes(store.hydrate(version), Some(store), cx)
+    }
+
+    fn load_release_notes(info: WhatsNewInfo, store: Option<WhatsNewStore>, cx: &mut Context<Self>) -> Self {
         let mut view = Self::new(cx);
+        if store.is_none() && has_notes(&info) {
+            view.release_notes = Some(ReleaseNotes { info, loading: false });
+            return view;
+        }
         view.release_notes = Some(ReleaseNotes { info: info.clone(), loading: true });
         let resolve = cx.background_spawn(async move {
             let resolved = whats_new::resolve(info);
-            store.store_current(resolved.clone());
-            store.mark_read(&resolved.version);
+            if let Some(store) = store {
+                store.store_current(resolved.clone());
+                store.mark_read(&resolved.version);
+            }
             resolved
         });
         cx.spawn(async move |this, cx| {
@@ -626,7 +630,7 @@ impl OnboardingView {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                Button::new("whats-new-release", "View the full release")
+                                Button::new("whats-new-release", "View on GitHub")
                                     .variant(ButtonVariant::Ghost)
                                     .trailing_icon(IconName::ArrowRight)
                                     .on_click(move |_, _, cx| cx.open_url(&release_url)),

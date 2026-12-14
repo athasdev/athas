@@ -65,6 +65,7 @@ pub struct Notification {
     pub action: Option<NotificationAction>,
     /// A quieter second button beside `action`, such as Cancel or another way to fix it.
     pub secondary_action: Option<NotificationAction>,
+    pub tertiary_action: Option<NotificationAction>,
     /// Stays until closed (`duration: 0`) instead of fading.
     pub sticky: bool,
     /// Runs when the user closes the toast.
@@ -88,6 +89,7 @@ impl std::fmt::Debug for Notification {
 pub struct ToastOptions {
     pub action: Option<NotificationAction>,
     pub secondary_action: Option<NotificationAction>,
+    pub tertiary_action: Option<NotificationAction>,
     pub sticky: bool,
     pub on_dismiss: Option<Rc<dyn Fn(&mut App)>>,
 }
@@ -149,6 +151,7 @@ impl Notifications {
 fn keeps_history(kind: NotificationKind, category: NotificationCategory, description: &Option<SharedString>, options: &ToastOptions) -> bool {
     options.action.is_some()
         || options.secondary_action.is_some()
+        || options.tertiary_action.is_some()
         || options.sticky
         || category == NotificationCategory::Agent
         || kind == NotificationKind::Error
@@ -198,6 +201,7 @@ pub fn notify_with(
         read: !kept,
         action: options.action,
         secondary_action: options.secondary_action,
+        tertiary_action: options.tertiary_action,
         sticky: options.sticky,
         on_dismiss: options.on_dismiss,
     };
@@ -238,6 +242,7 @@ pub fn record(
         read: false,
         action,
         secondary_action: None,
+        tertiary_action: None,
         sticky: false,
         on_dismiss: None,
     };
@@ -266,6 +271,11 @@ pub fn info(cx: &mut App, message: impl Into<SharedString>) -> SharedString {
 
 pub fn error(cx: &mut App, message: impl Into<SharedString>, description: Option<SharedString>) -> SharedString {
     notify(cx, NotificationKind::Error, NotificationCategory::Athas, message, description, None)
+}
+
+pub fn remove(cx: &mut App, id: &SharedString) {
+    dismiss_toast(cx, id);
+    cx.default_global::<Notifications>().items.retain(|item| item.id != *id);
 }
 
 pub fn dismiss_toast(cx: &mut App, id: &SharedString) {
@@ -478,7 +488,7 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
                 .line_height(px(20.))
                 .child(div().text_color(colors.foreground).child(notification.message.clone()))
                 .children(notification.description.clone().map(|description| div().text_color(colors.muted_foreground).child(description)))
-                .when(notification.action.is_some() || notification.secondary_action.is_some(), |this| {
+                .when(notification.action.is_some() || notification.secondary_action.is_some() || notification.tertiary_action.is_some(), |this| {
                     // The fix first and filled, a second way out quieter beside it.
                     let button = |id: &'static str, action: &NotificationAction, variant: ButtonVariant| {
                         let handler = action.handler.clone();
@@ -491,7 +501,8 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
                             .gap(px(6.))
                             .pt(px(8.))
                             .children(notification.action.as_ref().map(|action| button("toast-action", action, ButtonVariant::Accent)))
-                            .children(notification.secondary_action.as_ref().map(|action| button("toast-secondary-action", action, ButtonVariant::Outline))),
+                            .children(notification.secondary_action.as_ref().map(|action| button("toast-secondary-action", action, ButtonVariant::Outline)))
+                            .children(notification.tertiary_action.as_ref().map(|action| button("toast-tertiary-action", action, ButtonVariant::Ghost))),
                     )
                 }),
         )
