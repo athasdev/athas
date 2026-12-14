@@ -556,6 +556,7 @@ impl Render for AccountMenu {
 
         div()
             .id("account-menu")
+            .occlude()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
