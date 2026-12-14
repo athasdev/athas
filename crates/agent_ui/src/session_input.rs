@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-use base64::Engine as _;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 
 use crate::{
@@ -31,8 +30,6 @@ const MAX_PROJECT_FILES: usize = 20_000;
 const MENU_FILES: usize = 8;
 const MENU_SESSIONS: usize = 3;
 const MENU_COMMANDS: usize = 8;
-/// The largest image attached, as Athas allows.
-const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 /// How much of an earlier session goes along with a mention of it.
 const SESSION_SUMMARY_CHARS: usize = 16_000;
 /// How long edits to an attached open file pause before it is re-read (`ATTACHED_TEXT_SETTLE_MS`).
@@ -511,40 +508,6 @@ impl SessionView {
             self.queue_held_for_edit = true;
         }
         held
-    }
-
-    pub(crate) fn attach_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
-        if image.bytes.len() > MAX_IMAGE_BYTES {
-            self.input_notice = Some("Images up to 5 MB can be attached".into());
-            cx.notify();
-            return;
-        }
-        let count = self.attachments.iter().filter(|attachment| matches!(attachment, Attachment::Image { .. })).count() + 1;
-        let name = format!("Pasted image {count}.{}", image.format.extension());
-        let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
-        self.add_attachment(Attachment::Image { name, media_type: image.format.mime_type().to_string(), data });
-        self.input_notice = None;
-        cx.notify();
-    }
-
-    /// Dropped or pasted files: images go along as images, other files as mentions.
-    pub(crate) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        for path in paths {
-            match mentions::image_media_type(&path) {
-                Some(media_type) => match std::fs::read(&path) {
-                    Ok(bytes) if bytes.len() <= MAX_IMAGE_BYTES => {
-                        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
-                        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                        self.add_attachment(Attachment::Image { name, media_type: media_type.to_string(), data });
-                    }
-                    Ok(_) => self.input_notice = Some("Images up to 5 MB can be attached".into()),
-                    Err(error) => self.input_notice = Some(format!("Could not read {}: {error}", path.display())),
-                },
-                None if path.is_file() => self.add_attachment(Attachment::File(path)),
-                None => {}
-            }
-        }
-        cx.notify();
     }
 
     pub(crate) fn load_project_files(&mut self, cx: &mut Context<Self>) {

@@ -2721,7 +2721,7 @@ impl SessionView {
         let terminal_command = crate::user_command::composer_command(self.composer.read(cx).text()).map(str::to_string);
         let terminal_mode = terminal_command.is_some();
         let terminal_enabled = terminal_enabled(cx);
-        let has_content = has_text || !self.attachments.is_empty();
+        let has_content = self.pending_images.is_none() && (has_text || !self.attachments.is_empty());
         let send_button = |tooltip: &'static str, cx: &mut Context<Self>| {
             Button::icon("send-prompt", IconName::ArrowUp)
                 .variant(ButtonVariant::Accent)
@@ -2738,7 +2738,7 @@ impl SessionView {
                 Button::icon("send-prompt", IconName::Play)
                     .variant(ButtonVariant::Accent)
                     .size(ButtonSize::Small)
-                    .disabled(!terminal_enabled || terminal_command.as_deref().is_none_or(str::is_empty))
+                    .disabled(self.pending_images.is_some() || !terminal_enabled || terminal_command.as_deref().is_none_or(str::is_empty))
                     .tooltip("Run command")
                     .shortcut("↩")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
@@ -2847,6 +2847,9 @@ impl SessionView {
                                 .child(folder.unwrap_or_else(|| "Default directory".into())),
                         ),
                 )
+            })
+            .when(self.pending_images.is_some(), |this| {
+                this.child(ui::Spinner::new("prepare-image").label("Preparing image").show_label().compact())
             })
             .when_some(self.input_notice.clone(), |this, notice| {
                 this.child(div().text_size(typography::text_caption()).text_color(colors.warning).child(notice))

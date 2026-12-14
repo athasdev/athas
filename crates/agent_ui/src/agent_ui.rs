@@ -59,6 +59,7 @@ pub mod elicitation;
 pub mod extension_hooks;
 mod follow_ups;
 pub mod handoff;
+mod image_attachments;
 mod image_preview;
 pub mod history;
 pub mod hosted_usage;

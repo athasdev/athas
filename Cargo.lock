@@ -217,6 +217,7 @@ dependencies = [
  "github_panel",
  "gpui-pre",
  "ignore",
+ "image",
  "keymap",
  "libc",
  "log",

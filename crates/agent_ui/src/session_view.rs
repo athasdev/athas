@@ -283,6 +283,7 @@ pub struct SessionView {
     pub(crate) completion: Option<Completion>,
     /// What goes along with the next prompt.
     pub(crate) attachments: Vec<Attachment>,
+    pub(crate) pending_images: Option<std::collections::VecDeque<crate::image_attachments::Source>>,
     pub(crate) open_attachment_group: Option<crate::attachment_groups::Kind>,
     /// Prompts sent while a turn runs, sent in order when it ends.
     pub(crate) queue: Vec<Queued>,
@@ -811,6 +812,7 @@ impl SessionView {
             completion: None,
             open_attachment_group: if open_attachments { crate::attachment_groups::groups(&attachments).first().map(|group| group.kind) } else { None },
             attachments,
+            pending_images: None,
             queue,
             queued_edit: None,
             queue_held_for_edit: false,
@@ -1418,7 +1420,7 @@ impl SessionView {
     /// Sends what the composer holds, or queues it while a turn runs. With nothing typed, Enter
     /// sends the next queued prompt.
     pub(crate) fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.input_blocked().is_some() {
+        if self.pending_images.is_some() || self.input_blocked().is_some() {
             return;
         }
         let text = self.composer.read(cx).sent_text().trim().to_string();
