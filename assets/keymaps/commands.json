@@ -706,9 +706,9 @@
  },
  {
   "id": "features.toggleAgentSessions",
-  "title": "Features: Toggle Agent Sessions",
+  "title": "Features: Toggle AI",
   "category": "Features",
-  "icon": "ChatBubbleText"
+  "icon": "Sparkle"
  },
  {
   "id": "features.toggleBreadcrumbs",

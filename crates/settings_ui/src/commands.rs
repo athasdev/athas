@@ -74,7 +74,7 @@ const TOGGLES: &[Toggle] = &[
     Toggle { id: "features.toggleSearch", key: "coreFeatures.search", on: ("Features: Disable Search", "Disable search functionality"), off: ("Features: Enable Search", "Enable search functionality") },
     Toggle { id: "features.toggleGit", key: "coreFeatures.git", on: ("Features: Disable Git", "Disable Git integration"), off: ("Features: Enable Git", "Enable Git integration") },
     Toggle { id: "features.toggleTerminal", key: "coreFeatures.terminal", on: ("Features: Disable Terminal", "Disable integrated terminal"), off: ("Features: Enable Terminal", "Enable integrated terminal") },
-    Toggle { id: "features.toggleAgentSessions", key: "coreFeatures.aiChat", on: ("Features: Disable Agent Sessions", "Disable agent sessions"), off: ("Features: Enable Agent Sessions", "Enable agent sessions") },
+    Toggle { id: "features.toggleAgentSessions", key: "coreFeatures.aiChat", on: ("Features: Disable AI", "Disable agent sessions, chat and AI completions"), off: ("Features: Enable AI", "Enable agent sessions, chat and AI completions") },
     Toggle { id: "features.toggleRemote", key: "coreFeatures.remote", on: ("Features: Disable Remote", "Disable remote development"), off: ("Features: Enable Remote", "Enable remote development") },
     Toggle { id: "features.togglePersistentCommands", key: "coreFeatures.persistentCommands", on: ("Features: Disable Persistent Commands", "Disable persistent commands"), off: ("Features: Enable Persistent Commands", "Enable persistent commands") },
 ];
