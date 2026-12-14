@@ -3460,6 +3460,7 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
                     .right(inset)
                     .top(px(-10. * depth as f32))
                     .h(px(40.))
+                    .occlude()
                     .rounded(metrics::radius_xl())
                     .bg(theme.colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -3475,6 +3476,9 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
             .absolute()
             .bottom(px(24.))
             .right(px(24.))
+            // `ui::occluder` below only reports where the stack paints; this is what keeps a
+            // press on a toast from also landing on what it covers.
+            .occlude()
             // Toasts float over the editor and the chat: without a cursor of their own they
             // wear the I-beam of the text they cover.
             .cursor(gpui::CursorStyle::Arrow)
