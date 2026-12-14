@@ -63,6 +63,7 @@ fn main() -> Result<()> {
                     ..Default::default()
                 }),
                 refresh: Rc::new(|_| {}),
+                rollback: Rc::new(|_, _, _| {}),
                 sign_in: Rc::new(|_, _| {}),
                 dismiss_error: Rc::new(|_, _| {}),
                 install: Rc::new(|_, _| {}),
