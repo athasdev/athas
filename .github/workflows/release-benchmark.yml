@@ -1,0 +1,115 @@
+name: Release benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Release target
+        type: choice
+        options: [windows-x86_64, windows-aarch64, macos-aarch64, macos-x86_64, linux-x86_64, linux-aarch64]
+      experiment:
+        description: Compare unsigned builds
+        type: choice
+        options: [profiles, cache, cache-with-r2]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: >-
+          ${{ fromJSON(inputs.experiment == 'cache-with-r2' && '["baseline","github","r2"]'
+              || inputs.experiment == 'cache' && '["baseline","github"]'
+              || '["baseline","units-8","units-16","no-lto"]') }}
+    runs-on: >-
+      ${{ startsWith(inputs.platform, 'windows') && 'windows-latest'
+          || startsWith(inputs.platform, 'macos') && 'macos-latest'
+          || inputs.platform == 'linux-aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    timeout-minutes: 90
+    env:
+      ATHAS_IDENTITY: release
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_RETRY: "10"
+      CARGO_TERM_COLOR: always
+      PLATFORM: ${{ inputs.platform }}
+      VARIANT: ${{ matrix.variant }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare target
+        run: |
+          case "$PLATFORM" in
+            macos-aarch64) target=aarch64-apple-darwin ;;
+            macos-x86_64) target=x86_64-apple-darwin ;;
+            windows-aarch64) target=aarch64-pc-windows-msvc ;;
+            *) target="" ;;
+          esac
+          rustup show active-toolchain || rustup toolchain install
+          if [[ -n "$target" ]]; then rustup target add "$target"; fi
+          echo "TARGET=$target" >> "$GITHUB_ENV"
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake pkg-config libssl-dev libfontconfig-dev \
+            libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev libzstd-dev libasound2-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xdg-utils file
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.variant == 'github'
+        with:
+          shared-key: gpui-release-${{ inputs.platform }}
+          save-if: "false"
+      - uses: Mozilla-Actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        if: matrix.variant == 'r2'
+      - name: Measure compile time and binary size
+        env:
+          R2_ACCOUNT: ${{ matrix.variant == 'r2' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+          AWS_ACCESS_KEY_ID: ${{ matrix.variant == 'r2' && secrets.BENCH_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ matrix.variant == 'r2' && secrets.BENCH_R2_SECRET_ACCESS_KEY || '' }}
+        run: |
+          args=(build --locked --release --timings -p athas -p cli)
+          if [[ -n "$TARGET" ]]; then args+=(--target "$TARGET"); fi
+          ext=""
+          case "$PLATFORM" in
+            windows-*) export OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe; ext=.exe ;;
+            macos-*) export CARGO_BUILD_JOBS=4 ;;
+          esac
+          case "$VARIANT" in
+            units-*) export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${VARIANT#units-}" ;;
+            no-lto) export CARGO_PROFILE_RELEASE_LTO=off ;;
+            r2)
+              : "${R2_ACCOUNT:?Missing account}" "${AWS_ACCESS_KEY_ID:?Missing benchmark key}" "${AWS_SECRET_ACCESS_KEY:?Missing benchmark secret}"
+              export SCCACHE_BUCKET=athas-build-cache SCCACHE_REGION=auto SCCACHE_S3_USE_SSL=true
+              export SCCACHE_ENDPOINT="https://$R2_ACCOUNT.r2.cloudflarestorage.com"
+              export SCCACHE_S3_KEY_PREFIX="bench/$PLATFORM/" RUSTC_WRAPPER=sccache
+              sccache --start-server
+              unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+              ;;
+          esac
+          start=$SECONDS
+          cargo "${args[@]}"
+          elapsed=$((SECONDS - start))
+          binary="target/${TARGET:+$TARGET/}release/athas$ext"
+          bytes=$(wc -c < "$binary")
+          {
+            echo "### $PLATFORM / $VARIANT"
+            echo "Compile: ${elapsed}s · App: $bytes bytes"
+            if [[ "$VARIANT" == r2 ]]; then
+              echo '~~~'
+              sccache --show-stats
+              echo '~~~'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: timings-${{ inputs.platform }}-${{ matrix.variant }}
+          path: target/cargo-timings/cargo-timing*.html
+          retention-days: 7

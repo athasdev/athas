@@ -325,6 +325,7 @@ fi
 
 signed=0
 if [ -n "${ATHAS_SIGN_IDENTITY:-}" ]; then
+    phase_start=$SECONDS
     sign_args=(--force --sign "$ATHAS_SIGN_IDENTITY")
     if [ "$ATHAS_SIGN_IDENTITY" != - ]; then
         # Notarization needs the hardened runtime and a secure timestamp.
@@ -334,6 +335,7 @@ if [ -n "${ATHAS_SIGN_IDENTITY:-}" ]; then
     codesign "${sign_args[@]}" "$contents/MacOS/athas-cli"
     codesign "${sign_args[@]}" --entitlements "$root/scripts/macos/Athas.entitlements" "$app"
     codesign --verify --strict --deep "$app"
+    echo "Athas timing: App signing $((SECONDS - phase_start))s"
 fi
 
 if [ "$profile" != release ]; then
@@ -342,10 +344,12 @@ if [ "$profile" != release ]; then
 fi
 
 if [ "$signed" = 1 ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+    phase_start=$SECONDS
     submission="$(mktemp -d)/Athas.zip"
     ditto -c -k --keepParent "$app" "$submission"
     xcrun notarytool submit "$submission" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
     xcrun stapler staple "$app"
+    echo "Athas timing: App notarization $((SECONDS - phase_start))s"
     rm -rf "$(dirname "$submission")"
 elif [ "$identity" = release ]; then
     echo "bundle-mac: not notarized (needs ATHAS_SIGN_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID)" >&2
@@ -383,8 +387,10 @@ rm -rf "$staging"
 if [ "$signed" = 1 ]; then
     codesign --force --sign "$ATHAS_SIGN_IDENTITY" --timestamp "$dmg"
     if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+        phase_start=$SECONDS
         xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
         xcrun stapler staple "$dmg"
+        echo "Athas timing: DMG notarization $((SECONDS - phase_start))s"
     fi
 fi
 
