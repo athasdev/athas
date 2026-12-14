@@ -240,7 +240,7 @@ pub fn login(native: &NativeAgent, cx: &mut gpui::App) -> Result<()> {
     #[cfg(windows)]
     let (line, cwd) = (
         format!(r".\{} {args}", path.file_name().unwrap().to_string_lossy()),
-        path.parent().map(Path::to_path_buf),
+        path.parent().map(std::path::Path::to_path_buf),
     );
     workbench_api::run_in_terminal(cx, line, cwd);
     Ok(())
