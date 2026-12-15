@@ -10,7 +10,7 @@
 //! - The workspace is copied in before each command, as one tar of the files that changed since
 //!   the last copy. The agent edits files on this machine (that is what the diff and the review
 //!   are for), so without this the sandbox would be running yesterday's code.
-//! - What the command changed comes back after it, through `git status` inside the sandbox. A
+//! - What the command changed comes back after it, through a Git index inside the sandbox. A
 //!   workspace that is not a git repository gets nothing back and is told so once: without git
 //!   there is no cheap way to know what a command touched, and copying a whole tree back after
 //!   every `ls` is not a trade worth making.
@@ -153,6 +153,7 @@ impl SandboxRuntime {
         let handle = self.handle()?;
         let remote = format!("{dir}/{}", relative.to_string_lossy());
         self.client()?.write_file(&handle, &remote, &bytes).map_err(|error| error.message)?;
+        self.baseline(&[relative.to_path_buf()])?;
         if let Ok(modified) = std::fs::metadata(path).and_then(|data| data.modified()) {
             self.pushed.lock().unwrap_or_else(|poison| poison.into_inner()).insert(path.to_path_buf(), modified);
         }
@@ -197,10 +198,11 @@ impl SandboxRuntime {
             metadata: [("athas".to_string(), name.clone())].into_iter().collect(),
             ..sandbox::Spec::default()
         };
+        let client = self.client()?;
         let handle = match &self.existing {
             // Picked out of the account's own sandboxes: opened, not made.
-            Some(id) => self.client()?.attach(id).map_err(|error| error.message)?,
-            None => self.client()?.create(&spec).map_err(|error| error.message)?,
+            Some(id) => client.attach(id).map_err(|error| error.message)?,
+            None => client.create(&spec).map_err(|error| error.message)?,
         };
         let dir = format!("{}/{}", handle.root.trim_end_matches('/'), sanitize(&name));
         let git = self.root.join(".git").exists();
@@ -208,9 +210,15 @@ impl SandboxRuntime {
         // its own index so pullback can discover changed files without uploading local Git data.
         let setup = if git { format!("mkdir -p {dir} && git init -q {dir}") } else { format!("mkdir -p {dir}") };
         let exec = sandbox::Exec::new(setup).with_timeout(Duration::from_secs(30));
-        let output = self.client()?.exec(&handle, &exec).map_err(|error| error.message)?;
-        if !output.succeeded() {
-            return Err(format!("The sandbox workspace could not be prepared. {}", output.stderr.trim()));
+        let prepared = client.exec(&handle, &exec).map_err(|error| error.message).and_then(|output| {
+            if output.succeeded() { Ok(()) }
+            else { Err(format!("The sandbox workspace could not be prepared. {}", output.stderr.trim())) }
+        });
+        if let Err(error) = prepared {
+            if self.existing.is_none() {
+                let _ = client.dispose(&handle);
+            }
+            return Err(error);
         }
         *live = Some(Live { handle, dir: dir.clone(), git });
         Ok(dir)
@@ -238,8 +246,8 @@ impl SandboxRuntime {
     fn push(&self) -> Result<usize, String> {
         let _transfer = self.transfer.lock().unwrap_or_else(|poison| poison.into_inner());
         let result = (|| {
-            let (archive, count) = self.changed_files_archive()?;
-            if count == 0 {
+            let (archive, paths) = self.changed_files_archive()?;
+            if paths.is_empty() {
                 return Ok(0);
             }
             let handle = self.handle()?;
@@ -252,7 +260,8 @@ impl SandboxRuntime {
             if !result.succeeded() {
                 return Err(format!("The workspace could not be unpacked in the sandbox. {}", result.stderr.trim()));
             }
-            Ok(count)
+            self.baseline(&paths)?;
+            Ok(paths.len())
         })();
         if result.is_err() {
             // The archive builder marks files before upload. Retry them after a failed transfer.
@@ -261,11 +270,11 @@ impl SandboxRuntime {
         result
     }
 
-    /// A tar of what changed, and how many files went in.
-    fn changed_files_archive(&self) -> Result<(Vec<u8>, usize), String> {
+    /// A tar of what changed, and the relative paths that went in.
+    fn changed_files_archive(&self) -> Result<(Vec<u8>, Vec<PathBuf>), String> {
         let mut pushed = self.pushed.lock().unwrap_or_else(|poison| poison.into_inner());
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
-        let mut count = 0;
+        let mut paths = Vec::new();
         for (path, metadata) in workspace_files(&self.root) {
             let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             if pushed.get(&path).is_some_and(|last| *last >= modified) {
@@ -275,37 +284,57 @@ impl SandboxRuntime {
             if builder.append_path_with_name(&path, relative).is_err() {
                 continue;
             }
+            paths.push(relative.to_path_buf());
             pushed.insert(path, modified);
-            count += 1;
         }
         let encoder = builder.into_inner().map_err(|error| error.to_string())?;
         let archive = encoder.finish().map_err(|error| error.to_string())?;
-        Ok((archive, count))
+        Ok((archive, paths))
     }
 
-    /// Writes back what the command changed. `git status` is the cheap question: it is what the
-    /// repository itself uses to answer "what is different", and it costs one command.
+    /// Records only files successfully sent or received. A separate index leaves the remote
+    /// user's staging area alone; a NUL-delimited pathspec handles spaces and literal wildcards.
+    /// The caller holds `transfer`, including while this shared pathspec file is in use.
+    fn baseline(&self, paths: &[PathBuf]) -> Result<(), String> {
+        if paths.is_empty() || !self.is_git() {
+            return Ok(());
+        }
+        let handle = self.handle()?;
+        let dir = self.dir().ok_or("The sandbox is not running.")?;
+        let mut pathspec = Vec::new();
+        for path in paths {
+            pathspec.extend_from_slice(path.to_string_lossy().as_bytes());
+            pathspec.push(0);
+        }
+        self.client()?.write_file(&handle, &format!("{dir}/.git/athas-sync-paths"), &pathspec).map_err(|error| error.message)?;
+        let mut exec = sandbox::Exec::new("git --literal-pathspecs add -f --pathspec-from-file=.git/athas-sync-paths --pathspec-file-nul && rm -f .git/athas-sync-paths")
+            .in_dir(dir.clone()).with_timeout(Duration::from_secs(60));
+        exec.env.insert("GIT_INDEX_FILE".into(), format!("{dir}/.git/athas-sync-index"));
+        let output = self.client()?.exec(&handle, &exec).map_err(|error| error.message)?;
+        if !output.succeeded() {
+            return Err(format!("The sandbox sync baseline could not be recorded. {}", output.stderr.trim()));
+        }
+        Ok(())
+    }
+
+    /// Compares the worktree with the last successful transfer, plus newly created files.
     fn pull(&self) -> Result<usize, String> {
+        let _transfer = self.transfer.lock().unwrap_or_else(|poison| poison.into_inner());
         if !self.is_git() {
             return Ok(0);
         }
         let handle = self.handle()?;
         let dir = self.dir().ok_or("The sandbox is not running.")?;
-        let status = sandbox::Exec::new("git status --porcelain --untracked-files=all")
+        let mut status = sandbox::Exec::new("git diff --name-only -z --diff-filter=d && git ls-files --others --exclude-standard -z")
             .in_dir(dir.clone())
             .with_timeout(Duration::from_secs(60));
+        status.env.insert("GIT_INDEX_FILE".into(), format!("{dir}/.git/athas-sync-index"));
         let listed = self.client()?.exec(&handle, &status).map_err(|error| error.message)?;
         if !listed.succeeded() {
             return Ok(0);
         }
-        let mut pulled = 0;
-        for line in listed.stdout.lines() {
-            // "XY path", and " R  old -> new" for a rename, whose new name is what matters here.
-            let Some(path) = line.get(3..).map(str::trim) else { continue };
-            let path = path.rsplit(" -> ").next().unwrap_or(path).trim_matches('"');
-            if path.is_empty() || line.starts_with(" D") || line.starts_with("D ") {
-                continue;
-            }
+        let mut pulled = Vec::new();
+        for path in listed.stdout.split('\0').filter(|path| !path.is_empty()) {
             let local = self.root.join(path);
             if !local.starts_with(&self.root) {
                 continue;
@@ -320,10 +349,11 @@ impl SandboxRuntime {
                 if let Ok(modified) = std::fs::metadata(&local).and_then(|data| data.modified()) {
                     self.pushed.lock().unwrap_or_else(|poison| poison.into_inner()).insert(local, modified);
                 }
-                pulled += 1;
+                pulled.push(PathBuf::from(path));
             }
         }
-        Ok(pulled)
+        self.baseline(&pulled)?;
+        Ok(pulled.len())
     }
 
     /// What to say above a command's output, so it is never a surprise where it ran, or which
@@ -389,7 +419,7 @@ mod tests {
     #[test]
     fn a_fresh_guest_copies_command_changes_back_without_uploading_local_git() {
         use std::sync::{Arc, mpsc};
-        struct Guest(PathBuf, mpsc::Sender<()>, Mutex<Option<mpsc::Receiver<()>>>);
+        struct Guest(PathBuf, mpsc::Sender<()>, Mutex<Option<mpsc::Receiver<()>>>, PathBuf);
         impl sandbox::Provider for Guest {
             fn id(&self) -> &str { "test" }
             fn list(&self) -> sandbox::Result<Vec<sandbox::Listed>> { unreachable!() }
@@ -404,8 +434,12 @@ mod tests {
                         release.recv_timeout(Duration::from_secs(10)).unwrap();
                     }
                 }
+                if exec.command == "true" {
+                    // The local editor saves after upload, while the remote command is running.
+                    std::fs::write(self.3.join("input.txt"), "local edit during command").unwrap();
+                }
                 let mut cmd = std::process::Command::new("/bin/bash");
-                cmd.args(["-c", &exec.command]);
+                cmd.args(["-c", &exec.command]).envs(&exec.env);
                 if let Some(cwd) = &exec.cwd { cmd.current_dir(cwd); }
                 let output = cmd.output().unwrap();
                 Ok(sandbox::Output { exit_code: output.status.code(), stdout: String::from_utf8_lossy(&output.stdout).into(), stderr: String::from_utf8_lossy(&output.stderr).into(), timed_out: false })
@@ -422,10 +456,11 @@ mod tests {
         std::fs::create_dir(local.path().join(".git")).unwrap();
         std::fs::write(local.path().join(".git/private"), "never upload").unwrap();
         std::fs::write(local.path().join("input.txt"), "local input").unwrap();
+        std::fs::write(local.path().join("notes [1]\ncopy.txt"), "unchanged").unwrap();
         let runtime = Arc::new(SandboxRuntime::new("test", local.path().to_path_buf()));
         let (unpacking, started) = mpsc::channel();
         let (release, gate) = mpsc::channel();
-        assert!(runtime.client.set(Box::new(Guest(guest.path().into(), unpacking, Mutex::new(Some(gate))))).is_ok());
+        assert!(runtime.client.set(Box::new(Guest(guest.path().into(), unpacking, Mutex::new(Some(gate)), local.path().into()))).is_ok());
         let copying = runtime.clone();
         let copy = std::thread::spawn(move || copying.send_workspace());
         started.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -442,6 +477,73 @@ mod tests {
         assert_eq!(std::fs::read_to_string(local.path().join("output.txt")).unwrap(), "local input");
         assert_eq!(std::fs::read_to_string(local.path().join("input.txt")).unwrap(), "remote edit");
         assert_eq!(result.pulled, 2);
+
+        let read_only = runtime.run("true", None).unwrap();
+        assert_eq!(read_only.exit_code, Some(0));
+        assert_eq!(read_only.pulled, 0);
+        assert_eq!(std::fs::read_to_string(local.path().join("input.txt")).unwrap(), "local edit during command");
+        let next = runtime.run("cat input.txt", None).unwrap();
+        assert_eq!(next.output, "local edit during command");
+        assert_eq!(next.pulled, 0);
+
+        std::fs::write(local.path().join("input.txt"), "single-file upload").unwrap();
+        runtime.send_file(&local.path().join("input.txt")).unwrap();
+        let next = runtime.run("cat input.txt", None).unwrap();
+        assert_eq!(next.output, "single-file upload");
+        assert_eq!(next.pulled, 0);
+        let remote_dir = runtime.ensure().unwrap();
+        std::fs::write(Path::new(&remote_dir).join("notes 1\ncopy.txt"), "unsynced remote file").unwrap();
+        std::fs::write(local.path().join("notes [1]\ncopy.txt"), "single-file notes").unwrap();
+        runtime.send_file(&local.path().join("notes [1]\ncopy.txt")).unwrap();
+        let next = runtime.run("cat input.txt", None).unwrap();
+        assert_eq!(next.pulled, 1);
+        assert_eq!(std::fs::read_to_string(local.path().join("notes 1\ncopy.txt")).unwrap(), "unsynced remote file");
+        let next = runtime.run("printf changed > 'notes [1]\ncopy.txt'", None).unwrap();
+        assert_eq!(next.pulled, 1);
+        assert_eq!(std::fs::read_to_string(local.path().join("notes [1]\ncopy.txt")).unwrap(), "changed");
+        let next = runtime.run("git diff --cached --name-only", None).unwrap();
+        assert_eq!(next.output, "");
+        assert_eq!(next.pulled, 0);
+    }
+
+    #[test]
+    fn workspace_setup_failures_dispose_new_guests_but_leave_attached_guests_alone() {
+        struct Guest { root: PathBuf, transport_error: bool }
+        impl sandbox::Provider for Guest {
+            fn id(&self) -> &str { "test" }
+            fn list(&self) -> sandbox::Result<Vec<sandbox::Listed>> { unreachable!() }
+            fn create(&self, _: &sandbox::Spec) -> sandbox::Result<sandbox::Sandbox> {
+                self.attach("guest")
+            }
+            fn attach(&self, _: &str) -> sandbox::Result<sandbox::Sandbox> {
+                Ok(sandbox::Sandbox { provider: "test".into(), id: "guest".into(), root: self.root.to_string_lossy().into(), host: String::new(), access_token: None })
+            }
+            fn exec(&self, _: &sandbox::Sandbox, exec: &sandbox::Exec) -> sandbox::Result<sandbox::Output> {
+                if self.transport_error { return Err(sandbox::Error::unavailable("connection lost")); }
+                let output = std::process::Command::new("/bin/bash").args(["-c", &exec.command]).output().unwrap();
+                Ok(sandbox::Output { exit_code: output.status.code(), stdout: String::from_utf8_lossy(&output.stdout).into(), stderr: String::from_utf8_lossy(&output.stderr).into(), timed_out: false })
+            }
+            fn write_file(&self, _: &sandbox::Sandbox, _: &str, _: &[u8]) -> sandbox::Result<()> { unreachable!() }
+            fn read_file(&self, _: &sandbox::Sandbox, _: &str) -> sandbox::Result<Vec<u8>> { unreachable!() }
+            fn keep_alive(&self, _: &sandbox::Sandbox, _: u32) -> sandbox::Result<()> { unreachable!() }
+            fn dispose(&self, _: &sandbox::Sandbox) -> sandbox::Result<()> {
+                std::fs::remove_dir_all(&self.root).unwrap(); Ok(())
+            }
+        }
+        for attached in [false, true] {
+            for transport_error in [false, true] {
+                let local = tempfile::tempdir().unwrap();
+                let guest = tempfile::tempdir().unwrap();
+                // A file where mkdir needs a directory makes real workspace setup exit nonzero.
+                std::fs::write(guest.path().join(sanitize(local.path().file_name().unwrap().to_str().unwrap())), "occupied").unwrap();
+                let runtime = if attached { SandboxRuntime::attached("test", local.path().into(), "guest") }
+                    else { SandboxRuntime::new("test", local.path().into()) };
+                assert!(runtime.client.set(Box::new(Guest { root: guest.path().into(), transport_error })).is_ok());
+                let error = runtime.ensure().unwrap_err();
+                assert!(error.contains(if transport_error { "connection lost" } else { "could not be prepared" }), "{error}");
+                assert_eq!(guest.path().exists(), attached, "attached={attached}, transport_error={transport_error}");
+            }
+        }
     }
 
     #[test]
@@ -465,9 +567,9 @@ mod tests {
         std::fs::write(dir.path().join("a.rs"), "fn a() { changed() }").expect("the file changes");
         let (_, third) = runtime.changed_files_archive().expect("the third archive");
 
-        assert_eq!(first, 2, "the first copy sends the whole workspace");
-        assert_eq!(second, 0, "nothing changed, so nothing goes again");
-        assert_eq!(third, 1, "only the file that changed");
+        assert_eq!(first.len(), 2, "the first copy sends the whole workspace");
+        assert_eq!(second.len(), 0, "nothing changed, so nothing goes again");
+        assert_eq!(third.len(), 1, "only the file that changed");
     }
 
     #[test]
@@ -482,7 +584,7 @@ mod tests {
         let (_, count) = runtime.changed_files_archive().expect("the archive");
 
         // `.gitignore` and `src.rs`, and nothing from `target`.
-        assert_eq!(count, 2);
+        assert_eq!(count.len(), 2);
     }
 
     #[test]

@@ -275,7 +275,6 @@ impl Provider for Tuist {
         let mut output = Output::default();
         let (mut stdout_offset, mut stderr_offset) = (0_u64, 0_u64);
         let deadline = Instant::now() + exec.timeout + API_TIMEOUT;
-        let mut drops = 0;
         loop {
             let logs = format!(
                 "{path}/{id}/logs?stdout_offset={stdout_offset}&stderr_offset={stderr_offset}"
@@ -297,7 +296,6 @@ impl Provider for Tuist {
                         let event: Value = serde_json::from_str(&line).map_err(|_| {
                             Error::protocol("Tuist returned an unreadable command log.")
                         })?;
-                        drops = 0;
                         match event["type"].as_str() {
                             Some("stdout" | "stderr") => {
                                 let data = event["data"]
@@ -344,8 +342,9 @@ impl Provider for Tuist {
                 Err(error) if error.is_retryable() => {}
                 Err(error) => return Err(error),
             }
-            drops += 1;
-            if drops > 5 || Instant::now() >= deadline {
+            // Quiet commands also reconnect when a healthy log window ends. Only the command
+            // deadline bounds recovery, not the number of windows with no output.
+            if Instant::now() >= deadline {
                 let _ = self.json(
                     reqwest::Method::POST,
                     &format!("{path}/{id}/cancel"),
@@ -355,7 +354,7 @@ impl Provider for Tuist {
                     "Tuist command output could not be recovered. The command was asked to stop.",
                 ));
             }
-            std::thread::sleep(Duration::from_secs(drops));
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
 

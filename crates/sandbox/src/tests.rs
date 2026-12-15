@@ -63,12 +63,18 @@ mod tuist_tests {
 
     #[test]
     fn tuist_detached_logs_resume_without_losing_streams_or_failure_status() {
-        let server = MockServer::start(|request| {
-            if request.method == "POST" {
+        let windows = std::sync::atomic::AtomicUsize::new(0);
+        let server = MockServer::start(move |request| {
+            if request.path.ends_with("/cancel") {
+                Response::json(200, json!({}))
+            } else if request.method == "POST" {
                 assert_eq!(request.json()["cwd"], "/workspace/project");
                 assert_eq!(request.json()["env"]["VALUE"], "a b");
                 assert_eq!(request.json()["timeout_ms"], 1500);
                 Response::json(202, json!({"id":"cmd-1"}))
+            } else if windows.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 6 {
+                // A healthy, quiet command can outlive any number of log windows.
+                Response { status: 200, body: "\n".into() }
             } else if request.path.contains("stdout_offset=0") {
                 Response { status: 200, body: "{\"type\":\"stdout\",\"data\":\"hé\",\"offset\":3}\n".into() }
             } else {
