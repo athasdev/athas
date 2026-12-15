@@ -567,6 +567,9 @@ impl Render for AccountMenu {
                 this.dismissed_by_press = true;
                 cx.emit(DismissEvent);
             }))
+            // A press on a row is the menu's alone: without this the row of the file tree (or
+            // whatever lies under the menu) got the same click once the menu had closed.
+            .occlude()
             .flex()
             .flex_col()
             .when(header.is_some(), |this| this.w(px(288.)))
