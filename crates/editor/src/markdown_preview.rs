@@ -1228,7 +1228,7 @@ impl MarkdownPreview {
                 button(("markdown-block-grip", index), IconName::GripVertical)
                     .cursor(gpui::CursorStyle::OpenHand)
                     .anchored_tooltip(|| ui::Tooltip::new("Drag to move, click for actions"))
-                    .on_drag(DraggedBlock(index), move |_, _, _, cx| cx.new(move |_| DraggedBlock(index)))
+                    .on_drag(DraggedBlock { owner: cx.entity_id(), index }, |drag, _, _, cx| cx.new(|_| *drag))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         this.deploy_block_menu(index, grip.clone(), event.position(), window, cx)
                     })),
@@ -1404,6 +1404,7 @@ impl Render for MarkdownPreview {
         let reveal_bounds = self.reveal_bounds.clone();
         let editing = self.editing.as_ref().map(|edit| edit.anchor.clone());
         let editable = self.editable(cx);
+        let owner = cx.entity_id();
         let handlers = self.handlers(base_dir, remote, cx);
         let renderer = Renderer::new("markdown-preview", preview_style(cx))
             .with(handlers)
@@ -1478,8 +1479,21 @@ impl Render for MarkdownPreview {
                     .items_start()
                     .ml(px(-BLOCK_GUTTER))
                     .id(("markdown-block-row", index))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedBlock, _, cx| this.move_block_to(dragged.0, index, cx)))
-                    .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| this.drop_paths(Some(dropped.clone()), paths, cx)))
+                    .drag_over::<DraggedBlock>(move |style, drag, _, cx| {
+                        if editable && drag.owner == owner && drag.index != index { style.bg(cx.theme().colors.primary_soft) } else { style }
+                    })
+                    .on_drop(cx.listener(move |this, drag: &DraggedBlock, _, cx| {
+                        if drag.owner == owner {
+                            this.move_block_to(drag.index, index, cx);
+                        }
+                    }))
+                    .when(editable, |row| {
+                        let internal = dropped.clone();
+                        row.drag_over::<ui::DraggedEntry>(|style, _, _, cx| style.bg(cx.theme().colors.primary_soft))
+                            .on_drop(cx.listener(move |this, drag: &ui::DraggedEntry, _, cx| this.drop_paths(Some(internal.clone()), &drag.external_paths(), cx)))
+                            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().colors.primary_soft))
+                            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| this.drop_paths(Some(dropped.clone()), paths, cx)))
+                    })
                     .children(handles)
                     .child(div().flex_1().min_w_0().child(element))
                     .child(measure)
@@ -1523,7 +1537,10 @@ impl Render for MarkdownPreview {
                         .flex_1()
                         .min_h(px(80.))
                         .cursor_text()
+                        .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().colors.primary_soft))
                         .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_paths(None, paths, cx)))
+                        .drag_over::<ui::DraggedEntry>(|style, _, _, cx| style.bg(cx.theme().colors.primary_soft))
+                        .on_drop(cx.listener(|this, drag: &ui::DraggedEntry, _, cx| this.drop_paths(None, &drag.external_paths(), cx)))
                         .on_click(cx.listener(|this, _, window, cx| this.append_block(window, cx))),
                 )
             });
@@ -1829,24 +1846,11 @@ fn list_marker(line: &str) -> Option<(String, bool)> {
 /// The markers a block can be turned into, in the order the handle's menu offers them.
 /// A block being dragged by its grip, to drop on the block it should sit at.
 #[derive(Clone, Copy)]
-struct DraggedBlock(usize);
+struct DraggedBlock { owner: gpui::EntityId, index: usize }
 
 impl Render for DraggedBlock {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .h(px(24.))
-            .rounded(metrics::radius_md())
-            .bg(colors.raised)
-            .shadow(cx.theme().shadows.popover.clone())
-            .text_size(typography::text_sm())
-            .text_color(colors.muted_foreground)
-            .child(Icon::new(IconName::GripVertical).size(IconSize::XSmall))
-            .child("Block")
+        ui::drag_preview("Move block", Some(ui::IconName::GripVertical), cx)
     }
 }
 

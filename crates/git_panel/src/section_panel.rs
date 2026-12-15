@@ -8,7 +8,7 @@
 //! A row shows the item and, on hover, the one or two actions worth reaching for without
 //! thinking. Clicking it opens that item's own surface, which still holds every action it had.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{InteractiveElement, StatefulInteractiveElement, AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div};
 use theme::ActiveTheme;
 use ui::scale::px;
 use ui::{Button, ButtonSize, EmptyState, Icon, IconName, IconSize, SidebarListItem};
@@ -74,7 +74,10 @@ impl GitPanel {
                 let open = commit.clone();
                 let hash = commit.hash.clone();
                 let dot = div().flex_none().size(px(6.)).rounded_full().bg(colors.primary);
-                SidebarListItem::new(SharedString::from(format!("git-history-{}", commit.hash)), commit.summary.clone())
+                let title = format!("{} {}", model::short_hash(&hash), commit.summary);
+                let id = git_diff::commit_id(self.repo_root().as_deref(), &hash);
+                let drag = ui::DraggedResource::new(git_diff::COMMIT_KIND, id, title.clone(), title, IconName::GitCommit);
+                let row = SidebarListItem::new(SharedString::from(format!("git-history-{}", commit.hash)), commit.summary.clone())
                     .leading(ui::Avatar::new(&commit.author).size(px(16.)).image(git_diff::avatar::author_avatar(&commit.email, cx)))
                     .indicator((index < ahead).then_some(dot))
                     .trailing(model::relative_date(&commit.date, now))
@@ -83,8 +86,8 @@ impl GitPanel {
                         let hash = hash.clone();
                         move |panel, cx| panel.copy(hash.clone(), cx)
                     }))
-                    .on_click(cx.listener(move |panel, _, _, cx| panel.open_commit(&open, cx)))
-                    .into_any_element()
+                    .on_click(cx.listener(move |panel, _, _, cx| panel.open_commit(&open, cx)));
+                div().id(("commit-drag", index)).on_drag(drag, |drag, _, _, cx| drag.preview(cx)).child(row).into_any_element()
             })
             .collect();
         if self.has_more_commits && query.is_empty() {

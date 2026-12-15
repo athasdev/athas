@@ -116,7 +116,7 @@ impl AccountSettings {
                 let unverified = matches!(session, Session::Unverified(_));
                 let update_retry = update.clone();
                 rows.push(widgets::row(
-                    "Account",
+                    if signing_in { "Waiting for sign-in" } else if unverified { "Session unavailable" } else { "Athas Cloud" },
                     Some(description),
                     div()
                         .flex()
@@ -147,7 +147,7 @@ impl AccountSettings {
                 ));
             }
         }
-        widgets::section(Some("Account"), rows, cx)
+        widgets::section(None, rows, cx)
     }
 
     fn sync_section(&self, allowed: bool, cx: &mut Context<Self>) -> AnyElement {

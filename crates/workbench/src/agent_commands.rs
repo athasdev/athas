@@ -124,7 +124,7 @@ impl Workbench {
             }
             None => {
                 let project = self.state.active_project.clone();
-                let agent = self.new_session_agent(cx);
+                let Some(agent) = self.new_session_agent(cx) else { return };
                 self.start_agent_draft(project, &agent, cx);
                 if let Some((path, start, end, text)) = selection
                     && let Some(id) = self.state.session_draft().cloned()
@@ -194,11 +194,17 @@ impl Workbench {
             created = Some(id);
         });
         let Some(id) = created else { return };
+        let mut transcript = transcript.clone();
+        transcript.detach_history();
+        transcript.agent_title = Some(title.to_owned());
+        transcript.title_locked = true;
+        transcript.browser_auto_opened = false;
+        transcript.cancel_running_tools(0);
         // The view loads its transcript from the store when it opens, so the fork's history has
         // to be on disk before that: write it, then open.
         match agent_ui::persistence::sessions_dir() {
             Some(dir) => {
-                if let Err(error) = agent_ui::persistence::save(&dir, &id.0, transcript) {
+                if let Err(error) = agent_ui::persistence::save(&dir, &id.0, &transcript) {
                     notifications::error(cx, "Could not fork the chat", Some(format!("{error:#}").into()));
                     self.update_state(cx, |state| state.delete_session(&id));
                     return;

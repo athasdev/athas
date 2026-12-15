@@ -468,8 +468,18 @@ impl OutlinePanel {
         let collapsed = self.collapsed.contains(&row.path);
         let toggle_path = row.path.clone();
         let selection = row.symbol.selection;
+        let row_lines = row.symbol.lines;
         div()
             .id(("outline-row", index))
+            .when_some(self.editor.as_ref(), |row, editor| {
+                let editor = editor.clone();
+                let (first, last) = row_lines;
+                let drag = ui::DraggedSelection::new(editor.read(cx).path().to_owned(), first as usize + 1, last as usize + 1,
+                    (selection.line + 1, Some(selection.character + 1)));
+                row.on_drag(drag, move |drag, _, _, cx| {
+                    drag.capture(editor.read(cx).text_for_lines(first as usize, last as usize), cx)
+                })
+            })
             .flex()
             .items_center()
             .gap(px(6.))

@@ -419,7 +419,7 @@ impl MemoryView {
                 .into(),
             MenuEntry::Separator,
         ];
-        let mut choices = crate::agent_registry::new_chat_agents(cx).into_iter().map(|(id, _, _)| agent_id(&id).to_owned()).collect::<BTreeSet<_>>();
+        let mut choices = crate::agent_registry::new_chat_agents(cx).into_iter().map(|(id, _)| agent_id(&id).to_owned()).collect::<BTreeSet<_>>();
         choices.insert(crate::codex::AGENT_ID.into());
         choices.extend(selected.clone());
         for id in choices {

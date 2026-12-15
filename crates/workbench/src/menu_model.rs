@@ -98,7 +98,7 @@ pub(crate) fn menus(cx: &App) -> Vec<Menu> {
                 agent_items(vec![
                     sep(),
                     command("New Chat", "agent.newChat"),
-                    command("New Athas Agent Session", "workbench.hostedAgent"),
+                    agent_ui::builtin::available_provider(cx).and_then(|_| command("New Athas Agent Session", "workbench.hostedAgent")),
                     command("History", "ai.searchHistory"),
                 ]),
                 vec![

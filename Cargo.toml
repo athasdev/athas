@@ -19,6 +19,7 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-fe
 http_client = { package = "gpui-pre-http-client", version = "=0.3.14" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
+semver = "1"
 serde_json = "1"
 # libgit2 is built without its HTTPS/SSH transports: every remote operation shells out to the
 # git CLI, so neither native-tls nor OpenSSL comes in.

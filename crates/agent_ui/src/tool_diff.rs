@@ -147,7 +147,7 @@ impl Render for ToolDiffView {
         let number = |value: Option<usize>| div().flex_none().w(number_width()).pr(px(8.)).text_right().text_color(colors.subtle_foreground).children(value.map(|value| value.to_string()));
         // Collected before the scrollbar asks for `cx` again: the rows read the icon theme.
         let files: Vec<_> = self.changes.iter().enumerate().map(|(file_index, change)| {
-            let rows = diff::diff_rows(change.old.as_deref().unwrap_or(""), &change.new);
+            let rows = diff::shared_rows(change.old.as_deref().unwrap_or(""), &change.new);
             let (added, removed) = diff::stats(&rows);
             let numbered = diff::numbered_rows(&rows);
             let shown = root.as_deref().and_then(|root| change.path.strip_prefix(root).ok()).unwrap_or(&change.path).to_path_buf();

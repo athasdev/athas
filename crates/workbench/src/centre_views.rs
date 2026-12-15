@@ -179,7 +179,15 @@ impl Workbench {
                 }
                 workbench_api::OpenRequest::Resource { kind, id, .. } if kind == ui::WORKTREE_KIND => self.open_project_path(PathBuf::from(id), cx),
                 workbench_api::OpenRequest::Resource { kind, id, title } => {
-                    self.open_resource_tab(&kind, &id, &title, cx)
+                    self.open_resource_tab(&kind, &id, &title, cx);
+                    if kind == "extensions" && id.is_empty() {
+                        // An existing tab can already be in front, behind Settings or on a detail page.
+                        self.dismiss_settings(window, cx);
+                        if let Some(view) = self.active_centre_view().and_then(|view| view.downcast::<extensions_ui::ExtensionsView>().ok()) {
+                            let category = settings::get(cx).extensions_active_tab.clone();
+                            view.update(cx, |view, cx| view.show_category(&category, cx));
+                        }
+                    }
                 }
                 workbench_api::OpenRequest::RenameResource { kind, id, title } => {
                     self.update_state(cx, |state| state.rename_resource(&kind, &id, &title))
@@ -297,6 +305,7 @@ impl Workbench {
         for group in &groups {
             if let Some(TabItem::File { path }) = group.tabs.active_item()
                 && let Some((line, column)) = self.pending_lines.get(path).copied()
+                && (Some(group.id) == focused_group || self.state.focused_tabs().and_then(|tabs| tabs.active_item()) != group.tabs.active_item())
                 && let Some(editor) = self.centre_views.get(&view_key(group.id, &TabItem::File { path: path.clone() })).and_then(|view| view.editor.clone())
             {
                 self.pending_lines.remove(path);

@@ -29,7 +29,7 @@ fn clip(text: &str, max: usize) -> String {
 fn message_text(entry: &Entry) -> Option<(bool, &str)> {
     match entry {
         Entry::User(message) => Some((true, &message.text)),
-        Entry::Agent(message) => Some((false, &message.text)),
+        Entry::Agent(message) => Some((false, crate::follow_ups::visible(&message.text))),
         _ => None,
     }
 }

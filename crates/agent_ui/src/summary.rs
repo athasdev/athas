@@ -239,7 +239,7 @@ pub fn changes(transcript: &Transcript) -> Changes {
     }
     let mut changes = Changes::default();
     for Edited { path, old, new, edits, status } in files {
-        let (additions, deletions) = diff::stats(&diff::diff_rows(old.as_deref().unwrap_or(""), &new));
+        let (additions, deletions) = diff::stats(&diff::shared_rows(old.as_deref().unwrap_or(""), &new));
         changes.additions += additions;
         changes.deletions += deletions;
         changes.files.push(FileChange { path, additions, deletions, created: old.is_none(), edits, status });
@@ -385,7 +385,7 @@ pub fn resources(transcript: &Transcript) -> Vec<Resource> {
     for entry in &transcript.entries {
         let text = match entry {
             Entry::User(message) => &message.text,
-            Entry::Agent(message) => &message.text,
+            Entry::Agent(message) => crate::follow_ups::visible(&message.text),
             _ => continue,
         };
         for url in links(text) {

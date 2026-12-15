@@ -165,7 +165,7 @@ impl Button {
         self
     }
 
-    /// An icon outside the Nucleo set, such as the GitHub mark.
+    /// An icon outside the Athas set, such as the GitHub mark.
     pub fn icon_path(mut self, path: &'static str) -> Self {
         self.icon_path = Some(path);
         self

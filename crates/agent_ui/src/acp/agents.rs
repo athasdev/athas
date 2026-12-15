@@ -167,13 +167,13 @@ pub fn program_version(program: &Path) -> Option<String> {
     if let Some(found) = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|read| read.get(&key)) {
         return found.clone();
     }
-    let printed = crate::background_command(program)
-        .arg("--version")
-        .output()
+    let printed = crate::agent_registry::process::output(crate::background_command(program).arg("--version"), std::time::Duration::from_secs(8))
         .ok()
         .map(|output| format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)));
     let version = printed.as_deref().and_then(version_number);
-    READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, version.clone());
+    if version.is_some() {
+        READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, version.clone());
+    }
     version
 }
 

@@ -539,7 +539,7 @@ impl SearchView {
         let Some(file) = self.files.get(file_index) else { return };
         let Some(found) = file.matches.get(match_index) else { return };
         // In UTF-16 units, as the editor's go-to reads columns (an emoji counts two).
-        let column = found.text.get(..found.column).map(|before| before.encode_utf16().count() as u32 + 1);
+        let column = found.editor_column();
         cx.emit(SearchEvent::OpenFile { path: file.path.clone(), line: Some(found.line), column });
     }
 
@@ -960,7 +960,11 @@ impl SearchView {
                 this.toggle_context(file_index, cx)
             }))
             .into_any_element();
-        self.multibuffer.render_header(file_index, vec![toggle], open, cx)
+        div()
+            .id(("search-file-drag", file_index))
+            .on_drag(ui::DraggedEntry::file(&file.path), ui::DraggedEntry::preview)
+            .child(self.multibuffer.render_header(file_index, vec![toggle], open, cx))
+            .into_any_element()
     }
 
     fn render_line(&self, file_index: usize, line_index: usize, focused: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -989,7 +993,10 @@ impl SearchView {
                 let (text, highlights) = styled_line(text, ranges, &syntax, highlight);
                 let text = StyledText::new(if text.is_empty() { " ".to_string() } else { text }).with_highlights(highlights);
                 let number = *number;
+                let file = &self.files[file_index];
+                let column = found.and_then(|index| file.matches.get(index)).and_then(|hit| hit.editor_column());
                 base.id(SharedString::from(format!("search-line-{file_index}-{line_index}")))
+                    .on_drag(ui::DraggedEntry::file(&file.path).at(number, column), ui::DraggedEntry::preview)
                     .map(|this| ui::sidebar_row(this, selected, focused, cx))
                     .child(
                         div()

@@ -9,6 +9,7 @@ pub enum CardVariant {
     /// A raised panel: separated from its plane by a shadow ring, not a border.
     #[default]
     Default,
+    Subtle,
     /// A hairline only, for grouping content that stays on the current plane.
     Outline,
     /// A `Default` card that fills on hover.
@@ -165,6 +166,7 @@ impl RenderOnce for Card {
             .text_color(colors.foreground)
             .when_some(fill, |this, fill| this.bg(fill))
             .when(!shadow.is_empty(), |this| this.shadow(shadow))
+            .when(self.variant == CardVariant::Subtle, |this| this.border_1().border_color(colors.border))
             .when(self.variant == CardVariant::Outline, |this| this.border_1().border_color(colors.divider))
             .when(self.variant == CardVariant::Interactive, |this| this.hover(move |style| style.bg(hover)))
             .map(|this| match self.layout {
@@ -436,5 +438,5 @@ pub fn settings_section(title: Option<&'static str>, rows: Vec<AnyElement>, radi
                 .text_color(if danger { colors.destructive } else { colors.muted_foreground })
                 .child(title)
         }))
-        .child(Card::new().layout(CardLayout::Flush).radius(radius).children(rows))
+        .child(Card::new().variant(CardVariant::Subtle).layout(CardLayout::Flush).radius(radius).children(rows))
 }

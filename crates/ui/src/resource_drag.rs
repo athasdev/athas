@@ -2,11 +2,9 @@
 //! release, deployment, commit or diff from the git and GitHub sidebars. Dropped on an editor
 //! group it opens there; dropped on the agent composer it goes along as context.
 
-use crate::scale::px;
-use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,};
-use theme::ActiveTheme;
+use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 
-use crate::{Icon, IconName, IconSize, metrics, typography};
+use crate::IconName;
 
 /// A git worktree (`git-worktree`): dropped on an editor group it opens as the project, dropped
 /// on the agent composer its folder goes along as context; `id` is its path.
@@ -38,20 +36,6 @@ pub struct DraggedResourcePreview(DraggedResource);
 
 impl Render for DraggedResourcePreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .max_w(px(280.))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(metrics::radius())
-            .bg(colors.overlay)
-            .shadow(cx.theme().shadows.popover.clone())
-            .text_size(typography::text_sm())
-            .text_color(colors.foreground)
-            .child(Icon::new(self.0.icon).size(IconSize::XSmall).color(colors.muted_foreground))
-            .child(div().min_w_0().truncate().child(self.0.label.clone()))
+        crate::drag_preview(self.0.label.clone(), Some(self.0.icon), cx)
     }
 }

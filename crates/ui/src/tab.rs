@@ -280,3 +280,14 @@ impl RenderOnce for Tab {
             .children(mark)
     }
 }
+
+pub fn tab_drop_target<T: 'static>(after: bool, color: gpui::Hsla, accepts: impl Fn(&T) -> bool + 'static) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .when(after, |half| half.left(gpui::relative(0.5)).right(-(metrics::chrome_gap() / 2.)).border_r_2())
+        .when(!after, |half| half.right(gpui::relative(0.5)).left(-(metrics::chrome_gap() / 2.)).border_l_2())
+        .border_color(gpui::transparent_black())
+        .drag_over::<T>(move |style, dragged, _, _| if accepts(dragged) { style.border_color(color) } else { style })
+}

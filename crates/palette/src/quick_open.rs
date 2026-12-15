@@ -41,12 +41,24 @@ pub enum QuickOpenMark {
     Icon(IconName),
 }
 
+impl QuickOpenMark {
+    fn apply(&self, row: PaletteRow, selected: bool, cx: &App) -> PaletteRow {
+        let colors = &cx.theme().colors;
+        let color = if selected { colors.primary_foreground } else { colors.muted_foreground };
+        match self {
+            Self::Art(path) => row.leading(ui::BrandMark::image(path.clone()).size(px(14.))),
+            Self::Glyph(path) => row.leading(ui::Icon::from_path(path.clone()).size(ui::IconSize::Small).color(color)),
+            Self::Icon(icon) => row.icon(*icon),
+        }
+    }
+}
+
 /// An installed agent a new chat can start with (`use-agents-section.tsx`).
 #[derive(Clone, Debug)]
 pub struct QuickOpenAgent {
     pub id: String,
     pub name: String,
-    pub description: String,
+    pub mark: QuickOpenMark,
     /// The agent of the session in front.
     pub current: bool,
 }
@@ -568,7 +580,7 @@ impl QuickOpenDelegate {
         open_files(&self.tabs, &self.last_active)
     }
 
-    /// One "New chat with …" row per agent instead of a single New chat.
+    /// One row per available agent.
     pub fn with_agents(mut self, agents: Vec<QuickOpenAgent>) -> Self {
         self.agents = agents;
         self
@@ -1006,6 +1018,16 @@ impl PickerDelegate for QuickOpenDelegate {
         }
     }
 
+    fn file_drag(&self, index: usize) -> Option<ui::DraggedEntry> {
+        match self.matches.get(index)? {
+            Match::Text(hit) => Some(ui::DraggedEntry::file(&hit.path).at(hit.line, Some(hit.column))),
+            Match::File(hit) => Some(ui::DraggedEntry::file(Path::new(&hit.path))),
+            Match::Symbol(hit) | Match::FileSymbol(hit) => Some(ui::DraggedEntry::file(&hit.path).at(hit.line + 1, Some(hit.character + 1))),
+            Match::Tab(index, _) => self.tabs.get(*index)?.path.as_deref().map(ui::DraggedEntry::file),
+            _ => None,
+        }
+    }
+
     fn render_match(&self, index: usize, selected: bool, _: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement {
         let query = self.effective_section(&self.query).1.trim().to_string();
         match &self.matches[index] {
@@ -1096,11 +1118,8 @@ impl PickerDelegate for QuickOpenDelegate {
                 let session = &self.sessions[*session_index];
                 let title = if session.title.is_empty() { "New Session".to_string() } else { session.title.clone() };
                 let row = PaletteRow::new(title);
-                let muted = cx.theme().colors.muted_foreground;
                 let row = match &session.mark {
-                    Some(QuickOpenMark::Art(path)) => row.leading(ui::BrandMark::image(path.clone()).size(ui::scale::px(14.))),
-                    Some(QuickOpenMark::Glyph(path)) => row.leading(ui::Icon::from_path(path.clone()).size(ui::IconSize::Small).color(muted)),
-                    Some(QuickOpenMark::Icon(icon)) => row.icon(*icon),
+                    Some(mark) => mark.apply(row, selected, cx),
                     None => row.icon(IconName::Sparkle),
                 };
                 row.description(session.project.clone().unwrap_or_else(|| "Chat".into()))
@@ -1112,10 +1131,15 @@ impl PickerDelegate for QuickOpenDelegate {
             Match::NewSession => PaletteRow::new("New chat").icon(IconName::Plus).description("Start an agent chat").inline().selected(selected).into_any_element(),
             Match::NewAgent(agent_index, matched) => {
                 let agent = &self.agents[*agent_index];
-                let prefix = "New chat with ";
-                let positions = matched.positions.iter().map(|position| position + prefix.len()).collect();
-                let row = PaletteRow::new(format!("{prefix}{}", agent.name)).icon(IconName::Plus).description(agent.description.clone()).inline().highlights(positions).selected(selected);
-                if agent.current { row.badge("Current").into_any_element() } else { row.into_any_element() }
+                let row = PaletteRow::new(agent.name.clone()).inline().highlights(matched.positions.clone()).selected(selected);
+                let row = agent.mark.apply(row, selected, cx);
+                if agent.current {
+                    let colors = &cx.theme().colors;
+                    let color = if selected { colors.primary_foreground } else { colors.foreground };
+                    row.accessory(ui::Icon::new(IconName::Check).size(ui::IconSize::Small).color(color)).into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             }
             Match::File(hit) => {
                 let directory = Path::new(&hit.relative_path)

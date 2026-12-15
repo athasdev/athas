@@ -7,7 +7,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     ops::Range,
 };
 
@@ -42,6 +42,10 @@ impl SpanPath {
         let mut path = self.0.clone();
         path.push(part as u32);
         Self(path)
+    }
+
+    pub fn same_panel(&self, other: &Self) -> bool {
+        (self.entry_index() == u32::MAX as usize) == (other.entry_index() == u32::MAX as usize)
     }
 
     fn entry_index(&self) -> usize {
@@ -95,6 +99,7 @@ impl TextSelection {
     /// Moves the head to `point`; after a double or triple click, to the edge of the unit there,
     /// keeping the first unit selected.
     pub fn drag_to(&mut self, point: TextPoint, drawn: &DrawnRuns) {
+        if !self.anchor.span.same_panel(&point.span) { return; }
         let Some((granularity, start, end)) = self.unit.clone() else {
             self.head = point;
             return;
@@ -138,7 +143,7 @@ impl TextSelection {
 /// The runs of text the transcript has drawn, by entry and then by place in it: what a copy of
 /// the selection reads. Drawing an entry again replaces its runs, and entries the list has
 /// never drawn have none — to reach one, the user has to scroll it past, which draws it.
-pub type DrawnRuns = HashMap<usize, BTreeMap<SpanPath, SharedString>>;
+pub type DrawnRuns = BTreeMap<usize, BTreeMap<SpanPath, SharedString>>;
 
 /// What drawing a run of text needs to take part in the selection.
 #[derive(Clone, Copy)]
@@ -216,11 +221,27 @@ fn offset_at(layout: &TextLayout, position: Point<Pixels>) -> usize {
 }
 
 /// The selected text, one line per run, as the transcript reads it out.
-pub fn selected_text(drawn: &DrawnRuns, selection: &TextSelection) -> String {
+#[cfg(test)]
+fn selected_text(drawn: &DrawnRuns, selection: &TextSelection) -> String {
+    selected_with_entries(drawn, selection, &[])
+}
+
+pub fn selected_with_entries(drawn: &DrawnRuns, selection: &TextSelection, entries: &[crate::thread::Entry]) -> String {
     let (start, end) = selection.ordered();
     let mut lines: Vec<String> = Vec::new();
-    for entry in start.span.entry_index()..=end.span.entry_index() {
-        let Some(runs) = drawn.get(&entry) else { continue };
+    if !start.span.same_panel(&end.span) { return String::new(); }
+    let mut next = start.span.entry_index();
+    for (&index, runs) in drawn.range(start.span.entry_index()..=end.span.entry_index()) {
+        if let Some(gap) = entries.get(next..index) {
+            for entry in gap {
+                match entry {
+                    crate::thread::Entry::User(m) => lines.push(m.text.clone()),
+                    crate::thread::Entry::Agent(m) => lines.push(crate::follow_ups::visible(&m.text).to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        next = index.saturating_add(1);
         for (path, text) in runs {
             let Some(range) = selection.range_in(path, text.len()) else { continue };
             let taken = &text[floor_char(text, range.start)..floor_char(text, range.end)];
@@ -309,6 +330,15 @@ mod tests {
     }
 
     #[test]
+    fn selection_stops_at_panel_boundary() {
+        let mut sel = TextSelection::at(point(&[1, 0], 0));
+        sel.drag_to(point(&[u32::MAX, 0], 1), &DrawnRuns::new());
+        assert!(sel.is_empty());
+        sel.head = point(&[u32::MAX, 0], 1);
+        assert_eq!(selected_text(&DrawnRuns::new(), &sel), "");
+    }
+
+    #[test]
     fn copying_reads_the_runs_the_selection_covers() {
         let drawn = runs_drawn(&[(&[1, 0], "hello world"), (&[2, 0], "first"), (&[2, 1], "second"), (&[3, 0], "last line")]);
         let selection = TextSelection { anchor: point(&[1, 0], 6), head: point(&[3, 0], 4), selecting: false, unit: None };
@@ -316,6 +346,8 @@ mod tests {
         // An entry the list has not drawn is skipped, not guessed at.
         let partial = runs_drawn(&[(&[1, 0], "hello world"), (&[3, 0], "last line")]);
         assert_eq!(selected_text(&partial, &selection), "world\nlast");
+        let entries = vec![crate::thread::Entry::User(crate::thread::UserMessage { text: "middle".into(), ..Default::default() }); 4];
+        assert_eq!(selected_with_entries(&partial, &selection, &entries), "world\nmiddle\nlast");
     }
 
     #[test]

@@ -101,12 +101,13 @@ impl SearchView {
                         let path = &this.recent[index];
                         let relative = this.roots.iter().find_map(|root| path.strip_prefix(root).ok()).unwrap_or(path);
                         let folder = relative.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned();
-                        ui::SidebarListItem::new(("recent-file", index), file_name(path))
+                        let row = ui::SidebarListItem::new(("recent-file", index), file_name(path))
                             .in_content()
                             .leading_icon(IconName::File)
                             .detail(folder)
                             .active(this.selected == Some(Row::Recent(index)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.activate(Row::Recent(index), cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.activate(Row::Recent(index), cx)));
+                        div().id(("recent-file-drag", index)).on_drag(ui::DraggedEntry::file(path), ui::DraggedEntry::preview).child(row)
                     })
                     .collect::<Vec<_>>()
             }),

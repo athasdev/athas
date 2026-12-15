@@ -55,7 +55,7 @@ pub fn strip_context_preamble(text: &str) -> &str {
         return &text[index + end.len()..];
     }
     // A preamble from another version (a different icon list): its last rule still ends it.
-    if let Some(index) = text.find(PREAMBLE_LAST_RULE) {
+    if is_context_preamble(text) && let Some(index) = text.find(PREAMBLE_LAST_RULE) {
         return text[index + PREAMBLE_LAST_RULE.len()..].trim_start();
     }
     text
@@ -74,18 +74,31 @@ pub fn is_context_preamble(text: &str) -> bool {
         || (text.starts_with("Project: ") && text.contains("Working directory:"))
 }
 
-fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
-    haystack.to_ascii_lowercase().find(&needle.to_ascii_lowercase())
+fn split(text: &str, streaming: bool) -> (&str, Vec<FollowUp>) {
+    let Some(start) = text.rmatch_indices('[').find_map(|(i, _)| {
+        text[i..].get(..START.len()).is_some_and(|tag| tag.eq_ignore_ascii_case(START)).then_some(i)
+    }) else { return (text, Vec::new()) };
+    let prefix = &text[..start];
+    if prefix.lines().filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")).count() % 2 != 0 {
+        return (text, Vec::new());
+    }
+    let body = text[start + START.len()..].trim_end();
+    let Some((json, _)) = body.split_at_checked(body.len().saturating_sub(END.len())).filter(|(_, end)| end.eq_ignore_ascii_case(END)) else {
+        return if streaming && !body.contains(END) { (prefix.trim_end(), Vec::new()) } else { (text, Vec::new()) };
+    };
+    let actions = parse(json);
+    if actions.is_empty() { (text, actions) } else { (prefix.trim_end(), actions) }
 }
 
-/// The text to show, and the actions of a complete block. An unfinished block (still streaming)
-/// is hidden too.
+pub fn visible(text: &str) -> &str { split(text, false).0 }
+
 pub fn extract(text: &str) -> (String, Vec<FollowUp>) {
-    let Some(start) = find_ignore_case(text, START) else { return (text.to_string(), Vec::new()) };
-    let after = &text[start + START.len()..];
-    let Some(end) = find_ignore_case(after, END) else { return (text[..start].trim_end().to_string(), Vec::new()) };
-    let visible = format!("{}{}", &text[..start], &after[end + END.len()..]).trim_end().to_string();
-    (visible, parse(&after[..end]))
+    let (visible, actions) = split(text, false);
+    (visible.to_owned(), actions)
+}
+
+pub(crate) fn rendering(text: &str, streaming: bool) -> (&str, Vec<FollowUp>) {
+    split(text, streaming)
 }
 
 fn parse(json: &str) -> Vec<FollowUp> {
@@ -117,8 +130,13 @@ mod tests {
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0].icon_name(), IconName::ShieldCheck);
         assert_eq!(actions[1].icon, "ArrowRight");
-        assert_eq!(extract("Working [FOLLOW_UP_ACTIONS]\n[{\"lab").0, "Working");
+        assert_eq!(rendering("Working [FOLLOW_UP_ACTIONS]\n[{\"lab", true).0, "Working");
         assert_eq!(extract("Plain").0, "Plain");
+        for raw in ["[FOLLOW_UP_ACTIONS]broken", "[FOLLOW_UP_ACTIONS]oops[/FOLLOW_UP_ACTIONS]", "Example [FOLLOW_UP_ACTIONS][][/FOLLOW_UP_ACTIONS] continued"] {
+            assert_eq!(super::visible(raw), raw);
+        }
+        let quoted = format!("I read {PREAMBLE_LAST_RULE} yesterday");
+        assert_eq!(strip_context_preamble(&quoted), quoted);
     }
 
     #[test]

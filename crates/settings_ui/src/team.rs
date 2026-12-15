@@ -96,16 +96,11 @@ impl TeamSettings {
                     .children(actions),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded(metrics::radius_lg())
-                    .bg(colors.raised)
-                    .shadow(cx.theme().shadows.raised.clone())
+                ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
                     .children(rows.into_iter().enumerate().map(|(index, row)| {
                         div()
                             .relative()
-                            .when(index > 0, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
+                            .when(index > 0, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
                             .child(row)
                     })),
             )

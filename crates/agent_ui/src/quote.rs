@@ -35,7 +35,7 @@ impl SessionView {
             .text_selection
             .as_ref()
             .filter(|selection| !selection.is_empty())
-            .map(|selection| crate::selection::selected_text(&self.drawn_runs.borrow(), selection))
+            .map(|selection| crate::selection::selected_with_entries(&self.drawn_runs.borrow(), selection, &self.transcript.entries))
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
         let Some(text) = text else {

@@ -23,6 +23,24 @@ pub fn is_builtin(agent: &str) -> bool {
     matches!(agent, AGENT_ID | "athas-agent" | "intelligence")
 }
 
+pub(crate) fn allowed(id: &str, cx: &gpui::App) -> bool {
+    let gate = crate::intelligence::connection_gate(cx);
+    permitted(id, account::allows(cx, account::Capability::HostedAi), &gate)
+}
+
+fn permitted(id: &str, hosted: bool, gate: &ai_providers::ConnectionGate) -> bool {
+    (id != ai_providers::catalog::ATHAS || hosted) && gate.check_task(ai_providers::GateTask::Agent, id).is_ok()
+}
+
+pub fn available_provider(cx: &gpui::App) -> Option<&'static str> {
+    if std::env::var_os("ATHAS_AGENT_FIXTURE").is_some() { return Some("Fixture"); }
+    cx.try_global::<settings::SettingsStore>()?;
+    let settings = crate::intelligence::task_provider(settings::get(cx), "agent");
+    if !allowed(&settings.provider_id, cx) { return None; }
+    if settings.provider_id == ai_providers::catalog::ATHAS { return Some("Athas credit"); }
+    ai_providers::Connection::resolve(&settings, &crate::ai_settings::KeychainRef).ok().map(|c| c.provider.name)
+}
+
 /// The model the AI settings pick (`aiProviderId`, `aiModelId`, endpoints).
 pub fn provider_settings(settings: &settings::Settings) -> ProviderSettings {
     ProviderSettings {
@@ -200,7 +218,7 @@ pub fn history_from_entries(entries: &[Entry]) -> Vec<Message> {
                     last.content.extend(message.images.iter().map(|image| ai_providers::Part::Image { media_type: image.media_type.clone(), data: image.data.clone() }));
                 }
             }
-            Entry::Agent(message) if !message.text.trim().is_empty() => push(&mut history, false, &message.text),
+            Entry::Agent(message) if !message.text.trim().is_empty() => push(&mut history, false, crate::follow_ups::visible(&message.text)),
             Entry::ToolCall(call) => calls.push(call),
             _ => {}
         }

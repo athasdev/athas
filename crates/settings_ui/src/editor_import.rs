@@ -13,7 +13,7 @@ use settings::{
     import::{Editor, SettingChange},
 };
 use theme::ActiveTheme;
-use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, Switch, metrics, typography};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, Switch, typography};
 
 use workbench_api::ImportedProject;
 
@@ -221,15 +221,8 @@ impl EditorImport {
             .into_any_element()
     }
 
-    fn card(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let colors = &cx.theme().colors;
-        div()
-            .flex()
-            .flex_col()
-            .rounded(metrics::radius_lg())
-            .bg(colors.raised)
-            .shadow(cx.theme().shadows.raised.clone())
-            .overflow_hidden()
+    fn card(rows: Vec<AnyElement>, _cx: &App) -> AnyElement {
+        ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
             .children(rows)
             .into_any_element()
     }

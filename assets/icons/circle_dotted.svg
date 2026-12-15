@@ -1,1 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><circle cx="3.873" cy="14.127" r=".75" fill="#000" data-stroke="none"></circle><circle cx="1.75" cy="9" r=".75" fill="#000" data-stroke="none"></circle><circle cx="3.873" cy="3.873" r=".75" fill="#000" data-stroke="none"></circle><circle cx="6.226" cy="15.698" r=".75" fill="#000" data-stroke="none"></circle><circle cx="2.302" cy="11.774" r=".75" fill="#000" data-stroke="none"></circle><circle cx="2.302" cy="6.226" r=".75" fill="#000" data-stroke="none"></circle><circle cx="6.226" cy="2.302" r=".75" fill="#000" data-stroke="none"></circle><circle cx="9" cy="1.75" r=".75" fill="#000" data-stroke="none"></circle><circle cx="9" cy="16.25" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="14.127" cy="14.127" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="16.25" cy="9" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="14.127" cy="3.873" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="11.774" cy="15.698" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="15.698" cy="11.774" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="15.698" cy="6.226" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle><circle cx="11.774" cy="2.302" r=".75" fill="#000" data-color="color-2" data-stroke="none"></circle></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="rotate(0 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(30 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(60 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(90 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(120 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(150 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(180 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(210 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(240 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(270 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(300 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+  <g transform="rotate(330 9 9)">
+  <circle cx="9" cy="2" r="0.9" fill="#000" stroke="none"/>
+  </g>
+</svg>

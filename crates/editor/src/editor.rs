@@ -785,6 +785,12 @@ impl Editor {
         self.last_dirty
     }
 
+    pub fn text_for_lines(&self, first: usize, last: usize) -> String {
+        let buffer = &self.document.buffer;
+        if first > last || first >= buffer.line_count() { return String::new(); }
+        buffer.slice(buffer.line_start(first)..buffer.line_end(last))
+    }
+
     pub fn text(&self) -> String {
         self.document.buffer.text()
     }

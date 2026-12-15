@@ -101,8 +101,7 @@ fn icon_theme_installs(cx: &App) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-/// The width of a searchable select's input trigger (an `<input>`'s default size at 12px).
-fn searchable_select_width() -> Pixels { px(170.) }
+fn searchable_select_width() -> Pixels { px(224.) }
 
 pub(crate) fn select_button<V: MenuOwner>(
     id: impl Into<ElementId>,
@@ -212,14 +211,10 @@ fn view_target(def: &SettingDef) -> JumpTarget {
     JumpTarget::View(usize::from(sharing))
 }
 
-/// Where Settings is drawn. It used to float as a dialog over the workbench; the page now fills
-/// a tab in the centre, with the page list in the sidebar ([`SettingsNav`]), or a window of its
-/// own holds both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsPresentation {
-    /// The page fills a centre tab; the workbench sidebar draws the page list.
     #[default]
-    Centre,
+    Drawer,
     /// Both the page list and the page fill a window of their own (New Settings Window).
     Window,
 }
@@ -250,11 +245,19 @@ pub struct SettingsView {
     jump: Option<Jump>,
     jump_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     flash: Option<usize>,
+    flash_task: Option<gpui::Task<()>>,
+    selected_result: Option<usize>,
+    ranked_results: Vec<usize>,
+    result_cursor: Option<usize>,
+    result_slots: Vec<(usize, usize)>,
+    page_slots: Vec<(&'static str, usize)>,
+    row_cursor: Option<usize>,
+    row_order: Vec<usize>,
     /// Where each row's control was drawn, so clicking the row opens it at its control.
     control_bounds: Rc<std::cell::RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// Rows stack their control under the label (`@max-[640px]/settings`).
     stacked: bool,
-    /// Whether the page's "Advanced" disclosure is open. It shuts again on the next page.
+    /// Whether the page's "More options" disclosure is open. It shuts again on the next page.
     advanced_open: bool,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -277,13 +280,13 @@ impl Focusable for SettingsView {
 fn page_icon(page: &str) -> IconName {
     match page {
         "general" => IconName::Settings,
-        "account" => IconName::UserCircle,
+        "account" => IconName::User,
         "billing" => IconName::CreditCard,
-        "integrations" => IconName::PlugsConnected,
+        "integrations" => IconName::Extensions,
         "appearance" => IconName::PaintBrush,
         "notifications" => IconName::Bell,
         "editor" => IconName::CodeBlock,
-        "file-explorer" => IconName::Sitemap,
+        "file-explorer" => IconName::Folder,
         "git" => IconName::GitBranch,
         "terminal" => IconName::TerminalWindow,
         "keyboard" => IconName::Keyboard,
@@ -424,6 +427,47 @@ fn search_score(query: &str, def: &SettingDef) -> u32 {
     fields.iter().map(|(value, weight)| score_field(value, &query, &tokens, *weight)).sum()
 }
 
+fn ranked_results(query: &str) -> Vec<usize> {
+    let query = normalize_search(query);
+    if query.is_empty() { return Vec::new(); }
+    let mut matches: Vec<_> = SETTING_DEFS.iter().enumerate().filter_map(|(index, def)| {
+        let score = search_score(&query, def);
+        if score == 0 { return None; }
+        let page = NAVIGATION_ORDER.iter().position(|&id| id == def.tab).unwrap_or(NAVIGATION_ORDER.len());
+        Some((!direct_match(def.label, &query), std::cmp::Reverse(score), page, index))
+    }).collect();
+    matches.sort_unstable();
+    matches.into_iter().map(|(_, _, _, index)| index).collect()
+}
+
+fn adjacent<T: Copy + Eq>(slots: &[(T, usize)], current: Option<T>, backwards: bool) -> Option<(T, usize)> {
+    if slots.is_empty() { return None; }
+    let position = slots.iter().position(|(id, _)| Some(*id) == current);
+    let next = match (position, backwards) {
+        (Some(i), true) => (i + slots.len() - 1) % slots.len(),
+        (Some(i), false) => (i + 1) % slots.len(),
+        (None, true) => slots.len() - 1,
+        (None, false) => 0,
+    };
+    Some(slots[next])
+}
+
+fn direct_match(label: &str, normalized: &str) -> bool {
+    let label = normalize_search(label);
+    normalized.split_whitespace().all(|word| label.contains(word)) || compact_search(&label).contains(&compact_search(normalized))
+}
+
+fn dependency(key: Option<&str>) -> Option<&'static str> {
+    match key? {
+        "notificationQuietHoursStart" | "notificationQuietHoursEnd" => Some("Quiet Hours"),
+        "aiAgentFinishNotifications" | "aiAgentNotificationSound" => Some("Agent Notifications"),
+        "wrappingIndent" => Some("Word Wrap"),
+        "terminalCommandNotifications" | "terminalConfirmCloseRunning" => Some("Shell Integration"),
+        "vimRelativeLineNumbers" => Some("Line Numbers"),
+        _ => None,
+    }
+}
+
 /// Where each word of the query occurs in `text`, merged, for highlighting.
 fn match_ranges(text: &str, words: &[&str]) -> Vec<Range<usize>> {
     let haystack = text.to_ascii_lowercase();
@@ -479,7 +523,7 @@ fn home_dir() -> std::path::PathBuf {
 }
 
 /// The text each font setting previews.
-const FONT_PREVIEW: &str = "The quick brown fox jumps over the lazy dog 0123456789 {}[]=>";
+
 
 /// The space a standalone Settings window leaves at its top for the traffic lights and dragging.
 fn standalone_top() -> gpui::Pixels { px(40.) }
@@ -490,7 +534,7 @@ fn standalone_top() -> gpui::Pixels { px(40.) }
 const PAGE_WIDTH: f32 = 880.;
 
 /// Lifts a layer out of the pane it was built in and over the whole window, for the dialogs
-/// Settings opens while it shows in the sidebar.
+/// Settings opens in the drawer.
 fn over_window(layer: gpui::Div, viewport: gpui::Size<Pixels>) -> AnyElement {
     deferred(
         anchored()
@@ -506,23 +550,24 @@ impl SettingsView {
     /// Opens on `page`, or on the page Settings was last left on.
     pub fn new(page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(window, cx).placeholder("Search settings").appearance(InputAppearance::Search).leading_icon(IconName::Search).clearable()
+            TextInput::new(window, cx).placeholder("Search settings")
+                .shortcut(if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl+F" }).appearance(InputAppearance::Search).leading_icon(IconName::Search).clearable()
         });
         let subscription = cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| match event {
             TextInputEvent::Changed(query) => {
                 this.query = query.clone();
-                this.flash = None;
+                this.reset_results();
                 cx.notify();
             }
             TextInputEvent::Confirmed => {
-                if let Some(&(index, _)) = this.search_results(cx).first() {
+                if let Some(index) = this.result_cursor.or_else(|| this.search_results(cx).first().map(|&(index, _)| index)) {
                     this.open_result(index, cx);
                 }
             }
             TextInputEvent::Cancelled if !this.query.trim().is_empty() => {
                 this.search.update(cx, |search, cx| search.set_text("", cx));
                 this.query = SharedString::default();
-                this.flash = None;
+                this.reset_results();
                 cx.notify();
             }
             TextInputEvent::Cancelled => cx.emit(DismissEvent),
@@ -571,17 +616,24 @@ impl SettingsView {
             jump: None,
             jump_bounds: Rc::new(Cell::new(None)),
             flash: None,
+            flash_task: None,
+            selected_result: None,
+            ranked_results: Vec::new(),
+            result_cursor: None,
+            result_slots: Vec::new(),
+            page_slots: Vec::new(),
+            row_cursor: None,
+            row_order: Vec::new(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![subscription, observe, reset, uninstall],
         }
     }
 
-    /// Where the view is drawn: the sidebar, a window of its own, or a dialog.
     pub fn set_presentation(&mut self, presentation: SettingsPresentation) {
         self.presentation = presentation;
     }
 
-    /// Opens the page's "Advanced" disclosure, as clicking it does; for previews.
+    /// Opens the page's "More options" disclosure, as clicking it does; for previews.
     pub fn show_advanced(&mut self, cx: &mut Context<Self>) {
         self.advanced_open = true;
         cx.notify();
@@ -589,6 +641,7 @@ impl SettingsView {
 
     /// Puts the keyboard in the search field, as opening Settings does.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.row_cursor = None;
         self.search.update(cx, |search, cx| search.focus(window, cx));
     }
 
@@ -616,6 +669,7 @@ impl SettingsView {
             search.focus(window, cx);
         });
         self.query = query.to_string().into();
+        self.reset_results();
         cx.notify();
     }
 
@@ -663,6 +717,10 @@ impl SettingsView {
     /// Shows a page and remembers it for next time (`lastSettingsTab`).
     pub fn set_page(&mut self, page: &'static str, cx: &mut Context<Self>) {
         self.page = page;
+        self.row_cursor = None;
+        self.selected_result = None;
+        self.flash = None;
+        self.flash_task = None;
         self.ai_target = None;
         self.jump = None;
         self.importer = None;
@@ -674,7 +732,17 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The rows the search matches, in page order.
+    fn reset_results(&mut self) {
+        self.nav_scroll.set_offset(point(px(0.), px(0.)));
+        self.ranked_results = ranked_results(&self.query);
+        self.result_cursor = None;
+        self.result_slots.clear();
+        self.row_cursor = None;
+        self.selected_result = None;
+        self.flash = None;
+        self.flash_task = None;
+    }
+
     /// The rows matching the query, best first (`searchSettings`): every word must occur in the
     /// label, section, page, description or keywords, and the score weighs where it occurs.
     fn search_results(&self, cx: &App) -> Vec<(usize, &'static SettingDef)> {
@@ -682,24 +750,25 @@ impl SettingsView {
         let subscription = account::AccountStore::global(cx).and_then(|store| store.read(cx).subscription().cloned());
         let enterprise = subscription.as_ref().is_some_and(|subscription| subscription.enterprise.has_access);
         let collaboration = subscription.as_ref().and_then(|subscription| subscription.collaboration.as_ref()).is_some_and(|team| team.enabled);
-        let mut results: Vec<(usize, u32, &'static SettingDef)> = SETTING_DEFS
-            .iter()
-            .enumerate()
+        self.ranked_results.iter().copied()
+            .map(|index| (index, &SETTING_DEFS[index]))
             .filter(|(_, def)| settings::row_visible(def, current) && visible_with_access(def, enterprise, collaboration))
-            .filter_map(|(index, def)| {
-                let score = search_score(&self.query, def);
-                (score > 0).then_some((index, score, def))
-            })
-            .collect();
-        results.sort_by_key(|(_, score, def)| (std::cmp::Reverse(*score), NAVIGATION_ORDER.iter().position(|page| *page == def.tab).unwrap_or(NAVIGATION_ORDER.len())));
-        results.into_iter().map(|(index, _, def)| (index, def)).collect()
+            .collect()
     }
 
     /// Shows a search result's page with the row scrolled into view and marked, keeping the
     /// search (`openSearchResult`).
     fn open_result(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(def) = SETTING_DEFS.get(index) else { return };
+        let previous_offset = (self.page == def.tab && self.importer.is_none()).then(|| self.scroll.offset());
         self.set_page(def.tab, cx);
+        self.result_cursor = Some(index);
+        self.selected_result = Some(index);
+        self.flash = Some(index);
+        self.flash_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1400)).await;
+            this.update(cx, |this, cx| { this.flash = None; cx.notify(); }).ok();
+        }));
         // Hidden is not gone: a row the page keeps behind Advanced opens it to be scrolled to.
         if settings::is_advanced(def) {
             self.advanced_open = true;
@@ -711,9 +780,11 @@ impl SettingsView {
         let target = if def.kind == SettingKind::View { view_target(def) } else { JumpTarget::Row(index) };
         // The theme cards head Appearance, and the catalog its own categories; both open at the top.
         let at_top = def.tab == "appearance" && def.section == Some("Theme") && def.kind == SettingKind::View;
+        if !at_top && let Some(offset) = previous_offset {
+            self.scroll.set_offset(offset);
+        }
         self.jump = (!at_top).then_some(Jump { target, attempts: 6 });
         self.jump_bounds.set(None);
-        self.flash = Some(index);
         cx.notify();
     }
 
@@ -724,7 +795,16 @@ impl SettingsView {
             let viewport = self.scroll.bounds();
             let offset = self.scroll.offset();
             let row_in_content = row.top() - viewport.top() - offset.y;
-            let target = (row_in_content - px(24.)).max(px(0.));
+            let inset = metrics::space_lg();
+            let target = if row.top() >= viewport.top() && row.bottom() <= viewport.bottom() - inset {
+                -offset.y
+            } else if self.row_cursor.is_some() {
+                (-offset.y).max(row_in_content + row.size.height - viewport.size.height + inset)
+                    .min(row_in_content - inset).max(px(0.))
+            } else {
+                let space = (viewport.size.height - row.size.height).max(px(0.));
+                (row_in_content - space * 0.35).max(px(0.))
+            };
             self.scroll.set_offset(point(offset.x, -target));
             self.jump = None;
             cx.notify();
@@ -943,7 +1023,7 @@ impl SettingsView {
                     .min_h(px(44.))
                     .py(px(10.))
                     .px(px(12.))
-                    .child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
+                    .child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider))
                     .child(
                         div()
                             .flex()
@@ -1262,7 +1342,11 @@ impl SettingsView {
             SettingKind::Text | SettingKind::List | SettingKind::Columns | SettingKind::Time => {
                 let input = self.field(def, value_text(&value), window, cx);
                 input.update(cx, |input, cx| input.set_disabled(!enabled, cx));
-                div().when(self.stacked, |this| this.w_full()).when(!self.stacked, |this| this.w(px(256.))).child(input).into_any_element()
+                div().map(|field| {
+                    if def.kind == SettingKind::Time { field.w(px(88.)) }
+                    else if self.stacked { field.w_full() }
+                    else { field.w(px(256.)) }
+                }).child(input).into_any_element()
             }
             SettingKind::Action => self.render_action(index, def, window, cx),
             SettingKind::View => div().into_any_element(),
@@ -1363,7 +1447,7 @@ impl SettingsView {
             .when(!family.is_empty(), |this| this.font_family(SharedString::from(family)))
             .text_size(px(size.clamp(8., 24.) as f32))
             .text_color(cx.theme().colors.muted_foreground)
-            .child(FONT_PREVIEW)
+            .child(appearance::code_sample(cx.theme()))
             .into_any_element()
     }
 
@@ -1381,14 +1465,25 @@ impl SettingsView {
             let ranges = match_ranges(&text, words);
             StyledText::new(text).with_highlights(ranges.into_iter().map(|range| (range, highlight)))
         };
-        let description = self.live_description(def, cx).map(SharedString::from).or(def.description.map(SharedString::from));
+        let description = if !enabled && let Some(parent) = dependency(def.key) {
+            Some(SharedString::from(format!("Enable {parent} to change this setting.")))
+        } else {
+            self.live_description(def, cx).map(SharedString::from).or(def.description.map(SharedString::from))
+        };
         let font_key = matches!(def.kind, SettingKind::Font { .. }).then(|| def.key.unwrap_or_default());
         let tracked = self.jump.as_ref().is_some_and(|jump| jump.target == JumpTarget::Row(index));
-        let flashing = self.flash == Some(index);
+        let keyboard = self.row_cursor == Some(index) && self.focus_handle.is_focused(window);
+        let flashing = self.flash == Some(index) || keyboard;
         let bounds = self.jump_bounds.clone();
         let activates = enabled && def.key.is_some() && !matches!(def.kind, SettingKind::Action | SettingKind::View);
         let reset_label = format!("Reset {}", def.label);
-        let stacked = self.stacked;
+        let stacked = self.stacked && match def.kind {
+            SettingKind::Toggle | SettingKind::InvertedToggle | SettingKind::Number { .. } | SettingKind::Time => false,
+            SettingKind::Action => def.tab == "git" || window.viewport_size().width < px(460.)
+                || (def.label == "Version" && workbench_api::update_status(cx).available.is_some()),
+            SettingKind::Select(options) => def.key == Some("iconTheme") || options.iter().any(|(_, label)| label.len() > 20),
+            _ => true,
+        };
         let control_bounds = self.control_bounds.clone();
         div()
             .relative()
@@ -1398,7 +1493,11 @@ impl SettingsView {
             .min_h(px(44.))
             .py(px(10.))
             .px(px(12.))
-            .when(flashing, |this| this.rounded(metrics::radius_md()).bg(colors.primary_soft))
+            .when(activates && !flashing, |this| {
+                let hover = colors.accent;
+                this.hover(move |style| style.bg(hover))
+            })
+            .when(flashing, |this| this.bg(colors.primary_soft))
             .when(!first, |this| {
                 this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
             })
@@ -1467,7 +1566,7 @@ impl SettingsView {
                             .into_any_element()
                     }))
                     .children(font_key.map(|key| Self::font_preview(key, cx)))
-                    .when(activates, |this| this.on_click(cx.listener(move |this, _, window, cx| this.activate_row(index, def, window, cx)))),
+                    .when(activates, |this| this.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.activate_row(index, def, window, cx)))),
             )
             .child(
                 div()
@@ -1548,7 +1647,17 @@ impl SettingsView {
                             continue;
                         }
                     }
-                    children.push(self.render_row(index, def, position + offset == 0, words, window, cx));
+                    if def.key.is_some() && !matches!(def.kind, SettingKind::Action | SettingKind::View)
+                        && settings::row_enabled(def, settings::saved(cx)) && (!settings::is_advanced(def) || self.advanced_open)
+                    {
+                        self.row_order.push(index);
+                    }
+                    let row = self.render_row(index, def, position + offset == 0, words, window, cx);
+                    if dependency(def.key).is_some() && self.selected_result != Some(index) {
+                        children.extend(ui::disclosure(("dependent-setting", index), settings::row_enabled(def, settings::saved(cx)), row, window, cx));
+                    } else {
+                        children.push(row);
+                    }
                     position += 1;
                     if def.tab == "general" && def.label == "Version" {
                         // The download's progress and a failed check's error, under the row.
@@ -1571,7 +1680,7 @@ impl SettingsView {
                 }
                 let danger = tab == "advanced" && title == Some("Reset");
                 let card_radius = metrics::island_radius() + gpui::px(settings::get(cx).shell_border_width as f32);
-                elements.push(ui::settings_section(title, children, card_radius, danger, cx).into_any_element());
+                elements.push(ui::settings_section(if danger { None } else { title }, children, card_radius, danger, cx).into_any_element());
                 // The terminal's own profiles sit between Launch and Typography.
                 if words.is_empty() && tab == "terminal" && title == Some("Launch") {
                     let profiles = self.terminal_profiles.get_or_insert_with(|| cx.new(TerminalProfiles::new)).clone();
@@ -1590,7 +1699,7 @@ impl SettingsView {
     }
 
     /// The views a page carries beyond its rows.
-    fn page_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn page_views(&mut self, behavior: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.page {
             "keyboard" => vec![self.keybindings_editor(window, cx).into_any_element()],
             // AI off leaves the page holding only its own switch; the view below it has nothing
@@ -1602,12 +1711,14 @@ impl SettingsView {
                     let view = cx.new(|cx| agent_ui::AiSettingsView::new(window, cx));
                     // Integrations' reveal scrolls the Settings page itself.
                     view.update(cx, |view, _| view.set_page_scroll(scroll));
+                    cx.observe(&view, |_, _, cx| cx.notify()).detach();
                     view
                 });
                 if let Some(section) = self.ai_target.take() {
                     view.update(cx, |view, cx| view.show_section(section, cx));
                 }
-                vec![view.clone().into_any_element()]
+                let flash = self.flash.and_then(|index| SETTING_DEFS[index].section);
+                vec![view.update(cx, |view, cx| view.render_with_behavior(behavior, flash, window, cx))]
             }
             "integrations" => cx.try_global::<WebsiteAccountView>().map(|view| vec![view.integrations.clone().into_any_element()]).unwrap_or_default(),
             "billing" => cx.try_global::<WebsiteAccountView>().map(|view| vec![view.billing.clone().into_any_element()]).unwrap_or_default(),
@@ -1665,75 +1776,181 @@ impl SettingsView {
         pages
     }
 
-    /// The page list: the title, the search field, then the pages or what the search found. The
-    /// workbench draws this in the sidebar; a Settings window draws it beside the page itself.
-    pub fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn focus_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.row_cursor = Some(index);
+        self.flash = None;
+        self.jump_bounds.set(None);
+        self.jump = Some(Jump { target: JumpTarget::Row(index), attempts: 6 });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn navigate(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_menu.is_some() || self.font_picker.is_some() || self.theme_creator.is_some()
+            || self.report_bug.is_some() || self.importer.is_some()
+            || (self.page == "keyboard" && self.keybindings.as_ref().is_some_and(|view| view.read(cx).is_editing()))
+        {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let search = self.search.focus_handle(cx).is_focused(window);
+        let rows = self.focus_handle.is_focused(window);
+        if modifiers.alt || (modifiers.shift && key != "tab") { return; }
+        if modifiers.platform || modifiers.control {
+            if key != "f" { return; }
+            self.search.update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.select_all_text(cx);
+            });
+        } else if search && matches!(key, "up" | "down") {
+            if self.query.trim().is_empty() {
+                if let Some((id, slot)) = adjacent(&self.page_slots, Some(self.page), key == "up") {
+                    self.set_page(id, cx);
+                    self.nav_scroll.scroll_to_item(slot);
+                }
+            } else if let Some((index, slot)) = adjacent(&self.result_slots, self.result_cursor, key == "up") {
+                self.result_cursor = Some(index);
+                self.nav_scroll.scroll_to_item(slot);
+            }
+        } else if search && key == "tab" {
+            let first = if modifiers.shift { self.row_order.last() } else { self.row_order.first() };
+            let Some(index) = self.selected_result.filter(|index| self.row_order.contains(index)).or(first.copied()) else { return };
+            self.focus_row(index, window, cx);
+        } else if rows {
+            let Some(index) = self.row_cursor else { return };
+            let Some(position) = self.row_order.iter().position(|row| *row == index) else { return };
+            match key {
+                "enter" | "space" => self.activate_row(index, &SETTING_DEFS[index], window, cx),
+                "escape" => self.focus_search(window, cx),
+                "up" | "down" | "tab" => {
+                    let backwards = key == "up" || modifiers.shift;
+                    let next = if backwards { position.checked_sub(1) } else { Some(position + 1) };
+                    if let Some(&index) = next.and_then(|position| self.row_order.get(position)) {
+                        self.focus_row(index, window, cx);
+                    } else {
+                        self.focus_search(window, cx);
+                    }
+                }
+                _ => return,
+            }
+        } else {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn result_rows(&mut self, rows: &mut Vec<AnyElement>, results: Vec<(usize, &'static SettingDef)>, cx: &mut Context<Self>) {
+        let colors = cx.theme().colors.clone();
+        let query = normalize_search(&self.query);
+        let words = query.split_whitespace().collect::<Vec<_>>();
+        // Grouped under where they live, strongest group first. A row used to carry its
+        // own breadcrumb, so "Appearance / Theme" was written six times over and the list
+        // read as one wall of two-line rows.
+        let mut groups: Vec<(String, Vec<(usize, &'static SettingDef)>)> = Vec::new();
+        for (index, def) in results {
+            let place = match def.section {
+                Some(section) => format!("{} / {section}", page_title(def.tab)),
+                None => page_title(def.tab).to_string(),
+            };
+            match groups.iter_mut().find(|(name, _)| *name == place) {
+                Some((_, rows)) => rows.push((index, def)),
+                None => groups.push((place, vec![(index, def)])),
+            }
+        }
+        for (position, (place, found)) in groups.into_iter().enumerate() {
+            rows.push(
+                div()
+                    .flex_none()
+                    .px(px(6.))
+                    .pt(px(if position == 0 { 2. } else { 10. }))
+                    .pb(px(2.))
+                    .text_size(typography::text_caption())
+                    .text_color(colors.subtle_foreground)
+                    .child(place)
+                    .into_any_element(),
+            );
+            for (index, def) in found {
+                self.result_slots.push((index, rows.len()));
+                rows.push(SidebarListItem::new(("settings-result", index), def.label)
+                    .in_content()
+                    .text_tooltip(def.label)
+                    .highlight_matches(match_ranges(def.label, &words))
+                    .active(self.result_cursor == Some(index))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_result(index, cx);
+                        this.focus_search(window, cx);
+                    }))
+                    .into_any_element());
+            }
+        }
+    }
+
+    fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.settle_page(cx);
         let colors = cx.theme().colors.clone();
         let searching = !self.query.trim().is_empty();
         let in_window = self.presentation == SettingsPresentation::Window;
         // A window too narrow for two columns puts the pages in a dropdown over the page.
-        let narrow = in_window && window.viewport_size().width <= px(680.);
+        let narrow = window.viewport_size().width <= px(680.);
         let pages = self.pages(cx);
 
+        self.result_slots.clear();
+        self.page_slots.clear();
         let nav: Vec<AnyElement> = if searching {
-            let results = self.search_results(cx);
-            if results.is_empty() {
-                vec![
-                    ui::quiet_note("No matching settings", cx).px(px(8.)).py(px(6.))
-                        .into_any_element(),
-                ]
-            } else {
-                // Grouped under where they live, strongest group first. A row used to carry its
-                // own breadcrumb, so "Appearance / Theme" was written six times over and the list
-                // read as one wall of two-line rows.
-                let mut groups: Vec<(String, Vec<(usize, &'static SettingDef)>)> = Vec::new();
-                for (index, def) in results {
-                    let place = match def.section {
-                        Some(section) => format!("{} / {section}", page_title(def.tab)),
-                        None => page_title(def.tab).to_string(),
-                    };
-                    match groups.iter_mut().find(|(name, _)| *name == place) {
-                        Some((_, rows)) => rows.push((index, def)),
-                        None => groups.push((place, vec![(index, def)])),
-                    }
-                }
-                let mut rows: Vec<AnyElement> = Vec::new();
-                for (position, (place, found)) in groups.into_iter().enumerate() {
-                    rows.push(
-                        div()
-                            .flex_none()
-                            .px(px(6.))
-                            .pt(px(if position == 0 { 2. } else { 10. }))
-                            .pb(px(2.))
-                            .text_size(typography::text_caption())
-                            .text_color(colors.subtle_foreground)
-                            .child(place)
-                            .into_any_element(),
-                    );
-                    rows.extend(found.into_iter().map(|(index, def)| {
-                        SidebarListItem::new(("settings-result", index), def.label)
-                            .in_content()
-                            .active(self.flash == Some(index))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_result(index, cx)))
-                            .into_any_element()
-                    }));
-                }
-                rows
+            let mut results = self.search_results(cx);
+            let query = normalize_search(&self.query);
+            let count = results.partition_point(|(_, def)| direct_match(def.label, &query));
+            if !results.iter().any(|(index, _)| self.result_cursor == Some(*index)) {
+                self.result_cursor = results.first().map(|&(index, _)| index);
             }
+            let mut rows = Vec::new();
+            if results.is_empty() {
+                rows.push(ui::quiet_note("No matching settings", cx).p(metrics::space()).into_any_element());
+            } else {
+                let related = if count > 0 { results.split_off(count) } else { Vec::new() };
+                self.result_rows(&mut rows, results, cx);
+                if !related.is_empty() {
+                    rows.push(div().flex_none().mt(metrics::space_md()).pt(metrics::space())
+                        .px(metrics::space()).border_t_1().border_color(colors.divider)
+                        .text_size(typography::text_sm()).text_color(colors.muted_foreground)
+                        .child("Related settings").into_any_element());
+                    self.result_rows(&mut rows, related, cx);
+                }
+            }
+            rows
         } else {
-            pages
-                .iter()
-                .map(|(id, title)| {
-                    let id: &'static str = id;
-                    SidebarListItem::new(("settings-page", id.as_ptr() as usize), *title)
-                        .in_content()
-                        .leading(Icon::new(page_icon(id)).size(IconSize::Small).color(colors.subtle_foreground))
-                        .active(self.page == id)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_page(id, cx)))
-                        .into_any_element()
-                })
-                .collect()
+            let mut nav = Vec::new();
+            let mut previous = None;
+            for &(id, title) in &pages {
+                let group = match id {
+                    "general" | "appearance" | "notifications" | "keyboard" => Some("Application"),
+                    "editor" | "file-explorer" | "terminal" | "git" => Some("Workspace"),
+                    "advanced" => None,
+                    _ => Some("Personal"),
+                };
+                if group != previous && let Some(group) = group {
+                    previous = Some(group);
+                    nav.push(div().px(metrics::space()).pt(if nav.is_empty() { metrics::space_xs() } else { metrics::space_md() })
+                        .pb(metrics::space_xs()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(group).into_any_element());
+                } else if id == "advanced" {
+                    nav.push(div().flex_none().my(metrics::space()).h(px(1.)).bg(colors.divider).into_any_element());
+                }
+                self.page_slots.push((id, nav.len()));
+                let active = self.page == id;
+                nav.push(SidebarListItem::new(("settings-page", id.as_ptr() as usize), title)
+                    .in_content()
+                    .leading(Icon::new(page_icon(id)).size(IconSize::Small).filled(active).color(if active { colors.foreground } else { colors.subtle_foreground.opacity(0.8) }))
+                    .active(active)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_page(id, cx);
+                        this.focus_search(window, cx);
+                    }))
+                    .into_any_element());
+            }
+            nav
         };
 
         let page_dropdown = (narrow && !searching).then(|| {
@@ -1769,72 +1986,60 @@ impl SettingsView {
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(narrow, |this| this.w_full())
-            .when(!narrow && in_window, |this| this.w(px(208.)).h_full().bg(colors.surface))
-            // In the workbench the pane around it sets the surface and the width.
-            .when(!in_window, |this| this.size_full().min_h_0())
-            .when(!in_window, |this| {
-                this.child(
-                    ui::PanelHeader::new("Settings").trailing(
-                        Button::icon("settings-close", IconName::X)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Small)
-                            .tooltip("Close Settings")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    ),
-                )
-            })
+            .bg(colors.surface)
+            .when(!narrow, |this| this.w(if in_window { px(208.) } else { metrics::sidebar_default_width() }).h_full())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .p(px(8.))
-            // In its own window the pages run to the top, under the traffic lights, on the window
-            // plane like the workbench's sidebar.
-            .map(|this| if in_window { this.pt(standalone_top()) } else { this.pt(px(0.)) })
-            .gap(if in_window { px(12.) } else { px(8.) })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(self.search.clone())
-                    .children(page_dropdown),
-            )
-            .when(!narrow || searching, |this| {
-                this.child(
-                    div()
-                        .id("settings-nav")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .when(narrow, |this| this.max_h(px(240.)))
-                        .gap(px(2.))
-                        .overflow_y_scroll()
-                        .children(nav)
-                        .scrollbar_with_on(ui::Plane::Page, &self.nav_scroll),
-                )
-            }),
+                    .px(if in_window { metrics::space_md() } else { metrics::space_lg() })
+                    .pb(metrics::space_lg())
+                    .pt(if in_window { standalone_top() } else { metrics::pane_header() + metrics::space_md() })
+                    .gap(metrics::space_lg())
+                    .when(!in_window && !narrow, |this| this.child(
+                        div().px(metrics::space()).text_size(typography::text_title()).font_weight(typography::MEDIUM).child("Settings")
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(self.search.clone())
+                            .children(page_dropdown),
+                    )
+                    .when(!narrow || searching, |this| {
+                        this.child(
+                            div()
+                                .id("settings-nav")
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .when(narrow, |this| this.max_h(px(240.)))
+                                .gap(px(2.))
+                                .overflow_y_scroll()
+                                .children(nav)
+                                .scrollbar_with_on(ui::Plane::Page, &self.nav_scroll),
+                        )
+                    }),
             )
             .into_any_element()
     }
 
     /// The page itself: its toolbar over its scrolling rows and views, and whatever it has opened
     /// over them (a select's menu, Create Theme, Report a Bug, a font picker).
-    pub fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.row_order.clear();
         self.settle_jump(cx);
         self.settle_page(cx);
         let theme = cx.theme().clone();
         let colors = theme.colors.clone();
         let in_window = self.presentation == SettingsPresentation::Window;
         let viewport = window.viewport_size();
-        // Narrow layouts (`ui/workbench.tsx` at 680px, `settings-section.tsx` at 640px): rows
-        // stack their control under the label. In the centre the sidebar and the rail are gone
-        // from the room the page has.
-        let width = if in_window { viewport.width } else { viewport.width - px(300.) };
-        let narrow = width <= px(680.);
+        let narrow = viewport.width <= px(680.);
+        let width = if narrow { viewport.width } else if in_window { viewport.width - px(208.) } else { viewport.width - metrics::sidebar_default_width() };
         self.stacked = width - px(48.) <= px(640.);
 
         let importing = self.importer.as_ref().map(|(importer, _)| importer.clone());
@@ -1857,13 +2062,15 @@ impl SettingsView {
             // The tail of a long page goes behind one disclosure, keeping its own section
             // headings so a row still reads in context.
             let (plain, advanced): (Vec<_>, Vec<_>) = defs.into_iter().partition(|(_, def)| !settings::is_advanced(def));
+            let (plain, behavior) = plain.into_iter().partition(|(_, def)| def.tab != "ai" || def.section != Some("Agent behavior"));
             content = self.render_sections(plain, &[], window, cx);
+            let behavior = self.render_sections(behavior, &[], window, cx);
             let tracked_view = self.jump.as_ref().and_then(|jump| match jump.target {
                 JumpTarget::View(view) => Some(view),
                 JumpTarget::Row(_) => None,
             });
             let bounds = self.jump_bounds.clone();
-            content.extend(self.page_views(window, cx).into_iter().enumerate().map(|(position, view)| {
+            content.extend(self.page_views(behavior, window, cx).into_iter().enumerate().map(|(position, view)| {
                 if tracked_view != Some(position) {
                     return view;
                 }
@@ -1880,7 +2087,7 @@ impl SettingsView {
                 // headings above it.
                 let mut block = vec![
                     div().px(px(4.)).child(
-                        ui::AccordionTrigger::new("settings-advanced", "Advanced")
+                        ui::AccordionTrigger::named("settings-advanced", "More options")
                         .open(open)
                         .on_toggle({
                             let weak = cx.weak_entity();
@@ -1894,8 +2101,13 @@ impl SettingsView {
                         }),
                     ).into_any_element(),
                 ];
-                if open {
-                    block.extend(self.render_sections(advanced, &[], window, cx));
+                let amount = ui::disclosure_frame(("settings-more", page.as_ptr() as usize), open, window, cx);
+                if open && amount < 1. && let Some(jump) = self.jump.as_mut() {
+                    jump.attempts = 6;
+                }
+                if amount > 0. && (amount >= 1. || self.jump.is_none()) {
+                    let body = div().flex().flex_col().gap(metrics::space_2xl()).children(self.render_sections(advanced, &[], window, cx));
+                    block.extend(ui::disclosure_body(("settings-more", page.as_ptr() as usize), amount, body, window, cx));
                 }
                 content.push(div().flex().flex_col().gap(px(12.)).children(block).into_any_element());
             }
@@ -1910,6 +2122,7 @@ impl SettingsView {
             .min_h_0()
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
+            .when(!in_window, |this| this.pt(if narrow { metrics::space_lg() } else { metrics::pane_header() + metrics::space_md() }))
             .when(importing.is_some(), |this| {
                 this.child(
                     div()
@@ -1923,7 +2136,16 @@ impl SettingsView {
                         .child("Import"),
                 )
             })
-            .when(importing.is_none() || in_window, |this| this.pt(if in_window { standalone_top() } else { px(16.) }))
+            .when(in_window, |this| this.pt(standalone_top()))
+            .when(!in_window && !narrow && importing.is_none(), |this| this.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .px(metrics::space_2xl())
+                    .pb(metrics::space_lg())
+                    .child(div().max_w(px(PAGE_WIDTH)).mx_auto().w_full().text_size(typography::text_title())
+                        .font_weight(typography::MEDIUM).child(page_title(self.page)))
+            ))
             .child(
                 // The page scrolls with the overlay scrollbar (`ScrollArea`).
                 div()
@@ -1951,7 +2173,7 @@ impl SettingsView {
                                     .mx_auto()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(32.))
+                                    .gap(metrics::space_2xl())
                                     // Its full height, so the page around it has something to
                                     // scroll; shrinking to fit left nothing overflowing and the
                                     // rows past the fold were simply cut off. The keybindings
@@ -1997,57 +2219,60 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let in_window = self.presentation == SettingsPresentation::Window;
-        let narrow = in_window && window.viewport_size().width <= px(680.);
+        let narrow = window.viewport_size().width <= px(680.);
         let surface = cx.theme().colors.surface;
         div()
             .id("settings")
             .relative()
             .track_focus(&self.focus_handle)
-            // A window of its own owns its surface and its clicks; in a tab the pane around it
-            // does, and occluding there would take the hover and the focus the pane hands it.
-            .when(in_window, |this| {
-                this.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).bg(surface)
-            })
+            .capture_key_down(cx.listener(Self::navigate))
+            .when(in_window, |this| this.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).bg(surface))
+            .when(!in_window, |this| this.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.open_menu.is_none() && this.font_picker.is_none()
+                    && this.theme_creator.is_none() && this.report_bug.is_none() && this.importer.is_none()
+                {
+                    cx.stop_propagation();
+                    cx.emit(DismissEvent);
+                }
+            })))
             .flex()
             .when(narrow, |this| this.flex_col())
             .size_full()
             .overflow_hidden()
-            .when(in_window, |this| this.child(self.render_nav(window, cx)))
+            .child(self.render_nav(window, cx))
             .child(self.render_page(window, cx))
-    }
-}
-
-/// The Settings page list, for the workbench sidebar. It holds no state of its own: the one
-/// [`SettingsView`] the centre tab shows draws the list and owns the page it is on.
-pub struct SettingsNav {
-    view: Entity<SettingsView>,
-    _observe: Subscription,
-}
-
-impl SettingsNav {
-    pub fn new(view: Entity<SettingsView>, cx: &mut Context<Self>) -> Self {
-        // The list follows the page and the search of the view it draws.
-        let observe = cx.observe(&view, |_, _, cx| cx.notify());
-        Self { view, _observe: observe }
-    }
-}
-
-impl Focusable for SettingsNav {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.view.read(cx).search.focus_handle(cx)
-    }
-}
-
-impl Render for SettingsNav {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.view.clone();
-        view.update(cx, |view, cx| view.render_nav(window, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_matches_take_priority() {
+        assert!(super::direct_match("Editor Font Size", "size font"));
+        assert!(!super::direct_match("Editor Font", "size font"));
+        assert!(super::direct_match("Font Size", "fontsize"));
+    }
+
+    #[test]
+    fn navigation_skips_headers_and_wraps_in_display_order() {
+        let slots = [(8, 1), (4, 2), (1, 5)];
+        assert_eq!(adjacent(&slots, Some(4), false), Some((1, 5)));
+        assert_eq!(adjacent(&slots, Some(1), false), Some((8, 1)));
+        assert_eq!(adjacent(&slots, Some(8), true), Some((1, 5)));
+        assert_eq!(adjacent(&slots, None, false), Some((8, 1)));
+        assert_eq!(adjacent(&[], Some(4), true), None);
+    }
+
+    #[test]
+    fn search_ranks_exact_labels_and_keeps_empty_queries_empty() {
+        assert!(ranked_results("   ").is_empty());
+        assert!(ranked_results("-/").is_empty());
+        let hits = ranked_results("  FoNt SiZe ");
+        assert_eq!(SETTING_DEFS[hits[0]].label, "Font Size");
+        assert!(hits.iter().any(|&index| SETTING_DEFS[index].label == "UI Font Size"));
+    }
 
     #[test]
     fn search_matches_merge() {
@@ -2090,7 +2315,7 @@ mod tests {
     #[test]
     fn ai_search_distinguishes_page_rows_from_custom_sections() {
         let ai = |label| SETTING_DEFS.iter().find(|def| def.tab == "ai" && def.label == label).unwrap();
-        assert!(drawn_as_row(ai("AI Features")));
+        assert!(drawn_as_row(ai("Enable AI")));
         for label in ["User rules", "Tab completion", "MCP Servers", "Agents", "Skills", "Codex", "Ollama"] {
             let def = ai(label);
             assert!(!drawn_as_row(def));

@@ -45,20 +45,15 @@ impl Workbench {
         }
     }
 
-    /// Remembers the tool the sidebar is on before Settings takes it over, so closing Settings
-    /// goes back to it instead of to whatever the default is.
-    pub(crate) fn remember_settings_return(&mut self, next: SidebarView) {
-        let current = self.state.layout.sidebar_view;
-        if next == SidebarView::Settings && current != SidebarView::Settings {
-            self.settings_return_view = current;
-        }
-    }
-
     pub(crate) fn show_sidebar_view(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tool_available(view, cx) {
             return;
         }
-        self.remember_settings_return(view);
+        if view == SidebarView::Settings {
+            self.open_settings_page(None, window, cx);
+            return;
+        }
+        self.dismiss_settings(window, cx);
         self.leave_extension_view();
         if Self::is_narrow(window) {
             if self.secondary.is_some() {
@@ -117,6 +112,7 @@ impl Workbench {
             "docker.open" => !settings.core_features.docker,
             // AI off takes every agent command out of the palette; `features.toggleAgentSessions`
             // is a Settings row, not one of these, so the switch stays reachable.
+            "workbench.hostedAgent" => !settings.core_features.ai_chat || agent_ui::builtin::available_provider(cx).is_none(),
             id if is_agent_command(id) => !settings.core_features.ai_chat,
             id if id.starts_with("vim.enter") => !settings.vim_mode,
             _ => false,
@@ -212,6 +208,11 @@ impl Workbench {
             return;
         }
         let roots: Vec<PathBuf> = self.state.active_project().map(|project| project.roots().into_iter().map(PathBuf::from).collect()).unwrap_or_default();
+        let agent_mark = |id: &str| match agent_ui::model_vendor::agent_mark_source(id) {
+            Some(agent_ui::model_vendor::AgentMark::Art(path)) => palette::QuickOpenMark::Art(path),
+            Some(agent_ui::model_vendor::AgentMark::Glyph(path)) => palette::QuickOpenMark::Glyph(path),
+            None => palette::QuickOpenMark::Icon(agent_ui::model_vendor::provider_icon(id)),
+        };
         let sessions = self
             .state
             .sessions
@@ -221,11 +222,7 @@ impl Workbench {
                 id: session.id.0.clone(),
                 title: session.title.clone(),
                 project: session.project.as_ref().and_then(|id| self.state.project(id)).map(|project| project.name.clone()),
-                mark: Some(match agent_ui::model_vendor::agent_mark_source(&session.agent) {
-                    Some(agent_ui::model_vendor::AgentMark::Art(path)) => palette::QuickOpenMark::Art(path),
-                    Some(agent_ui::model_vendor::AgentMark::Glyph(path)) => palette::QuickOpenMark::Glyph(path),
-                    None => palette::QuickOpenMark::Icon(agent_ui::model_vendor::provider_icon(&session.agent)),
-                }),
+                mark: Some(agent_mark(&session.agent)),
             })
             .collect();
         let tabs = self.quick_open_tabs();
@@ -233,7 +230,12 @@ impl Workbench {
         let agents = if cx.try_global::<settings::SettingsStore>().is_none_or(|_| settings::get(cx).core_features.ai_chat) {
             agent_ui::agent_registry::new_chat_agents(cx)
                 .into_iter()
-                .map(|(id, name, description)| palette::QuickOpenAgent { current: current_agent.as_deref() == Some(id.as_str()), id, name, description })
+                .map(|(id, name)| palette::QuickOpenAgent {
+                    current: current_agent.as_deref().map(agent_ui::canonical_agent) == Some(agent_ui::canonical_agent(&id)),
+                    mark: agent_mark(&id),
+                    id,
+                    name,
+                })
                 .collect()
         } else {
             Vec::new()
@@ -377,8 +379,7 @@ impl Workbench {
         self.open_settings_page(None, window, cx);
     }
 
-    /// The Settings view the sidebar shows, built on first use and kept afterwards so coming
-    /// back to Settings returns to the page it was left on.
+    /// Keep the page and search state across visits.
     pub(crate) fn ensure_settings_panel(
         &mut self,
         page: Option<&'static str>,
@@ -393,12 +394,9 @@ impl Workbench {
             return view;
         }
         let view = cx.new(|cx| SettingsView::new(page, window, cx));
-        // Escape in the search field closes Settings, as it closed the dialog: the sidebar goes
-        // back to the tool it was on.
         let dismiss = cx.subscribe_in(&view, window, |this, _, _: &gpui::DismissEvent, window, cx| {
-            this.close_settings_sidebar(window, cx);
+            this.dismiss_settings(window, cx);
         });
-        self.settings_nav = Some(cx.new(|cx| settings_ui::SettingsNav::new(view.clone(), cx)));
         self.settings_panel = Some((view.clone(), vec![dismiss]));
         view
     }
@@ -420,23 +418,26 @@ impl Workbench {
         view.update(cx, |view, cx| then(view, window, cx));
     }
 
-    /// Puts the sidebar back on the tool Settings took it over from.
-    pub(crate) fn close_settings_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_sidebar_view(SidebarView::Settings, window, cx);
-    }
-
-    /// Hands the sidebar back to the tool `view` took it over from, if it is still the one shown.
-    pub(crate) fn close_sidebar_view(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.layout.sidebar_view != view {
+    pub(crate) fn dismiss_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open {
             return;
         }
-        let back = self.settings_return_view;
-        self.show_sidebar_view(if back == view { SidebarView::Agents } else { back }, window, cx);
+        self.settings_open = false;
+        if let Some(handle) = self.settings_previous_focus.take() {
+            window.focus(&handle, cx);
+        } else {
+            self.focus_front_tab(window, cx);
+        }
+        cx.notify();
     }
 
-    /// Shows Settings in the sidebar on a page and hands back its view.
     pub fn open_settings_view(&mut self, page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<SettingsView> {
-        self.show_sidebar_view(SidebarView::Settings, window, cx);
+        if !self.settings_open {
+            self.settings_previous_focus = window.focused(cx);
+            self.settings_open = true;
+            self.settings_yield_centre = false;
+            cx.notify();
+        }
         let view = self.ensure_settings_panel(page, window, cx);
         view.update(cx, |view, cx| view.focus_search(window, cx));
         view

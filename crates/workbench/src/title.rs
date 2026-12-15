@@ -334,30 +334,13 @@ impl Workbench {
 
     /// Shown while files are dragged over the window (`main-layout.tsx`).
     pub(crate) fn render_drop_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
         div()
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(colors.background)
-            .opacity(0.)
-            .group_drag_over::<gpui::ExternalPaths>("workbench", |style| style.opacity(1.))
-            .child(
-                div()
-                    .rounded(metrics::radius_xl())
-                    .border_2()
-                    .border_dashed()
-                    .border_color(colors.primary)
-                    .bg(colors.surface)
-                    .px(px(32.))
-                    .py(px(24.))
-                    .text_size(ui::typography::text_base())
-                    .font_weight(ui::typography::SEMIBOLD)
-                    .text_color(colors.foreground)
-                    .child("Drop folder to open project, or file to open buffer"),
-            )
+            .border_2()
+            .border_color(cx.theme().colors.primary)
+            .invisible()
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.visible())
     }
 
     pub(crate) fn render_resize_border(&self, window: &Window) -> Option<impl IntoElement> {

@@ -43,7 +43,7 @@ fn story(transcript: &Transcript) -> Option<String> {
         .skip(1)
         .filter_map(|entry| match entry {
             Entry::User(message) if !message.text.trim().is_empty() => Some((true, message.text.as_str())),
-            Entry::Agent(message) if !message.text.trim().is_empty() => Some((false, message.text.as_str())),
+            Entry::Agent(message) if !message.text.trim().is_empty() => Some((false, crate::follow_ups::visible(&message.text))),
             _ => None,
         })
         .collect();

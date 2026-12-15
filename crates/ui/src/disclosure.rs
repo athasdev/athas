@@ -105,6 +105,8 @@ fn state(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App
 /// with an optional action at the far end.
 #[derive(IntoElement)]
 pub struct AccordionTrigger {
+    name: Option<gpui::SharedString>,
+    plane: crate::Plane,
     id: ElementId,
     label: AnyElement,
     open: bool,
@@ -115,7 +117,19 @@ pub struct AccordionTrigger {
 
 impl AccordionTrigger {
     pub fn new(id: impl Into<ElementId>, label: impl IntoElement) -> Self {
-        Self { id: id.into(), label: label.into_any_element(), open: false, disabled: false, action: None, on_toggle: None }
+        Self { name: None, plane: crate::Plane::Content, id: id.into(), label: label.into_any_element(), open: false, disabled: false, action: None, on_toggle: None }
+    }
+
+    pub fn named(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>) -> Self {
+        let label = label.into();
+        let mut trigger = Self::new(id, label.clone());
+        trigger.name = Some(label);
+        trigger
+    }
+
+    pub fn plane(mut self, plane: crate::Plane) -> Self {
+        self.plane = plane;
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -153,10 +167,14 @@ impl RenderOnce for AccordionTrigger {
             .items_center()
             .justify_between()
             .gap(metrics::chrome_gap_tight())
-            .bg(colors.background)
+            .bg(crate::plane_color(self.plane, cx))
             .child(
                 div()
                     .id(self.id)
+                    .when_some(self.name, |trigger, name| {
+                        trigger.relative().role(gpui::Role::Button).aria_label(name.clone()).aria_expanded(open)
+                            .children(crate::inspect::mark(crate::inspect::Role::Button, || name))
+                    })
                     .flex()
                     .max_w_full()
                     .h(metrics::tab())

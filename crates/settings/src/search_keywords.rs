@@ -7,7 +7,6 @@
 //! out when the setting goes.
 
 const KEYWORDS: &[(&str, &[&str])] = &[
-    ("AI Features", &["ai", "agent", "chat", "completion", "disable", "off", "hide", "feature"]),
     ("API key", &["ollama", "api", "key", "token", "auth", "cloud", "bearer"]),
     ("Agent Finished Notifications", &["ai", "agent", "notification", "finished", "complete", "error", "done"]),
     ("Agent Notification Sound", &["ai", "agent", "notification", "sound", "audio", "alert"]),
@@ -31,6 +30,7 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Bracket Pair Colorization", &["bracket", "pair", "color", "parentheses", "nested", "rainbow"]),
     ("Buffer Carousel", &["tabs", "buffers", "carousel", "scroll", "horizontal", "trackpad", "main view"]),
     ("Check for Updates Automatically", &["update", "updates", "auto", "automatic", "check", "background"]),
+    ("Claude Code Integration", &["claude", "claude code", "ide", "anthropic", "terminal", "diff", "selection", "mcp"]),
     ("Clear chat history", &["ai", "agent", "chat", "clear", "delete", "history"]),
     ("Close Tab", &["keyboard", "shortcut", "close", "tab"]),
     ("Code Lens", &["code", "lens", "actions", "lsp"]),
@@ -59,12 +59,13 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Default Shell", &["terminal", "shell", "default", "bash", "zsh", "fish"]),
     ("Default model", &["ai", "provider", "model", "llm", "default", "chat", "agent", "athas", "automatic"]),
     ("Duplicate Line", &["keyboard", "shortcut", "duplicate", "line", "copy"]),
-    ("Editor Integration", &["claude", "claude code", "ide", "anthropic", "terminal", "diff", "selection", "mcp"]),
+    ("Enable AI", &["ai", "agent", "chat", "completion", "disable", "off", "hide", "feature"]),
     ("Enable AI Autocomplete", &["enterprise", "ai", "autocomplete", "completion"]),
     ("Enable Agent", &["enterprise", "ai", "agent", "chat", "panel"]),
     ("Enable Inline Blame", &["git", "blame", "inline", "editor"]),
     ("Export Settings", &["export", "settings", "backup", "json", "sync"]),
     ("External Editor", &["external", "editor", "terminal", "neovim", "nvim", "vim", "helix", "hx"]),
+    ("File Icon Theme", &["icon", "theme", "file", "tree", "tabs"]),
     ("Find", &["keyboard", "shortcut", "find", "search"]),
     ("Find & Replace", &["keyboard", "shortcut", "find", "replace", "search"]),
     ("Folder-Based Changes", &["git", "changes", "folder", "tree", "files", "explorer", "sidebar"]),
@@ -80,7 +81,6 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Hidden Files", &["hidden", "files", "patterns", "glob", "filter", "exclude"]),
     ("Hide Root Folder", &["root", "folder", "project", "workspace", "top level", "file explorer"]),
     ("Highlight Occurrences", &["highlight", "occurrences", "matches", "word", "symbol", "cursor"]),
-    ("Icons", &["icon", "theme", "file", "tree", "tabs"]),
     ("Import From Another Editor", &["import", "settings", "keybindings", "projects", "recent", "vscode", "cursor", "windsurf", "zed", "jetbrains"]),
     ("Import Settings", &["import", "settings", "restore", "backup", "json"]),
     ("Inactive Cursor Style", &["terminal", "cursor", "inactive", "unfocused", "outline", "hidden"]),

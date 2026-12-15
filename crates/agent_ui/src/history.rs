@@ -5,7 +5,7 @@
 //! (search over saved chats).
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     time::SystemTime,
 };
 
@@ -20,6 +20,7 @@ pub struct SavedSession {
     pub id: String,
     pub title: String,
     pub modified: SystemTime,
+    pub agent_session_id: Option<String>,
     /// Messages, tool calls and notices in the transcript.
     pub entries: usize,
 }
@@ -41,22 +42,20 @@ fn read(path: &Path) -> Option<(String, Transcript, SystemTime)> {
     Some((id, transcript, modified))
 }
 
-fn transcripts(dir: &Path) -> Vec<(String, Transcript, SystemTime)> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let paths: Vec<PathBuf> =
-        entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "json")).collect();
-    let mut found: Vec<_> = paths.iter().filter_map(|path| read(path)).filter(|(_, transcript, _)| !transcript.entries.is_empty()).collect();
-    found.sort_by(|a, b| b.2.cmp(&a.2));
-    found
-}
-
 fn saved(id: String, transcript: &Transcript, modified: SystemTime) -> SavedSession {
-    SavedSession { title: transcript_title(transcript), id, modified, entries: transcript.entries.len() }
+    SavedSession { agent_session_id: transcript.agent_session_id.clone(), title: transcript_title(transcript), id, modified, entries: transcript.entries.len() }
 }
 
 /// Every saved session, newest first.
 pub fn list(dir: &Path) -> Vec<SavedSession> {
-    transcripts(dir).into_iter().map(|(id, transcript, modified)| saved(id, &transcript, modified)).collect()
+    let Ok(paths) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut sessions: Vec<_> = paths.flatten().map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .filter_map(|path| read(&path))
+        .filter(|(_, transcript, _)| !transcript.entries.is_empty())
+        .map(|(id, transcript, modified)| saved(id, &transcript, modified)).collect();
+    sessions.sort_by_key(|session| std::cmp::Reverse(session.modified));
+    sessions
 }
 
 /// A saved session as context for another: what was asked and answered, and the files it
@@ -66,7 +65,7 @@ pub fn summary(transcript: &Transcript, limit: usize) -> String {
     for entry in &transcript.entries {
         let line = match entry {
             Entry::User(message) => format!("\n**User:** {}\n", message.text.trim()),
-            Entry::Agent(message) => format!("\n**Agent:** {}\n", message.text.trim()),
+            Entry::Agent(message) => format!("\n**Agent:** {}\n", crate::follow_ups::visible(&message.text).trim()),
             Entry::ToolCall(call) if call.diffs().next().is_some() => {
                 let files: Vec<String> = call.diffs().map(|(path, _, _)| path.display().to_string()).collect();
                 format!("\n- Changed {}\n", files.join(", "))

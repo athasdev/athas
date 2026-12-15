@@ -89,6 +89,7 @@ pub struct NoticeInput {
     pub loading: bool,
     pub signed_in: bool,
     pub has_subscription: bool,
+    pub hosted_unavailable: bool,
     pub account_error: Option<String>,
     /// A saved session the server did not answer for: (title, message).
     pub session_check: Option<(String, String)>,
@@ -136,6 +137,12 @@ fn auth_notice(input: &NoticeInput) -> Option<ComposerNotice> {
         let mut notice = notice("auth:signed-out", NoticeTone::Info, IconName::SignIn, "Sign in to use Athas models", "Or switch to a model from a provider you have connected.");
         notice.primary = action(NoticeAction::SignIn, "Sign in");
         notice.secondary = action(NoticeAction::ConfigureModels, "Models");
+        return Some(notice);
+    }
+    if input.has_subscription && input.hosted_unavailable {
+        let mut notice = notice("auth:hosted-unavailable", NoticeTone::Info, IconName::Info,
+            "Athas models are unavailable on this account", "Choose an installed agent or configure your own model.");
+        notice.primary = action(NoticeAction::ConfigureModels, "Models");
         return Some(notice);
     }
     if !input.has_subscription {
@@ -235,7 +242,7 @@ pub fn resolve(input: &NoticeInput, dismissed: &HashSet<String>) -> Option<Compo
         &|| {
             input.agent_disconnected.as_ref().map(|reason| {
                 let mut notice = notice("agent:disconnected", NoticeTone::Warning, IconName::WarningCircle, "Agent disconnected", reason.clone());
-                notice.primary = action(NoticeAction::RestartAgent, "Restart agent");
+                notice.primary = action(NoticeAction::RestartAgent, "Reconnect");
                 notice.dismissible = true;
                 notice
             })
@@ -243,7 +250,7 @@ pub fn resolve(input: &NoticeInput, dismissed: &HashSet<String>) -> Option<Compo
         &|| if hosted_account { input.usage.as_ref().and_then(billing_notice) } else { None },
         &|| {
             input.last_turn_offline.then(|| {
-                let mut notice = notice("connection:back-online", NoticeTone::Info, IconName::Info, "Connection lost", "The last prompt did not go through.");
+                let mut notice = notice("connection:back-online", NoticeTone::Info, IconName::Info, "Connection lost", "No reply was received. Check for changes before sending again.");
                 notice.primary = action(NoticeAction::RetryTurn, "Send again");
                 notice.dismissible = true;
                 notice
@@ -275,6 +282,7 @@ fn terminal_auth_command(command: &str, status: &std::path::Path) -> String {
 /// How a terminal sign-in ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalAuthExit {
+    Timeout,
     Code(Option<i32>),
     Signal(String),
 }
@@ -291,6 +299,7 @@ impl TerminalAuthExit {
     /// Why it did not sign in (`describeAcpTerminalAuthFailure`); none when it exited cleanly.
     fn failure(&self) -> Option<String> {
         match self {
+            TerminalAuthExit::Timeout => Some("Sign-in timed out. Try again.".into()),
             TerminalAuthExit::Code(Some(0)) => None,
             TerminalAuthExit::Signal(signal) if signal == "SIGHUP" => Some("The sign-in tab was closed before signing in finished.".into()),
             TerminalAuthExit::Signal(signal) => Some(format!("The sign-in command was stopped ({signal}).")),
@@ -301,7 +310,7 @@ impl TerminalAuthExit {
 }
 
 /// Whether the latest prompt got no reply, so it goes again once the agent is signed in.
-fn failed_prompt(entries: &[crate::thread::Entry]) -> bool {
+pub(crate) fn failed_prompt(entries: &[crate::thread::Entry]) -> bool {
     use crate::thread::Entry;
     match entries.iter().rposition(|entry| matches!(entry, Entry::User(_))) {
         Some(index) => !entries[index + 1..].iter().any(|entry| matches!(entry, Entry::Agent(_) | Entry::ToolCall(_) | Entry::Thought(_))),
@@ -316,7 +325,7 @@ fn shell_quote(part: &str) -> String {
 /// Whether an error message reads as a dropped connection rather than a refusal.
 pub fn is_connection_error(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    ["error sending request", "connection refused", "connection reset", "network", "dns error", "failed to lookup", "timed out", "offline", "could not connect", "connection closed"]
+    ["error sending request", "connection refused", "connection reset", "network error", "network is unreachable", "network request failed", "dns error", "failed to lookup", "connection timed out", "request timed out", "offline", "could not connect", "connection closed", "broken pipe"]
         .iter()
         .any(|needle| message.contains(needle))
 }
@@ -341,14 +350,16 @@ impl SessionView {
         let provider = crate::builtin::session_provider(crate::intelligence::task_provider(settings::get(cx), "agent"), &self.transcript);
         let provider = ai_providers::catalog::provider(&provider.provider_id).or_else(|| ai_providers::external::external_provider(&provider.provider_id));
         provider.is_some_and(|provider| {
-            !provider.is_hosted() && provider.requires_api_key && ai_providers::secrets::api_key(&crate::ai_settings::KeychainRef, provider).is_none()
+            if provider.is_hosted() { !crate::builtin::allowed(ai_providers::catalog::ATHAS, cx) }
+            else { provider.requires_api_key && ai_providers::secrets::api_key(&crate::ai_settings::KeychainRef, provider).is_none() }
         })
     }
 
     fn notice_input(&self, cx: &App) -> NoticeInput {
         let builtin = crate::builtin::is_builtin(&self.info.agent);
         let settings = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).clone()).unwrap_or_default();
-        let provider = ai_providers::catalog::provider(&settings.ai_provider_id).or_else(|| ai_providers::external::external_provider(&settings.ai_provider_id));
+        let selected = crate::builtin::session_provider(crate::intelligence::task_provider(&settings, "agent"), &self.transcript);
+        let provider = ai_providers::catalog::provider(&selected.provider_id).or_else(|| ai_providers::external::external_provider(&selected.provider_id));
         let hosted = builtin && provider.is_none_or(|provider| provider.is_hosted());
         let provider_blocked = builtin
             && !hosted
@@ -375,6 +386,7 @@ impl SessionView {
             input.loading = state.is_loading();
             input.signed_in = store.is_signed_in();
             input.has_subscription = store.subscription().is_some();
+            input.hosted_unavailable = !crate::builtin::allowed(ai_providers::catalog::ATHAS, cx);
             input.account_error = state.error.clone();
             input.session_check = store.session_check().map(|check| (session_check_title(&check.reason).to_string(), check.message.clone()));
             input.signing_in = !matches!(state.sign_in, account::state::SignInFlow::Idle);
@@ -439,10 +451,12 @@ impl SessionView {
             }
             NoticeAction::ConfigureModels => workbench_api::open_settings(cx, Some("ai"), None),
             NoticeAction::OpenBilling => account::open_service_url(cx, account::ServiceUrls::billing),
-            NoticeAction::RestartAgent => self.restart_agent(cx),
+            NoticeAction::RestartAgent => self.reconnect(cx),
             NoticeAction::RetryTurn => {
-                if let Some(prompt) = self.offline_prompt.take() {
-                    self.send(prompt, cx);
+                if let Some(index) = self.offline_prompt.take()
+                    && !self.is_running() && self.current_turn == Some(index) && failed_prompt(&self.transcript.entries)
+                {
+                    self.retry_turn_before(index + 1, cx);
                 }
             }
         }
@@ -471,7 +485,9 @@ impl SessionView {
                     .join(" ");
                 if cfg!(windows) || cfg!(target_family = "wasm") {
                     workbench_api::run_in_terminal(cx, command, self.info.cwd.clone());
-                    self.input_notice = Some("Finish signing in in the terminal, then send again.".into());
+                    self.auth_choices = None;
+                    self.agent_disconnected = Some("Finish signing in in the terminal, then reconnect.".into());
+                    self.dismissed_notices.remove("agent:disconnected");
                     cx.notify();
                     return;
                 }
@@ -484,7 +500,11 @@ impl SessionView {
                 let wait = cx.spawn({
                     let method_id = method_id.clone();
                     async move |this, cx| {
+                        let started = web_time::Instant::now();
                         let exit = loop {
+                            if started.elapsed() > std::time::Duration::from_secs(600) {
+                                break TerminalAuthExit::Timeout;
+                            }
                             cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                             let read = status.clone();
                             let text = cx.background_spawn(async move { std::fs::read_to_string(&read).ok() }).await;
@@ -547,12 +567,17 @@ impl SessionView {
         if !matches!(self.agent, crate::session_view::AgentState::Stopped) {
             return;
         }
-        let failed = failed_prompt(&self.transcript.entries);
+        let failed = self.current_turn.is_some() && failed_prompt(&self.transcript.entries);
+        let turn = self.current_turn;
+        let agent = self.info.agent.clone();
         cx.spawn(async move |this, cx| {
+            if !this.read_with(cx, |this, _| this.info.agent == agent && this.auth_choices.is_some()).unwrap_or(false) { return; }
             if Self::start_for_sign_in(&this, cx).await && failed {
                 this.update(cx, |this, cx| {
-                    let end = this.transcript.entries.len();
-                    this.retry_turn_before(end, cx);
+                    if this.info.agent == agent && this.current_turn == turn && !this.is_running() && failed_prompt(&this.transcript.entries) {
+                        let end = this.transcript.entries.len();
+                        this.retry_turn_before(end, cx);
+                    }
                 })
                 .ok();
             }
@@ -793,6 +818,14 @@ mod tests {
     }
 
     #[test]
+    fn a_free_account_can_switch_to_a_personal_model() {
+        let input = NoticeInput { hosted_unavailable: true, ..hosted() };
+        let notice = resolve(&input, &HashSet::new()).unwrap();
+        assert_eq!(notice.primary.unwrap().0, NoticeAction::ConfigureModels);
+        assert!(resolve(&NoticeInput { hosted: false, ..input }, &HashSet::new()).is_none());
+    }
+
+    #[test]
     fn account_comes_first_then_billing_then_connection() {
         let none = HashSet::new();
         let signed_out = NoticeInput { signed_in: false, last_turn_offline: true, ..hosted() };
@@ -823,6 +856,9 @@ mod tests {
         assert_eq!(notice.title, "Add an API key for OpenAI");
         assert!(is_connection_error("error sending request for url (https://api.x)"));
         assert!(!is_connection_error("invalid api key"));
+        assert!(!is_connection_error("network access denied by policy"));
+        assert!(!is_connection_error("tool timed out"));
+        assert!(is_connection_error("broken pipe"));
     }
 
     #[test]

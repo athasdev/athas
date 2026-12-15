@@ -310,6 +310,8 @@ impl SessionView {
         let (additions, deletions) = file.map_or((0, 0), |file| (file.additions, file.deletions));
         let open = path.to_path_buf();
         self.changes_header(colors)
+            .id("changes-file-drag")
+            .on_drag(ui::DraggedEntry::file(path), ui::DraggedEntry::preview)
             .child(div().flex_none().child(icon))
             .child(div().flex_1().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.foreground).child(name))
             .when(!folder.is_empty(), |this| {
@@ -378,6 +380,7 @@ impl SessionView {
         let click = path.clone();
         div()
             .id(("changes-file-strip", index))
+            .on_drag(ui::DraggedEntry::file(&path), ui::DraggedEntry::preview)
             .flex()
             .min_w_full()
             .items_center()
@@ -404,7 +407,7 @@ impl SessionView {
     /// One file's diff rows, syntax-highlighted.
     fn render_file_lines(&self, path: &Path, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (old, new) = self.net_text(path).unwrap_or((None, String::new()));
-        let rows = diff::numbered_rows(&diff::diff_rows(old.as_deref().unwrap_or(""), &new));
+        let rows = diff::numbered_rows(&diff::shared_rows(old.as_deref().unwrap_or(""), &new));
         let code = rows.iter().map(|row| if let NumberedRow::Line { text, .. } = row { text.as_str() } else { "" }).collect::<Vec<_>>().join("\n");
         let language = path.extension().map(|extension| extension.to_string_lossy().into_owned());
         let spans = crate::render::code_line_spans(language.as_deref(), &code);

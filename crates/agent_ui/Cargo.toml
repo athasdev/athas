@@ -15,6 +15,7 @@ web-time.workspace = true
 gpui.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 anyhow.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ai_mcp.workspace = true

@@ -135,6 +135,12 @@ pub struct LineMatch {
     pub ranges: Vec<(u32, u32)>,
 }
 
+impl LineMatch {
+    pub fn editor_column(&self) -> Option<u32> {
+        self.text.get(..self.column).map(|before| before.encode_utf16().count() as u32 + 1)
+    }
+}
+
 /// A file's matches, in line order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileMatches {
@@ -278,6 +284,14 @@ mod tests {
         }
         results.sort_by(|a, b| a.relative.cmp(&b.relative));
         results
+    }
+
+    #[test]
+    fn dragged_matches_use_one_based_utf16_columns() {
+        let mut hit = LineMatch { line: 7, text: "a🚀b".into(), column: 5, ranges: vec![] };
+        assert_eq!(hit.editor_column(), Some(4));
+        hit.column = 2;
+        assert_eq!(hit.editor_column(), None);
     }
 
     #[test]

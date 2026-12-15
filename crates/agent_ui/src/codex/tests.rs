@@ -281,20 +281,6 @@ fn signed_out_codex_asks_for_a_sign_in() {
 }
 
 #[test]
-fn an_update_is_named_after_the_install_it_would_replace() {
-    assert_eq!(version_number("codex-cli 0.163.0"), Some("0.163.0".to_string()));
-    assert_eq!(version_number("0.177.1"), Some("0.177.1".to_string()));
-    assert_eq!(version_number("codex-cli"), None);
-    // The command is the one that installed this copy, so the update lands where the old one is.
-    assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/.bun/bin/codex"))), "bun add -g @openai/codex");
-    assert_eq!(update_command_for(Some(std::path::Path::new("/Users/x/Library/pnpm/codex"))), "pnpm add -g @openai/codex");
-    assert_eq!(update_command_for(Some(std::path::Path::new("/usr/local/bin/codex"))), INSTALL_HINT);
-    assert_eq!(update_command_for(None), INSTALL_HINT);
-    // Nothing has been read yet, and nothing is read here.
-    assert_eq!(update_available(), None);
-}
-
-#[test]
 fn file_changes_become_old_and_new_text() {
     let item = json!({ "type": "fileChange", "changes": [
         { "path": "a.rs", "kind": "delete", "diff": "gone" },

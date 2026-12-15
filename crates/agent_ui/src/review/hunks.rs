@@ -279,6 +279,16 @@ mod tests {
     }
 
     #[test]
+    fn large_file_edits_keep_a_small_reversible_hunk() {
+        let base = "line\n".repeat(5000);
+        let changed = base.replacen("line", "updated", 1);
+        let hunks = compute(&base, &changed);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(count_lines(&hunks), (1, 1));
+        assert_eq!(reject(&changed, &hunks[0]), Some(base));
+    }
+
+    #[test]
     fn hunks_cover_each_run_of_changed_lines() {
         let hunks = compute("a\nb\nc\nd\ne", "a\nB\nc\nd\ne\nf");
         assert_eq!(

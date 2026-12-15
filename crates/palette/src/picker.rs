@@ -57,6 +57,8 @@ pub trait PickerDelegate: Sized + 'static {
     fn set_selected_index(&mut self, index: usize, cx: &mut Context<Picker<Self>>);
     /// Filters for a new query. May finish later from a task; call `cx.notify()` then.
     fn update_matches(&mut self, query: &str, window: &mut Window, cx: &mut Context<Picker<Self>>);
+    fn file_drag(&self, _index: usize) -> Option<ui::DraggedEntry> { None }
+
     fn render_match(&self, index: usize, selected: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement;
     /// Picks a match. Return `false` to keep the picker open.
     fn confirm(&mut self, index: usize, window: &mut Window, cx: &mut Context<Picker<Self>>) -> bool;
@@ -289,6 +291,14 @@ impl<D: PickerDelegate> Picker<D> {
                 item.child(
                     div()
                         .id(("picker-row", index))
+                        .when_some(self.delegate.file_drag(index), |row, drag| {
+                            let picker = cx.weak_entity();
+                            row.on_drag(drag, move |drag, offset, window, cx| {
+                                let preview = drag.preview(offset, window, cx);
+                                picker.update(cx, |picker, cx| picker.dismiss(window, cx)).ok();
+                                preview
+                            })
+                        })
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             if this.delegate.selected_index() != index {
                                 this.delegate.set_selected_index(index, cx);

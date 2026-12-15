@@ -79,7 +79,7 @@ fn activity_run(entries: &[Entry], index: usize, include_progress: bool) -> Opti
     let belongs = |entry: &Entry| match entry {
         Entry::ToolCall(call) => !call.is_subagent() && !call.id.starts_with(crate::session_view::USER_COMMAND_PREFIX),
         Entry::Thought(_) => true,
-        Entry::Agent(message) => include_progress && message.images.is_empty() && message.ui.is_empty()
+        Entry::Agent(message) => include_progress && !message.final_answer && !message.text.contains("[FOLLOW_UP_ACTIONS]") && message.images.is_empty() && message.ui.is_empty()
             && !crate::plan_block::has_plan_block(&message.text),
         _ => false,
     };
@@ -97,6 +97,20 @@ fn activity_run(entries: &[Entry], index: usize, include_progress: bool) -> Opti
         start -= 1;
     }
     Some(start..end)
+}
+
+#[derive(Default)]
+pub(crate) struct ActivityRuns(std::collections::BTreeMap<usize, usize>);
+
+impl ActivityRuns {
+    pub fn at(&mut self, entries: &[Entry], index: usize, progress: bool) -> Option<Range<usize>> {
+        if let Some((&start, &end)) = self.0.range(..=index).next_back() && index < end {
+            return Some(start..end);
+        }
+        let run = activity_run(entries, index, progress)?;
+        self.0.insert(run.start, run.end);
+        Some(run)
+    }
 }
 
 fn is_file_kind(kind: ToolKind) -> bool {
@@ -138,7 +152,7 @@ pub fn summarize_live<'a>(calls: impl IntoIterator<Item = &'a ToolCall>, streami
             _ => {}
         }
         for (_, old, new) in call.diffs() {
-            let (additions, deletions) = diff::stats(&diff::diff_rows(old.unwrap_or(""), new));
+            let (additions, deletions) = diff::stats(&diff::shared_rows(old.unwrap_or(""), new));
             summary.additions += additions;
             summary.deletions += deletions;
         }
@@ -216,7 +230,7 @@ pub(crate) fn group_key(entries: &[Entry], run: &Range<usize>) -> String {
 impl SessionView {
     pub(crate) fn activity_run_at(&self, index: usize) -> Option<Range<usize>> {
         // Search needs each message to have its own scroll target and highlight.
-        activity_run(&self.transcript.entries, index, self.message_search.as_ref().is_none_or(|search| search.matches.is_empty()))
+        self.activity_runs.borrow_mut().at(&self.transcript.entries, index, self.message_search.as_ref().is_none_or(|search| search.matches.is_empty()))
     }
 
     /// The last entry that draws something: the first of a group that ends the transcript.
@@ -242,9 +256,7 @@ impl SessionView {
             self.collapsed.remove(&key);
             self.expanded.insert(key);
         }
-        for index in run {
-            self.entry_changed(index);
-        }
+        self.entry_changed(run.start);
         cx.notify();
     }
 
@@ -429,6 +441,16 @@ mod tests {
             assert_eq!(run_at(&entries, index), Some(0..4));
         }
         assert_eq!(activity_run(&entries, 2, false), None);
+    }
+
+    #[test]
+    fn late_tools_cannot_hide_a_finished_answer() {
+        let entries = vec![
+            Entry::Agent(crate::thread::AgentMessage { text: "Done".into(), final_answer: true, ..Default::default() }),
+            Entry::ToolCall(ToolCall::default()),
+        ];
+        assert_eq!(activity_run(&entries, 0, true), None);
+        assert_eq!(activity_run(&entries, 1, true), Some(1..2));
     }
 
     #[test]

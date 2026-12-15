@@ -85,7 +85,14 @@ fn failed_turn_is_not_a_successful_empty_reply() {
     assert!(
         Stream::new(Provider::Antigravity, &events).receive(&json!({"event":"result","result":{"status":"ERROR","error":"authentication required"}})).is_err()
     );
-    assert!(Stream::new(Provider::Claude, &events).receive(&json!({"type":"result","is_error":true,"result":"failed"})).is_err());
+    for (message, code) in [
+        ("Please run /login", RpcError::AUTH_REQUIRED),
+        ("Model not found", RpcError::RESOURCE_NOT_FOUND),
+        ("Out of credits", RpcError::INTERNAL),
+    ] {
+        let result = Stream::new(Provider::Claude, &events).receive(&json!({"type":"result","is_error":true,"result":message}));
+        assert_eq!(result.unwrap_err().code, code);
+    }
 }
 
 #[cfg(unix)]
