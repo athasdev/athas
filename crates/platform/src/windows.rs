@@ -129,7 +129,7 @@ fn options(bounds: WindowBounds, display: Option<gpui::DisplayId>) -> WindowOpti
         // client-side decorations. gpui otherwise asks for server-side ones, and a compositor
         // that draws them (KDE) put its own title bar above the app's.
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some(paths::BUNDLE_ID.into()),
+        app_id: Some(if cfg!(any(target_os = "macos", target_os = "windows")) { paths::BUNDLE_ID.into() } else { paths::linux_app_id() }),
         tabbing_identifier: Some(workbench::TABBING_IDENTIFIER.into()),
         ..Default::default()
     }
