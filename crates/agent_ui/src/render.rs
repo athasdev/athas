@@ -414,11 +414,13 @@ impl SessionView {
                 .flex()
                 .justify_center()
                 .child(
-                    Button::icon("conversation-end", IconName::ArrowDown)
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Large)
-                        .tooltip("Jump to latest message")
-                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
+                    div().occlude().child(
+                        Button::icon("conversation-end", IconName::ArrowDown)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Large)
+                            .tooltip("Jump to latest message")
+                            .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
+                    ),
                 )
                 .into_any_element(),
         )
