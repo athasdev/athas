@@ -2,6 +2,132 @@
 //! network. The Connect frames are written by hand: that wire format is the part most likely to
 //! be got wrong, and a test that builds it with the same code it checks would not notice.
 
+mod tuist_tests {
+    use super::*;
+    use crate::{Output, tuist::Tuist};
+
+    fn handle() -> Sandbox {
+        Sandbox { provider: "tuist-linux".into(), id: "sb-1".into(), host: String::new(), access_token: None, root: "/workspace".into() }
+    }
+
+    #[test]
+    fn tuist_saved_connection_reaches_the_selected_server_and_account_for_both_platforms() {
+        let server = MockServer::start(|request| {
+            assert!(request.path.starts_with("/api/accounts/team-handle/sandboxes?"));
+            assert_eq!(request.header("Authorization"), Some("Bearer test-token-1234"));
+            Response::json(200, json!({"sandboxes": [
+                {"id":"linux-1", "platform":"linux", "state":"running"},
+                {"id":"mac-2", "platform":"darwin", "state":"paused"}
+            ]}))
+        });
+        let secret = crate::tuist::Connection::new(" test-token-1234 ", " team-handle ", &format!("{}/", server.url())).unwrap().secret();
+        for (provider, expected) in [("tuist-linux", "linux-1"), ("tuist-macos", "mac-2")] {
+            let client = crate::providers::with_key(provider, &secret).unwrap();
+            assert_eq!(client.list().unwrap()[0].id, expected);
+        }
+        assert_eq!(crate::keys::mask(&secret), "test…1234");
+        let default = crate::tuist::Connection::new("token", "team", "").unwrap();
+        assert_eq!(crate::tuist::Connection::from_secret(&default.secret()).unwrap().server_url, "https://tuist.dev");
+    }
+
+    #[test]
+    fn tuist_connection_requires_credentials_and_an_http_server_without_embedded_secrets() {
+        use crate::tuist::Connection;
+        assert!(Connection::new("", "team", "https://tuist.dev").is_err());
+        assert!(Connection::new("token", " ", "https://tuist.dev").is_err());
+        for url in ["not a url", "file:///tmp/tuist", "https://user:secret@tuist.dev", "https://tuist.dev?token=secret", "https://tuist.dev#secret"] {
+            assert!(Connection::new("token", "team", url).is_err(), "{url}");
+        }
+        assert!(Connection::from_secret("old-raw-token").is_err());
+    }
+
+    #[test]
+    fn tuist_lists_every_page_but_only_the_selected_platform() {
+        let server = MockServer::start(|request| {
+            if request.path.ends_with("page=1") {
+                Response::json(200, json!({"sandboxes": [
+                    {"id":"linux-1", "platform":"linux", "state":"running", "vcpus":4, "memory_mb":8192},
+                    {"id":"mac-1", "platform":"darwin", "state":"paused"}
+                ], "pagination_metadata":{"has_next_page":true}}))
+            } else {
+                Response::json(200, json!({"sandboxes":[{"id":"linux-2", "platform":"linux", "state":"archived"}], "pagination_metadata":{"has_next_page":false}}))
+            }
+        });
+        let linux = Tuist::configured("token", "my account", server.url(), false).list().unwrap();
+        assert_eq!(linux.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["linux-1", "linux-2"]);
+        assert_eq!((linux[0].cpus, linux[0].memory_mb), (4, 8192));
+        assert_eq!(linux[1].state, "archived");
+        assert!(server.requests()[0].path.starts_with("/api/accounts/my%20account/sandboxes?"));
+        assert_eq!(Tuist::configured("token", "account", server.url(), true).list().unwrap()[0].id, "mac-1");
+    }
+
+    #[test]
+    fn tuist_detached_logs_resume_without_losing_streams_or_failure_status() {
+        let server = MockServer::start(|request| {
+            if request.method == "POST" {
+                assert_eq!(request.json()["cwd"], "/workspace/project");
+                assert_eq!(request.json()["env"]["VALUE"], "a b");
+                assert_eq!(request.json()["timeout_ms"], 1500);
+                Response::json(202, json!({"id":"cmd-1"}))
+            } else if request.path.contains("stdout_offset=0") {
+                Response { status: 200, body: "{\"type\":\"stdout\",\"data\":\"hé\",\"offset\":3}\n".into() }
+            } else {
+                assert!(request.path.contains("stdout_offset=3&stderr_offset=0"));
+                Response { status: 200, body: concat!(
+                    "{\"type\":\"stderr\",\"data\":\"failure\\n\",\"offset\":8}\n",
+                    "{\"type\":\"stdout\",\"data\":\"llo\",\"offset\":6}\n",
+                    "{\"type\":\"exit\",\"status\":\"exited\",\"exit_code\":17}\n"
+                ).into() }
+            }
+        });
+        let client = Tuist::configured("token", "account", server.url(), false);
+        let mut exec = Exec::new("printf failure >&2; exit 17").in_dir("/workspace/project").with_timeout(Duration::from_millis(1500));
+        exec.env.insert("VALUE".into(), "a b".into());
+        let output = client.exec(&handle(), &exec).unwrap();
+        assert_eq!(output, Output { exit_code: Some(17), stdout: "héllo".into(), stderr: "failure\n".into(), timed_out: false });
+    }
+
+    #[test]
+    fn tuist_reattaches_a_paused_mac_and_discovers_its_real_workspace() {
+        let server = MockServer::start(|request| {
+            if request.path.ends_with("/logs?stdout_offset=0&stderr_offset=0") {
+                return Response { status: 200, body: concat!(
+                    "{\"type\":\"stdout\",\"data\":\"/Users/runner\\n\",\"offset\":14}\n",
+                    "{\"type\":\"exit\",\"status\":\"exited\",\"exit_code\":0}\n"
+                ).into() };
+            }
+            if request.path.ends_with("/commands") { return Response::json(202, json!({"id":"cmd-1"})); }
+            Response::json(200, json!({"id":"sb-1", "platform":"darwin", "state":if request.method == "GET" {"paused"} else {"running"}}))
+        });
+        let client = Tuist::configured("token", "account", server.url(), true);
+        let sandbox = client.attach("sb-1").unwrap();
+        assert_eq!(sandbox.root, "/Users/runner");
+        assert_eq!(sandbox.provider, "tuist-macos");
+        assert!(server.requests().iter().any(|request| request.path.ends_with("/resume")));
+        assert!(Tuist::configured("token", "account", server.url(), false).attach("sb-1").is_err());
+    }
+
+    #[test]
+    fn tuist_distinguishes_timeouts_authentication_and_disposed_guests() {
+        let server = MockServer::start(|request| {
+            if request.path.contains("/logs?") {
+                Response { status: 200, body: "{\"type\":\"exit\",\"status\":\"timed_out\",\"exit_code\":null}\n".into() }
+            } else if request.path.ends_with("/commands") {
+                Response::json(202, json!({"id":"cmd-1"}))
+            } else if request.path.ends_with("/pause") {
+                Response::json(404, json!({"message":"Sandbox not found."}))
+            } else {
+                Response::json(403, json!({"message":"Invalid credentials."}))
+            }
+        });
+        let client = Tuist::configured("token", "account", server.url(), false);
+        let output = client.exec(&handle(), &Exec::new("sleep 10")).unwrap();
+        assert!(output.timed_out && output.exit_code.is_none());
+        assert_eq!(client.list().unwrap_err().kind, ErrorKind::Auth);
+        client.dispose(&handle()).unwrap();
+    }
+}
+
 use std::time::Duration;
 
 use serde_json::{Value, json};

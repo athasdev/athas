@@ -9,7 +9,7 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use crate::scale::px;
-use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, Window, canvas, div, prelude::*,};
+use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window, canvas, div, prelude::*,};
 use theme::ActiveTheme;
 
 use crate::{Icon, IconName, IconSize, Transition, metrics, typography};
@@ -107,6 +107,7 @@ fn state(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App
 pub struct AccordionTrigger {
     id: ElementId,
     label: AnyElement,
+    accessible_name: Option<SharedString>,
     open: bool,
     disabled: bool,
     action: Option<AnyElement>,
@@ -115,7 +116,12 @@ pub struct AccordionTrigger {
 
 impl AccordionTrigger {
     pub fn new(id: impl Into<ElementId>, label: impl IntoElement) -> Self {
-        Self { id: id.into(), label: label.into_any_element(), open: false, disabled: false, action: None, on_toggle: None }
+        Self { id: id.into(), label: label.into_any_element(), accessible_name: None, open: false, disabled: false, action: None, on_toggle: None }
+    }
+
+    pub fn aria_label(mut self, name: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -157,6 +163,10 @@ impl RenderOnce for AccordionTrigger {
             .child(
                 div()
                     .id(self.id)
+                    .when_some(self.accessible_name, |this, name| {
+                        this.role(gpui::Role::Button).aria_label(name.clone()).aria_expanded(open)
+                            .children(crate::inspect::mark(crate::inspect::Role::Button, move || name.clone()))
+                    })
                     .flex()
                     .max_w_full()
                     .h(metrics::tab())
@@ -191,6 +201,11 @@ impl AccordionItem {
     pub fn new(id: impl Into<ElementId>, label: impl IntoElement) -> Self {
         let id = id.into();
         Self { id: id.clone(), trigger: AccordionTrigger::new(id, label), open: false, children: Vec::new() }
+    }
+
+    pub fn aria_label(mut self, name: impl Into<SharedString>) -> Self {
+        self.trigger = self.trigger.aria_label(name);
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -312,4 +327,3 @@ impl RenderOnce for Collapsible {
             .children(disclosure(id, open, body, window, cx))
     }
 }
-

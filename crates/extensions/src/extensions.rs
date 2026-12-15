@@ -204,7 +204,7 @@ impl Extensions {
             },
         };
         let mut extensions = Self {
-            catalog: catalog.with_native_agents(),
+            catalog: catalog.with_native_integrations(),
             revision: 0,
             source,
             cdn_base_url,
@@ -666,7 +666,7 @@ pub fn refresh_catalog(cx: &mut App) -> Task<()> {
         let loaded = result.is_ok();
         cx.update_global::<Extensions, _>(|extensions, _| match result {
             Ok(catalog) => {
-                extensions.catalog = catalog.with_native_agents();
+                extensions.catalog = catalog.with_native_integrations();
                 extensions.revision += 1;
                 extensions.source = CatalogSource::Remote;
                 extensions.rebuild();
@@ -1308,7 +1308,8 @@ mod tests {
         cx.update(restart);
         cx.update(|cx| {
             assert_eq!(get(cx).catalog_source(), &CatalogSource::Empty);
-            assert_eq!(get(cx).entries().len(), 1 + catalog::NATIVE_AGENTS.len());
+            // The installed skill, six compiled sandbox integrations and the native agents.
+            assert_eq!(get(cx).entries().len(), 7 + catalog::NATIVE_AGENTS.len());
             for native in catalog::NATIVE_AGENTS {
                 let entry = get(cx).entry(native.extension).unwrap();
                 assert_eq!(entry.manifest.agents[0].binary_name, native.binary);
@@ -1320,7 +1321,7 @@ mod tests {
         cx.update(|cx| {
             let store = get(cx);
             assert_eq!(store.catalog_source(), &CatalogSource::Cached);
-            assert_eq!(store.entries().len(), 2 + catalog::NATIVE_AGENTS.len());
+            assert_eq!(store.entries().len(), 8 + catalog::NATIVE_AGENTS.len());
             for native in catalog::NATIVE_AGENTS {
                 let entry = store.catalog.get(native.extension).unwrap();
                 assert!(entry.manifest.agents[0].install.is_none());

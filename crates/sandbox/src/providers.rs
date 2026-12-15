@@ -43,7 +43,7 @@ pub fn auth(provider: &str) -> Option<Auth> {
     }
     match provider {
         crate::docker::ID => Some(Auth::None),
-        crate::e2b::ID | crate::daytona::ID | crate::boat::ID => Some(Auth::ApiKey),
+        crate::e2b::ID | crate::daytona::ID | crate::boat::ID | crate::tuist::LINUX_ID | crate::tuist::MACOS_ID => Some(Auth::ApiKey),
         _ => None,
     }
 }
@@ -61,6 +61,8 @@ pub fn with_key(provider: &str, key: &str) -> Option<Box<dyn Provider>> {
         crate::e2b::ID => Some(Box::new(crate::e2b::E2b::new(key))),
         crate::daytona::ID => Some(Box::new(crate::daytona::Daytona::new(key))),
         crate::boat::ID => Some(Box::new(crate::boat::Boat::new(key))),
+        crate::tuist::LINUX_ID => Some(Box::new(crate::tuist::Tuist::new(key, false).ok()?)),
+        crate::tuist::MACOS_ID => Some(Box::new(crate::tuist::Tuist::new(key, true).ok()?)),
         _ => None,
     }
 }

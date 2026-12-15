@@ -132,6 +132,9 @@ pub struct ExtensionsView {
     /// The provider whose key is being typed, if any.
     editing_key: Option<String>,
     key_input: gpui::Entity<TextInput>,
+    tuist_account_input: gpui::Entity<TextInput>,
+    tuist_server_input: gpui::Entity<TextInput>,
+    tuist_advanced: bool,
     /// Why the last key was refused, when it was.
     key_error: Option<SharedString>,
     /// A key is being checked against the provider right now.
@@ -221,10 +224,15 @@ impl ExtensionsView {
         let key_input = cx.new(|cx| {
             TextInput::new(window, cx).placeholder("Paste the API key").appearance(InputAppearance::Field).masked()
         });
+        let tuist_account_input = cx.new(|cx| TextInput::new(window, cx).placeholder("Tuist account handle").appearance(InputAppearance::Field));
+        let tuist_server_input = cx.new(|cx| TextInput::new(window, cx).placeholder("Tuist server URL").appearance(InputAppearance::Field));
         Self {
             focus_handle: cx.focus_handle(),
             search,
             key_input,
+            tuist_account_input,
+            tuist_server_input,
+            tuist_advanced: false,
             key_error: None,
             checking_key: false,
             signing_in: None,
@@ -336,7 +344,19 @@ impl ExtensionsView {
     pub(crate) fn start_key_entry(&mut self, provider: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_key = Some(provider.to_string());
         self.key_error = None;
+        self.tuist_advanced = false;
+        self.tuist_account_input.update(cx, |input, cx| input.set_text("", cx));
+        self.tuist_server_input.update(cx, |input, cx| input.set_text("https://tuist.dev", cx));
+        #[cfg(not(target_family = "wasm"))]
+        if sandbox::tuist::IDS.contains(&provider) {
+            // Keep the token masked, and reuse it when only the account or server changes.
+            if let Some(connection) = sandbox::keys::get(provider).and_then(|secret| sandbox::tuist::Connection::from_secret(&secret).ok()) {
+                self.tuist_account_input.update(cx, |input, cx| input.set_text(connection.account, cx));
+                self.tuist_server_input.update(cx, |input, cx| input.set_text(connection.server_url, cx));
+            }
+        }
         self.key_input.update(cx, |input, cx| {
+            input.set_placeholder(if matches!(provider, "tuist-linux" | "tuist-macos") { "Tuist token" } else { "Paste the API key" }, cx);
             input.set_text("", cx);
             input.focus(window, cx);
         });
@@ -345,6 +365,7 @@ impl ExtensionsView {
 
     pub(crate) fn cancel_key_entry(&mut self, cx: &mut Context<Self>) {
         self.editing_key = None;
+        self.key_input.update(cx, |input, cx| input.set_text("", cx));
         cx.notify();
     }
 
@@ -354,6 +375,19 @@ impl ExtensionsView {
     pub(crate) fn save_key(&mut self, cx: &mut Context<Self>) {
         let Some(provider) = self.editing_key.clone() else { return };
         let key = self.key_input.read(cx).text().trim().to_string();
+        #[cfg(not(target_family = "wasm"))]
+        let key = if sandbox::tuist::IDS.contains(&provider.as_str()) {
+            let saved = sandbox::keys::get(&provider).and_then(|secret| sandbox::tuist::Connection::from_secret(&secret).ok());
+            let token = if key.is_empty() { saved.as_ref().map_or("", |connection| connection.token.as_str()) } else { &key };
+            match sandbox::tuist::Connection::new(token, self.tuist_account_input.read(cx).text(), self.tuist_server_input.read(cx).text()) {
+                Ok(connection) => connection.secret(),
+                Err(error) => {
+                    self.key_error = Some(error.message.into());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else { key };
         if key.is_empty() {
             self.editing_key = None;
             cx.notify();
@@ -409,6 +443,12 @@ impl ExtensionsView {
         match sandbox::keys::store(provider, key) {
             Ok(()) => {
                 SandboxInventory::publish(provider, Account { masked_key: Some(sandbox::keys::mask(key).into()), listed }, cx);
+                if sandbox::tuist::IDS.contains(&provider) {
+                    for other in sandbox::tuist::IDS.into_iter().filter(|id| *id != provider) {
+                        SandboxInventory::publish(other, Account { masked_key: Some(sandbox::keys::mask(key).into()), listed: Ok(Vec::new()) }, cx);
+                        SandboxInventory::refresh(other, true, cx);
+                    }
+                }
                 self.editing_key = None;
             }
             Err(error) => {
@@ -600,6 +640,12 @@ impl ExtensionsView {
             return;
         }
         SandboxInventory::publish(provider, Account { masked_key: None, listed: Ok(Vec::new()) }, cx);
+        #[cfg(not(target_family = "wasm"))]
+        if sandbox::tuist::IDS.contains(&provider) {
+            for other in sandbox::tuist::IDS.into_iter().filter(|id| *id != provider) {
+                SandboxInventory::publish(other, Account { masked_key: None, listed: Ok(Vec::new()) }, cx);
+            }
+        }
         if sandbox_actions::has_actions(provider) {
             self.sandbox_prompt = None;
             self.sandbox_notice = None;
@@ -1269,7 +1315,7 @@ mod catalog_tests {
     #[test]
     #[cfg(not(target_family = "wasm"))]
     fn native_search_ignores_legacy_protocol_suffixes() {
-        let catalog = extensions::Catalog::bundled().with_native_agents();
+        let catalog = extensions::Catalog::bundled().with_native_integrations();
         let results: Vec<_> = catalog.entries().iter().filter(|entry| entry.kind == ExtensionKind::Agent && matches_query(entry, "native")).collect();
         assert_eq!(results.len(), 3);
         for entry in results {

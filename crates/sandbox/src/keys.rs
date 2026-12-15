@@ -16,6 +16,7 @@ fn allowed() -> bool {
 }
 
 fn entry(provider: &str) -> String {
+    let provider = if crate::tuist::IDS.contains(&provider) { "tuist" } else { provider };
     format!("sandbox_{provider}")
 }
 
@@ -50,6 +51,8 @@ pub fn clear(provider: &str) -> Result<(), String> {
 
 /// Enough of a key to recognise it by, and not enough to use: `e2b_…a1b2`.
 pub fn mask(key: &str) -> String {
+    let connection = crate::tuist::Connection::from_secret(key).ok();
+    let key = connection.as_ref().map_or(key, |connection| connection.token.as_str());
     let key = key.trim();
     let tail: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
     match key.char_indices().nth(4) {

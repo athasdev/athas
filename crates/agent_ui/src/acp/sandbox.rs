@@ -65,6 +65,8 @@ pub struct SandboxRuntime {
     ran: std::sync::atomic::AtomicUsize,
     /// When each file was last copied over, so only what changed goes again.
     pushed: Mutex<HashMap<PathBuf, SystemTime>>,
+    /// An eager workspace copy and the first command must not unpack over each other.
+    transfer: Mutex<()>,
 }
 
 struct Live {
@@ -85,6 +87,7 @@ impl SandboxRuntime {
             live: Mutex::default(),
             ran: std::sync::atomic::AtomicUsize::new(0),
             pushed: Mutex::default(),
+            transfer: Mutex::default(),
         }
     }
 
@@ -123,7 +126,9 @@ impl SandboxRuntime {
     /// The sandbox this session is in right now, if its first command has run. Before that there
     /// is a place its commands will go and nothing running yet, which is worth saying out loud.
     pub fn current_id(&self) -> Option<String> {
-        self.live.lock().unwrap_or_else(|poison| poison.into_inner()).as_ref().map(|live| live.handle.id.clone())
+        // Renderers ask while `start` holds this lock across provisioning or resuming a guest.
+        // Until that finishes there is no ready sandbox to report; never block the UI on it.
+        self.live.try_lock().ok()?.as_ref().map(|live| live.handle.id.clone())
     }
 
     /// Makes or opens the sandbox now, instead of waiting for a command to need one. Returns the
@@ -142,6 +147,7 @@ impl SandboxRuntime {
     /// Copies one file over, now. Only into a sandbox that is already running: a file being
     /// written is no reason to make one, and the next command copies it anyway.
     pub fn send_file(&self, path: &Path) -> Result<(), String> {
+        let _transfer = self.transfer.lock().unwrap_or_else(|poison| poison.into_inner());
         let (Some(dir), Ok(relative)) = (self.dir(), path.strip_prefix(&self.root)) else { return Ok(()) };
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         let handle = self.handle()?;
@@ -197,9 +203,15 @@ impl SandboxRuntime {
             None => self.client()?.create(&spec).map_err(|error| error.message)?,
         };
         let dir = format!("{}/{}", handle.root.trim_end_matches('/'), sanitize(&name));
-        let exec = sandbox::Exec::new(format!("mkdir -p {dir}")).with_timeout(Duration::from_secs(30));
-        self.client()?.exec(&handle, &exec).map_err(|error| error.message)?;
         let git = self.root.join(".git").exists();
+        // `.git` may contain credentials or point outside a worktree. Give the remote copy
+        // its own index so pullback can discover changed files without uploading local Git data.
+        let setup = if git { format!("mkdir -p {dir} && git init -q {dir}") } else { format!("mkdir -p {dir}") };
+        let exec = sandbox::Exec::new(setup).with_timeout(Duration::from_secs(30));
+        let output = self.client()?.exec(&handle, &exec).map_err(|error| error.message)?;
+        if !output.succeeded() {
+            return Err(format!("The sandbox workspace could not be prepared. {}", output.stderr.trim()));
+        }
         *live = Some(Live { handle, dir: dir.clone(), git });
         Ok(dir)
     }
@@ -224,21 +236,29 @@ impl SandboxRuntime {
     /// Copies over every file that changed since the last time, as one tar: a thousand files one
     /// request at a time would cost more than the command does.
     fn push(&self) -> Result<usize, String> {
-        let (archive, count) = self.changed_files_archive()?;
-        if count == 0 {
-            return Ok(0);
+        let _transfer = self.transfer.lock().unwrap_or_else(|poison| poison.into_inner());
+        let result = (|| {
+            let (archive, count) = self.changed_files_archive()?;
+            if count == 0 {
+                return Ok(0);
+            }
+            let handle = self.handle()?;
+            let dir = self.dir().ok_or("The sandbox is not running.")?;
+            let archive_path = format!("{}/{SYNC_ARCHIVE}", handle.root.trim_end_matches('/'));
+            self.client()?.write_file(&handle, &archive_path, &archive).map_err(|error| error.message)?;
+            let unpack = sandbox::Exec::new(format!("tar xzf {archive_path} -C {dir} && rm -f {archive_path}"))
+                .with_timeout(Duration::from_secs(120));
+            let result = self.client()?.exec(&handle, &unpack).map_err(|error| error.message)?;
+            if !result.succeeded() {
+                return Err(format!("The workspace could not be unpacked in the sandbox. {}", result.stderr.trim()));
+            }
+            Ok(count)
+        })();
+        if result.is_err() {
+            // The archive builder marks files before upload. Retry them after a failed transfer.
+            self.pushed.lock().unwrap_or_else(|poison| poison.into_inner()).clear();
         }
-        let handle = self.handle()?;
-        let dir = self.dir().ok_or("The sandbox is not running.")?;
-        let archive_path = format!("{}/{SYNC_ARCHIVE}", handle.root.trim_end_matches('/'));
-        self.client()?.write_file(&handle, &archive_path, &archive).map_err(|error| error.message)?;
-        let unpack = sandbox::Exec::new(format!("tar xzf {archive_path} -C {dir} && rm -f {archive_path}"))
-            .with_timeout(Duration::from_secs(120));
-        let result = self.client()?.exec(&handle, &unpack).map_err(|error| error.message)?;
-        if !result.succeeded() {
-            return Err(format!("The workspace could not be unpacked in the sandbox. {}", result.stderr.trim()));
-        }
-        Ok(count)
+        result
     }
 
     /// A tar of what changed, and how many files went in.
@@ -365,6 +385,64 @@ fn sanitize(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_guest_copies_command_changes_back_without_uploading_local_git() {
+        use std::sync::{Arc, mpsc};
+        struct Guest(PathBuf, mpsc::Sender<()>, Mutex<Option<mpsc::Receiver<()>>>);
+        impl sandbox::Provider for Guest {
+            fn id(&self) -> &str { "test" }
+            fn list(&self) -> sandbox::Result<Vec<sandbox::Listed>> { unreachable!() }
+            fn create(&self, _: &sandbox::Spec) -> sandbox::Result<sandbox::Sandbox> {
+                Ok(sandbox::Sandbox { provider: "test".into(), id: "guest".into(), root: self.0.to_string_lossy().into(), host: String::new(), access_token: None })
+            }
+            fn attach(&self, _: &str) -> sandbox::Result<sandbox::Sandbox> { unreachable!() }
+            fn exec(&self, _: &sandbox::Sandbox, exec: &sandbox::Exec) -> sandbox::Result<sandbox::Output> {
+                if exec.command.starts_with("tar xzf") {
+                    if let Some(release) = self.2.lock().unwrap().take() {
+                        self.1.send(()).unwrap();
+                        release.recv_timeout(Duration::from_secs(10)).unwrap();
+                    }
+                }
+                let mut cmd = std::process::Command::new("/bin/bash");
+                cmd.args(["-c", &exec.command]);
+                if let Some(cwd) = &exec.cwd { cmd.current_dir(cwd); }
+                let output = cmd.output().unwrap();
+                Ok(sandbox::Output { exit_code: output.status.code(), stdout: String::from_utf8_lossy(&output.stdout).into(), stderr: String::from_utf8_lossy(&output.stderr).into(), timed_out: false })
+            }
+            fn write_file(&self, _: &sandbox::Sandbox, path: &str, bytes: &[u8]) -> sandbox::Result<()> {
+                std::fs::write(path, bytes).unwrap(); Ok(())
+            }
+            fn read_file(&self, _: &sandbox::Sandbox, path: &str) -> sandbox::Result<Vec<u8>> { Ok(std::fs::read(path).unwrap()) }
+            fn keep_alive(&self, _: &sandbox::Sandbox, _: u32) -> sandbox::Result<()> { Ok(()) }
+            fn dispose(&self, _: &sandbox::Sandbox) -> sandbox::Result<()> { Ok(()) }
+        }
+        let local = tempfile::tempdir().unwrap();
+        let guest = tempfile::tempdir().unwrap();
+        std::fs::create_dir(local.path().join(".git")).unwrap();
+        std::fs::write(local.path().join(".git/private"), "never upload").unwrap();
+        std::fs::write(local.path().join("input.txt"), "local input").unwrap();
+        let runtime = Arc::new(SandboxRuntime::new("test", local.path().to_path_buf()));
+        let (unpacking, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        assert!(runtime.client.set(Box::new(Guest(guest.path().into(), unpacking, Mutex::new(Some(gate))))).is_ok());
+        let copying = runtime.clone();
+        let copy = std::thread::spawn(move || copying.send_workspace());
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (finished, result) = mpsc::channel();
+        let running = runtime.clone();
+        let command = std::thread::spawn(move || finished.send(running.run("test ! -f .git/private && cat input.txt > output.txt && printf 'remote edit' > input.txt", None)).unwrap());
+        // Hold the initial upload open while the first command tries to run.
+        let early = result.recv_timeout(Duration::from_millis(200)).ok();
+        release.send(()).unwrap();
+        copy.join().unwrap().unwrap();
+        let result = early.unwrap_or_else(|| result.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap();
+        command.join().unwrap();
+        assert_eq!(result.exit_code, Some(0));
+        assert_eq!(std::fs::read_to_string(local.path().join("output.txt")).unwrap(), "local input");
+        assert_eq!(std::fs::read_to_string(local.path().join("input.txt")).unwrap(), "remote edit");
+        assert_eq!(result.pulled, 2);
+    }
 
     #[test]
     fn a_folder_name_becomes_something_a_shell_cannot_misread() {
