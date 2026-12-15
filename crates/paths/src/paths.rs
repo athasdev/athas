@@ -33,8 +33,22 @@ pub const IS_RELEASE_IDENTITY: bool = match option_env!("ATHAS_IDENTITY") {
 /// The folder this build keeps its data in, and the service of its keychain entries.
 pub const APP_ID: &str = if IS_RELEASE_IDENTITY { "dev.athas.app" } else { "dev.athas.gpui" };
 
-/// The bundle identifier (macOS), app id (Wayland, Windows AppUserModelID) of this build.
+/// The bundle identifier (macOS) and Windows AppUserModelID of this build.
 pub const BUNDLE_ID: &str = if IS_RELEASE_IDENTITY { TAURI_APP_ID } else { "dev.athas.gpui" };
+
+/// The window's Wayland app id and X11 class. The desktop finds a window's entry, and so its icon,
+/// by this name: KWin, for the task switcher, looks only for `<app id>.desktop`. So it is the
+/// name of the installed desktop file: the Flatpak's id inside one, `Athas` for the deb, rpm and
+/// AppImage (the Tauri bundler names the file after the product, `Athas.desktop`), and the
+/// development id otherwise.
+pub fn linux_app_id() -> String {
+    if let Ok(flatpak) = std::env::var("FLATPAK_ID")
+        && !flatpak.is_empty()
+    {
+        return flatpak;
+    }
+    if IS_RELEASE_IDENTITY { "Athas" } else { BUNDLE_ID }.to_string()
+}
 
 /// The keychain service of the GitHub token.
 pub const GITHUB_KEYCHAIN_SERVICE: &str = if IS_RELEASE_IDENTITY { "dev.athas.app.github" } else { "dev.athas.gpui.github" };
