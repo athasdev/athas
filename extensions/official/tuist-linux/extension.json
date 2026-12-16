@@ -1,0 +1,20 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.sandbox.tuist-linux",
+  "name": "tuist-linux",
+  "displayName": "Tuist Linux",
+  "description": "Run ACP terminal commands in Tuist Linux sandboxes. Connect with your Tuist token and account here, shared with Tuist macOS.",
+  "version": "1.0.0",
+  "publisher": "Tuist",
+  "categories": ["Sandbox"],
+  "sandboxProviders": [
+    {
+      "id": "tuist-linux",
+      "name": "Tuist Linux",
+      "description": "Linux microVMs on your Tuist account.",
+      "apiKeyUrl": "https://tuist.dev"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "repository": {"type": "git", "url": "https://github.com/tuist/athas"}
+}

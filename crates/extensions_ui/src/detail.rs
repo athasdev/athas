@@ -102,7 +102,8 @@ pub(crate) fn render(
         }
     }
     if let Some(keys) = render_sandbox_keys(view, entry, &status, colors, cx) {
-        sections.insert(0, section("API Key", keys, colors));
+        let tuist = manifest.sandbox_providers().any(|provider| matches!(provider.id.as_str(), "tuist-linux" | "tuist-macos"));
+        sections.insert(0, section(if tuist { "Connection" } else { "API Key" }, keys, colors));
     }
     if let Some(statuses) = &tool_statuses {
         sections.push(section_with_action("Language Tools", render_tools(&manifest, statuses, colors), tools_action(&manifest.id, statuses, cx), colors));
@@ -314,7 +315,9 @@ fn render_actions(
         // one offers. Making the key is a trip to the provider's dashboard.
         if let Some((provider, url)) = manifest.sandbox_providers().find_map(|provider| Some((provider, provider.api_key_url.clone()?))) {
             let signed_in = crate::sandbox_actions::has_actions(&provider.id) && extensions::sandboxes::SandboxInventory::get(&provider.id, cx).is_some_and(|account| account.masked_key.is_some());
-            let (label, icon) = if signed_in { ("Boat dashboard", IconName::OpenExternal) } else { ("Get a Key", IconName::Key) };
+            let (label, icon) = if signed_in { ("Boat dashboard", IconName::OpenExternal) }
+                else if matches!(provider.id.as_str(), "tuist-linux" | "tuist-macos") { ("Get a token", IconName::Key) }
+                else { ("Get a Key", IconName::Key) };
             actions.push(
                 Button::new("extension-sandbox-key", label)
                     .leading_icon(icon)
@@ -480,6 +483,7 @@ fn render_sandbox_keys(
     }
     let rows = providers.into_iter().enumerate().map(|(index, provider)| {
         let id = provider.id.clone();
+        let tuist = matches!(id.as_str(), "tuist-linux" | "tuist-macos");
         let editing = view.editing_key() == Some(id.as_str());
         let account = extensions::sandboxes::SandboxInventory::get(&id, cx);
         let saved = account.as_ref().map(|account| account.masked_key.clone());
@@ -495,14 +499,44 @@ fn render_sandbox_keys(
                 None => format!("Opening {}'s sign-in in the browser…", provider.name).into(),
             },
             _ if view.checking_key() => format!("Checking the key with {}…", provider.name).into(),
+            Some(Some(_)) if tuist && editing => "Shared by Tuist Linux and macOS. Leave Token blank to keep the saved token.".into(),
+            _ if tuist && editing => "Enter your token and the account that should own the sandboxes. Shared by both platforms.".into(),
             _ if editing => "The key is kept in this computer's keychain, never in settings.".into(),
+            Some(Some(mask)) if tuist => format!("Shared Tuist connection · {mask}. Removing it disconnects both platforms.").into(),
             Some(Some(mask)) => format!("Saved in the keychain · {mask}").into(),
             Some(None) if unavailable => "Couldn’t read the API key. Allow keychain access and try again.".into(),
             Some(None) if signs_in => "Sign in to create and manage Linux sandboxes here.".into(),
             Some(None) => "Not set. Athas cannot reach this provider without it.".into(),
             None => "Checking the keychain…".into(),
         };
-        let control = if editing {
+        let control = if editing && tuist {
+            let this = cx.entity().downgrade();
+            div()
+                .flex().flex_col().w_full().max_w(metrics::dock_default_width()).gap(metrics::space::cozy())
+                .child(div().flex().flex_col().gap(metrics::space::snug())
+                    .child("Token").child(view.key_field()))
+                .child(div().flex().flex_col().gap(metrics::space::snug())
+                    .child("Account").child(view.tuist_account_input.clone()))
+                .child(ui::AccordionItem::new("tuist-advanced", "Advanced settings")
+                    .aria_label("Advanced settings")
+                    .open(view.tuist_advanced)
+                    .on_toggle(move |open, _, cx| {
+                        this.update(cx, |this, cx| { this.tuist_advanced = open; cx.notify(); }).ok();
+                    })
+                    .child(div().flex().flex_col().gap(metrics::space::snug())
+                        .child("Server URL").child(view.tuist_server_input.clone())
+                        .child(div().text_color(colors.muted_foreground).child("Only send your token to a server you trust."))))
+                .child(div().flex().gap(metrics::space::cozy())
+                    .child(Button::new(("sandbox-key-save", index), "Save connection")
+                        .variant(ButtonVariant::Accent).size(ButtonSize::Small)
+                        .disabled(view.checking_key())
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_key(cx))))
+                    .child(Button::new(("sandbox-key-cancel", index), "Cancel")
+                        .variant(ButtonVariant::Ghost).size(ButtonSize::Small)
+                        .disabled(view.checking_key())
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_key_entry(cx)))))
+                .into_any_element()
+        } else if editing {
             div()
                 .flex()
                 .items_center()
@@ -561,7 +595,7 @@ fn render_sandbox_keys(
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.start_sign_in(&sign_in_id, cx)))
             });
             let mut group = ui::ButtonGroup::new().child(
-                Button::new(("sandbox-key-edit", index), if has_key { "Replace" } else { "Add Key" })
+                Button::new(("sandbox-key-edit", index), if tuist { if has_key { "Edit connection" } else { "Connect Tuist" } } else if has_key { "Replace" } else { "Add Key" })
                     .leading_icon(IconName::Key)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Small)
@@ -1177,4 +1211,3 @@ fn render_permissions(manifest: &ExtensionManifest, colors: &ThemeColors) -> Opt
     }
     (!items.is_empty()).then(|| div().flex().flex_col().children(items).into_any_element())
 }
-

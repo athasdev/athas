@@ -30,6 +30,8 @@ pub mod keys;
 pub mod machines;
 #[cfg(not(target_family = "wasm"))]
 pub mod providers;
+#[cfg(not(target_family = "wasm"))]
+pub mod tuist;
 #[cfg(test)]
 mod tests;
 

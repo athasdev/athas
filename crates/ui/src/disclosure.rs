@@ -9,7 +9,7 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use crate::scale::px;
-use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, Window, canvas, div, prelude::*,};
+use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window, canvas, div, prelude::*,};
 use theme::ActiveTheme;
 
 use crate::{Icon, IconName, IconSize, Transition, metrics, typography};
@@ -127,6 +127,12 @@ impl AccordionTrigger {
         trigger
     }
 
+    /// Names a trigger whose label is not plain text.
+    pub fn aria_label(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     pub fn plane(mut self, plane: crate::Plane) -> Self {
         self.plane = plane;
         self
@@ -209,6 +215,11 @@ impl AccordionItem {
     pub fn new(id: impl Into<ElementId>, label: impl IntoElement) -> Self {
         let id = id.into();
         Self { id: id.clone(), trigger: AccordionTrigger::new(id, label), open: false, children: Vec::new() }
+    }
+
+    pub fn aria_label(mut self, name: impl Into<SharedString>) -> Self {
+        self.trigger = self.trigger.aria_label(name);
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -330,4 +341,3 @@ impl RenderOnce for Collapsible {
             .children(disclosure(id, open, body, window, cx))
     }
 }
-

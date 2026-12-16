@@ -209,12 +209,15 @@ impl CatalogEntry {
 }
 
 impl Catalog {
-    pub fn with_native_agents(self) -> Self {
-        if NATIVE_AGENTS.is_empty() {
-            return self;
-        }
+    pub fn with_native_integrations(self) -> Self {
         let mut entries = self.entries;
         let bundled = Self::bundled();
+        // Compiled providers must be discoverable in forks and offline, without a CDN update.
+        for entry in bundled.entries().iter().filter(|entry| entry.kind == ExtensionKind::Sandbox) {
+            if !entries.iter().any(|existing| existing.manifest.id == entry.manifest.id) {
+                entries.push(entry.clone());
+            }
+        }
         for native in NATIVE_AGENTS {
             let mut entry = bundled.get(native.extension).expect("bundled native agent").clone();
             let manifest = Arc::make_mut(&mut entry.manifest);
@@ -333,7 +336,11 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     fn native_agents_survive_offline_start_and_replace_cached_adapters() {
         for catalog in [Catalog::default(), Catalog::bundled()] {
-            let catalog = catalog.with_native_agents().with_native_agents();
+            let catalog = catalog.with_native_integrations().with_native_integrations();
+            for id in ["athas.sandbox.tuist-linux", "athas.sandbox.tuist-macos"] {
+                assert!(catalog.get(id).is_some());
+                assert_eq!(catalog.entries().iter().filter(|entry| entry.manifest.id == id).count(), 1);
+            }
             for native in NATIVE_AGENTS {
                 let entry = catalog.get(native.extension).unwrap();
                 let agent = entry.manifest.agents().next().unwrap();
@@ -374,7 +381,7 @@ mod tests {
         assert_eq!(count(ExtensionKind::IconTheme), 2);
         assert_eq!(count(ExtensionKind::Theme), 7);
         assert_eq!(count(ExtensionKind::Integration), 2);
-        assert_eq!(count(ExtensionKind::Sandbox), 4);
+        assert_eq!(count(ExtensionKind::Sandbox), 6);
         assert!(catalog.entries().iter().all(|entry| entry.icon.is_some()));
         let theme = catalog.get("athas.theme.vercel").unwrap();
         assert_eq!(theme.path, "theme/vercel");

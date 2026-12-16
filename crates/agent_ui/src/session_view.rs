@@ -2390,8 +2390,8 @@ impl SessionView {
             _events: events,
         });
         this.update(cx, |this, cx| {
-            this.session_opened(opened, false, cx);
             this.agent = AgentState::Ready(agent.clone());
+            this.session_opened(opened, false, cx);
             cx.notify();
         })
         .map_err(|_| StartFailure::Failed("The session closed".into()))?;
@@ -2623,8 +2623,9 @@ impl SessionView {
                     _events: events,
                 });
                 this.update(cx, |this, cx| {
-                    this.session_opened(opened, have_history, cx);
+                    // session_opened binds the sandbox to this host before the first prompt.
                     this.agent = AgentState::Ready(agent.clone());
+                    this.session_opened(opened, have_history, cx);
                     cx.notify();
                 })
                 .map_err(|_| StartFailure::Failed("The session closed".into()))?;
