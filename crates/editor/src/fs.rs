@@ -168,9 +168,9 @@ impl FileBackend for SnapshotFs {
 }
 
 /// Text, unless the bytes look binary (`isBinaryContent`): a NUL early on, or more than 30% of
-/// the first 8 KB neither printable ASCII, common whitespace nor a likely UTF-8 lead byte. Text is
-/// decoded as UTF-8 with invalid bytes replaced and the byte order mark dropped, as the
-/// webview's `TextDecoder` does.
+/// the first 8 KB control characters, or bytes that are neither valid UTF-8 nor a likely lead
+/// byte. Text is decoded as UTF-8 with invalid bytes replaced and the byte order mark dropped, as
+/// the webview's `TextDecoder` does.
 pub fn decode(bytes: Vec<u8>, modified: Option<SystemTime>) -> Loaded {
     if looks_binary(&bytes) {
         return Loaded::Binary;
@@ -191,10 +191,19 @@ fn looks_binary(bytes: &[u8]) -> bool {
     if sample.contains(&0) {
         return true;
     }
-    let suspicious = sample
-        .iter()
-        .filter(|&&byte| !((0x20..=0x7e).contains(&byte) || matches!(byte, 0x09 | 0x0a | 0x0c | 0x0d) || byte >= 0xc2))
-        .count();
+    let suspicious: usize = sample
+        .utf8_chunks()
+        .map(|chunk| {
+            let whitespace = |byte: &u8| matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r');
+            let control = chunk
+                .valid()
+                .bytes()
+                .filter(|byte| byte.is_ascii_control() && !whitespace(byte))
+                .count();
+            let stray = chunk.invalid().iter().filter(|&&byte| byte < 0xc2).count();
+            control + stray
+        })
+        .sum();
     suspicious as f64 / sample.len() as f64 > 0.3
 }
 
@@ -224,6 +233,47 @@ mod tests {
         assert!(matches!(decode(vec![0x01, 0x02, 0x03, b'a'], None), Loaded::Binary));
         let Loaded::Text { text, .. } = decode(b"\xEF\xBB\xBFcaf\xe9 ok".to_vec(), None) else { panic!("not text") };
         assert_eq!(text, "caf\u{fffd} ok");
+    }
+
+    fn loaded_text(bytes: impl Into<Vec<u8>>) -> Option<String> {
+        match decode(bytes.into(), None) {
+            Loaded::Text { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn text_in_any_script_is_not_binary() {
+        for sample in [
+            "日本語",
+            "中文说明",
+            "한국어",
+            "Привет",
+            "สวัสดี",
+            "مرحبا",
+            "🎉",
+        ] {
+            assert_eq!(loaded_text(sample).as_deref(), Some(sample));
+        }
+
+        // One damaged character doesn't turn the rest of the file into binary data.
+        let damaged = b"\xE6\x97\xA5\xE6\x9C\xE8\xAA\x9E";
+        assert_eq!(loaded_text(damaged).as_deref(), Some("日\u{fffd}語"));
+    }
+
+    #[test]
+    fn text_cut_inside_a_character_by_the_sample_is_not_binary() {
+        for offset in 0..3 {
+            let long = " ".repeat(offset) + &"語".repeat(8 * 1024);
+            assert!(loaded_text(long).is_some(), "offset {offset}");
+        }
+    }
+
+    #[test]
+    fn control_characters_and_stray_bytes_are_binary() {
+        assert_eq!(loaded_text("日本語\0"), None);
+        assert_eq!(loaded_text("\u{1}\u{2}日"), None);
+        assert_eq!(loaded_text(b"\x80\x81\xBF\xC0ab"), None);
     }
 
     #[cfg(unix)]
