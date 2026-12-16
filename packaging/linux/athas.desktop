@@ -5,9 +5,10 @@ Keywords=Code;Editor;Text;Development;Programming;
 Comment={{comment}}
 {{/if}}
 Exec={{exec}}
-# The window's Wayland app id / X11 class (`paths::BUNDLE_ID` in a release build): how the
-# desktop matches a window to this entry and its icon.
-StartupWMClass=com.code.athas
+# The window's Wayland app id / X11 class (`paths::linux_app_id`), which is also this file's
+# name (`Athas.desktop`, after the product): how the desktop matches a window to this entry
+# and its icon. KWin's task switcher goes by the file name alone.
+StartupWMClass=Athas
 Icon={{icon}}
 Name={{name}}
 Terminal=false
