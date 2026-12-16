@@ -75,8 +75,10 @@ fn continue_quit(cx: &mut App) {
     };
     cx.defer(move |cx| {
         let asked = handle.update(cx, |workbench, window, cx| {
-            window.activate_window();
             workbench.request_close(CloseIntent::Quit, window, cx);
+            if workbench.prompt_is_open() {
+                window.activate_window();
+            }
         });
         if asked.is_err() {
             continue_quit(cx);

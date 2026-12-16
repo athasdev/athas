@@ -107,7 +107,7 @@ pub fn front_window(cx: &App) -> Option<WindowId> {
     cx.try_global::<FrontWindow>().and_then(|front| front.0)
 }
 
-pub(crate) fn set_front_window(window: WindowId, cx: &mut App) {
+pub fn set_front_window(window: WindowId, cx: &mut App) {
     cx.default_global::<FrontWindow>().0 = Some(window);
 }
 
@@ -117,7 +117,7 @@ struct ToastWindow(Option<WindowId>);
 
 impl Global for ToastWindow {}
 
-pub(crate) fn set_toast_window(window: WindowId, cx: &mut App) {
+pub fn set_toast_window(window: WindowId, cx: &mut App) {
     cx.default_global::<ToastWindow>().0 = Some(window);
 }
 
@@ -333,6 +333,11 @@ impl Workbench {
         self.open_new_window(false, Some(Box::new(move |workbench, _, cx| workbench.open_project_path(path, cx))), cx);
     }
 
+    /// Opens a folder in a native tab of this window (macOS).
+    pub fn open_folder_in_new_tab(&self, path: PathBuf, cx: &mut App) {
+        self.open_new_window(true, Some(Box::new(move |workbench, _, cx| workbench.open_project_path(path, cx))), cx);
+    }
+
     /// With Open Folders in New Window on and a project already open here, a folder picked in
     /// the dialog or the recents opens in a new window (`handleOpenFolder`, `openRecentFolder`).
     pub fn opens_folders_elsewhere(&self, cx: &App) -> bool {
@@ -520,8 +525,8 @@ impl Workbench {
                 Button::icon("window-new-tab", IconName::Plus)
                     .size(ButtonSize::Small)
                     .plane(Plane::Page)
-                    .tooltip("New Tab")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NewWindowTab), cx)),
+                    .tooltip("Open Folder in New Tab")
+                    .on_click(cx.listener(|this, _, _, cx| this.prompt_open_project_in_new_tab(cx))),
             ))
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
         self.drag_region(row, cx).into_any_element()

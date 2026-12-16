@@ -57,7 +57,7 @@ pub use web_chrome::{BranchList, OpenGithubRepository, RepositoryEntry, Reposito
 pub use windows::{
     MergeAllWindows, MoveTabToNewWindow, NewWindow, NewWindowRequest, NewWindowTab, ShowAllWindowTabs,
     ShowNextWindowTab, ShowPreviousWindowTab, TABBING_IDENTIFIER, WindowLabel, WindowSetup, WindowTab,
-    front_window, open_window, set_window_opener, strip_shown, window_tabs,
+    front_window, open_window, set_front_window, set_toast_window, set_window_opener, strip_shown, window_tabs,
 };
 
 use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
@@ -1484,6 +1484,14 @@ impl Workbench {
     }
 
     fn prompt_open_project(&mut self, cx: &mut Context<Self>) {
+        self.prompt_open_project_with(false, cx);
+    }
+
+    pub(crate) fn prompt_open_project_in_new_tab(&mut self, cx: &mut Context<Self>) {
+        self.prompt_open_project_with(true, cx);
+    }
+
+    fn prompt_open_project_with(&mut self, as_tab: bool, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -1496,7 +1504,11 @@ impl Workbench {
                     let Some(path) = paths.into_iter().next() else { return };
                     this.update(cx, |this, cx| {
                         let open_here = this.state.projects.iter().any(|project| std::path::Path::new(&project.path) == path);
-                        if this.opens_folders_elsewhere(cx) && !open_here {
+                        if open_here || this.state.projects.is_empty() {
+                            this.open_project_path(path, cx);
+                        } else if as_tab && this.platform == Platform::Mac {
+                            this.open_folder_in_new_tab(path, cx);
+                        } else if this.opens_folders_elsewhere(cx) {
                             this.open_folder_in_new_window(path, cx);
                         } else {
                             this.open_project_path(path, cx);
@@ -2999,7 +3011,7 @@ impl Workbench {
             .flex()
             .items_center()
             .pr(metrics::workbench_gap())
-            .child(self.render_title_leading(sidebar_column, traffic_lights, window, cx))
+            .child(self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx))
             .child(div().flex_1().min_w_0())
             .children(self.render_title_trailing(cx))
             .children(self.render_title_sign_in(cx))
