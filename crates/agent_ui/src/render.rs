@@ -16,7 +16,7 @@ use ui::WithScrollbar as _;
 use ui::{Button, ButtonSize, ButtonTone, ButtonVariant, Icon, IconName, IconSize, MenuEntry, MenuItem, OpenMenu, TooltipExt as _, metrics, typography};
 
 use crate::{
-    acp::{agents, schema},
+    acp::schema,
     builtin,
     diff::{self, LineKind},
     mentions::{self, Attachment, FileGroup, Trigger},
@@ -56,6 +56,7 @@ impl Render for SessionView {
             self.load_rules_budget(cx);
         }
         let colors = cx.theme().colors.clone();
+        self.activity_runs.take();
         let empty = self.transcript.entries.is_empty();
         let body = if empty && let Some(error) = &self.history_error {
             div()
@@ -205,6 +206,11 @@ impl Render for SessionView {
             .key_context("AgentSession")
             // The whole chat takes a drop, not only the composer: a file dropped on the
             // transcript is as clearly meant for the next prompt as one dropped on the box.
+            .drag_over::<crate::DraggedTab>(|style, _, _, _| style)
+            .drag_over::<ui::DraggedSelection>(|style, _, _, _| style)
+            .on_drop(cx.listener(|this, drag: &ui::DraggedSelection, window, cx| {
+                this.add_selection(drag.path.clone(), drag.first, drag.last, drag.text().to_owned(), window, cx);
+            }))
             .drag_over::<ExternalPaths>(|style, _, _, _| style)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach_paths(paths.paths().to_vec(), cx)))
             .drag_over::<ui::DraggedResource>(|style, _, _, _| style)
@@ -294,6 +300,9 @@ impl SessionView {
             .justify_center()
             .bg(colors.background.opacity(0.8))
             .invisible()
+            .drag_over::<ExternalPaths>(|style, _, _, _| style)
+            .drag_over::<crate::DraggedTab>(|style, drag, _, _| if drag.attachable() { style.visible() } else { style })
+            .group_drag_over::<ui::DraggedSelection>("agent-session", |style| style.visible())
             .group_drag_over::<ExternalPaths>("agent-session", |style| style.visible())
             .group_drag_over::<ui::DraggedResource>("agent-session", |style| style.visible())
             .group_drag_over::<file_tree::DraggedEntry>("agent-session", |style| style.visible())
@@ -416,13 +425,14 @@ impl SessionView {
     }
 
     fn render_entry(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(entry) = self.transcript.entries.get(index).cloned() else { return div().into_any_element() };
+
         // A step of a group is drawn by the group's first entry, which also notes its text.
         let run = self.activity_run_at(index);
         if run.as_ref().is_some_and(|run| run.start != index) {
             return div().into_any_element();
         }
         // The runs of text this entry draws are noted as they are drawn, for the selection.
+        let Some(entry) = self.transcript.entries.get(index) else { return div().into_any_element() };
         self.forget_drawn_runs(index);
         if let Some(run) = run.clone() {
             for step in run {
@@ -445,11 +455,11 @@ impl SessionView {
             _ => px(6.),
         };
         let content = match entry {
-            Entry::User(message) => self.render_user_message(index, &message, cx),
+            Entry::User(message) => self.render_user_message(index, message, cx),
             Entry::Agent(message) if run.is_none() => self.render_agent_message(index, &message.text, window, cx),
             // A step that starts a subagent is drawn on its own, not behind a run's summary:
             // "Worked for 2s" is how another agent starting went unnoticed.
-            Entry::ToolCall(call) if run.is_none() => self.render_tool_call(index, &call, false, window, cx),
+            Entry::ToolCall(call) if run.is_none() => self.render_tool_call(index, call, false, window, cx),
             Entry::Agent(_) | Entry::Thought(_) | Entry::ToolCall(_) => {
                 match run {
                     // A group: its summary, and while open all its steps in one box that shows
@@ -466,8 +476,7 @@ impl SessionView {
                             .filter_map(|step| match self.transcript.entries.get(step) {
                                 Some(Entry::ToolCall(call)) => Some(self.render_tool_call(step, call, false, window, cx)),
                                 Some(Entry::Agent(message)) => {
-                                    let (text, _) = crate::follow_ups::extract(&message.text);
-                                    let blocks = self.markdown(step, &text);
+                                    let blocks = self.markdown(step, crate::follow_ups::visible(&message.text));
                                     let sel = self.selecting(cx);
                                     Some(div().flex().flex_col().min_w_0().line_height(px(20.))
                                         .children(render_blocks(&blocks, &SpanPath::entry(step).child(0), &sel, cx))
@@ -884,8 +893,7 @@ impl SessionView {
     }
 
     fn render_agent_message(&self, index: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (text, follow_ups) = crate::follow_ups::extract(text);
-        let text = text.as_str();
+        let (text, follow_ups) = crate::follow_ups::rendering(text, self.is_running() && self.current_turn.is_some_and(|start| index > start));
         let plan = crate::plan_block::has_plan_block(text).then(|| crate::plan_block::parse_plan(text)).flatten();
         let blocks = self.markdown(index, text);
         let colors = cx.theme().colors.clone();
@@ -1658,7 +1666,7 @@ impl SessionView {
     ) -> AnyElement {
         use crate::diff::NumberedRow;
         let colors = colors(cx);
-        let rows = diff::diff_rows(old.unwrap_or(""), new);
+        let rows = diff::shared_rows(old.unwrap_or(""), new);
         let (added, removed) = diff::stats(&rows);
         let numbered = diff::numbered_rows(&rows);
         // The transcript shows a preview; the whole diff is on the Changes page.
@@ -2610,6 +2618,8 @@ impl SessionView {
         Some(
             div()
                 .id(SharedString::from(format!("attachment-chip-{position}")))
+                .when_some(attachment_drag(attachment), |row, drag| row.on_drag(drag, ui::DraggedEntry::preview))
+                .when_some(attachment_resource(attachment), |row, drag| row.on_drag(drag, |drag, _, _, cx| drag.preview(cx)))
                 .flex()
                 .items_center()
                 .gap(px(4.))
@@ -2659,6 +2669,8 @@ impl SessionView {
         Some(
             div()
                 .id(SharedString::from(format!("attachment-row-{position}")))
+                .when_some(attachment_drag(attachment), |row, drag| row.on_drag(drag, ui::DraggedEntry::preview))
+                .when_some(attachment_resource(attachment), |row, drag| row.on_drag(drag, |drag, _, _, cx| drag.preview(cx)))
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -2803,6 +2815,7 @@ impl SessionView {
         let attachments = arriving("attachments", self.render_attachment_groups(window, cx));
         let composer_box = div()
             .id("composer-box")
+            .on_drop(cx.listener(|this, drag: &crate::DraggedTab, _, cx| this.attach_tab_drop(drag, cx)))
             .group("composer-box")
             .relative()
             .w_full()
@@ -2911,6 +2924,9 @@ impl SessionView {
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.primary)
                     .invisible()
+                    .drag_over::<ExternalPaths>(|style, _, _, _| style)
+                    .drag_over::<crate::DraggedTab>(|style, drag, _, _| if drag.attachable() { style.visible() } else { style })
+                    .group_drag_over::<ui::DraggedSelection>("composer-box", |style| style.visible())
                     .group_drag_over::<ExternalPaths>("composer-box", |style| style.visible())
                     .group_drag_over::<ui::DraggedResource>("composer-box", |style| style.visible())
                     .group_drag_over::<file_tree::DraggedEntry>("composer-box", |style| style.visible())
@@ -3188,7 +3204,7 @@ impl SessionView {
     }
 
     fn agent_update_button(&mut self, cx: &mut Context<Self>) -> Option<Button> {
-        if builtin::is_builtin(&self.info.agent) || matches!(self.agent, AgentState::NotInstalled { .. }) {
+        if builtin::is_builtin(&self.info.agent) {
             return None;
         }
         let button = |name: &str, installed: Option<String>, latest: String| {
@@ -3203,32 +3219,29 @@ impl SessionView {
                 .tooltip(versions)
                 .shrinkable()
         };
-        if crate::codex::is_codex(&self.info.agent) {
-            if self.codex_update_checked.is_none_or(|at| at.elapsed() >= crate::codex::UPDATE_STALE) {
-                self.codex_update_checked = Some(web_time::Instant::now());
-                cx.spawn(async move |this, cx| {
-                    cx.background_spawn(async { crate::codex::check_update() }).await;
-                    this.update(cx, |_, cx| cx.notify()).ok();
-                })
-                .detach();
-            }
-            let update = crate::codex::update_available()?;
-            return Some(button(crate::codex::NAME, Some(update.installed), update.latest).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                workbench_api::run_in_terminal(cx, crate::codex::update_command(), this.info.cwd.clone());
-                let delay = cx.background_executor().timer(crate::codex::CATALOG_STALE);
-                cx.spawn(async move |this, cx| {
-                    delay.await;
-                    this.update(cx, |this, cx| {
-                        this.codex_update_checked = None;
-                        cx.notify();
-                    }).ok();
-                })
-                .detach();
-            })));
-        }
-        let id = crate::acp::agents::catalog_id(&self.info.agent);
+        let id = crate::canonical_agent(&self.info.agent);
         let registry = crate::agent_registry::AgentRegistry::global(cx);
         let state = registry.read(cx);
+        if state.agent(id).and_then(|a| a.extension_id.as_deref()).is_some_and(|ext| !extensions::allowed_by_policy(ext, settings::get(cx))) {
+            return None;
+        }
+        if state.operation(id) == Some(crate::agent_registry::Operation::Installing) {
+            return Some(Button::new("agent-updating", "Updating…").size(ButtonSize::Small).disabled(true));
+        }
+        if state.needs_repair(id) && let Some(agent) = state.agent(id)
+            && !agent.unverified_download() && agent.install_issue(state.tools(), settings::get(cx)).is_none()
+        {
+            let id = id.to_owned();
+            return Some(Button::new("agent-repair", "Repair").size(ButtonSize::Small)
+                .disabled(self.is_running() || state.operation(&id).is_some())
+                .on_click(move |_, _, cx| registry.update(cx, |registry, cx| registry.install(&id, cx))));
+        }
+        if let Some(update) = state.external_update(id) {
+            let id = id.to_owned();
+            return Some(button(&self.agent_name(), Some(update.installed.clone()), update.latest.clone())
+                .disabled(self.is_running() || state.operation(&id).is_some())
+                .on_click(move |_, _, cx| registry.update(cx, |registry, cx| registry.update_external(&id, cx))));
+        }
         let crate::agent_registry::InstallState::Managed { version, update: Some(update) } = state.state(id) else {
             return None;
         };
@@ -3237,7 +3250,7 @@ impl SessionView {
             return None;
         }
         let id = id.to_string();
-        Some(button(&self.agent_name(), version, update).disabled(state.operation(&id).is_some()).on_click(move |_, _, cx| {
+        Some(button(&self.agent_name(), version, update).disabled(self.is_running() || state.operation(&id).is_some()).on_click(move |_, _, cx| {
             registry.update(cx, |registry, cx| registry.install(&id, cx));
         }))
     }
@@ -3311,11 +3324,12 @@ impl SessionView {
                 }
             })
         };
-        let mut entries = vec![MenuEntry::Item(athas)];
+        let mut entries = Vec::new();
+        if builtin::allowed(catalog::ATHAS, cx) { entries.push(MenuEntry::Item(athas)); }
         let secrets: &dyn ai_providers::SecretStore =
             if std::env::var_os("ATHAS_AGENT_FIXTURE").is_some() { &ai_providers::MemorySecrets::default() } else { &crate::ai_settings::KeychainRef };
         let connected: Vec<&catalog::Provider> = crate::intelligence::providers()
-            .filter(|provider| provider.id != catalog::ATHAS && provider.requires_api_key && ai_providers::secrets::api_key(secrets, provider).is_some())
+            .filter(|provider| provider.id != catalog::ATHAS && builtin::allowed(provider.id, cx) && provider.requires_api_key && ai_providers::secrets::api_key(secrets, provider).is_some())
             .collect();
         if !connected.is_empty() {
             entries.push(MenuEntry::Label("Your API keys".into()));
@@ -3345,6 +3359,10 @@ impl SessionView {
         let mut option = self.transcript.config_options.iter().find(|option| option.id == id)?.clone();
         let view = cx.entity();
         let model_option = crate::chat_preferences::classify(&option) == crate::chat_preferences::OptionCategory::Model;
+        if model_option && builtin::is_builtin(&self.info.agent) {
+            option.choices.retain(|choice| choice.value.split_once("::").is_none_or(|(id, _)| builtin::allowed(id, cx)));
+            if option.choices.is_empty() { return None; }
+        }
         if model_option && crate::codex::is_codex(&self.info.agent)
             && let Some(choice) = option.choices.iter_mut().find(|choice| choice.value == "default")
         {
@@ -3498,6 +3516,20 @@ fn attachment_kind_icon(kind: crate::attachment_groups::Kind) -> IconName {
 
 /// An attachment's name and where it comes from, as its group lists it.
 /// Where an attachment's chip goes when it is clicked, if anywhere.
+fn attachment_resource(attachment: &Attachment) -> Option<ui::DraggedResource> {
+    let Attachment::Context { reference: crate::context_refs::ContextRef::Tab { kind: Some(kind), id: Some(id), title, path: None }, .. } = attachment else { return None };
+    Some(ui::DraggedResource::new(kind.clone(), id.clone(), title.clone(), title.clone(), IconName::File))
+}
+
+fn attachment_drag(attachment: &Attachment) -> Option<ui::DraggedEntry> {
+    use crate::context_refs::ContextRef;
+    match attachment {
+        Attachment::File(path) | Attachment::Context { reference: ContextRef::Tab { path: Some(path), .. }, .. } => Some(ui::DraggedEntry::file(path)),
+        Attachment::Context { reference: ContextRef::Selection { path, start_line, .. }, .. } => Some(ui::DraggedEntry::file(path).at(*start_line as u32, None)),
+        _ => None,
+    }
+}
+
 fn attachment_target(attachment: &Attachment) -> Option<Box<dyn Fn(&mut App)>> {
     use crate::context_refs::ContextRef;
     match attachment {
@@ -3721,11 +3753,15 @@ fn prompt_is_long(text: &str) -> bool {
 }
 
 fn last_lines(text: &str, limit: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() <= limit {
-        return text.to_string();
+    let cut = text.ceil_char_boundary(text.len().saturating_sub(128 * 1024));
+    let tail = &text[cut..];
+    let count = tail.lines().count();
+    if count > limit {
+        let kept = tail.lines().skip(count - limit).collect::<Vec<_>>().join("\n");
+        if cut > 0 { return format!("… earlier output truncated\n{kept}"); }
+        return format!("… {} earlier lines\n{kept}", count - limit);
     }
-    format!("… {} earlier lines\n{}", lines.len() - limit, lines[lines.len() - limit..].join("\n"))
+    if cut > 0 { format!("… earlier output truncated\n{tail}") } else { tail.to_owned() }
 }
 
 use util::format::display_path;
@@ -4232,42 +4268,24 @@ pub(crate) fn code_line_spans(language: Option<&str>, code: &str) -> LineSpans {
 }
 
 impl SessionView {
-    /// The agent picker's choices: Athas Agent and the agents this machine can run. Installing
-    /// more is Integrations' job, which the last row opens.
     /// The agents a session can run. `hand_off` is for a conversation that has already started:
     /// picking one there hands the work over to it in a new session instead of changing this
     /// one's agent, which cannot be done once it has a history.
     pub(crate) fn agent_choice_entries(&mut self, hand_off: bool, cx: &mut Context<Self>) -> Vec<MenuEntry> {
-        let current = if builtin::is_builtin(&self.info.agent) {
-            builtin::AGENT_ID.to_string()
-        } else if crate::codex::is_codex(&self.info.agent) {
-            crate::codex::AGENT_ID.to_string()
-        } else {
-            agents::catalog_id(&self.info.agent).to_string()
-        };
-        let mut choices: Vec<String> = crate::agent_registry::new_chat_agents(cx).into_iter().map(|(id, ..)| id).collect();
-        if !choices.iter().any(|id| id == crate::codex::AGENT_ID) && crate::codex::is_installed() {
-            choices.insert(1.min(choices.len()), crate::codex::AGENT_ID.to_string());
-        }
-        // The session's own agent stays listed, checked, even once it is no longer installed.
-        if !choices.contains(&current) {
-            choices.push(current.clone());
-        }
-        let mut entries: Vec<MenuEntry> = choices
+        let current = crate::canonical_agent(&self.info.agent).to_owned();
+        let mut entries: Vec<MenuEntry> = crate::agent_registry::new_chat_agents(cx)
             .into_iter()
-            .map(|id| {
+            .map(|(id, name)| {
                 let view = cx.entity();
+                let item = MenuItem::new(name).checked(current == crate::canonical_agent(&id));
                 let item = if id == crate::codex::AGENT_ID {
-                    MenuItem::new(crate::codex::NAME).icon(IconName::BrandOpenai)
-                } else if id == builtin::AGENT_ID {
-                    crate::model_vendor::agent_menu_item(MenuItem::new(builtin::NAME), builtin::AGENT_ID)
+                    item.icon(IconName::BrandOpenai)
                 } else {
-                    crate::model_vendor::agent_menu_item(MenuItem::new(agents::display_name(&id)), &id)
+                    crate::model_vendor::agent_menu_item(item, &id)
                 };
-                let item = item.checked(current == id);
                 // The session's own agent is where the conversation already is: nothing to
                 // hand over to.
-                if hand_off && current == id {
+                if hand_off && current == crate::canonical_agent(&id) {
                     return MenuEntry::Item(item.disabled(true));
                 }
                 MenuEntry::Item(item.on_select(move |window, cx| {
@@ -4275,8 +4293,8 @@ impl SessionView {
                 }))
             })
             .collect();
-        if hand_off {
-            entries.insert(0, MenuEntry::Label("Hand this work to".into()));
+        if !entries.is_empty() {
+            entries.push(MenuEntry::Separator);
         }
         entries.push(MenuEntry::Item(MenuItem::new("More agents…").icon(IconName::Plus).on_select(|_, cx| crate::open_agent_integrations(cx))));
         entries

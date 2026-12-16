@@ -27,11 +27,6 @@ const FOLDER_SESSION_LIMIT: usize = 8;
 /// How long a row rests over a shut folder before it opens itself.
 const SPRING_OPEN: Duration = Duration::from_millis(420);
 
-/// How much the list scrolls each time a dragged row is held against its top or bottom edge, and
-/// how near the edge that is.
-const EDGE_SCROLL: f32 = 14.;
-const EDGE_BAND: f32 = 28.;
-
 /// What a folder's colour is called in its menu.
 fn color_label(name: &str) -> &'static str {
     match name {
@@ -91,25 +86,7 @@ pub(crate) struct DragPill {
 
 impl Render for DragPill {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            // Away from the pointer's own place, so the row or folder it is over stays in view.
-            .ml(px(12.))
-            .mt(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(metrics::radius_md())
-            .bg(colors.overlay)
-            .border_1()
-            .border_color(colors.border)
-            .shadow(cx.theme().shadows.popover.clone())
-            .text_size(typography::text_sm())
-            .text_color(colors.foreground)
-            .child(Icon::new(self.icon).size(IconSize::XSmall).color(colors.subtle_foreground))
-            .child(div().max_w(px(220.)).truncate().child(self.label.clone()))
+        ui::drag_preview(self.label.clone(), Some(self.icon), cx)
     }
 }
 
@@ -289,9 +266,10 @@ impl Workbench {
                 column = column.child(
                     div()
                         .my(px(1.))
-                        .py(if dragging { px(6.) } else { px(2.) })
+                        .py(metrics::space_xs())
                         .rounded(metrics::radius_md())
-                        .when(dragging, |this| this.border_1().border_color(if targeted { colors.primary } else { colors.border }))
+                        .border_1()
+                        .border_color(if targeted { colors.primary } else { gpui::transparent_black() })
                         .text_center()
                         .text_size(typography::text_caption())
                         .text_color(if targeted { colors.primary } else { colors.subtle_foreground })
@@ -358,12 +336,11 @@ impl Workbench {
             .border_color(gpui::transparent_black())
             .when(targeted, |this| this.bg(colors.primary_soft).border_color(colors.primary))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedSession>, _, cx| {
-                if !event.bounds.contains(&event.event.position) {
-                    return;
+                if event.bounds.contains(&event.event.position) && event.drag(cx).folder.as_deref() != Some(hover_id.as_str()) {
+                    this.hover_folder(&hover_id, cx);
+                } else if this.folder_drop.as_deref() == Some(hover_id.as_str()) {
+                    this.leave_folders(cx);
                 }
-                // The list's own handler would take the mark straight off again.
-                cx.stop_propagation();
-                this.hover_folder(&hover_id, cx);
             }))
             .on_drop(cx.listener(move |this, dragged: &DraggedSession, _, cx| {
                 cx.stop_propagation();
@@ -396,12 +373,14 @@ impl Workbench {
 
     /// A session's row with its drag on it: every row of the list carries its session, so one can
     /// be put into a folder or taken out of the one it is in.
-    pub(crate) fn draggable_session_row(&self, session: &Session, row: AnyElement, _cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn draggable_session_row(&self, session: &Session, row: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let source = cx.weak_entity();
         let dragged = DraggedSession { id: session.id.clone(), title: session.title.clone().into(), folder: session.folder.clone() };
         let icon = agent_ui::model_vendor::provider_icon(&session.agent);
         div()
             .id(ElementId::Name(format!("session-drag-{}", session.id.0).into()))
             .on_drag(dragged, move |dragged, _, _, cx| {
+                source.update(cx, |this, _| this.outgoing_drag = Some((None, workspace::TabItem::Session { id: dragged.id.clone() }))).ok();
                 let label = dragged.title.clone();
                 cx.new(move |_| DragPill { label, icon })
             })
@@ -509,7 +488,7 @@ impl Workbench {
                 .on_select(move |_, cx| {
                     let (id, project) = (id.clone(), project.clone());
                     weak.update(cx, |this, cx| {
-                        let agent = this.new_session_agent(cx);
+                        let Some(agent) = this.new_session_agent(cx) else { return };
                         this.update_state(cx, |state| {
                             state.start_draft_in_folder(project.clone(), &agent, &id);
                         });
@@ -782,24 +761,7 @@ impl Workbench {
         )
     }
 
-    /// Scrolls the list while a row is held against its top or bottom edge, so a session can be
-    /// carried to a folder that is off screen.
-    pub(crate) fn scroll_sessions_for_drag(&self, scroll: &gpui::ScrollHandle, event: &DragMoveEvent<DraggedSession>) {
-        let bounds = event.bounds;
-        let y = f32::from(event.event.position.y);
-        let (top, bottom) = (f32::from(bounds.origin.y), f32::from(bounds.origin.y + bounds.size.height));
-        let step = if y - top < EDGE_BAND {
-            EDGE_SCROLL
-        } else if bottom - y < EDGE_BAND {
-            -EDGE_SCROLL
-        } else {
-            return;
-        };
-        let offset = scroll.offset();
-        let furthest = scroll.max_offset().y;
-        let next = (offset.y + px(step)).clamp(-furthest, px(0.));
-        scroll.set_offset(point(offset.x, next));
-    }
+
 }
 
 /// What a folder's icon is called in its menu: the word someone would use for it, not the icon's

@@ -91,7 +91,7 @@ pub fn remember(connection: &CodexConnection) {
 /// `codex --version`, trimmed.
 #[cfg(not(target_family = "wasm"))]
 pub fn read_version(binary: &Path) -> Option<String> {
-    let output = crate::background_command(binary).arg("--version").output().ok()?;
+    let output = crate::agent_registry::process::output(crate::background_command(binary).arg("--version"), std::time::Duration::from_secs(8)).ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|version| !version.is_empty())
 }
 

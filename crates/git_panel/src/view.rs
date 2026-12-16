@@ -716,6 +716,25 @@ impl GitPanel {
     /// A section's caption, there only when the panel has more than one group. It tells the
     /// groups apart, carries the section's actions on hover, and folds its group on a click so a
     /// long list can be put aside to reach the one under it.
+    fn stage_drop(&self, staged: bool, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let Some((target, eligible)) = &self.stage_drag else { return content };
+        if *target != staged || !cx.has_active_drag() { return content; }
+        let eligible = eligible.clone();
+        div().id(if staged { "git-drop-stage" } else { "git-drop-unstage" })
+            .rounded(metrics::radius_md())
+            .drag_over::<ui::DraggedResource>(move |style, drag, _, cx| {
+                if drag == &eligible { style.bg(cx.theme().colors.primary_soft) } else { style }
+            })
+            .on_drop(cx.listener(move |this, drag: &ui::DraggedResource, _, cx| {
+                this.stage_drag = None;
+                let files = if staged { &this.groups.unstaged } else { &this.groups.staged };
+                let Some(file) = files.iter().find(|file| file.status != FileStatus::Conflicted && !this.busy_keys.contains(&file.key)
+                    && this.diff_drag(file).as_ref() == Some(drag)).cloned() else { return };
+                if staged { this.stage_checked(vec![file], cx); } else { this.set_staged(vec![file], false, cx); }
+            }))
+            .child(content).into_any_element()
+    }
+
     fn render_section_header(&self, section: Section, collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
         let title = Self::section_title(section);
         let actions = self.section_actions(section, cx);
@@ -725,7 +744,12 @@ impl GitPanel {
         if !actions.is_empty() {
             header = header.trailing(div().flex().items_center().gap(px(2.)).children(actions));
         }
-        header.into_any_element()
+        let header = header.into_any_element();
+        match section {
+            Section::Staged => self.stage_drop(true, header, cx),
+            Section::Changes => self.stage_drop(false, header, cx),
+            _ => header,
+        }
     }
 
     /// The Changes list, flattened into rows: the sections that have files, each with its
@@ -913,7 +937,17 @@ impl GitPanel {
         let menu_file = file.clone();
         let dragged = self.diff_drag(file);
         row.render(colors)
-            .when_some(dragged, |row, dragged| row.on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx)))
+            .when_some(dragged, |row, dragged| {
+                let panel = cx.weak_entity();
+                let eligible = file.status != FileStatus::Conflicted && !self.busy_keys.contains(&file.key);
+                row.on_drag(dragged, move |dragged, _, _, cx| {
+                    panel.update(cx, |panel, cx| {
+                        panel.stage_drag = eligible.then(|| (!staged, dragged.clone()));
+                        cx.notify();
+                    }).ok();
+                    dragged.preview(cx)
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.open_change(&open, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -930,6 +964,15 @@ impl GitPanel {
     /// the panel unusable on one.
     fn render_changes(&mut self, colors: &ThemeColors, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.changes_rows(cx);
+        let missing = [Section::Staged, Section::Changes].into_iter()
+            .filter(|section| self.stage_drag.as_ref().is_some_and(|(staged, _)| *staged == (*section == Section::Staged)) && !self.rows.iter().any(|row| matches!(row, ChangeRow::Header(current) if current == section)))
+            .filter(|section| if *section == Section::Staged { !self.groups.unstaged.is_empty() } else { !self.groups.staged.is_empty() })
+            .collect::<Vec<_>>();
+        let targets = missing.into_iter().map(|section| {
+            let label = if section == Section::Staged { "Drop to stage" } else { "Drop to unstage" };
+            let content = div().px(metrics::space_md()).h(metrics::control_md()).flex().items_center().text_size(typography::text_sm()).child(label);
+            self.stage_drop(section == Section::Staged, content.into_any_element(), cx)
+        }).collect::<Vec<_>>();
         if self.is_visible("changes") && self.file_count() == 0 {
             return div()
                 .flex()
@@ -959,17 +1002,20 @@ impl GitPanel {
                 .w_full()
                 .min_w_0()
                 .pb(metrics::sidebar_inset())
+                .children(targets)
                 .children(rows.iter().map(|row| self.render_change_row(row, colors, cx)))
                 .into_any_element();
         }
-        ui::with_scrollbar_on(
+        div().flex().flex_col().min_h_0().flex_1().relative()
+            .child(ui::drag_scroll(&self.changes_scroll.0.borrow().base_handle, false))
+            .children(targets).child(ui::with_scrollbar_on(
             gpui::uniform_list("git-changes", self.rows.len(), cx.processor(Self::render_change_rows))
                 .track_scroll(&self.changes_scroll)
                 .flex_1()
                 .pb(metrics::sidebar_inset()),
             ui::Scrollbar::uniform("git-changes-scrollbar", &self.changes_scroll).flush(),
             ui::Plane::Page,
-        )
+        ).flex_1())
         .into_any_element()
     }
 
@@ -1109,6 +1155,7 @@ impl GitPanel {
 impl Render for GitPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        if !cx.has_active_drag() { self.stage_drag = None; }
         // A section of the workspace's Source Control draws only its body; the workspace
         // panel draws every repository's section when there is more than one.
         if self.embedded {

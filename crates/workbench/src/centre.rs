@@ -9,25 +9,30 @@ fn close_button_shown(visibility: &str, active: bool, pinned: bool) -> bool {
     pinned || visibility == "always" || (visibility == "active" && active)
 }
 
-/// A tab being dragged to another group.
-#[derive(Clone)]
-pub(crate) struct DraggedTab {
-    group: u64,
-    index: usize,
-    label: String,
-    leading: Option<TabLeading>,
+use agent_ui::DraggedTab;
+use crate::session_folders::DraggedSession;
+
+trait TabSource {
+    fn source(&self, state: &workspace::WorkspaceState, cx: &Context<Workbench>) -> Option<(u64, usize)>;
+}
+
+impl TabSource for DraggedTab {
+    fn source(&self, state: &workspace::WorkspaceState, cx: &Context<Workbench>) -> Option<(u64, usize)> {
+        if self.owner != cx.entity_id() {
+            return None;
+        }
+        let group = state.bottom.group(self.group).or_else(|| state.centre_panes()?.group(self.group))?;
+        let index = group.tabs.tabs.iter().position(|item| *item == self.item)?;
+        Some((self.group, index))
+    }
 }
 
 /// The tab under the pointer while it is dragged.
-struct DraggedTabPreview(DraggedTab);
+struct DraggedTabPreview(String, IconName);
 
 impl gpui::Render for DraggedTabPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = Tab::new("dragged-tab", self.0.label.clone()).active(true);
-        match &self.0.leading {
-            Some(leading) => leading.apply(tab, cx),
-            None => tab,
-        }
+        ui::drag_preview(self.0.clone(), Some(self.1), cx)
     }
 }
 
@@ -123,11 +128,8 @@ impl Workbench {
             .min_h_0()
             .when(bottom_full_screen, |this| this.child(self.render_bottom_content(window, cx)))
             .when(!bottom_full_screen, |this| {
-                this.child(match self.settings_takes_the_centre() {
-                    true => self.render_settings_island(),
-                    false => self.render_editor_island(window, cx),
-                })
-                .when(bottom, |this| this.child(self.render_bottom_pane(window, cx)))
+                this.child(self.render_editor_island(window, cx))
+                    .when(bottom, |this| this.child(self.render_bottom_pane(window, cx)))
             })
     }
 
@@ -174,23 +176,6 @@ impl Workbench {
             }
             _ => framed_pane().flex_1().children(self.terminal.as_ref().map(|(terminal, _)| terminal.clone())).into_any_element(),
         }
-    }
-
-    /// Whether Settings has the centre. It is a mode, not a document: the sidebar lists the
-    /// pages and the centre shows the one picked, and leaving the sidebar gives the tabs back
-    /// untouched. A tab would have belonged to one project or chat, and Settings belongs to none.
-    pub(crate) fn settings_takes_the_centre(&self) -> bool {
-        self.state.layout.sidebar_visible
-            && self.state.layout.sidebar_view == workspace::SidebarView::Settings
-            && self.settings_panel.is_some()
-    }
-
-    /// The Settings page, filling the centre in place of the editor groups.
-    fn render_settings_island(&self) -> AnyElement {
-        ui::framed_pane()
-            .flex_1()
-            .children(self.settings_panel.as_ref().map(|(view, _)| view.clone()))
-            .into_any_element()
     }
 
     fn render_editor_island(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -342,6 +327,8 @@ impl Workbench {
             }
             handle.clone()
         };
+        let owner = cx.entity_id();
+        let pin_count = tabs.pinned;
         let drop_marker = cx.theme().colors.primary;
         let marker_left = -(metrics::chrome_gap() / 2. + px(1.));
         let file_paths: Vec<Option<&str>> = tabs.tabs.iter().map(|item| if let TabItem::File { path } = item { Some(path.as_str()) } else { None }).collect();
@@ -370,7 +357,18 @@ impl Workbench {
                     (None, None, None, TabItem::File { path }) => TabLeading::File(path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()),
                     (None, None, None, _) => TabLeading::Icon(icon),
                 });
-                let dragged = DraggedTab { group: group_id, index, label: label.clone(), leading: leading.clone() };
+                let url = match item {
+                    TabItem::Resource { kind, id, .. } if kind == browser_view::BROWSER_KIND => self.centre_views
+                        .get(&crate::centre_views::view_key(group_id, item))
+                        .and_then(|view| view.view.clone().downcast::<browser_view::BrowserPage>().ok())
+                        .map(|page| page.read(cx).url().to_string())
+                        .or_else(|| browser_view::pages::with_store(|store| store.get(id).map(|p| p.url.clone())))
+                        .filter(|url| !url.is_empty()),
+                    _ => None,
+                };
+                let preview_label = label.clone();
+                let source = cx.weak_entity();
+                let dragged = DraggedTab { owner, item: item.clone(), group: group_id, index, url };
                 let warning = cx.theme().colors.warning;
                 let tab = Tab::new(gpui::ElementId::Name(format!("tab-{group_id}-{index}").into()), label)
                     .detail(tab_details[index].clone().map(SharedString::from))
@@ -427,23 +425,55 @@ impl Workbench {
                             this.show_menu("tab-context", entries, event.position, gpui::Anchor::TopLeft, window, cx);
                         }
                     }));
-                let drop_group = SharedString::from(format!("tab-drop-{group_id}-{index}"));
                 let element = div()
                     .id(gpui::ElementId::Name(format!("tab-drag-{group_id}-{index}").into()))
-                    .group(drop_group.clone())
                     .relative()
                     // The header's window-drag handler would start moving the window on the first mouse move,
                     // before the tab's own drag passes its threshold.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| DraggedTabPreview(dragged.clone())))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                        cx.stop_propagation();
-                        this.tab_drop_zone = None;
-                        let (from, from_index) = (dragged.group, dragged.index);
-                        this.update_state(cx, |state| state.drop_tab_before(from, from_index, group_id, index));
+                    .on_drag(dragged, move |dragged, _, _, cx| {
+                        source.update(cx, |this, _| this.outgoing_drag = Some((Some(group_id), dragged.item.clone()))).ok();
+                        cx.new(|_| DraggedTabPreview(preview_label.clone(), icon))
+                    })
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedEntry>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedResource>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedSelection>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedSession>, _, cx| {
+                        this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
                     }))
                     .child(tab)
-                    .child(tab_drop_marker(drop_group, drop_marker, if index == 0 { px(0.) } else { marker_left }));
+                    .children([false, true].map(|after| {
+                        let before = index + usize::from(after);
+                        ui::tab_drop_target::<DraggedTab>(after, drop_marker, move |drag| {
+                            if drag.owner != owner {
+                                return false;
+                            }
+                            if drag.group != group_id {
+                                return before >= pin_count;
+                            }
+                            let allowed = if drag.index < pin_count { before <= pin_count } else { before >= pin_count };
+                            allowed && before != drag.index && before != drag.index + 1
+                        })
+                        .when(index == 0 && !after, |target| target.left_0())
+                        .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                            this.tab_drop_zone = None;
+                            if let Some((from, index)) = dragged.source(&this.state, cx) {
+                                this.update_state(cx, |state| state.drop_tab_before(from, index, group_id, before));
+                            }
+                        }))
+                    }));
                 // A tab opened lands in the strip rather than blinking into it. The id carries the
                 // slot, so only a slot that was not there last frame -- the new tab -- plays it.
                 div()
@@ -488,7 +518,7 @@ impl Workbench {
                 .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                     cx.stop_propagation();
                     this.tab_drop_zone = None;
-                    let (from, from_index) = (dragged.group, dragged.index);
+                    let Some((from, from_index)) = dragged.source(&this.state, cx) else { return };
                     this.update_state(cx, |state| state.drop_tab_before(from, from_index, group_id, tab_count));
                 }))
                 .child(tab_drop_marker(end_group, drop_marker, if tab_count == 0 { px(0.) } else { marker_left }))
@@ -500,6 +530,7 @@ impl Workbench {
             .and_then(|index| tabs.tabs.get(index))
             .and_then(|item| self.centre_views.get(&crate::centre_views::view_key(group_id, item)))
             .and_then(|view| view.editor.clone());
+        let previewing = vim_editor.as_ref().is_some_and(|editor| editor.read(cx).previewing());
         let front_session = match tabs.active_item() {
             Some(TabItem::Session { id }) if !welcome_active => Some(id.clone()),
             _ => None,
@@ -610,6 +641,7 @@ impl Workbench {
                             .track_scroll(&scroll)
                             .children(tab_elements)),
                     )
+                    .child(ui::drag_scroll(&scroll, true))
                     .when(offset < px(-1.), |this| this.child(fade(true)))
                     .when(max > px(0.) && -offset < max - px(1.), |this| this.child(fade(false)))
             })
@@ -617,6 +649,12 @@ impl Workbench {
             .child(div().w(trailing_space).flex_none());
         let header = self.drag_region(header, cx);
 
+        let session_body = !welcome_active && (matches!(tabs.active_item(), Some(TabItem::Session { .. })) || (tabs.active_item().is_none() && draft.is_some()));
+        let session_target = match tabs.active_item() {
+            Some(TabItem::Session { id }) => Some(id.clone()),
+            None => draft.cloned(),
+            _ => None,
+        };
         let body = match tabs.active_item().cloned() {
             _ if welcome_active => div().flex().flex_1().min_h_0().children(welcome).into_any_element(),
             Some(item) => self.render_tab_content(group_id, &item),
@@ -677,9 +715,23 @@ impl Workbench {
             (_, None) => body,
         };
 
-        let _ = window;
+        let drop_bounds = ui::DropBounds::default();
+        let release_zone = {
+            let bounds = drop_bounds.clone();
+            move |window: &Window| bounds.hit(window).map_or(DropZone::Center, |(point, area)| {
+                DropZone::at((point.x - area.left()) / area.size.width, (point.y - area.top()) / area.size.height)
+            })
+        };
+        let tab_zone_bounds = drop_bounds.clone();
+        let tab_zone = release_zone.clone();
+        let resource_zone = release_zone.clone();
+        let file_zone = release_zone.clone();
+        let selection_zone = release_zone.clone();
+        let external_zone = release_zone.clone();
+        let session_zone = release_zone.clone();
+        let split_files = tab_count > 0 && !session_body && !previewing
+            && !matches!(tabs.active_item(), Some(TabItem::Resource { kind, .. }) if kind == "terminal");
         let drop_fill = cx.theme().colors.primary_soft;
-        let drop_ring = cx.theme().colors.primary;
         let zone = self.tab_drop_zone.filter(|(group, _)| *group == group_id && cx.has_active_drag()).map(|(_, zone)| zone);
         let overlay = zone.map(|zone| {
             let fill = div().absolute().rounded(metrics::radius_lg()).bg(drop_fill);
@@ -696,16 +748,25 @@ impl Workbench {
             .flex_1()
             .size_full()
             .when(split && group_id != layout.panes.active, |this| this.opacity(0.98))
-            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                let (from, index) = (dragged.group, dragged.index);
-                let zone = this.tab_drop_zone.take().filter(|(group, _)| *group == group_id).map_or(DropZone::Center, |(_, zone)| zone);
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                let Some((from, index)) = dragged.source(&this.state, cx) else { return };
+                this.tab_drop_zone = None;
+                if session_body && dragged.attachable() && tab_zone_bounds.hit(window).is_some()
+                    && let Some(id) = &session_target
+                    && let Some(view) = this.centre_views.get(&format!("session:{}", id.0)).and_then(|v| v.session.clone())
+                {
+                    view.update(cx, |view, cx| view.attach_tab_drop(dragged, cx));
+                    return;
+                }
+                let zone = tab_zone(window);
                 match zone.split() {
                     Some((axis, before)) => this.update_state(cx, |state| state.split_with_tab(from, index, group_id, axis, before)),
                     None => this.update_state(cx, |state| state.move_tab(from, index, group_id)),
                 }
             }))
-            .on_drop(cx.listener(move |this, dragged: &ui::DraggedResource, _, cx| {
-                let zone = this.tab_drop_zone.take().filter(|(group, _)| *group == group_id).map_or(DropZone::Center, |(_, zone)| zone);
+            .on_drop(cx.listener(move |this, dragged: &ui::DraggedResource, window, cx| {
+                this.tab_drop_zone = None;
+                let zone = if session_body { DropZone::Center } else { resource_zone(window) };
                 if dragged.kind == ui::WORKTREE_KIND {
                     this.open_project_path(std::path::PathBuf::from(&dragged.id), cx);
                     return;
@@ -721,7 +782,8 @@ impl Workbench {
                 });
             }))
             .on_drop(cx.listener(move |this, dragged: &terminal_view::DraggedTerminalTab, window, cx| {
-                let zone = this.tab_drop_zone.take().filter(|(group, _)| *group == group_id).map_or(DropZone::Center, |(_, zone)| zone);
+                this.tab_drop_zone = None;
+                let zone = release_zone(window);
                 let Some(moved) = dragged.take(window, cx) else { return };
                 this.update_state(cx, |state| state.focus_group(group_id));
                 this.open_terminal_tab(crate::centre_views::PendingTerminal::Moved(moved), &dragged.title, cx);
@@ -733,20 +795,34 @@ impl Workbench {
                     });
                 }
             }))
-            .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.border_2().border_color(drop_ring))
-            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
-                this.update_state(cx, |state| state.focus_group(group_id));
-                this.open_dropped_paths(paths.paths(), cx);
+            .on_drop(cx.listener(move |this, drag: &ui::DraggedSelection, window, cx| {
+                this.tab_drop_zone = None;
+                let zone = if split_files { selection_zone(window) } else { DropZone::Center };
+                let path = drag.path.to_string_lossy().into_owned();
+                this.pending_lines.insert(path.clone(), drag.location);
+                this.update_state(cx, |state| state.open_dropped_files(group_id, zone, &[path]));
             }))
-            .on_drop(cx.listener(move |this, dragged: &file_tree::DraggedEntry, _, cx| {
-                if dragged.is_dir {
+            .on_drop(cx.listener(move |this, drag: &DraggedSession, window, cx| {
+                this.tab_drop_zone = None;
+                this.update_state(cx, |state| state.drop_session(&drag.id, group_id, session_zone(window)));
+                this.pending_session_focus = Some(drag.id.clone());
+            }))
+            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                this.tab_drop_zone = None;
+                let zone = if split_files { external_zone(window) } else { DropZone::Center };
+                this.open_dropped_paths(paths.paths(), Some((group_id, zone)), cx);
+            }))
+            .on_drop(cx.listener(move |this, dragged: &ui::DraggedEntry, window, cx| {
+                this.tab_drop_zone = None;
+                let zone = if split_files { file_zone(window) } else { DropZone::Center };
+                let paths: Vec<String> = dragged.sources().filter(|(_, dir)| !dir).map(|(path, _)| path.to_string_lossy().into_owned()).collect();
+                if paths.is_empty() {
                     return;
                 }
-                let path = dragged.path.to_string_lossy().into_owned();
-                this.update_state(cx, |state| {
-                    state.focus_group(group_id);
-                    state.open_file(&path);
-                });
+                if let Some(location) = dragged.location {
+                    this.pending_lines.insert(paths[0].clone(), location);
+                }
+                this.update_state(cx, |state| state.open_dropped_files(group_id, zone, &paths));
             }))
             .on_mouse_down(
                 MouseButton::Left,
@@ -764,16 +840,38 @@ impl Workbench {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedSelection>, _, cx| {
+                        if split_files { this.track_drop_zone(group_id, event.bounds, event.event.position, cx); }
+                    }))
+                    .on_drag_move::<ui::DraggedEntry>(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedEntry>, _, cx| {
+                        if split_files && event.drag(cx).sources().any(|(_, dir)| !dir) {
+                            this.track_drop_zone(group_id, event.bounds, event.event.position, cx);
+                        }
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        if split_files { this.track_drop_zone(group_id, event.bounds, event.event.position, cx); }
+                    }))
+                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedSession>, _, cx| {
+                        this.track_drop_zone(group_id, event.bounds, event.event.position, cx);
+                    }))
                     .on_drag_move::<DraggedTab>(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                        let drag = event.drag(cx);
+                        if drag.owner != owner || (session_body && drag.attachable()) || (drag.group == group_id && tab_count < 2) {
+                            return;
+                        }
                         this.track_drop_zone(group_id, event.bounds, event.event.position, cx);
                     }))
                     .on_drag_move::<ui::DraggedResource>(cx.listener(move |this, event: &DragMoveEvent<ui::DraggedResource>, _, cx| {
+                        if event.drag(cx).kind == ui::WORKTREE_KIND || session_body {
+                            return;
+                        }
                         this.track_drop_zone(group_id, event.bounds, event.event.position, cx);
                     }))
                     .on_drag_move::<terminal_view::DraggedTerminalTab>(cx.listener(move |this, event: &DragMoveEvent<terminal_view::DraggedTerminalTab>, _, cx| {
                         this.track_drop_zone(group_id, event.bounds, event.event.position, cx);
                     }))
                     .child(body)
+                    .child(drop_bounds.measure())
                     .children(overlay),
             )
             .into_any_element()
@@ -784,6 +882,31 @@ impl Workbench {
         let Some(item) = self.state.focused_tabs().and_then(|tabs| tabs.tabs.get(index)).cloned() else { return };
         let entries = self.tab_menu_entries(index, &item, cx);
         self.show_menu("tab-context", entries, position, gpui::Anchor::TopLeft, window, cx);
+    }
+
+    fn hover_tab(&mut self, group: u64, index: usize, inside: bool, cx: &mut Context<Self>) {
+        let current = self.tab_hover.as_ref().is_some_and(|(g, i, _)| (*g, *i) == (group, index));
+        if !inside {
+            if current { self.tab_hover = None; }
+            return;
+        }
+        if current { return; }
+        let Some(tabs) = self.state.bottom.group(group).or_else(|| self.state.centre_panes()?.group(group)).map(|g| &g.tabs) else { return };
+        let Some(item) = tabs.tabs.get(index).cloned() else { return };
+        if tabs.active == Some(index) { self.tab_hover = None; return; }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(550)).await;
+            this.update(cx, |this, cx| {
+                if !cx.has_active_drag() { return; }
+                let target = this.state.bottom.group(group).or_else(|| this.state.centre_panes()?.group(group));
+                if target.and_then(|g| g.tabs.tabs.get(index)) != Some(&item) { return; }
+                this.update_state(cx, |state| {
+                    state.focus_group(group);
+                    state.activate_tab(index);
+                });
+            }).ok();
+        });
+        self.tab_hover = Some((group, index, task));
     }
 
     /// The edge of `group_id` a dragged tab or sidebar resource would split, as the pointer moves.
@@ -1016,7 +1139,7 @@ impl Workbench {
                 match kind.as_str() {
                     "search" => IconName::Search,
                     "docker" => IconName::Package,
-                    "extensions" => IconName::PuzzlePiece,
+                    "extensions" => IconName::Extensions,
                     "debugger" => IconName::Bug,
                     "terminal" => IconName::TerminalWindow,
                     "problems" => IconName::WarningCircle,
@@ -1210,7 +1333,7 @@ impl Workbench {
                     .when(takes_tabs, |this| {
                         this.drag_over::<DraggedTab>(move |style, _, _, _| style.border_2().border_color(drop_ring)).on_drop(cx.listener(
                             |this, dragged: &DraggedTab, window, cx| {
-                                let (group, index) = (dragged.group, dragged.index);
+                                let Some((group, index)) = dragged.source(&this.state, cx) else { return };
                                 this.move_tab_to_bottom(group, index, window, cx);
                             },
                         ))

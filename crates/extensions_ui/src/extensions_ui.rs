@@ -853,7 +853,12 @@ impl ExtensionsView {
                                 .size(ButtonSize::Medium)
                                 .tooltip("Refresh catalog")
                                 .disabled(loading)
-                                .on_click(cx.listener(|_, _, _, cx| extensions::refresh_catalog(cx).detach()))),
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    if let Some(refresh) = cx.try_global::<extensions::AgentHost>().map(|host| host.refresh.clone()) {
+                                        refresh(cx);
+                                    }
+                                    extensions::refresh_catalog(cx).detach();
+                                }))),
                     ),
             )
             .child(
@@ -953,7 +958,7 @@ impl ExtensionsView {
         if !update && let Some(badge) = widgets::status_badge(status, colors) {
             return badge;
         }
-        let setup = entry.native_agent().is_some();
+        let setup = !update && entry.native_agent().is_some();
         let label = if setup { "Set up" } else if update { "Update" } else { "Install" };
         Button::new(SharedString::from(format!("integration-action-{id}")), label)
             .variant(if update { ButtonVariant::Accent } else { ButtonVariant::Outline })

@@ -91,6 +91,7 @@ pub(crate) fn athas_commands(transcript: &crate::thread::Transcript, builtin: bo
 /// A prompt waiting for the running turn to end.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Queued {
+    pub edit: Option<usize>,
     pub id: u64,
     pub text: String,
     pub attachments: Vec<Attachment>,
@@ -99,7 +100,7 @@ pub(crate) struct Queued {
 impl Queued {
     pub fn new(text: String, attachments: Vec<Attachment>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self { id: NEXT.fetch_add(1, Ordering::Relaxed), text, attachments }
+        Self { edit: None, id: NEXT.fetch_add(1, Ordering::Relaxed), text, attachments }
     }
 }
 

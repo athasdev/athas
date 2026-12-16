@@ -70,35 +70,41 @@ fn set_scheme(scheme: Scheme, cx: &mut App) {
     });
 }
 
-/// Width of one theme swatch; the grid wraps as many as fit.
-const SWATCH_WIDTH: f32 = 124.;
+const SWATCH_WIDTH: f32 = 148.;
 
-/// A line of code in a theme's syntax colors: `let a = f("x");`.
-fn code_sample(theme: &Theme) -> StyledText {
+pub(super) fn code_sample(theme: &Theme) -> StyledText {
     let colors = &theme.colors;
-    let syntax = |key: &str| colors.syntax.get(key).copied().unwrap_or(colors.foreground);
-    let parts: [(&str, gpui::Hsla); 8] = [
-        ("let", syntax("keyword")),
-        (" ", colors.foreground),
-        ("a", syntax("variable")),
-        (" = ", syntax("operator")),
-        ("f", syntax("function")),
-        ("(", syntax("punctuation")),
-        ("\"x\"", syntax("string")),
-        (");", syntax("punctuation")),
-    ];
     let mut text = String::new();
     let mut highlights = Vec::new();
-    for (part, color) in parts {
+    for (word, token) in [
+        ("let ", "keyword"), ("name", "variable"), (" = ", "operator"),
+        ("read", "function"), ("(", "punctuation"), ("\"file\"", "string"), (");", "punctuation"),
+    ] {
         let start = text.len();
-        text.push_str(part);
+        text.push_str(word);
+        let color = colors.syntax.get(token).copied().unwrap_or(colors.foreground);
         highlights.push((start..text.len(), HighlightStyle { color: Some(color), ..Default::default() }));
     }
     StyledText::new(text).with_highlights(highlights)
 }
 
-/// One theme: its name and a line of code on its editor background. Chosen, it gets a thin ring
-/// in the accent, set off by a gap, and a check in the theme's own accent.
+fn editor_preview(theme: &Theme) -> gpui::Div {
+    let colors = &theme.colors;
+    let syntax = |key: &str| colors.syntax.get(key).copied().unwrap_or(colors.foreground);
+    let line = |width, color| div().h(metrics::space_sm()).w(width).rounded_full().bg(color);
+    let code = |indent, a, b| div().flex().gap(metrics::space_sm()).pl(indent).child(a).child(b);
+    div()
+        .flex().overflow_hidden().rounded(metrics::radius()).border_1().border_color(colors.divider)
+        .child(div().flex().flex_col().bg(colors.surface).p(metrics::space()).gap(metrics::space_sm())
+            .child(line(metrics::space_2xl(), colors.subtle_foreground))
+            .child(line(metrics::space_xl(), colors.muted_foreground))
+            .child(line(metrics::space::page(), colors.subtle_foreground)))
+        .child(div().flex().flex_1().flex_col().bg(colors.background).p(metrics::space()).gap(metrics::space_sm())
+            .child(code(px(0.), line(metrics::space_xl(), syntax("keyword")), line(metrics::space_2xl(), syntax("function"))))
+            .child(code(metrics::space_md(), line(metrics::space_2xl(), syntax("variable")), line(metrics::space::broad(), syntax("string"))))
+            .child(code(metrics::space_md(), line(metrics::space_xl(), syntax("keyword")), line(metrics::space::page(), syntax("variable")))))
+}
+
 /// One theme, drawn in its own colours. `install` is the extension to fetch first when the theme
 /// is one the catalog offers but nothing has downloaded yet; picking it installs it and switches
 /// to it in one go, so a theme is chosen the same way whether or not it is here already.
@@ -110,6 +116,9 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
     let hover_border = app.border_strong;
     div()
         .id(SharedString::from(format!("theme-swatch-{key}-{}", theme.id)))
+        .role(gpui::Role::Button)
+        .aria_label(theme.name.clone())
+        .aria_selected(active)
         .flex_none()
         .w(px(SWATCH_WIDTH))
         .p(px(2.))
@@ -121,14 +130,15 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .px(px(8.))
+                .gap(metrics::space())
+                .px(metrics::space())
                 .py(px(6.))
                 .rounded(metrics::radius_lg())
                 .overflow_hidden()
                 .bg(colors.background)
                 .border_1()
-                .border_color(app.border)
+                .border_color(app.divider)
+                .child(editor_preview(theme))
                 .child(
                     div()
                         .flex()
@@ -144,15 +154,6 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
                         // Not downloaded yet: the same glyph the catalog installs by.
                         .when(pending, |this| this.child(Icon::new(IconName::Download).size(IconSize::XSmall).color(colors.muted_foreground))),
                 )
-                .child(
-                    div()
-                        .h(px(14.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .font_family(typography::MONO_FONT)
-                        .text_size(px(10.5))
-                        .child(code_sample(theme)),
-                ),
         )
         .on_click(move |_, _, cx| {
             let id = id.clone();
@@ -233,21 +234,22 @@ fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark
         .children(swatches);
     div()
         .flex()
-        .flex_col()
-        .gap(px(6.))
+        .items_center()
+        .gap(metrics::space_md())
         .min_w_0()
         .children(caption.map(|(icon, label)| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(2.))
+                .flex_none()
+                .gap(metrics::space_sm())
+                .px(metrics::space_xs())
                 .text_size(typography::text_sm())
                 .text_color(muted)
                 .child(Icon::new(icon).size(IconSize::Custom(px(13.))).color(muted))
                 .child(label)
         }))
-        .child(ui::faded_scroll_x(strip, &scroll, ui::plane_color(ui::Plane::Content, cx)).w_full())
+        .child(ui::faded_scroll_x(strip, &scroll, ui::plane_color(ui::Plane::Content, cx)).flex_1().min_w_0())
         .into_any_element()
 }
 
@@ -283,5 +285,5 @@ pub fn theme_choices(cx: &App) -> AnyElement {
     } else {
         rows.push(theme_grid(None, "theme", is_dark(&settings.theme, cx), cx));
     }
-    div().flex().flex_col().gap(px(12.)).px(px(10.)).py(px(12.)).children(rows).into_any_element()
+    div().flex().flex_col().gap(metrics::space_md()).p(metrics::space_md()).children(rows).into_any_element()
 }

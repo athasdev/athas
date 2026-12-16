@@ -194,7 +194,7 @@ impl TerminalProfiles {
                     .gap(px(12.))
                     .px(px(12.))
                     .py(px(10.))
-                    .when(index > 0, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
+                    .when(index > 0, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
                     .child(
                         div()
                             .flex()
@@ -223,16 +223,12 @@ impl TerminalProfiles {
             );
         }
         if blocks.is_empty() {
-            blocks.push(
-                // `EmptyState variant="section"`: a row's padding, at the start.
-                div()
-                    .px(px(12.))
-                    .py(px(10.))
-                    .text_size(typography::text_sm())
-                    .text_color(colors.muted_foreground)
-                    .child("No custom profiles")
-                    .into_any_element(),
-            );
+            return div().flex().px(metrics::space_lg()).child(
+                Button::new("terminal-profile-add", "Add Profile")
+                    .variant(ButtonVariant::Ghost)
+                    .leading_icon(IconName::Plus)
+                    .on_click(|_, _, cx| add_profile(cx)),
+            ).into_any_element();
         }
         div()
             .flex()
@@ -253,12 +249,7 @@ impl TerminalProfiles {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded(metrics::radius_lg())
-                    .bg(colors.raised)
-                    .shadow(cx.theme().shadows.raised.clone())
+                ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
                     .children(blocks),
             )
             .into_any_element()

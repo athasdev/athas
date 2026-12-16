@@ -231,6 +231,7 @@ dependencies = [
  "pulldown-cmark",
  "runtime",
  "sandbox",
+ "semver",
  "serde",
  "serde_json",
  "settings",

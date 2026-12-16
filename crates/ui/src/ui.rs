@@ -88,7 +88,13 @@ pub use surfaces::{
     BrandMark, HoverCard, Table, TableColumn, TableRow, ViewerErrorState, ViewerLayout, ViewerLoadingState, ViewerState, checkerboard,
 };
 pub use switch::Switch;
-pub use tab::Tab;
+pub use tab::{Tab, tab_drop_target};
+mod drag;
+pub use drag::{drag_preview, drag_scroll, DraggedSelection};
+mod file_drag;
+pub use file_drag::DraggedEntry;
+mod drop_bounds;
+pub use drop_bounds::DropBounds;
 pub use text_area::{TextArea, TextAreaEvent, TextAreaHighlighter, TextAreaSpan, TextAreaVariant};
 pub use text_input::{InputAppearance, TextInput, TextInputEvent};
 pub use text_selection::{EditMenu, Granularity, UnitDrag};

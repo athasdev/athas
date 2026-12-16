@@ -230,6 +230,36 @@ fn render_actions(
     // other buttons; joined they read as the one place this extension is acted on.
     let mut actions: Vec<AnyElement> = Vec::new();
 
+    if !status.external && !status.blocked && status.unavailable.is_none()
+        && let Some(agent) = entry.manifest.agents().next()
+        && let Some(host) = cx.try_global::<extensions::AgentHost>()
+        && let Some(version) = (host.status)(&agent.id, cx).rollback_version
+    {
+        let rollback = host.rollback.clone();
+        let agent = agent.id.clone();
+        actions.push(
+            Button::new("agent-rollback", format!("Restore v{version}"))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, cx| rollback(&agent, &version, cx))
+                .into_any_element(),
+        );
+    }
+
+    if !status.can_update() && !status.external && !status.blocked && status.unavailable.is_none()
+        && let Some(agent) = entry.manifest.agents().next()
+        && let Some(host) = cx.try_global::<extensions::AgentHost>()
+        && (host.status)(&agent.id, cx).needs_repair
+    {
+        let repair_id = id.clone();
+        actions.push(
+            Button::new("agent-repair", "Repair")
+                .size(ButtonSize::Small)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.install(&repair_id, window, cx)))
+                .into_any_element(),
+        );
+    }
+
     if status.can_update() {
         let update_id = id.clone();
         actions.push(
@@ -325,9 +355,17 @@ fn render_actions(
     // An agent is its program: there or not, with nothing to switch off in between. One found
     // on the machine is the user's own install, which is why it has no Uninstall here.
     if entry.kind == extensions::ExtensionKind::Agent {
-        return row
-            .when(status.external, |row| row.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child("Installed on this machine")))
-            .into_any_element();
+        let notice = entry.manifest.agents().next().and_then(|agent| {
+            (cx.try_global::<extensions::AgentHost>()?.status)(&agent.id, cx).check_notice
+        });
+        if let Some(notice) = notice {
+            row = row.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(notice));
+        } else if status.external && !status.can_update() && let Some(native) = entry.native_agent() {
+            let guide = native.guide;
+            row = row.child(Button::new("agent-guide", "Setup guide").variant(ButtonVariant::Ghost).size(ButtonSize::Small)
+                .on_click(move |_, _, cx| cx.open_outbound(guide)));
+        }
+        return row.into_any_element();
     }
 
     let enabled = status.enabled;

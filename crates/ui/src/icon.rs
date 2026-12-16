@@ -49,7 +49,7 @@ impl Icon {
         Self { name, path: None, size: IconSize::default(), color: None, hover_color: None, filled: false, rotation: 0. }
     }
 
-    /// An icon outside the Nucleo set, such as the mark an extension ships.
+    /// An icon outside the Athas set, such as the mark an extension ships.
     pub fn from_path(path: impl Into<gpui::SharedString>) -> Self {
         Self { path: Some(path.into()), ..Self::new(IconName::Square) }
     }

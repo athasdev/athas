@@ -363,6 +363,21 @@ fn provider_failures_end_the_turn_with_their_message() {
 }
 
 #[test]
+fn agent_availability_uses_chat_policy_and_provider_access() {
+    let mut gate = ai_providers::ConnectionGate::default();
+    assert!(!super::permitted("athas", false, &gate));
+    assert!(super::permitted("athas", true, &gate));
+    assert!(super::permitted("ollama", false, &gate));
+    gate.completion_disabled = true;
+    assert!(super::permitted("openai", false, &gate));
+    gate.byok_disabled = true;
+    assert!(!super::permitted("openai", true, &gate));
+    assert!(super::permitted("athas", true, &gate));
+    gate.chat_disabled = true;
+    assert!(!super::permitted("athas", true, &gate));
+}
+
+#[test]
 fn history_replays_images_and_a_short_account_of_tool_activity() {
     use crate::thread::{AgentMessage, Entry, MessageImage, ToolCall, ToolContent, ToolKind, ToolStatus, UserMessage};
     let entries = vec![

@@ -108,7 +108,7 @@ fn without_held(mut sessions: Vec<OutsideSession>, held: &[String]) -> Vec<Outsi
 /// Agent session ids saved Athas sessions hold.
 fn held_sessions() -> Vec<String> {
     let Some(dir) = crate::persistence::sessions_dir() else { return Vec::new() };
-    crate::history::list(&dir).into_iter().filter_map(|session| crate::history::load(&session.id)?.agent_session_id).collect()
+    crate::history::list(&dir).into_iter().filter_map(|session| session.agent_session_id).collect()
 }
 
 /// Asks each installed agent that lists its sessions for those in `cwd`. An agent that is not

@@ -27,6 +27,8 @@ pub struct SandboxTarget {
 #[serde(default, rename_all = "camelCase")]
 pub struct Transcript {
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed_history: bool,
     /// The agent's current plan.
     pub plan: Vec<PlanEntry>,
     /// The agent's id for the session, for `session/load` after a restart.
@@ -98,6 +100,8 @@ pub struct UserMessage {
     pub text: String,
     /// Files mentioned or attached with the message.
     pub attachments: Vec<PathBuf>,
+    #[serde(skip)]
+    pub retry_context: std::sync::Arc<Vec<crate::mentions::Attachment>>,
     /// Images pasted or dropped into the message, shown as thumbnails.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<MessageImage>,
@@ -118,6 +122,16 @@ fn time_of_day(at: Option<u64>) -> Option<String> {
 }
 
 impl UserMessage {
+    pub(crate) fn retry_attachments(&self) -> Vec<crate::mentions::Attachment> {
+        use crate::mentions::Attachment;
+        let mut items = self.retry_context.as_ref().clone();
+        items.extend(self.images.iter().enumerate().map(|(i, image)| Attachment::Image {
+            name: format!("Pasted image {}.{}", i + 1, image.media_type.rsplit('/').next().unwrap_or("png")),
+            media_type: image.media_type.clone(), data: image.data.clone(),
+        }));
+        items
+    }
+
     /// The hour and minute it was sent, as Athas's `formatTime` ("03:45 PM").
     pub fn time_of_day(&self) -> Option<String> {
         time_of_day(self.sent_at)
@@ -135,6 +149,8 @@ pub struct MessageImage {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentMessage {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub final_answer: bool,
     pub message_id: Option<String>,
     /// Markdown.
     pub text: String,
@@ -637,6 +653,15 @@ pub struct Applied {
 }
 
 impl Transcript {
+    pub fn detach_history(&mut self) {
+        self.agent_session_id = None;
+        self.chunk_ids = Default::default();
+        self.plan.clear();
+        self.usage = None;
+        self.overview = None;
+        self.seed_history = !self.entries.is_empty();
+    }
+
     /// Folds one update from the agent into the transcript.
     pub fn apply(&mut self, update: acp::SessionUpdate) -> Applied {
         match update {
@@ -769,9 +794,9 @@ impl Transcript {
     }
 
     /// Marks the tool calls a stopped turn left running as canceled. Returns the entries changed.
-    pub fn cancel_running_tools(&mut self) -> Vec<usize> {
+    pub fn cancel_running_tools(&mut self, start: usize) -> Vec<usize> {
         let mut changed = Vec::new();
-        for (index, entry) in self.entries.iter_mut().enumerate() {
+        for (index, entry) in self.entries.iter_mut().enumerate().skip(start) {
             if let Entry::ToolCall(call) = entry
                 && call.status.is_running()
             {
@@ -783,9 +808,9 @@ impl Transcript {
     }
 
     /// Cancels the steps still waiting for a permission answer; returns their indices.
-    pub fn cancel_waiting_tools(&mut self) -> Vec<usize> {
+    pub fn cancel_waiting_tools(&mut self, start: usize) -> Vec<usize> {
         let mut changed = Vec::new();
-        for (index, entry) in self.entries.iter_mut().enumerate() {
+        for (index, entry) in self.entries.iter_mut().enumerate().skip(start) {
             if let Entry::ToolCall(call) = entry
                 && call.status == ToolStatus::WaitingForPermission
             {
@@ -865,11 +890,12 @@ impl Transcript {
                     let same = message.message_id.as_deref() == message_id;
                     // The message still being written takes whatever comes next, ids or no ids.
                     if index + 1 == self.entries.len() {
-                        return (same || message.message_id.is_none() || message_id.is_none()).then_some(index);
+                        if same || message.message_id.is_none() || message_id.is_none() { return Some(index); }
                     }
                     // Reaching back over a step takes an id that says it is the same message;
                     // an agent that sends none gets the old behaviour, a new message.
-                    return (same && message_id.is_some()).then_some(index);
+                    if message_id.is_none() { return None; }
+                    if same { return Some(index); }
                 }
                 // The prompt ends the search: a turn never writes into the one before it.
                 Entry::User(_) => return None,
@@ -910,6 +936,11 @@ impl Transcript {
         match self.tool_call(&tool.id).map(|(index, _)| index) {
             Some(index) => {
                 if let Entry::ToolCall(existing) = &mut self.entries[index] {
+                    if !existing.status.is_running() && tool.status.is_running() {
+                        if existing.title == "Tool call" { existing.title = tool.title; existing.kind = tool.kind; }
+                        if existing.raw_input.is_none() { existing.raw_input = tool.raw_input; }
+                        return Applied { entry: Some(index), session: false };
+                    }
                     tool.terminal_output = tool.terminal_output.or(existing.terminal_output.take());
                     let status = tool.status;
                     tool.status = existing.status;
@@ -950,7 +981,8 @@ impl Transcript {
             call.kind = ToolKind::from(kind);
         }
         if let Some(status) = &fields.status {
-            call.set_status(ToolStatus::from(status));
+            let status = ToolStatus::from(status);
+            if call.status.is_running() || !status.is_running() { call.set_status(status); }
         }
         if let Some(content) = fields.content {
             call.content = content.into_iter().filter_map(tool_content).collect();
@@ -975,7 +1007,13 @@ fn apply_terminal_meta(call: &mut ToolCall, meta: Option<&acp::Meta>) {
     let Some(meta) = meta else { return };
     for key in ["terminal_output", "terminal_output_delta"] {
         if let Some(data) = meta.get(key).and_then(|value| value.get("data")).and_then(Value::as_str) {
-            call.terminal_output.get_or_insert_with(String::new).push_str(data);
+            let output = call.terminal_output.get_or_insert_with(String::new);
+            output.push_str(data);
+            const MAX_OUTPUT: usize = 1024 * 1024;
+            if output.len() > MAX_OUTPUT {
+                let from = output.ceil_char_boundary(output.len() - MAX_OUTPUT * 3 / 4);
+                output.replace_range(..from, "… earlier output truncated\n");
+            }
         }
     }
     if meta.contains_key("terminal_info") {
@@ -1095,6 +1133,24 @@ mod tests {
     }
 
     #[test]
+    fn detached_history_does_not_resume_source_or_show_its_plan() {
+        let mut transcript = Transcript { agent_session_id: Some("original".into()), ..Default::default() };
+        transcript.push_user("question".into(), vec![]);
+        transcript.detach_history();
+        assert!(transcript.agent_session_id.is_none());
+        assert!(transcript.seed_history);
+        assert_eq!(transcript.first_prompt(), Some("question"));
+    }
+
+    #[test]
+    fn interleaved_messages_stay_distinct() {
+        let mut transcript = Transcript::default();
+        for id in ["a", "b", "a"] { transcript.append_agent(Some(id.into()), id); }
+        assert_eq!(transcript.entries.len(), 2);
+        assert!(matches!(&transcript.entries[0], Entry::Agent(m) if m.text == "aa"));
+    }
+
+    #[test]
     fn a_new_message_id_starts_a_new_message() {
         let mut transcript = Transcript::default();
         let chunk = |id: &str, text: &str| {
@@ -1209,6 +1265,35 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_only_touches_the_current_turn() {
+        let mut transcript = Transcript::default();
+        for id in ["earlier", "current"] {
+            transcript.entries.push(Entry::ToolCall(ToolCall { id: id.into(), status: ToolStatus::InProgress, ..Default::default() }));
+        }
+        assert_eq!(transcript.cancel_running_tools(1), vec![1]);
+        assert!(transcript.tool_call("earlier").unwrap().1.status.is_running());
+    }
+
+    #[test]
+    fn late_start_does_not_reopen_a_finished_call() {
+        let mut transcript = Transcript::default();
+        transcript.apply(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed", "rawOutput": "done" })));
+        transcript.apply(update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Read", "status": "pending" })));
+        let (_, tool) = transcript.tool_call("t").unwrap();
+        assert_eq!(tool.status, ToolStatus::Completed);
+        assert_eq!(tool.raw_output, Some(json!("done")));
+    }
+
+    #[test]
+    fn terminal_output_keeps_a_utf8_tail() {
+        let mut call = ToolCall::default();
+        let meta = serde_json::from_value(json!({ "terminal_output_delta": { "data": "ş𐍈".repeat(200_000) + "end" } })).unwrap();
+        apply_terminal_meta(&mut call, Some(&meta));
+        let text = call.terminal_output.unwrap();
+        assert!(text.len() <= 1024 * 1024 && text.starts_with("…") && text.ends_with("end"));
+    }
+
+    #[test]
     fn an_update_for_an_unknown_call_adds_it() {
         let mut transcript = Transcript::default();
         let applied = transcript.update_tool_call(
@@ -1216,7 +1301,7 @@ mod tests {
         );
         assert_eq!(applied.entry, Some(0));
         assert_eq!(transcript.set_tool_status("p1", ToolStatus::WaitingForPermission), Some(0));
-        assert_eq!(transcript.cancel_running_tools(), vec![0]);
+        assert_eq!(transcript.cancel_running_tools(0), vec![0]);
         let Entry::ToolCall(call) = &transcript.entries[0] else { panic!() };
         assert_eq!((call.title.as_str(), call.status), ("Edit main.rs", ToolStatus::Canceled));
     }

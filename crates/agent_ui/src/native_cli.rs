@@ -590,7 +590,15 @@ impl<'a> Stream<'a> {
         };
         if result["is_error"] == true || result["status"] == "ERROR" || result["subtype"].as_str().is_some_and(|s| s.starts_with("error")) {
             let msg = result["error"].as_str().or_else(|| result["result"].as_str()).or_else(|| result["errors"][0].as_str()).unwrap_or("The agent failed");
-            return Err(RpcError::internal(msg));
+            let lower = msg.to_ascii_lowercase();
+            let code = if ["authentication required", "not logged in", "please log in", "please run /login", "token expired", "invalid api key", "unauthenticated"].iter().any(|phrase| lower.contains(phrase)) {
+                RpcError::AUTH_REQUIRED
+            } else if lower.contains("model") && (lower.contains("not found") || lower.contains("unavailable") || lower.contains("does not exist")) {
+                RpcError::RESOURCE_NOT_FOUND
+            } else {
+                RpcError::INTERNAL
+            };
+            return Err(RpcError::new(code, msg));
         }
         if !self.wrote {
             self.text(if self.provider == Provider::Claude { &result["result"] } else { &result["response"] }, "agent_message_chunk");

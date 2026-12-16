@@ -316,7 +316,7 @@ impl InlineEditPrompt {
         let theme = cx.theme().clone();
         let path = std::path::Path::new(&self.request.path);
         let (old_spans, new_spans) = (line_spans(path, original), line_spans(path, replacement));
-        let rows = diff::diff_rows(original, replacement);
+        let rows = diff::shared_rows(original, replacement);
         let hidden = rows.len().saturating_sub(PREVIEW_LINES);
         let (mut old_line, mut new_line) = (0usize, 0usize);
         let mut spans_of = move |row: &DiffRow| -> Vec<(Range<usize>, editor::SyntaxKind)> {
@@ -341,7 +341,7 @@ impl InlineEditPrompt {
                 }
             }
         };
-        let lines = rows.into_iter().take(PREVIEW_LINES).map(move |row| {
+        let lines = rows.iter().take(PREVIEW_LINES).cloned().map(move |row| {
             let spans = spans_of(&row);
             match row {
             DiffRow::Line { kind, text } => {

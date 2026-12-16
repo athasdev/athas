@@ -272,11 +272,11 @@ impl Agent {
         })
     }
 
-    /// Whether a session can run on `candidate`: Athas always, another once the user has given
-    /// it a key or an endpoint. The one the session is already on counts whatever it is.
     fn provider_usable(&self, candidate: &catalog::Provider, provider: &ProviderSettings) -> bool {
-        let selected = candidate.id == provider.provider_id;
-        selected
+        if !super::permitted(candidate.id, crate::intelligence::has_intelligence_access(), &ai_providers::connection_gate()) {
+            return false;
+        }
+        candidate.id == provider.provider_id
             || match candidate.id {
                 catalog::ATHAS => true,
                 catalog::CUSTOM => !provider.custom_base_url.trim().is_empty(),

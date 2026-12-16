@@ -359,15 +359,6 @@ impl KeybindingsEditor {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .px(px(12.))
-                    .text_size(typography::text_sm())
-                    .font_weight(typography::MEDIUM)
-                    .text_color(colors.muted_foreground)
-                    .child("Shortcuts"),
-            )
             .child(
                 div()
                     .flex()
@@ -379,13 +370,13 @@ impl KeybindingsEditor {
                     .px(px(12.))
                     .rounded(metrics::radius_lg())
                     .bg(colors.raised)
-                    .shadow(cx.theme().shadows.raised.clone())
+                    .border_1().border_color(colors.border)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child("Edit Keybindings"))
+                            .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child("Shortcuts"))
                             .when(count > 0, |this| {
                                 this.child(
                                     div()
@@ -396,7 +387,7 @@ impl KeybindingsEditor {
                             }),
                     )
                     .child(
-                        Button::new("keybindings-edit", "Edit")
+                        Button::new("keybindings-edit", "Manage Shortcuts")
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(|this, _, window, cx| this.set_editing(true, window, cx))),
                     ),
@@ -690,7 +681,7 @@ impl Render for KeybindingsEditor {
                     .min_h_0()
                     .rounded(metrics::radius_lg())
                     .bg(colors.raised)
-                    .shadow(theme.shadows.raised.clone())
+                    .border_1().border_color(colors.border)
                     .overflow_hidden()
                     .children(columns)
                     .child(body),

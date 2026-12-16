@@ -84,7 +84,7 @@ impl ExtensionStatus {
     }
 
     pub fn can_update_in_batch(&self) -> bool {
-        self.can_update() && !self.unverified && self.operation.is_none()
+        self.can_update() && !self.external && !self.unverified && self.operation.is_none()
     }
 }
 
@@ -121,6 +121,9 @@ impl Global for Extensions {}
 /// What the agent host knows of an agent's program.
 #[derive(Clone, Debug, Default)]
 pub struct AgentInstall {
+    pub check_notice: Option<String>,
+    pub needs_repair: bool,
+    pub rollback_version: Option<String>,
     pub installed: bool,
     /// Found on the machine rather than installed by this app, which does not remove it.
     pub external: bool,
@@ -168,6 +171,7 @@ pub const AGENT_ID_PREFIX: &str = "acp.";
 /// The one place that knows whether an agent is installed: the host that runs agents. An agent
 /// extension keeps no install record of its own, so the two cannot disagree; it asks here.
 pub struct AgentHost {
+    pub rollback: std::rc::Rc<dyn Fn(&str, &str, &mut App)>,
     pub refresh: std::rc::Rc<dyn Fn(&mut App)>,
     pub status: std::rc::Rc<dyn Fn(&str, &App) -> AgentInstall>,
     pub install: std::rc::Rc<dyn Fn(&str, &mut App)>,
@@ -1278,6 +1282,10 @@ mod tests {
         assert!(status.can_update());
         assert!(!status.can_update_in_batch());
         status.unverified = false;
+        status.external = true;
+        assert!(status.can_update());
+        assert!(!status.can_update_in_batch());
+        status.external = false;
         status.unavailable = Some("Unsupported".into());
         assert!(!status.can_update_in_batch());
         status.unavailable = None;
@@ -1495,6 +1503,7 @@ mod tests {
             set_agent_host(
                 AgentHost {
                     refresh: Rc::new(|_| {}),
+                    rollback: Rc::new(|_, _, _| {}),
                     status: Rc::new(move |agent, _| AgentInstall { installed: status.borrow().iter().any(|id| id == agent), ..AgentInstall::default() }),
                     install: Rc::new(move |agent, _| install.borrow_mut().push(agent.to_string())),
                     uninstall: Rc::new(move |agent, _| uninstall.borrow_mut().retain(|id| id != agent)),

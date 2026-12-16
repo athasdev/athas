@@ -35,6 +35,7 @@ pub fn ui_font() -> SharedString {
 }
 
 pub fn text_base() -> Pixels { px(ui_font_size()) }
+pub fn text_title() -> Pixels { px(ui_font_size() + 3.) }
 pub fn text_lg() -> Pixels { px(ui_font_size() + 2.) }
 pub fn text_sm() -> Pixels { px(ui_font_size() - 1.) }
 pub fn text_caption() -> Pixels { px(ui_font_size() - 2.) }

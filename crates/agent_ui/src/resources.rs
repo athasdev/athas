@@ -116,22 +116,19 @@ pub fn write<T>(_: &std::path::Path, _: &T, _: &T) -> Result<(), String> {
 pub(crate) struct LibraryDrag {
     owner: gpui::EntityId,
     change: Change,
+    parent: String,
     label: String,
+}
+
+impl LibraryDrag {
+    fn accepts(&self, owner: gpui::EntityId, target: &str) -> bool {
+        self.owner == owner && self.parent != target && !matches!(&self.change, Change::Rename(path) if under(target, path))
+    }
 }
 
 impl gpui::Render for LibraryDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = &cx.theme().colors;
-        div()
-            .px(metrics::space_md())
-            .py(metrics::space_sm())
-            .rounded(metrics::radius_md())
-            .bg(colors.overlay)
-            .border_1()
-            .border_color(colors.border)
-            .text_size(typography::text_sm())
-            .text_color(colors.foreground)
-            .child(self.label.clone())
+        ui::drag_preview(self.label.clone(), Some(IconName::Folder), cx)
     }
 }
 
@@ -453,7 +450,7 @@ pub trait Library: Sized + 'static {
 
     fn drop_into(&mut self, drag: &LibraryDrag, parent: &str, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if drag.owner != cx.entity_id() || self.editing() || self.tree().editor.is_some() {
+        if !drag.accepts(cx.entity_id(), parent) || self.editing() || self.tree().editor.is_some() {
             return;
         }
         let path = match &drag.change {
@@ -592,7 +589,10 @@ pub trait Library: Sized + 'static {
                 let (toggle, add, rename, remove) = (path.to_owned(), path.to_owned(), path.to_owned(), path.to_owned());
                 let idx = rows.len();
                 let target = path.to_owned();
-                let drag = LibraryDrag { owner: cx.entity_id(), change: Change::Rename(path.to_owned()), label: path.to_owned() };
+                let owner = cx.entity_id();
+                let check = target.clone();
+                let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent).to_owned();
+                let drag = LibraryDrag { owner, parent, change: Change::Rename(path.to_owned()), label: path.to_owned() };
                 let folder = ui::FolderRow::new(("library-folder", idx), path.rsplit('/').next().unwrap_or_default().to_owned(), open).count(count).on_toggle(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if filter {
@@ -612,7 +612,9 @@ pub trait Library: Sized + 'static {
                         .rounded(metrics::radius_md())
                         .when(!self.editing() && !filter && tree.editor.is_none(), |row| {
                             row.on_drag(drag, |data, _, _, cx| cx.new(|_| data.clone()))
-                                .drag_over::<LibraryDrag>(|style, _, _, cx| style.bg(cx.theme().colors.primary_soft))
+                                .drag_over::<LibraryDrag>(move |style, drag, _, cx| {
+                                    if drag.accepts(owner, &check) { style.bg(cx.theme().colors.primary_soft) } else { style }
+                                })
                                 .on_drop(cx.listener(move |this, drag: &LibraryDrag, _, cx| this.drop_into(drag, &target, cx)))
                         })
                         .pl(indent(depth - 1))
@@ -662,7 +664,7 @@ pub trait Library: Sized + 'static {
                         cx.stop_propagation();
                         this.menu(&menu_id, event.position, w, cx);
                     }));
-                let drag = LibraryDrag { owner: cx.entity_id(), change: Change::Move(item.id.clone()), label: item.title.clone() };
+                let drag = LibraryDrag { owner: cx.entity_id(), parent: path.to_owned(), change: Change::Move(item.id.clone()), label: item.title.clone() };
                 rows.push(
                     div()
                         .id(("library-drag", rows.len()))
@@ -673,10 +675,14 @@ pub trait Library: Sized + 'static {
                 );
             }
         }
-        if !filter && !self.editing() && !tree.folders.paths.is_empty() {
+        if !filter && !self.editing() && tree.editor.is_none() && !tree.folders.paths.is_empty() {
+            let owner = cx.entity_id();
             rows.push(
                 div()
                     .id("library-drop-root")
+                    .drag_over::<LibraryDrag>(move |style, drag, _, cx| {
+                        if drag.accepts(owner, "") { style.bg(cx.theme().colors.primary_soft) } else { style }
+                    })
                     .flex_1()
                     .min_h(metrics::control_md())
                     .on_drop(cx.listener(|this, drag: &LibraryDrag, _, cx| this.drop_into(drag, "", cx)))
@@ -688,7 +694,7 @@ pub trait Library: Sized + 'static {
                             .rounded(metrics::radius_md())
                             .text_size(typography::text_caption())
                             .child("Move to library root")
-                            .drag_over::<LibraryDrag>(|style, _, _, cx| style.visible().bg(cx.theme().colors.primary_soft)),
+                            .drag_over::<LibraryDrag>(move |style, drag, _, _| if drag.accepts(owner, "") { style.visible() } else { style }),
                     )
                     .into_any_element(),
             );

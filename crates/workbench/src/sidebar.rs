@@ -345,15 +345,6 @@ impl Workbench {
             _ if extension_view.is_some() && self.state.active_project().is_none() => self.render_project_tool(view, cx).into_any_element(),
             _ if let Some(extension_view) = &extension_view => self.render_extension_view(extension_view, cx),
             SidebarView::Agents => self.render_agents_view(window, cx).into_any_element(),
-            // Settings needs no project: the sidebar lists its pages and the centre tab shows
-            // the one picked.
-            SidebarView::Settings => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .children(self.settings_nav.clone())
-                .into_any_element(),
             tool => self.render_project_tool(tool, cx).into_any_element(),
         };
         div()
@@ -613,15 +604,6 @@ impl Workbench {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            // A row carried to the list's top or bottom edge scrolls it, so a folder off screen
-            // is still somewhere to drop.
-            .on_drag_move(cx.listener({
-                let scroll = scroll.clone();
-                move |this, event: &gpui::DragMoveEvent<crate::session_folders::DraggedSession>, _, cx| {
-                    this.scroll_sessions_for_drag(&scroll, event);
-                    cx.notify();
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
@@ -661,6 +643,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .child(ui::PanelHeader::new("Sessions").flush().more(header_more).trailing(header_actions))
+            .relative().child(ui::drag_scroll(&scroll, false))
             .child(ui::with_scrollbar_on(list, ui::Scrollbar::new("sessions-scrollbar", &scroll).flush(), ui::Plane::Page).flex_1())
     }
 

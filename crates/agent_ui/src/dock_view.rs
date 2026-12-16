@@ -1111,6 +1111,7 @@ impl Render for SessionDockView {
             change_rows.push(
                 file_row(name, (!folder.is_empty()).then_some(folder), Some(diff_stats(change.additions, change.deletions, false, cx)), cx)
                     .id(("side-change", index))
+                    .when(!failed, |row| row.on_drag(ui::DraggedEntry::file(&path), ui::DraggedEntry::preview))
                     .px(metrics::chrome_padding_inline())
                     .rounded(ui::metrics::radius_md())
                     .when(failed, |this| this.text_color(colors.destructive))

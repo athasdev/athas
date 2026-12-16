@@ -984,6 +984,7 @@ impl Render for TerminalView {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus_handle, cx)),
             )
             .on_drop(cx.listener(Self::drop_paths))
+            .on_drop(cx.listener(|this, drag: &ui::DraggedEntry, window, cx| this.drop_paths(&drag.external_paths(), window, cx)))
             .flex()
             .flex_1()
             .min_h_0()
@@ -993,6 +994,28 @@ impl Render for TerminalView {
             .pt(px(4.))
             .child(TerminalElement::new(cx.entity(), self.focus_handle.clone(), focused))
             .children(bell)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(cx.theme().colors.primary_soft)
+                    .invisible()
+                    .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
+                    .drag_over::<ui::DraggedEntry>(|style, _, _, _| style.visible())
+                    .child(
+                        div()
+                            .rounded(ui::metrics::radius_md())
+                            .px(ui::metrics::space_md())
+                            .py(ui::metrics::space_sm())
+                            .bg(cx.theme().colors.overlay)
+                            .text_color(cx.theme().colors.foreground)
+                            .text_size(typography::text_sm())
+                            .child("Drop to insert paths"),
+                    ),
+            )
             .children(find_bar)
             .children(tooltip)
             .children(self.context_menu.as_ref().map(|menu| menu.render()))

@@ -415,7 +415,14 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
 const FAILURE: &str = "Could not reach Athas sharing. Try again.";
 
 pub fn fetch_options(client: &Client, token: &str) -> Result<ShareOptions, ApiError> {
-    decode(client.authed(token, Method::Get, "/api/shares", None, FAILURE)?)
+    decode_options(client.authed(token, Method::Get, "/api/shares", None, FAILURE)?)
+}
+
+fn decode_options(mut value: Value) -> Result<ShareOptions, ApiError> {
+    if value.get("organizations").and_then(Value::as_object).is_some_and(|orgs| orgs.is_empty()) {
+        value["organizations"] = json!([]);
+    }
+    decode(value)
 }
 
 /// Reads one of the account's own snapshots, conversation and all.
@@ -472,6 +479,16 @@ mod tests {
     use telemetry::mock_server::{MockServer, Response};
 
     use super::*;
+
+    #[test]
+    fn empty_organization_object_does_not_block_session_preferences() {
+        let options = decode_options(json!({"organizations": {}, "items": []})).unwrap();
+        assert!(options.organizations.is_empty());
+        assert!(!options.sessions_enabled);
+        assert!(decode_options(json!({"organizations": [], "sessionsEnabled": true})).unwrap().sessions_enabled);
+        assert!(decode_options(json!({"organizations": {"unexpected": true}})).is_err());
+        assert!(decode_options(json!({"organizations": {}, "items": {}})).is_err());
+    }
 
     fn transcript() -> Transcript {
         Transcript {

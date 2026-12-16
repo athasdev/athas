@@ -1174,7 +1174,19 @@ impl DiffView {
                     .into_any_element(),
             );
         }
-        self.multibuffer.render_header(index, actions, open, cx)
+        let header = self.multibuffer.render_header(index, actions, open, cx);
+        if deleted { return header; }
+        if let Some(hash) = self.commit_hash() {
+            let title = crate::commit_file::title(hash, &file.path);
+            let id = crate::file_at_commit_id(Some(&self.root), hash, &file.path);
+            let drag = ui::DraggedResource::new(crate::FILE_AT_COMMIT_KIND, id, title.clone(), title, IconName::GitCommit);
+            return div().id(("diff-file-drag", index)).on_drag(drag, |drag, _, _, cx| drag.preview(cx)).child(header).into_any_element();
+        }
+        let path = if self.target.is_editable() { Some(self.root.join(&file.path)) } else { self.patch_file(index) };
+        let Some(path) = path else { return header };
+        div().id(("diff-file-drag", index))
+            .on_drag(ui::DraggedEntry::file(&path), ui::DraggedEntry::preview)
+            .child(header).into_any_element()
     }
 
     /// A hunk's actions, over the right end of its first changed row while the pointer is on

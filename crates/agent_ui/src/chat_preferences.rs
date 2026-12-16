@@ -264,7 +264,7 @@ impl SessionView {
         // another would have none of it. What it offers instead is the handover -- the same work
         // on another agent, in a session of its own (`crate::handoff`).
         let empty = self.transcript.entries.is_empty();
-        let agent_item = MenuItem::new("Agent").trailing_text(agent).submenu(self.agent_choice_entries(!empty, cx));
+        let agent_item = MenuItem::new(if empty { "Agent" } else { "Hand off" }).trailing_text(agent).submenu(self.agent_choice_entries(!empty, cx));
         let mut entries = vec![MenuEntry::Label("Session".into()), MenuEntry::Item(agent_item)];
         entries.extend(self.preferences_entries(cx));
         entries

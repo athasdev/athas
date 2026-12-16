@@ -203,7 +203,7 @@ impl MenuItem {
         self
     }
 
-    /// A one-colour SVG outside the Nucleo set, such as the mark an agent's extension ships.
+    /// A one-colour SVG outside the Athas set, such as the mark an agent's extension ships.
     /// It takes the icon's place and follows the row's text colour.
     pub fn icon_path(mut self, path: impl Into<SharedString>) -> Self {
         self.icon_path = Some(path.into());
