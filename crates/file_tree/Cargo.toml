@@ -12,6 +12,7 @@ path = "src/file_tree.rs"
 gpui.workspace = true
 anyhow.workspace = true
 theme.workspace = true
+bookmarks.workspace = true
 ui.workspace = true
 settings.workspace = true
 notifications.workspace = true

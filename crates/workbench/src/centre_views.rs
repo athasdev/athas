@@ -494,6 +494,7 @@ impl Workbench {
                     let root = project_root.clone();
                     if let Some(root) = root.clone() {
                         dap::BreakpointStore::global(cx).update(cx, |store, cx| store.load_project(&root, cx));
+                        bookmarks::BookmarkStore::global(cx).update(cx, |store, cx| store.load_project(&root, cx));
                     }
                     let editor = cx.new(|cx| {
                         let mut editor = match backend {

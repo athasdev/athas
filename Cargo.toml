@@ -69,6 +69,7 @@ ai_mcp = { path = "crates/ai_mcp" }
 ai_providers = { path = "crates/ai_providers" }
 ai_tools = { path = "crates/ai_tools" }
 athas_server = { path = "crates/athas_server" }
+bookmarks = { path = "crates/bookmarks" }
 browser = { path = "crates/browser" }
 browser_view = { path = "crates/browser_view" }
 claude_ide = { path = "crates/claude_ide" }

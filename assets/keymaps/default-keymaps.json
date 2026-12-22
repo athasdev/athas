@@ -510,6 +510,27 @@
   "source": "default"
  },
  {
+  "key": "cmd+alt+k",
+  "command": "editor.toggleBookmark",
+  "source": "default",
+  "when": "editorFocus"
+ },
+ {
+  "key": "cmd+alt+j",
+  "command": "bookmarks.previous",
+  "source": "default"
+ },
+ {
+  "key": "cmd+alt+;",
+  "command": "bookmarks.next",
+  "source": "default"
+ },
+ {
+  "key": "cmd+alt+shift+k",
+  "command": "bookmarks.show",
+  "source": "default"
+ },
+ {
   "key": "cmd+alt+n",
   "command": "workbench.agentLauncher",
   "source": "default"

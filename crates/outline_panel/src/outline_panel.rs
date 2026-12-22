@@ -5,6 +5,7 @@
 pub mod breadcrumbs;
 mod outline_picker;
 
+pub use lsp_client::{Symbol, symbol_at_line, symbols_from_response};
 pub use outline_picker::OutlinePickerDelegate;
 
 use std::{collections::HashSet, path::PathBuf, time::Duration};
@@ -12,7 +13,7 @@ use std::{collections::HashSet, path::PathBuf, time::Duration};
 use editor::{Editor, LspEvent};
 use ui::scale::px;
 use gpui::{Anchor, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, point, prelude::*,};
-use lsp_client::lsp::{self, DocumentSymbolResponse, SymbolKind};
+use lsp_client::lsp::{self, SymbolKind};
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, InputAppearance, MenuEntry, MenuItem, OpenMenu, PaneTitle, TextInput, TextInputEvent, pane_header, typography};
 
@@ -20,63 +21,6 @@ use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize
 #[derive(Clone, Debug, PartialEq)]
 pub enum OutlineEvent {
     OpenLocation { path: PathBuf, line: usize, column: usize },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Symbol {
-    pub name: String,
-    pub detail: Option<String>,
-    pub kind: SymbolKind,
-    /// The whole symbol, 0-based lines.
-    pub lines: (u32, u32),
-    /// Where its name is (0-based line and UTF-16 column).
-    pub selection: lsp::Position,
-    pub children: Vec<Symbol>,
-}
-
-/// Turns a server's answer into a tree. Flat answers nest by range containment.
-pub fn symbols_from_response(response: DocumentSymbolResponse) -> Vec<Symbol> {
-    match response {
-        DocumentSymbolResponse::Nested(symbols) => symbols.into_iter().map(nested).collect(),
-        DocumentSymbolResponse::Flat(mut symbols) => {
-            symbols.sort_by_key(|symbol| (symbol.location.range.start.line, std::cmp::Reverse(symbol.location.range.end.line)));
-            let mut roots: Vec<Symbol> = Vec::new();
-            for symbol in symbols {
-                let range = symbol.location.range;
-                let node = Symbol {
-                    name: symbol.name,
-                    detail: symbol.container_name,
-                    kind: symbol.kind,
-                    lines: (range.start.line, range.end.line),
-                    selection: range.start,
-                    children: Vec::new(),
-                };
-                insert_contained(&mut roots, node);
-            }
-            roots
-        }
-    }
-}
-
-fn nested(symbol: lsp::DocumentSymbol) -> Symbol {
-    let mut children: Vec<Symbol> = symbol.children.unwrap_or_default().into_iter().map(nested).collect();
-    children.sort_by_key(|child| child.lines.0);
-    Symbol {
-        name: symbol.name,
-        detail: symbol.detail,
-        kind: symbol.kind,
-        lines: (symbol.range.start.line, symbol.range.end.line),
-        selection: symbol.selection_range.start,
-        children,
-    }
-}
-
-fn insert_contained(siblings: &mut Vec<Symbol>, node: Symbol) {
-    if let Some(parent) = siblings.iter_mut().rev().find(|parent| parent.lines.0 <= node.lines.0 && node.lines.1 <= parent.lines.1 && parent.lines != node.lines) {
-        insert_contained(&mut parent.children, node);
-    } else {
-        siblings.push(node);
-    }
 }
 
 /// The symbol-kind groups of "Filter symbol kinds" (`OUTLINE_FILTER_OPTIONS`).
@@ -171,16 +115,6 @@ pub fn visible_rows(symbols: &[Symbol], collapsed: &HashSet<Vec<usize>>, filter:
     let mut rows = Vec::new();
     walk(symbols, 0, &[], collapsed, &filter.to_lowercase(), &mut rows);
     rows
-}
-
-/// The innermost symbol whose lines hold `line` (0-based), as a row path.
-pub fn symbol_at_line(symbols: &[Symbol], line: u32) -> Option<Vec<usize>> {
-    let (index, symbol) = symbols.iter().enumerate().rfind(|(_, symbol)| symbol.lines.0 <= line && line <= symbol.lines.1)?;
-    let mut path = vec![index];
-    if let Some(inner) = symbol_at_line(&symbol.children, line) {
-        path.extend(inner);
-    }
-    Some(path)
 }
 
 fn kind_icon(kind: SymbolKind) -> IconName {
@@ -322,16 +256,17 @@ impl OutlinePanel {
             if debounce {
                 cx.background_executor().timer(REFRESH_DELAY).await;
             }
-            let request = editor.update(cx, |editor, _| editor.request_document_symbols());
+            // Shared with the breadcrumbs and bookmarks: one request for the three of them.
+            let request = editor.update(cx, |editor, cx| editor.document_symbols(cx));
             let response = match request {
-                Some(request) => request.await.ok(),
+                Some(request) => request.await,
                 None => None,
             };
             this.update(cx, |panel, cx| {
                 panel.loading = false;
                 panel.supported = response.is_some();
                 if let Some(response) = response {
-                    panel.symbols = response.map(symbols_from_response).unwrap_or_default();
+                    panel.symbols = response.unwrap_or_default();
                     panel.invalidate_rows();
                 }
                 cx.notify();
@@ -647,7 +582,7 @@ impl Render for OutlinePanel {
 
 #[cfg(test)]
 mod tests {
-    use lsp_client::lsp::{Location, Position, Range, SymbolInformation, Url};
+    use lsp_client::lsp::{DocumentSymbolResponse, Location, Position, Range, SymbolInformation, Url};
 
     use super::*;
 
