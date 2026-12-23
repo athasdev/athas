@@ -515,8 +515,8 @@ pub(crate) fn call(workspace: &Workspace, method: &str, params: &Params) -> Resu
             let relative = string(params, "path")?;
             resolve_path(root, relative)?;
             let porcelain = match params.get("content").and_then(Value::as_str) {
-                Some(content) => git_input(root, &["blame", "--porcelain", "--contents", "-", "--", relative], content)?,
-                None => git_run(root, &["blame", "--porcelain", "--", relative])?,
+                Some(content) => git_input(root, &["blame", "--porcelain", "--no-textconv", "--contents", "-", "--", relative], content)?,
+                None => git_run(root, &["blame", "--porcelain", "--no-textconv", "--", relative])?,
             };
             Ok(json!({ "porcelain": porcelain }))
         }

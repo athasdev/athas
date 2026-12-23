@@ -2504,6 +2504,7 @@ dependencies = [
  "tree-sitter-yaml",
  "ui",
  "unicode-segmentation",
+ "version_control",
  "web-time",
  "workbench_api",
 ]
