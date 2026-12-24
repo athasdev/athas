@@ -954,7 +954,7 @@ impl SessionView {
                         crate::codex::resolve()
                             .is_none()
                             .then(|| (format!("{} is not installed", crate::codex::NAME), crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
-                    } else if let Some(provider) = crate::native_cli::Provider::for_agent(&id) {
+                    } else if let Some(provider) = crate::native_cli::Provider::for_stream_json(&id) {
                         let name = acp::agents::display_name(&id);
                         provider.resolve().is_none().then(|| (format!("{name} is not installed"), name, provider.hint()))
                     } else {
@@ -2520,7 +2520,7 @@ impl SessionView {
         cx: &mut AsyncApp,
     ) -> Result<Rc<RunningAgent>, StartFailure> {
         use acp::agents::Resolution;
-        if let Some(provider) = crate::native_cli::Provider::for_agent(agent_id) {
+        if let Some(provider) = crate::native_cli::Provider::for_stream_json(agent_id) {
             let name = acp::agents::display_name(agent_id);
             let program = cx.background_spawn(async move { provider.resolve() }).await.ok_or_else(|| StartFailure::NotInstalled {
                 title: format!("{name} is not installed"), name, hint: provider.hint(),
@@ -4405,7 +4405,7 @@ fn prompt_context(
         return (team, None);
     }
     #[cfg(not(target_family = "wasm"))]
-    if crate::native_cli::Provider::for_agent(&info.agent).is_some() {
+    if crate::native_cli::Provider::for_stream_json(&info.agent).is_some() {
         let context = team.into_iter().chain(active_line.map(|line| format!("Currently editing: {line}"))).collect::<Vec<_>>().join("\n");
         return ((!context.is_empty()).then_some(context), None);
     }

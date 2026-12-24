@@ -27,10 +27,9 @@ pub(crate) enum Provider {
 }
 
 impl Provider {
-    pub fn for_agent(id: &str) -> Option<Self> {
+    pub fn for_stream_json(id: &str) -> Option<Self> {
         match agents::catalog_id(id) {
             "claude-acp" => Some(Self::Claude),
-            "antigravity-acp" | "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
