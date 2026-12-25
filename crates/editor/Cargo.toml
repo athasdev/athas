@@ -20,6 +20,7 @@ settings.workspace = true
 workbench_api.workspace = true
 lsp_client.workspace = true
 dap.workspace = true
+bookmarks.workspace = true
 keymap.workspace = true
 notifications.workspace = true
 extensions.workspace = true

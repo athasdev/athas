@@ -73,6 +73,9 @@ pub(crate) fn register(cx: &mut App) {
     keymap::register(cx, "editor.deleteLine", DeleteLine);
     keymap::register(cx, "editor.toggleComment", ToggleComment);
     keymap::register(cx, "editor.foldAll", FoldAll);
+    keymap::register(cx, "editor.toggleBookmark", ToggleBookmark);
+    keymap::register(cx, "editor.bookmarkEnclosingSymbol", BookmarkEnclosingSymbol);
+    keymap::register(cx, "editor.clearBookmarks", ClearBookmarks);
     keymap::register(cx, "editor.unfoldAll", UnfoldAll);
     keymap::register(cx, "editor.foldLevel1", FoldLevel1);
     keymap::register(cx, "editor.foldLevel2", FoldLevel2);

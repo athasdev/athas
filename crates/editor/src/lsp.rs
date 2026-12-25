@@ -10,7 +10,10 @@ use std::{
     time::Duration,
 };
 
-use futures::future::{Either, select};
+use futures::{
+    FutureExt as _,
+    future::{Either, Shared, select},
+};
 use ui::scale::px;
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Global, Modifiers, Pixels, Point, Subscription, Task, Window,};
 use lsp_client::{
@@ -28,6 +31,10 @@ use crate::{
     document::Target,
     history::EditKind,
 };
+
+/// A request for a file's symbols, shared by everyone waiting on it: `None` when it failed,
+/// `Some(None)` when the server has none for the file.
+pub type SharedSymbols = Shared<Task<Option<Option<Vec<lsp_client::Symbol>>>>>;
 
 /// What an editor asks of the workbench: places to open and lists to show.
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +204,8 @@ pub(crate) struct LspState {
     mouse_position: Option<Point<Pixels>>,
     link_fallback: Option<crate::document_links::LinkTarget>,
     pub(crate) request_task: Option<Task<()>>,
+    /// The file's symbols for one buffer version, fetched once and shared by whoever asks.
+    symbols: Option<(usize, SharedSymbols)>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -236,7 +245,26 @@ impl Editor {
         self.lsp.diagnostics.iter().map(|diagnostic| (diagnostic.severity, buffer.line_of(diagnostic.range.start) + 1, diagnostic.message.clone())).collect()
     }
 
-    /// Asks the server for the file's symbols, for the outline.
+    /// The file's symbols, asked of the server once per version of the text and shared: the
+    /// breadcrumbs, the outline and bookmarks all wait on the same request rather than each
+    /// sending one. `None` when the file has no server that lists symbols.
+    pub fn document_symbols(&mut self, cx: &mut Context<Self>) -> Option<SharedSymbols> {
+        let version = self.document.buffer.version();
+        if let Some((fetched_for, symbols)) = &self.lsp.symbols
+            && *fetched_for == version
+            // A request that failed is sent again.
+            && !matches!(symbols.peek(), Some(None))
+        {
+            return Some(symbols.clone());
+        }
+        let request = self.request_document_symbols()?;
+        let symbols = cx.spawn(async move |_, _| request.await.ok().map(|response| response.map(lsp_client::symbols_from_response))).shared();
+        self.lsp.symbols = Some((version, symbols.clone()));
+        Some(symbols)
+    }
+
+    /// Asks the server for the file's symbols. Prefer [`Self::document_symbols`], which shares
+    /// one request among everyone asking.
     pub fn request_document_symbols(&self) -> Option<impl Future<Output = anyhow::Result<Option<lsp::DocumentSymbolResponse>>> + use<>> {
         let document = self.lsp.document.as_ref()?;
         let server = document.server();
@@ -253,6 +281,7 @@ impl Editor {
     /// Opens the file in its language server, once it loaded (and again after a reload).
     pub(crate) fn attach_lsp(&mut self, cx: &mut Context<Self>) {
         self.lsp.document = None;
+        self.lsp.symbols = None;
         self.lsp.diagnostics.clear();
         self.lsp.diagnostics_generation = None;
         self.lsp.inlay_hints.clear();
@@ -365,7 +394,10 @@ impl Editor {
         self.fetch_code_lens(false, cx);
         self.fetch_semantic_tokens(false, cx);
         self.schedule_lsp_folds(false, cx);
+        // Symbols asked for before the server was ready may be partial.
+        self.lsp.symbols = None;
         cx.emit(LspEvent::SymbolsChanged);
+        self.resolve_bookmarks(cx);
         self.run_demo(cx);
     }
 
@@ -486,6 +518,7 @@ impl Editor {
             self.request_signature_help(None, cx);
         }
         cx.emit(LspEvent::SymbolsChanged);
+        self.resolve_bookmarks(cx);
     }
 
     /// Closes hover, menus and signature help. Returns whether anything was open.

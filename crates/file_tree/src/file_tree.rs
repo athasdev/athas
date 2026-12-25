@@ -496,6 +496,11 @@ pub struct FileTree {
     /// workspace.
     _watcher: Subscription,
     _settings_subscription: Option<Subscription>,
+    /// Files bookmarked whole, for the mark on their rows: kept from the bookmark store's
+    /// events, so drawing a row does not look through the store.
+    bookmarked_files: HashSet<PathBuf>,
+    /// Redraws when a file is bookmarked or unbookmarked, and only then.
+    _bookmarks: Subscription,
 }
 
 impl EventEmitter<FileTreeEvent> for FileTree {}
@@ -533,6 +538,23 @@ impl FileTree {
                 }
             })
         });
+        let bookmark_store = bookmarks::BookmarkStore::global(cx);
+        let bookmarked_files: HashSet<PathBuf> = bookmark_store
+            .read(cx)
+            .files()
+            .filter(|(_, marks)| marks.iter().any(|mark| mark.target == bookmarks::BookmarkTarget::File))
+            .map(|(path, _)| path.to_path_buf())
+            .collect();
+        // A line moving in an editor changes the store too; the tree redraws only when a file's
+        // own bookmark comes or goes.
+        let bookmarks_subscription = cx.subscribe(&bookmark_store, |tree, store, event: &bookmarks::BookmarkStoreEvent, cx| {
+            let bookmarks::BookmarkStoreEvent::Changed { path } = event;
+            let bookmarked = store.read(cx).is_file_bookmarked(path);
+            let changed = if bookmarked { tree.bookmarked_files.insert(path.clone()) } else { tree.bookmarked_files.remove(path) };
+            if changed {
+                cx.notify();
+            }
+        });
         let mut tree = Self {
             model: TreeModel::new(root.clone()),
             gitignore: GitignoreRules::new(root.clone()),
@@ -565,6 +587,8 @@ impl FileTree {
             scroll_handle: UniformListScrollHandle::new(),
             _watcher: watching,
             _settings_subscription: settings_subscription,
+            bookmarked_files,
+            _bookmarks: bookmarks_subscription,
         };
         tree.load_dirs(vec![tree.root.clone()], cx);
         tree
@@ -1370,6 +1394,18 @@ impl FileTree {
             entries.push(item("Duplicate", IconName::FileText, Box::new(move |tree, _, cx| tree.duplicate(file.clone(), cx))).into());
             let file = path.clone();
             entries.push(item("Local History", IconName::History, Box::new(move |_, _, cx| cx.emit(FileTreeEvent::ShowLocalHistory(file.clone())))).into());
+            if !path.to_string_lossy().starts_with("remote://") {
+                let label = if bookmarks::BookmarkStore::global(cx).read(cx).is_file_bookmarked(&path) { "Remove Bookmark" } else { "Bookmark" };
+                let file = path.clone();
+                entries.push(
+                    item(label, IconName::Bookmark, Box::new(move |_, _, cx| {
+                        bookmarks::BookmarkStore::global(cx).update(cx, |store, cx| {
+                            store.toggle_file(&file, cx);
+                        });
+                    }))
+                    .into(),
+                );
+            }
             let file_name = display_name(&path);
             if env_template::is_env_file_name(&file_name) && !path.to_string_lossy().starts_with("remote://") {
                 entries.push(MenuEntry::Separator);
@@ -2144,7 +2180,8 @@ impl FileTree {
                 let is_highlighted = !row.draft
                     && if self.multi.is_empty() { highlighted.as_ref() == Some(&row.path) } else { self.multi.contains(&row.path) };
                 let has_ring = is_highlighted && focused && self.keyboard_navigation;
-                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, cx))
+                let is_bookmarked = !row.is_dir && self.bookmarked_files.contains(&row.path);
+                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, is_bookmarked, cx))
             })
             .collect()
     }
@@ -2158,6 +2195,7 @@ impl FileTree {
         next_depth: usize,
         highlighted: bool,
         has_ring: bool,
+        bookmarked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -2285,12 +2323,13 @@ impl FileTree {
             .children(arrow)
             .children(icon)
             .child(label)
+            .when(bookmarked, |this| this.child(Icon::new(IconName::Bookmark).size(IconSize::XSmall).color(colors.primary)))
             .children(directory_size);
 
         let mut element = div()
             .id(("file-tree-row", index))
             .role(gpui::Role::TreeItem)
-            .aria_label(row.label.clone())
+            .aria_label(if bookmarked { format!("{}, bookmarked", row.label).into() } else { row.label.clone() })
             .aria_selected(highlighted)
             .aria_level(row.depth + 1)
             .when(row.is_dir, |this| this.aria_expanded(row.expanded))

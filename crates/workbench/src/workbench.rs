@@ -20,6 +20,8 @@ mod extension_contributions;
 mod menu_model;
 mod menus;
 mod agent_commands;
+mod bookmark_commands;
+mod bookmark_picker;
 mod more_commands;
 mod navigation;
 mod dock;
@@ -276,6 +278,7 @@ pub fn init(cx: &mut App) {
         }
     });
     more_commands::register(cx);
+    bookmark_commands::register(cx);
     agent_commands::register(cx);
     git_commands::register(cx);
     // One account lookup for every avatar in the app: commits, the team, GitHub and the activity
@@ -1065,10 +1068,12 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 FileTreeEvent::Moved { from, to } => {
+                    this.relocate_bookmarks(from, to, cx);
                     let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
                     this.update_state(cx, |state| state.relocate_paths(&from, &to));
                 }
                 FileTreeEvent::Deleted(paths) => {
+                    this.mark_bookmarks_missing(paths, cx);
                     this.update_state(cx, |state| {
                         for path in paths {
                             state.close_paths_under(&path.to_string_lossy());
@@ -3139,6 +3144,7 @@ impl Render for Workbench {
             .key_context(keymap::when::WORKBENCH_CONTEXT)
             .track_focus(&self.focus_handle)
             .map(|this| more_commands::handlers(this, cx))
+            .map(|this| bookmark_commands::handlers(this, cx))
             .map(|this| agent_commands::handlers(this, cx))
             .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), cx))
             .on_action(cx.listener(Self::toggle_sidebar))

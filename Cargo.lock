@@ -1094,6 +1094,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bookmarks"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "gpui-pre",
+ "paths",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2549,6 +2561,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "bookmarks",
  "dap",
  "extensions",
  "futures",
@@ -3015,6 +3028,7 @@ name = "file_tree"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bookmarks",
  "extensions",
  "futures",
  "gpui-pre",
@@ -11718,6 +11732,7 @@ dependencies = [
  "agent_ui",
  "ai_providers",
  "anyhow",
+ "bookmarks",
  "browser_view",
  "claude_ide",
  "collaboration",
