@@ -91,7 +91,7 @@ pub fn remember(connection: &CodexConnection) {
 /// `codex --version`, trimmed.
 #[cfg(not(target_family = "wasm"))]
 pub fn read_version(binary: &Path) -> Option<String> {
-    let output = crate::background_command(binary).arg("--version").output().ok()?;
+    let output = crate::agent_registry::process::output(crate::background_command(binary).arg("--version"), std::time::Duration::from_secs(8)).ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|version| !version.is_empty())
 }
 
@@ -211,6 +211,20 @@ pub async fn list_skills(cwd: PathBuf, executor: gpui::BackgroundExecutor) -> Ve
         .await
         .map(|skills| super::normalize_skills(&skills).0)
         .unwrap_or_default()
+}
+
+/// `account/rateLimits/read` for a ChatGPT sign-in; `None` when Codex is missing, signed out or
+/// signed in with an API key (which has no subscription windows).
+#[cfg(not(target_family = "wasm"))]
+pub async fn rate_limits(executor: gpui::BackgroundExecutor) -> Option<Value> {
+    let binary = super::resolve()?;
+    let cwd = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    let (server, account) = AppServer::start(binary, &cwd, &executor).await.ok()?;
+    let kind = account.get("account").and_then(|account| account.get("type")).and_then(Value::as_str);
+    if kind != Some("chatgpt") {
+        return None;
+    }
+    server.request("account/rateLimits/read", json!({})).await.ok()
 }
 
 /// Sign in: starts the ChatGPT login and returns the page to open.

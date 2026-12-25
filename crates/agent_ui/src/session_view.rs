@@ -205,10 +205,14 @@ pub struct SessionView {
     pub(crate) transcript: Transcript,
     pub(crate) list: ListState,
     pub(crate) agent: AgentState,
+    generation: u64,
+    startup: Option<futures::future::AbortHandle>,
+    agent_revision: u64,
+    restart_pending: bool,
     pub(crate) turn: Option<Task<()>>,
     /// The transcript index of the user message whose turn runs (or ran last): agent writes go
     /// into its checkpoint.
-    current_turn: Option<usize>,
+    pub(crate) current_turn: Option<usize>,
     /// When the running turn's prompt went out, for the waiting marker until the agent answers.
     pub(crate) turn_started_at: Option<web_time::Instant>,
     /// What the running turn changed of the session's state (mode, options, title, commands),
@@ -241,6 +245,7 @@ pub struct SessionView {
     /// Redraws running steps' elapsed time once a second.
     elapsed_tick: Option<Task<()>>,
     pub(crate) plan_collapsed: bool,
+    pub(crate) activity_runs: RefCell<crate::tool_groups::ActivityRuns>,
     /// Parsed Markdown of agent messages, by entry, with the text length it was parsed at.
     markdown: RefCell<HashMap<usize, (usize, Rc<Vec<Block>>)>>,
     /// Text the user has selected across the transcript with the mouse.
@@ -255,7 +260,7 @@ pub struct SessionView {
     pub(crate) drawn_runs: RefCell<crate::selection::DrawnRuns>,
     /// Decoded thumbnails of the images sent with prompts, by their base64 data.
     pub(crate) thumbnails: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
-    pub(crate) usage_button: Option<Box<dyn Fn(&mut App) -> ui::Button>>,
+    pub(crate) usage_button: Option<Box<dyn Fn(&str, &mut App) -> ui::Button>>,
     pub(crate) open_menu: Option<OpenMenu>,
     /// The sandbox itself, made as soon as one is chosen. The session's, not the host's: it is
     /// started and filled before any agent exists, and handed to the host when one does.
@@ -283,6 +288,7 @@ pub struct SessionView {
     pub(crate) completion: Option<Completion>,
     /// What goes along with the next prompt.
     pub(crate) attachments: Vec<Attachment>,
+    pub(crate) pending_images: Option<std::collections::VecDeque<crate::image_attachments::Source>>,
     pub(crate) open_attachment_group: Option<crate::attachment_groups::Kind>,
     /// Prompts sent while a turn runs, sent in order when it ends.
     pub(crate) queue: Vec<Queued>,
@@ -312,7 +318,6 @@ pub struct SessionView {
     pub(crate) codex_models_read: Option<web_time::Instant>,
     /// The Codex catalog the models and skills above were read from (`codex::catalog_generation`).
     pub(crate) codex_catalog: u64,
-    pub(crate) codex_update_checked: Option<web_time::Instant>,
     pub(crate) codex_models_error: Option<String>,
     pub(crate) refreshing_codex_models: Option<Task<()>>,
     pub(crate) loading_sessions: Option<Task<()>>,
@@ -322,6 +327,8 @@ pub struct SessionView {
     pub(crate) loading_github: Option<Task<()>>,
     store_dir: Option<PathBuf>,
     save_task: Option<Task<()>>,
+    opened_at: u64,
+    pending_save: Option<u64>,
     status: SessionStatus,
     /// What the session's row shows: `status` with its branch's pull request laid over it.
     shown_status: SessionStatus,
@@ -365,7 +372,7 @@ pub struct SessionView {
     /// Queued prompts wait for the connection to come back; this checks for it.
     offline_hold: Option<Task<()>>,
     /// The prompt whose turn failed because the connection dropped, to send again.
-    pub(crate) offline_prompt: Option<String>,
+    pub(crate) offline_prompt: Option<usize>,
     /// Turn errors that came while the computer was offline (`isBrowserOffline` at failure),
     /// by entry index and text: they read "Offline" rather than a connection failure.
     pub(crate) offline_errors: HashSet<(usize, String)>,
@@ -580,19 +587,36 @@ impl SessionView {
         let composer = cx.new(Composer::new);
         let review_events = crate::review::events(cx);
         let registry = crate::agent_registry::AgentRegistry::global(cx);
+        let mut scan = registry.read(cx).scan;
         let subscriptions = vec![
-            cx.observe(&registry, |this: &mut Self, registry, cx| {
-                let (known, installed) = {
+            cx.observe(&registry, move |this: &mut Self, registry, cx| {
+                let rescanned = scan != registry.read(cx).scan;
+                scan = registry.read(cx).scan;
+                let (known, installed, revision, updating) = {
                     let registry = registry.read(cx);
-                    let id = acp::agents::catalog_id(&this.info.agent);
-                    (registry.agent(id).is_some() && !registry.is_loading(), registry.state(id).is_installed())
+                    let id = crate::canonical_agent(&this.info.agent);
+                    (registry.agent(id).is_some() && !registry.is_loading(), registry.state(id).is_installed(), registry.revision(id), registry.operation(id).is_some())
                 };
+                if updating {
+                    cx.notify();
+                    return;
+                }
+                if revision != this.agent_revision && matches!(this.agent, AgentState::Ready(_) | AgentState::Starting) {
+                    this.restart_pending = true;
+                    if !this.is_running() && !this.replaying {
+                        this.use_updated_agent(cx);
+                    }
+                }
                 // An agent that was missing may be installed now: the next prompt starts it.
                 if let AgentState::NotInstalled { .. } = this.agent
                     && installed
                 {
-                    this.agent = AgentState::Stopped;
-                } else if known && !installed {
+                    if revision != this.agent_revision || rescanned {
+                        this.agent_revision = revision;
+                        this.agent = AgentState::Stopped;
+                        this.check_installed(cx);
+                    }
+                } else if rescanned && known && !installed {
                     this.check_installed(cx);
                 }
                 cx.notify();
@@ -725,6 +749,10 @@ impl SessionView {
             transcript,
             list,
             agent: AgentState::Stopped,
+            generation: 0,
+            startup: None,
+            agent_revision: 0,
+            restart_pending: false,
             turn: None,
             current_turn: None,
             turn_started_at: None,
@@ -784,6 +812,7 @@ impl SessionView {
             collapsed: HashSet::new(),
             elapsed_tick: None,
             plan_collapsed: false,
+            activity_runs: RefCell::default(),
             markdown: RefCell::default(),
             text_selection: None,
             image_preview: None,
@@ -811,6 +840,7 @@ impl SessionView {
             completion: None,
             open_attachment_group: if open_attachments { crate::attachment_groups::groups(&attachments).first().map(|group| group.kind) } else { None },
             attachments,
+            pending_images: None,
             queue,
             queued_edit: None,
             queue_held_for_edit: false,
@@ -832,12 +862,13 @@ impl SessionView {
             codex_skills: None,
             loading_codex_skills: None,
             codex_models_read: None,
-            codex_update_checked: None,
             codex_catalog: crate::codex::catalog_generation(),
             codex_models_error: None,
             refreshing_codex_models: None,
             store_dir,
             save_task: None,
+            opened_at: persistence::next_save(),
+            pending_save: None,
             status: SessionStatus::Idle,
             shown_status: SessionStatus::Idle,
             pull_request: None,
@@ -894,6 +925,7 @@ impl SessionView {
             }
             let found = crate::message_search::matches(&this.transcript.entries, &query);
             if let Some(search) = &mut this.message_search {
+                search.query = query.trim().to_lowercase();
                 search.matches = found;
             }
         }
@@ -906,13 +938,14 @@ impl SessionView {
     }
 
     /// Finds out now, without starting it, whether the agent is installed. A chat not begun yet
-    /// moves to Athas Agent, which always runs; one with a conversation says what is missing.
+    /// moves to another available agent; one with a conversation says what is missing.
     #[cfg(not(target_family = "wasm"))]
     fn check_installed(&mut self, cx: &mut Context<Self>) {
         if self.store_dir.is_none() || self.history_error.is_some() || builtin::is_builtin(&self.info.agent) || !self.can_lose_agent() {
             return;
         }
         let agent_id = self.info.agent.clone();
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let id = agent_id.clone();
             let missing = cx
@@ -921,7 +954,7 @@ impl SessionView {
                         crate::codex::resolve()
                             .is_none()
                             .then(|| (format!("{} is not installed", crate::codex::NAME), crate::codex::NAME.to_string(), crate::codex::INSTALL_HINT.to_string()))
-                    } else if let Some(provider) = crate::native_cli::Provider::for_agent(&id) {
+                    } else if let Some(provider) = crate::native_cli::Provider::for_stream_json(&id) {
                         let name = acp::agents::display_name(&id);
                         provider.resolve().is_none().then(|| (format!("{name} is not installed"), name, provider.hint()))
                     } else {
@@ -941,7 +974,7 @@ impl SessionView {
                 // A chat not begun starts its agent now, so a sign-in it needs is asked for
                 // before the first prompt is typed rather than after it is sent.
                 this.update(cx, |this, cx| {
-                    if this.info.agent == agent_id && this.is_new_session() && !this.is_running() && this.auth_choices.is_none() {
+                    if this.generation == generation && this.info.agent == agent_id && this.is_new_session() && !this.is_running() && this.auth_choices.is_none() {
                         this.warm_up(cx);
                     }
                 })
@@ -949,15 +982,12 @@ impl SessionView {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.info.agent != agent_id || !this.can_lose_agent() {
+                if this.generation != generation || this.info.agent != agent_id || !this.can_lose_agent() {
                     return;
                 }
-                if this.is_new_session() {
-                    this.set_agent(builtin::AGENT_ID.to_string(), cx);
-                } else {
-                    this.agent = AgentState::NotInstalled { name, title, hint };
-                    cx.notify();
-                }
+                this.agent_revision = crate::agent_registry::AgentRegistry::global(cx).read(cx).revision(crate::canonical_agent(&agent_id));
+                this.agent = AgentState::NotInstalled { name, title, hint };
+                cx.notify();
             })
             .ok();
         })
@@ -991,7 +1021,7 @@ impl SessionView {
         };
     }
 
-    pub fn set_usage_button(&mut self, render: impl Fn(&mut App) -> ui::Button + 'static) {
+    pub fn set_usage_button(&mut self, render: impl Fn(&str, &mut App) -> ui::Button + 'static) {
         self.usage_button = Some(Box::new(render));
     }
 
@@ -1060,6 +1090,32 @@ impl SessionView {
         }
     }
 
+    fn reset_connection(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(startup) = self.startup.take() {
+            startup.abort();
+        }
+        self.agent = AgentState::Stopped;
+        self.restart_pending = false;
+    }
+
+    fn use_updated_agent(&mut self, cx: &mut Context<Self>) {
+        if !self.restart_pending || self.is_running() || self.replaying { return; }
+        self.drop_agent_for_sign_in(cx);
+        if self.restart_pending { self.reset_connection(); }
+        self.codex_models_read = None;
+        self.warm_up(cx);
+    }
+
+    pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() { return; }
+        self.drop_agent_for_sign_in(cx);
+        if !matches!(self.agent, AgentState::Stopped) { self.reset_connection(); }
+        self.agent_disconnected = None;
+        self.warm_up(cx);
+        cx.notify();
+    }
+
     /// Restarts the agent (`restartAgent`): the process this session shares is stopped for every
     /// session on it, this one starts it again with a new session, and the others join the new
     /// process with their next prompt, loading their own sessions.
@@ -1098,7 +1154,7 @@ impl SessionView {
             self.finish_turn(None, cx);
         }
         self.agent_disconnected = None;
-        self.agent = AgentState::Stopped;
+        self.reset_connection();
         // A new agent session, as `setChatAcpSessionId(chatId, null)`: the old one may be what broke.
         if new_session {
             self.transcript.agent_session_id = None;
@@ -1151,14 +1207,17 @@ impl SessionView {
         if let AgentState::Ready(agent) = &self.agent
             && let Some(shared) = &agent.shared
         {
-            cx.default_global::<SharedAgents>().0.remove(&shared.key);
+            let agents = &mut cx.default_global::<SharedAgents>().0;
+            if agents.get(&shared.key).is_some_and(|entry| entry.ptr_eq(&Rc::downgrade(shared))) {
+                agents.remove(&shared.key);
+            }
         }
         if matches!(self.agent, AgentState::Ready(_)) {
-            self.stop(cx);
+            if self.is_running() { self.stop(cx); }
             if self.turn.take().is_some() {
                 self.finish_turn(None, cx);
             }
-            self.agent = AgentState::Stopped;
+            self.reset_connection();
         }
     }
 
@@ -1181,25 +1240,10 @@ impl SessionView {
         if self.is_new_session() {
             self.transcript.agent_session_id = None;
         }
-        let restoring = self.replaying;
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
-            if !restoring {
-                Self::ensure_agent(&this, cx).await;
-                return;
-            }
-            let timeout = cx.background_executor().timer(Duration::from_secs(45));
-            let timed_out = matches!(futures::future::select(Box::pin(Self::ensure_agent(&this, cx)), timeout).await, futures::future::Either::Right(_));
-            if timed_out {
-                this.update(cx, |this, cx| {
-                    this.agent = AgentState::Stopped;
-                    this.replaying = false;
-                    if this.transcript.entries.is_empty() {
-                        this.history_error = Some(format!("{} didn’t respond within 45 seconds. Check the connection and retry.", this.agent_name()));
-                        this.set_status(SessionStatus::Failed, cx);
-                    }
-                    cx.notify();
-                }).ok();
-            }
+            if !this.read_with(cx, |this, _| this.generation == generation).unwrap_or(false) { return; }
+            Self::ensure_agent(&this, cx).await;
         })
         .detach();
     }
@@ -1251,6 +1295,16 @@ impl SessionView {
         cx.notify();
     }
 
+    fn discard_replay(&mut self) {
+        self.transcript.entries.clear();
+        self.list.reset(0);
+        self.markdown.borrow_mut().clear();
+        self.drawn_runs.borrow_mut().clear();
+        self.activity_runs.take();
+        self.message_search = None;
+        self.text_selection = None;
+    }
+
     pub(crate) fn retry_history(&mut self, cx: &mut Context<Self>) {
         if self.replaying || self.history_error.is_none() {
             return;
@@ -1274,7 +1328,7 @@ impl SessionView {
                 _ => {}
             }
         }
-        self.agent = AgentState::Stopped;
+        self.reset_connection();
         self.restore_history(None, cx);
     }
 
@@ -1282,8 +1336,17 @@ impl SessionView {
     pub(crate) fn edit_prompt(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Entry::User(message)) = self.transcript.entries.get(index) else { return };
         let text = message.text.clone();
+        let restored = message.retry_attachments();
+        let missing = restored.len() < message.attachments.len();
+        for item in restored {
+            if !self.attachments.contains(&item) { self.attachments.push(item); }
+        }
         self.editing_prompt = Some(index);
-        self.input_notice = Some("Editing a sent prompt: sending it replaces that turn and the replies after it.".into());
+        self.input_notice = Some(if missing {
+            "Reattach missing context before sending. This replaces the edited turn and later replies."
+        } else {
+            "Sending this edit replaces the original message and later replies."
+        }.into());
         self.composer.update(cx, |composer, cx| {
             composer.set_text(text, cx);
             composer.focus(window, cx);
@@ -1292,10 +1355,15 @@ impl SessionView {
     }
 
     /// Drops the edited prompt's turn and everything after it, before the edit goes out.
-    fn take_edited_turn(&mut self) {
-        let Some(index) = self.submitting_edit.take() else { return };
+    fn take_edited_turn(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.transcript.entries.len() && !self.is_running() {
+            self.close_agent_session(cx);
+            self.reset_connection();
+            for item in &mut self.queue { item.edit = item.edit.filter(|turn| *turn < index); }
             self.transcript.entries.truncate(index);
+            self.transcript.detach_history();
+            self.activity_runs.take();
+            self.message_search = None;
             self.markdown.borrow_mut().retain(|entry, _| *entry < index);
             self.drawn_runs.borrow_mut().retain(|entry, _| *entry < index);
             self.text_selection = None;
@@ -1328,12 +1396,36 @@ impl SessionView {
 
     pub(crate) fn agent_name(&self) -> String {
         if builtin::is_builtin(&self.info.agent) {
-            return builtin::NAME.to_string();
+            let local = self.transcript.config_options.iter().any(|option| option.id == "model" && option.current.starts_with("local::"));
+            return if local { "Local".to_string() } else { builtin::NAME.to_string() };
         }
         if crate::codex::is_codex(&self.info.agent) {
             return crate::codex::NAME.to_string();
         }
         acp::agents::display_name(&self.info.agent)
+    }
+
+    /// The downloaded model a built-in session runs, by its name and its family's mark ("Gemma
+    /// 3 1B" and Gemma's): what the chip and the session's tab show in place of the agent's.
+    /// Read from the model setting, which holds the pick before the agent has started too.
+    pub fn local_model_choice(&self) -> Option<(String, &'static str)> {
+        if !builtin::is_builtin(&self.info.agent) {
+            return None;
+        }
+        let current = &self.transcript.config_options.iter().find(|option| option.id == "model")?.current;
+        let id = current.strip_prefix("local::")?;
+        // Drawn every frame (the chip and every tab of the session), so the folder is read once
+        // per model rather than per frame.
+        thread_local!(static NAMES: std::cell::RefCell<std::collections::HashMap<String, Option<(String, &'static str)>>> = Default::default());
+        if let Some(found) = NAMES.with(|names| names.borrow().get(id).cloned()) {
+            return found;
+        }
+        let found = ai_providers::local::downloaded_models()
+            .into_iter()
+            .find(|(model, _)| model == id)
+            .map(|(_, name)| { let icon = extensions::local_models::brand_icon(&name, "").unwrap_or("icons/laptop.svg"); (name, icon) });
+        NAMES.with(|names| names.borrow_mut().insert(id.to_string(), found.clone()));
+        found
     }
 
     pub(crate) fn update_placeholder(&mut self, cx: &mut Context<Self>) {
@@ -1418,7 +1510,7 @@ impl SessionView {
     /// Sends what the composer holds, or queues it while a turn runs. With nothing typed, Enter
     /// sends the next queued prompt.
     pub(crate) fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.input_blocked().is_some() {
+        if self.pending_images.is_some() || self.input_blocked().is_some() {
             return;
         }
         let text = self.composer.read(cx).sent_text().trim().to_string();
@@ -1465,7 +1557,9 @@ impl SessionView {
         self.tab_watch = None;
         self.input_notice = None;
         if self.is_running() {
-            self.queue.push(Queued::new(text, attachments));
+            let mut queued = Queued::new(text, attachments);
+            queued.edit = self.editing_prompt.take();
+            self.queue.push(queued);
             if onboarding::contextual_tips::claim_contextual_tip(onboarding::contextual_tips::ContextualTip::AgentQueueControls) {
                 let description = "It sends when this turn ends. Edit, reorder, or send it now from the queue above.";
                 notifications::notify(cx, notifications::NotificationKind::Info, notifications::NotificationCategory::Agent, "Message queued", Some(description.into()), None);
@@ -1473,7 +1567,7 @@ impl SessionView {
             cx.notify();
             return;
         }
-        if !builtin::is_builtin(&self.info.agent)
+        if self.editing_prompt.is_none() && !builtin::is_builtin(&self.info.agent)
             && attachments.is_empty()
             && let Some(command) = crate::user_command::direct_terminal_intent(&text)
         {
@@ -1483,12 +1577,14 @@ impl SessionView {
             workbench_api::run_in_terminal(cx, command.clone(), self.info.cwd.clone());
             self.transcript.entries.push(Entry::Agent(crate::thread::AgentMessage { message_id: None, text: format!("Opened terminal and ran `{command}`."), ..Default::default() }));
             self.entries_added(self.transcript.entries.len() - 1, cx);
-            self.save_now();
+            self.flush_save(cx);
             cx.notify();
             return;
         }
         if self.is_offline(cx) {
-            self.queue.push(Queued::new(text, attachments));
+            let mut queued = Queued::new(text, attachments);
+            queued.edit = self.editing_prompt.take();
+            self.queue.push(queued);
             self.hold_queue_offline(cx);
             let description = "The message is queued and sends when the connection is back.";
             notifications::notify(cx, notifications::NotificationKind::Info, notifications::NotificationCategory::Agent, "You're offline", Some(description.into()), None);
@@ -1517,7 +1613,7 @@ impl SessionView {
         }
         if builtin::is_builtin(&self.info.agent) && cx.try_global::<settings::SettingsStore>().is_some() {
             let provider = builtin::session_provider(crate::intelligence::task_provider(settings::get(cx), "agent"), &self.transcript);
-            if provider.provider_id == "ollama" {
+            if provider.provider_id == "ollama" || provider.provider_id == ai_providers::catalog::LOCAL {
                 return false;
             }
         }
@@ -1549,6 +1645,12 @@ impl SessionView {
     }
 
     pub(crate) fn send_queued(&mut self, queued: Queued, cx: &mut Context<Self>) {
+        if self.provider_blocked(cx) || self.replaying || self.history_error.is_some() {
+            self.queue.insert(0, queued);
+            cx.notify();
+            return;
+        }
+        self.submitting_edit = queued.edit;
         self.send_with(queued.text, queued.attachments, cx);
     }
 
@@ -1562,17 +1664,17 @@ impl SessionView {
         });
         if let Some(prompt) = prompt {
             self.offline_prompt = None;
-            // The images go again too: the retried turn is the one that failed, not its text alone.
-            let images = prompt
-                .images
-                .iter()
-                .enumerate()
-                .map(|(position, image)| {
-                    let extension = image.media_type.rsplit('/').next().unwrap_or("png");
-                    Attachment::Image { name: format!("Pasted image {}.{extension}", position + 1), media_type: image.media_type.clone(), data: image.data.clone() }
-                })
-                .collect();
-            self.send_with(prompt.text, images, cx);
+            let attachments = prompt.retry_attachments();
+            if attachments.len() < prompt.attachments.len() {
+                self.input_notice = Some("Some attachments are unavailable. Reattach them before retrying.".into());
+                if self.composer.read(cx).text().trim().is_empty() && self.attachments.is_empty() {
+                    self.composer.update(cx, |composer, cx| composer.set_text(prompt.text, cx));
+                    self.attachments = attachments;
+                }
+                cx.notify();
+                return;
+            }
+            self.send_with(prompt.text, attachments, cx);
         }
     }
 
@@ -1581,7 +1683,15 @@ impl SessionView {
     }
 
     fn send_with(&mut self, text: String, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
+        let edit = self.submitting_edit.take();
         if self.replaying || self.history_error.is_some() {
+            return;
+        }
+        if self.is_running() {
+            let mut queued = Queued::new(text, attachments);
+            queued.edit = edit;
+            self.queue.push(queued);
+            cx.notify();
             return;
         }
         if builtin::is_builtin(&self.info.agent) && attachments.is_empty() {
@@ -1591,7 +1701,14 @@ impl SessionView {
                 _ => {}
             }
         }
-        self.take_edited_turn();
+        if self.provider_blocked(cx) {
+            self.input_notice = Some("Choose an available model before sending.".into());
+            cx.notify();
+            return;
+        }
+        if let Some(index) = edit { self.take_edited_turn(index, cx); }
+        let seed = (self.transcript.seed_history && !builtin::is_builtin(&self.info.agent))
+            .then(|| crate::history::summary(&self.transcript, 32000));
         let first = self.transcript.first_prompt().is_none();
         let shown: Vec<PathBuf> = attachments
             .iter()
@@ -1603,8 +1720,10 @@ impl SessionView {
                 Attachment::Context { reference, .. } => PathBuf::from(format!("@{}", reference.describe(None).0)),
             })
             .collect();
+        self.offline_prompt = None;
         let index = self.transcript.push_user(text.clone(), shown);
         if let Some(Entry::User(message)) = self.transcript.entries.get_mut(index) {
+            message.retry_context = Arc::new(attachments.iter().filter(|a| !matches!(a, Attachment::Image { .. })).cloned().collect());
             message.images = attachments
                 .iter()
                 .filter_map(|attachment| match attachment {
@@ -1690,6 +1809,10 @@ impl SessionView {
                 Some(preamble) => format!("{preamble}\n\n{}\n\n{text}", crate::follow_ups::instruction()),
                 None => format!("{}\n\n{text}", crate::follow_ups::instruction()),
             };
+            let text = match seed {
+                Some(history) => format!("Earlier conversation for context:\n{history}\n\n{text}"),
+                None => text,
+            };
             let text = if memory.is_empty() { text } else { format!("{memory}\n\n{text}") };
             let (prompt, mut notes) = cx.background_spawn(async move { prompt_blocks(&text, &attachments, support) }).await;
             if skipped > 0 {
@@ -1713,6 +1836,7 @@ impl SessionView {
     /// Summarises the earlier turns of an Athas Agent session; the agent starts again with the
     /// shorter history on the next prompt.
     pub fn compact(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() || self.replaying { return; }
         let notice = match crate::compaction::compact(&self.transcript.entries) {
             Some((entries, count)) => {
                 self.replace_entries(entries);
@@ -1728,6 +1852,7 @@ impl SessionView {
 
     /// Empties an Athas Agent session. Unreviewed agent changes have to be kept or discarded first.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() || self.replaying { return; }
         if self.review_totals.0 > 0 {
             let index = self.transcript.push_notice(NoticeKind::Info, "Keep or discard the agent's changes in the review before clearing");
             self.entries_added(index, cx);
@@ -1744,14 +1869,31 @@ impl SessionView {
 
     fn replace_entries(&mut self, entries: Vec<Entry>) {
         let old = self.transcript.entries.len();
-        self.prompt_anchor = None;
+        let retained = entries.len().saturating_sub(1);
+        let first = old.saturating_sub(retained);
+        crate::review::Store::global().remap_turns(&self.info.id, first);
+        self.checkpoint_turns = crate::review::checkpoints(&self.info.id).into_iter().map(|c| c.turn).collect();
         self.transcript.entries = entries;
+        self.current_turn = None;
+        self.release_anchor();
+        self.activity_runs.take();
+        self.message_search = None;
+        self.drawn_runs.borrow_mut().clear();
+        self.text_selection = None;
+        self.quote_card = None;
+        self.collapsed.clear();
+        self.offline_errors.clear();
+        self.offline_prompt = None;
+        self.editing_prompt = None;
+        self.submitting_edit = None;
+        for item in &mut self.queue { item.edit = None; }
+        self.transcript.detach_history();
         self.list.splice(0..old, self.transcript.entries.len());
         self.markdown.borrow_mut().clear();
         self.executing_plans.clear();
         self.expanded.clear();
         // The built-in agent holds the history it started with; the next prompt starts it again.
-        self.agent = AgentState::Stopped;
+        self.reset_connection();
     }
 
     /// Runs `command` in the session's folder and streams its output into the transcript; the
@@ -1886,6 +2028,7 @@ impl SessionView {
                         this.update(cx, |this, cx| {
                             this.cancel_grace = None;
                             if this.turn.is_some() {
+                                this.reset_connection();
                                 this.finish_turn(Some(Ok(schema::PromptResponse::new(schema::StopReason::Cancelled))), cx);
                             }
                         })
@@ -1896,7 +2039,7 @@ impl SessionView {
             _ => {
                 // Nothing to wait for: the agent was still starting or is gone.
                 self.turn = None;
-                self.agent = AgentState::Stopped;
+                self.reset_connection();
                 self.finish_turn(None, cx);
             }
         }
@@ -1986,19 +2129,32 @@ impl SessionView {
             Some(Err(error)) => {
                 status = SessionStatus::Failed;
                 let text = if error.code == RpcError::DISCONNECTED {
-                    match self.agent_stderr() {
+                    let detail = self.agent_stderr().or_else(|| (!error.message.is_empty()).then_some(error.message.clone()));
+                    match detail {
                         Some(detail) => format!("The agent stopped unexpectedly: {detail}"),
                         None => "The agent stopped unexpectedly".to_string(),
                     }
                 } else {
                     error.to_string()
                 };
-                if crate::composer_notice::is_connection_error(&text) {
-                    self.offline_prompt = self.transcript.entries.iter().rev().find_map(|entry| match entry {
-                        Entry::User(message) => Some(message.text.clone()),
-                        _ => None,
-                    });
-                    self.dismissed_notices.remove("connection:back-online");
+                if error.code == RpcError::DISCONNECTED || crate::composer_notice::is_connection_error(&text) {
+                    if crate::composer_notice::failed_prompt(&self.transcript.entries) {
+                        self.offline_prompt = self.current_turn;
+                        self.dismissed_notices.remove("connection:back-online");
+                    }
+                    self.reset_connection();
+                } else if error.code == RpcError::AUTH_REQUIRED && !builtin::is_builtin(&self.info.agent) {
+                    self.reset_connection();
+                    self.preferred_auth = None;
+                    self.dismissed_notices.remove("agent:disconnected");
+                    self.agent_disconnected = Some(match crate::canonical_agent(&self.info.agent) {
+                        "claude-acp" => "Sign in again with Claude Code, then reconnect.",
+                        "antigravity-acp" => "Sign in again with Antigravity, then reconnect.",
+                        _ => "Your sign-in expired. Reconnect to sign in again.",
+                    }.into());
+                }
+                if error.code == RpcError::RESOURCE_NOT_FOUND && !builtin::is_builtin(&self.info.agent) {
+                    self.input_notice = Some("Check the model and session before retrying.".into());
                 }
                 let offline = self.is_offline(cx);
                 let index = self.transcript.push_notice(NoticeKind::Error, text.clone());
@@ -2020,20 +2176,30 @@ impl SessionView {
         // A turn that ended on its own leaves its still-going steps going: a dev server or a
         // background command outlives the turn (`getToolCallPhase` "background"). Only a step
         // still asking for permission is over, since its prompt is gone.
-        let cancelled = if ended_normally { self.transcript.cancel_waiting_tools() } else { self.transcript.cancel_running_tools() };
+        let start = self.current_turn.unwrap_or(self.transcript.entries.len());
+        let cancelled = if ended_normally { self.transcript.cancel_waiting_tools(start) } else { self.transcript.cancel_running_tools(start) };
         for index in cancelled {
             self.entry_changed(index);
         }
         self.set_status(status, cx);
         if ended_normally && status != SessionStatus::Failed {
+            self.transcript.seed_history = false;
+            if let Some(index) = self.transcript.entries.iter().rposition(|e| matches!(e, Entry::Agent(_)))
+                && index >= start
+                && let Entry::Agent(message) = &mut self.transcript.entries[index]
+            {
+                message.final_answer = true;
+                self.entry_changed(index);
+            }
             cx.emit(SessionViewEvent::TurnCompleted);
         }
-        self.save_now();
+        self.flush_save(cx);
         // A turn that ended on its own, or stopped for "Send now", sends the next queued prompt;
         // after a stop or a failure the queue waits for the user, and it waits while its next
         // prompt is being edited.
+        self.use_updated_agent(cx);
         let continue_queue = std::mem::take(&mut self.continue_queue);
-        if (ended_normally || continue_queue) && !self.queue.is_empty() && !self.queue_holds_for_edit() {
+        if status != SessionStatus::Failed && (ended_normally || continue_queue) && !self.queue.is_empty() && !self.queue_holds_for_edit() {
             if self.is_offline(cx) {
                 self.hold_queue_offline(cx);
             } else {
@@ -2092,8 +2258,12 @@ impl SessionView {
                 }
             }
         }
+        let (abort, registration) = futures::future::AbortHandle::new_pair();
         let (agent_id, cwd, resume, have_history, settings) = this
             .update(cx, |this, cx| {
+                this.generation = this.generation.wrapping_add(1);
+                this.startup = Some(abort);
+                this.agent_revision = crate::agent_registry::AgentRegistry::global(cx).read(cx).revision(crate::canonical_agent(&this.info.agent));
                 this.agent = AgentState::Starting;
                 cx.notify();
                 let have_history = this.transcript.entries.len() > usize::from(this.current_turn.is_some());
@@ -2101,27 +2271,22 @@ impl SessionView {
                 (this.info.agent.clone(), session_cwd(&this.info), this.transcript.agent_session_id.clone(), have_history, settings)
             })
             .ok()?;
-        let started = if builtin::is_builtin(&agent_id) {
-            Self::start_builtin(this, cwd, settings, cx).await
-        } else if crate::codex::is_codex(&agent_id) {
-            Self::start_codex(this, cwd, resume, have_history, cx).await
-        } else {
-            Self::start_agent(this, &agent_id, cwd, resume, have_history, settings, cx).await
+        let timeout = cx.background_executor().timer(Duration::from_secs(60));
+        let start = async {
+            if builtin::is_builtin(&agent_id) {
+                Self::start_builtin(this, cwd, settings, cx).await
+            } else if crate::codex::is_codex(&agent_id) {
+                Self::start_codex(this, cwd, resume, have_history, cx).await
+            } else {
+                Self::start_agent(this, &agent_id, cwd, resume, have_history, settings, cx).await
+            }
         };
-        // The user picked another agent while this one was starting (the warm-up of an empty
-        // session races the agent menu): that session is let go rather than prompted.
-        if this.read_with(cx, |this, _| this.info.agent != agent_id).unwrap_or(false) {
-            this.update(cx, |this, cx| {
-                this.replaying = false;
-                this.agent = AgentState::Stopped;
-                this.transcript.agent_session_id = None;
-                this.transcript.modes = None;
-                this.transcript.config_options.clear();
-                cx.notify();
-            })
-            .ok();
-            return None;
-        }
+        let started = match futures::future::select(Box::pin(futures::future::Abortable::new(start, registration)), timeout).await {
+            futures::future::Either::Left((Ok(result), _)) => result,
+            futures::future::Either::Left((Err(_), _)) => return None,
+            futures::future::Either::Right(_) => Err(StartFailure::Failed("The agent did not respond within 60 seconds. Reconnect to try again.".into())),
+        };
+        this.update(cx, |this, _| this.startup = None).ok()?;
         match started {
             Ok(agent) => {
                 this.update(cx, |this, cx| {
@@ -2130,7 +2295,12 @@ impl SessionView {
                         this.history_error = Some(format!("{} returned no messages for this conversation.", this.agent_name()));
                         this.set_status(SessionStatus::Failed, cx);
                     }
+                    if this.replaying && !this.transcript.entries.is_empty() {
+                        this.set_status(SessionStatus::Idle, cx);
+                        this.schedule_save(cx);
+                    }
                     this.replaying = false;
+                    this.use_updated_agent(cx);
                     cx.notify();
                 })
                 .ok();
@@ -2138,6 +2308,7 @@ impl SessionView {
             }
             Err(failure) => {
                 this.update(cx, |this, cx| {
+                    if this.replaying { this.discard_replay(); }
                     this.agent_failed(failure, cx);
                     this.replaying = false;
                     cx.notify();
@@ -2271,9 +2442,12 @@ impl SessionView {
             acp::process::AgentProcess::spawn(&command, &cwd).map_err(|error| StartFailure::Failed(error.to_string()))?;
         let (host_tx, mut host_calls) = futures::channel::mpsc::unbounded::<codex::HostCall>();
         let weak = this.clone();
+        let generation = this.read_with(cx, |this, _| this.generation).ok();
         cx.spawn(async move |cx| {
             while let Some(call) = host_calls.next().await {
-                let Ok(task) = weak.update(cx, |this, cx| this.run_codex_tool(call.tool, call.arguments, call.call_id, cx)) else { return };
+                let Ok(Some(task)) = weak.update(cx, |this, cx| {
+                    (Some(this.generation) == generation).then(|| this.run_codex_tool(call.tool, call.arguments, call.call_id, cx))
+                }) else { return };
                 let respond = call.respond;
                 cx.spawn(async move |_| {
                     let _ = respond.send(task.await);
@@ -2297,7 +2471,13 @@ impl SessionView {
         let events = Self::pump_events(this.clone(), events, cx);
         let opened = match connection.open(resume, have_history).await {
             Ok(opened) => opened,
-            Err(OpenError::AuthRequired(_, error)) => return Err(StartFailure::SignIn(Vec::new(), "codex login".into(), error)),
+            Err(OpenError::AuthRequired(_, error)) => {
+                let method = AuthChoice {
+                    id: "codex-login".into(), name: "Sign in".into(), description: None,
+                    terminal: Some(acp::TerminalLaunch { program: None, args: vec!["login".into()], env: Vec::new() }),
+                };
+                return Err(StartFailure::SignIn(vec![method], command.program.display().to_string(), error));
+            }
             Err(OpenError::Failed(error)) => {
                 let detail = process.stderr_hint().filter(|_| error.code == RpcError::DISCONNECTED);
                 return Err(StartFailure::Failed(match detail {
@@ -2364,7 +2544,7 @@ impl SessionView {
         cx: &mut AsyncApp,
     ) -> Result<Rc<RunningAgent>, StartFailure> {
         use acp::agents::Resolution;
-        if let Some(provider) = crate::native_cli::Provider::for_agent(agent_id) {
+        if let Some(provider) = crate::native_cli::Provider::for_stream_json(agent_id) {
             let name = acp::agents::display_name(agent_id);
             let program = cx.background_spawn(async move { provider.resolve() }).await.ok_or_else(|| StartFailure::NotInstalled {
                 title: format!("{name} is not installed"), name, hint: provider.hint(),
@@ -2551,13 +2731,26 @@ impl SessionView {
         mut events: futures::channel::mpsc::UnboundedReceiver<ClientEvent>,
         cx: &mut AsyncApp,
     ) -> Task<()> {
+        let generation = this.read_with(cx, |this, _| this.generation).ok();
         cx.spawn(async move |cx| {
             while let Some(event) = events.next().await {
-                if this.update(cx, |this, cx| this.on_client_event(event, cx)).is_err() {
+                let mut batch = vec![event];
+                for _ in 1..64 {
+                    let Ok(event) = events.try_recv() else { break };
+                    if !merge_chunks(batch.last_mut().unwrap(), &event) {
+                        batch.push(event);
+                    }
+                }
+                if this.update(cx, |this, cx| {
+                    if generation != Some(this.generation) { return false; }
+                    for event in batch { this.on_client_event(event, cx); }
+                    true
+                }).ok() != Some(true) {
                     return;
                 }
             }
             this.update(cx, |this, cx| {
+                if generation != Some(this.generation) { return; }
                 #[cfg(not(target_family = "wasm"))]
                 if let AgentState::Ready(agent) = &this.agent
                     && agent.shared.as_ref().is_some_and(|shared| shared.idle_stopped.get())
@@ -2570,7 +2763,10 @@ impl SessionView {
                     let reason = this.agent_stderr().map(|stderr| format!(" ({stderr})")).unwrap_or_default();
                     this.agent = AgentState::Stopped;
                     this.dismissed_notices.remove("agent:disconnected");
-                    this.agent_disconnected = Some(format!("{} disconnected unexpectedly{reason}. Restart it, or send a message to start it again.", this.agent_name()));
+                    this.agent_disconnected = Some(format!("{} disconnected unexpectedly{reason}. Reconnect to continue.", this.agent_name()));
+                    if this.is_running() {
+                        this.finish_turn(Some(Err(RpcError::new(RpcError::DISCONNECTED, "Connection closed"))), cx);
+                    }
                     cx.notify();
                 }
             })
@@ -2835,11 +3031,19 @@ impl SessionView {
         if let Some(options) = opened.config_options {
             self.transcript.config_options = options.into_iter().filter_map(ConfigOption::from_acp).collect();
         }
+        if self.transcript.config_options.iter().any(|option| {
+            (option.category.as_deref() == Some("model") || option.id == "model") && !option.choices.is_empty()
+                && saved_options.iter().any(|(id, value)| id == &option.id && value != &option.current && !option.choices.iter().any(|item| item.value == *value))
+        }) {
+            self.input_notice = Some("The previous model is unavailable. Check the selected model before continuing.".into());
+        }
         let (mode, options) = settings_to_restore(saved_mode.as_deref(), &saved_options, self.transcript.modes.as_ref(), &self.transcript.config_options);
         if mode.is_some() || !options.is_empty() {
+            let generation = self.generation;
             // The agent is ready once this update ends.
             cx.spawn(async move |this, cx| {
                 this.update(cx, |this, cx| {
+                    if this.generation != generation { return; }
                     if let Some(mode) = mode {
                         this.set_mode(mode, cx);
                     }
@@ -2857,6 +3061,7 @@ impl SessionView {
             let last = self.transcript.entries.len().saturating_sub(1);
             let pending_prompt = self.current_turn == Some(last) && matches!(self.transcript.entries.get(last), Some(Entry::User(_)));
             let at = if pending_prompt { last } else { self.transcript.entries.len() };
+            self.activity_runs.take();
             self.transcript.entries.insert(
                 at,
                 Entry::Notice(crate::thread::Notice {
@@ -2889,7 +3094,11 @@ impl SessionView {
             StartFailure::NotInstalled { title, hint, .. } => format!("{title}. {hint}"),
             StartFailure::SignIn(methods, program, _) => {
                 let how = if methods.is_empty() { String::new() } else { format!(" ({})", methods.iter().map(|method| method.name.as_str()).collect::<Vec<_>>().join(", ")) };
-                format!("{} needs you to sign in{how}. Sign in from a terminal with `{program}`, then send again.", self.agent_name())
+                if methods.is_empty() {
+                    format!("Sign in to {} using `{program}`, then reconnect.", self.agent_name())
+                } else {
+                    format!("Sign in to {} to continue{how}.", self.agent_name())
+                }
             }
             StartFailure::Failed(error) if self.replaying => {
                 let detail = error.to_ascii_lowercase();
@@ -2910,7 +3119,13 @@ impl SessionView {
                 if error.is_some() {
                     self.preferred_auth = None;
                 }
-                self.auth_choices = Some((methods, program));
+                if methods.is_empty() {
+                    self.agent_disconnected = Some(format!("Sign in with {program}, then reconnect."));
+                    self.dismissed_notices.remove("agent:disconnected");
+                    self.auth_choices = None;
+                } else {
+                    self.auth_choices = Some((methods, program));
+                }
                 self.auth_signing_in = None;
                 self.auth_error = error;
                 AgentState::Stopped
@@ -2919,7 +3134,12 @@ impl SessionView {
         };
         // The not-installed banner and the sign-in card over the composer already say so; a
         // notice too would turn a new chat into a conversation of one error.
-        let shown_over_composer = matches!(self.agent, AgentState::NotInstalled { .. }) || (self.auth_choices.is_some() && self.transcript.entries.is_empty());
+        if !self.replaying && self.transcript.entries.is_empty() && self.auth_choices.is_none() && matches!(self.agent, AgentState::Stopped) {
+            self.agent_disconnected = Some(text.clone());
+            self.dismissed_notices.remove("agent:disconnected");
+        }
+        let shown_over_composer = matches!(self.agent, AgentState::NotInstalled { .. })
+            || ((self.auth_choices.is_some() || self.agent_disconnected.is_some()) && self.transcript.entries.is_empty());
         if self.replaying && self.transcript.entries.is_empty() {
             self.history_error = Some(text);
         } else if !shown_over_composer {
@@ -2942,14 +3162,9 @@ impl SessionView {
                     self.turn_state_label = Some(label);
                 }
                 let before = self.transcript.entries.len();
-                let latest_edit = self.latest_edit();
+                let latest_edit = matches!(&update, schema::SessionUpdate::ToolCall(_) | schema::SessionUpdate::ToolCallUpdate(_))
+                    .then(|| self.latest_edit()).flatten();
                 let Applied { entry, session } = self.transcript.apply(update);
-                // The replay has started arriving; the view shows the conversation from here.
-                if !self.transcript.entries.is_empty() && (self.replaying || self.history_error.is_some()) {
-                    self.history_error = None;
-                    self.replaying = false;
-                    self.set_status(SessionStatus::Idle, cx);
-                }
                 if let Some(previous) = latest_edit.filter(|previous| self.latest_edit() != Some(*previous)) {
                     self.entry_changed(previous);
                 }
@@ -3400,8 +3615,12 @@ impl SessionView {
     /// id, modes, models, commands, usage and sign-in), the thread stays where it is.
     fn switch_agent(&mut self, agent: String, cx: &mut Context<Self>) {
         self.info.agent = agent;
-        // A start still in flight finds `info.agent` has moved on and drops the session it opened.
-        self.agent = AgentState::Stopped;
+        self.agent_disconnected = None;
+        self.offline_prompt = None;
+        self.codex_models_read = None;
+        self.refreshing_codex_models = None;
+        self.loading_codex_skills = None;
+        self.reset_connection();
         self.transcript.agent_session_id = None;
         self.transcript.modes = None;
         self.transcript.config_options.clear();
@@ -3586,10 +3805,14 @@ impl SessionView {
     pub(crate) fn retry_stalled_turn(&mut self, cx: &mut Context<Self>) {
         let Some(Entry::User(prompt)) = self.current_turn.and_then(|index| self.transcript.entries.get(index)) else { return };
         let text = prompt.text.clone();
-        if text.trim().is_empty() {
+        let attachments = prompt.retry_attachments();
+        if attachments.len() < prompt.attachments.len() {
+            self.input_notice = Some("Reattach missing files before retrying.".into());
+            cx.notify();
             return;
         }
-        self.queue.insert(0, Queued::new(text, Vec::new()));
+        if self.cancel_grace.is_some() || self.awaiting_first_response().is_none() || (text.trim().is_empty() && attachments.is_empty()) { return; }
+        self.queue.insert(0, Queued::new(text, attachments));
         self.send_now_at = None;
         self.send_queued_now(0, cx);
     }
@@ -3675,7 +3898,7 @@ impl SessionView {
                     .filter(|range| !range.is_empty());
                 match (unit, &mut self.text_selection) {
                     (Some(range), _) => self.text_selection = Some(TextSelection::units(&path, range, granularity)),
-                    (None, Some(selection)) if extend => {
+                    (None, Some(selection)) if extend && selection.anchor.span.same_panel(&path) => {
                         selection.head = point;
                         selection.selecting = true;
                         selection.unit = None;
@@ -3944,7 +4167,7 @@ impl SessionView {
             .text_selection
             .as_ref()
             .filter(|selection| !selection.is_empty())
-            .map(|selection| crate::selection::selected_text(&self.drawn_runs.borrow(), selection))
+            .map(|selection| crate::selection::selected_with_entries(&self.drawn_runs.borrow(), selection, &self.transcript.entries))
             .filter(|text| !text.is_empty());
         match text {
             Some(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
@@ -3953,6 +4176,8 @@ impl SessionView {
     }
 
     pub(crate) fn entries_added(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.activity_runs.take();
+        self.refresh_match(index);
         let count = self.list.item_count();
         if index >= count {
             self.list.splice(count..count, self.transcript.entries.len() - count);
@@ -4046,6 +4271,8 @@ impl SessionView {
     }
 
     pub(crate) fn entry_changed(&mut self, index: usize) {
+        self.activity_runs.take();
+        self.refresh_match(index);
         if matches!(self.transcript.entries.get(index), Some(Entry::ToolCall(call)) if call.is_subagent()) {
             self.subagent_panel.checked_len = None;
         }
@@ -4095,37 +4322,47 @@ impl SessionView {
         }
         self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(800)).await;
-            // Serializing and writing a long transcript takes tens of milliseconds: only the
-            // copy happens here, the write on a background thread.
-            let Ok(Some((dir, id, transcript, number))) = this.update(cx, |this, _| {
-                this.save_task = None;
-                let dir = this.store_dir.clone()?;
-                if this.history_error.is_some() || this.replaying { return None; }
-                (this.transcript != Transcript::default()).then(|| (dir, this.info.id.clone(), this.transcript.clone(), persistence::next_save()))
-            }) else {
-                return;
-            };
-            // Detached: closing the session right now must not cancel the write.
-            cx.background_spawn(async move {
-                let _ = persistence::save_numbered(&dir, &id, &transcript, number);
-            })
-            .detach();
+            this.update(cx, |this, cx| this.flush_save(cx)).ok();
         }));
+    }
+
+    fn flush_save(&mut self, cx: &mut Context<Self>) {
+        self.save_task = None;
+        let Some(dir) = self.store_dir.clone() else { return };
+        if self.history_error.is_some() || self.replaying { return; }
+        let (id, transcript, opened, number) = (self.info.id.clone(), self.transcript.clone(), self.opened_at, persistence::next_save());
+        self.pending_save = Some(number);
+        let write = cx.background_spawn(async move {
+            let save = || persistence::save_numbered(&dir, &id, &transcript, opened, number);
+            save().or_else(|_| save())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = write.await;
+            this.update(cx, |this, cx| {
+                if this.pending_save != Some(number) { return; }
+                match result {
+                    Ok(()) => this.pending_save = None,
+                    Err(error) => { notifications::error(cx, "Could not save conversation", Some(error.to_string().into())); }
+                }
+            }).ok();
+        }).detach();
     }
 
     fn save_now(&mut self) {
         self.save_task = None;
         let Some(dir) = &self.store_dir else { return };
-        if self.history_error.is_some() || self.replaying || self.transcript == Transcript::default() {
+        if self.history_error.is_some() || self.replaying {
             return;
         }
-        let _ = persistence::save_numbered(dir, &self.info.id, &self.transcript, persistence::next_save());
+        if let Err(error) = persistence::save_numbered(dir, &self.info.id, &self.transcript, self.opened_at, persistence::next_save()) {
+            eprintln!("Could not save conversation on close: {error}");
+        }
     }
 }
 
 impl Drop for SessionView {
     fn drop(&mut self) {
-        if self.save_task.is_some() {
+        if self.save_task.is_some() || self.pending_save.is_some() {
             self.save_now();
         }
     }
@@ -4192,7 +4429,7 @@ fn prompt_context(
         return (team, None);
     }
     #[cfg(not(target_family = "wasm"))]
-    if crate::native_cli::Provider::for_agent(&info.agent).is_some() {
+    if crate::native_cli::Provider::for_stream_json(&info.agent).is_some() {
         let context = team.into_iter().chain(active_line.map(|line| format!("Currently editing: {line}"))).collect::<Vec<_>>().join("\n");
         return ((!context.is_empty()).then_some(context), None);
     }
@@ -4291,11 +4528,25 @@ fn turn_entries_after(entries: &[Entry], start: Option<usize>) -> &[Entry] {
     start.and_then(|start| entries.get(start + 1..)).unwrap_or_default()
 }
 
+fn merge_chunks(previous: &mut ClientEvent, next: &ClientEvent) -> bool {
+    use schema::SessionUpdate::{AgentMessageChunk, AgentThoughtChunk};
+    let (ClientEvent::Update(a), ClientEvent::Update(b)) = (previous, next) else { return false };
+    let (a, b) = match (a, b) {
+        (AgentMessageChunk(a), AgentMessageChunk(b)) | (AgentThoughtChunk(a), AgentThoughtChunk(b)) => (a, b),
+        _ => return false,
+    };
+    if a.message_id != b.message_id || a.meta.is_some() || b.meta.is_some() { return false; }
+    let (schema::ContentBlock::Text(a), schema::ContentBlock::Text(b)) = (&mut a.content, &b.content) else { return false };
+    if a.meta.is_some() || b.meta.is_some() || a.annotations.is_some() || b.annotations.is_some() { return false; }
+    a.text.push_str(&b.text);
+    true
+}
+
 /// Whether a turn's entries show anything: text, images, a view, a step or a thought
 /// (`hasVisibleResponse`).
 fn has_visible_response(entries: &[Entry]) -> bool {
     entries.iter().any(|entry| match entry {
-        Entry::Agent(message) => !message.text.trim().is_empty() || !message.images.is_empty() || !message.ui.is_empty(),
+        Entry::Agent(message) => !crate::follow_ups::visible(&message.text).trim().is_empty() || !message.images.is_empty() || !message.ui.is_empty(),
         Entry::ToolCall(_) | Entry::Thought(_) => true,
         Entry::User(_) | Entry::Notice(_) => false,
     })
@@ -4403,6 +4654,19 @@ pub(crate) fn resolve_tool_path(path: &std::path::Path, cwd: Option<&std::path::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merging_stream_events_preserves_message_boundaries() {
+        let chunk = |id: &str| ClientEvent::Update(serde_json::from_value(serde_json::json!({
+            "sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":"hi"}
+        })).unwrap());
+        let mut event = chunk("a");
+        assert!(merge_chunks(&mut event, &chunk("a")));
+        assert!(!merge_chunks(&mut event, &chunk("b")));
+        assert!(!merge_chunks(&mut event, &ClientEvent::TerminalChanged("t".into())));
+        let ClientEvent::Update(schema::SessionUpdate::AgentMessageChunk(message)) = event else { panic!() };
+        assert_eq!(crate::thread::content_text(&message.content), "hihi");
+    }
 
     #[test]
     fn tool_paths_resolve_against_home_and_the_project() {

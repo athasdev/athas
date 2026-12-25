@@ -637,9 +637,6 @@ impl Panes {
 
     /// Splits the active group, opening its tab in front in the new group beside it.
     fn split(&mut self, axis: SplitAxis) -> u64 {
-        let id = self.next_id;
-        let split_id = self.next_id + 1;
-        self.next_id += 2;
         let mut tabs = TabSet::default();
         // A session has one view, so it stays on its side; files and tools open on both.
         if let Some(item) = self.active_set().active_item().cloned()
@@ -647,20 +644,7 @@ impl Panes {
         {
             tabs.open(item);
         }
-        self.groups.push(PaneGroup { id, tabs, locked: false });
-        let active = self.active;
-        self.root.replace_group(
-            active,
-            PaneNode::Split {
-                id: split_id,
-                axis,
-                ratio: 0.5,
-                first: Box::new(PaneNode::Group { id: active }),
-                second: Box::new(PaneNode::Group { id }),
-            },
-        );
-        self.active = id;
-        id
+        self.insert_split(self.active, axis, false, tabs)
     }
 
     /// Moves a tab into a new group split off `target` on one side (`getPaneSplitDropOptions`):
@@ -672,11 +656,17 @@ impl Panes {
         let Some(source) = self.group_mut(from) else { return false };
         let Some(item) = source.tabs.tabs.get(index).cloned() else { return false };
         source.tabs.close(index);
-        let id = self.next_id;
-        let split_id = self.next_id + 1;
-        self.next_id += 2;
         let mut tabs = TabSet::default();
         tabs.open(item);
+        self.insert_split(target, axis, before, tabs);
+        self.prune_empty();
+        true
+    }
+
+    fn insert_split(&mut self, target: u64, axis: SplitAxis, before: bool, tabs: TabSet) -> u64 {
+        let id = self.next_id;
+        let split_id = id + 1;
+        self.next_id += 2;
         self.groups.push(PaneGroup { id, tabs, locked: false });
         let (first, second) = if before { (id, target) } else { (target, id) };
         self.root.replace_group(
@@ -690,8 +680,7 @@ impl Panes {
             },
         );
         self.active = id;
-        self.prune_empty();
-        true
+        id
     }
 
     /// Removes groups that emptied, keeping at least one.
@@ -1303,26 +1292,28 @@ impl WorkspaceState {
         }
     }
 
+    /// Puts a session nobody has written in yet in front, in a tab of its own like any other
+    /// session: New session opens a tab, and closing it drops the unused session.
     fn show_draft(&mut self, id: &SessionId) {
-        self.bottom_focused = false;
-        if let Some(project) = self.session(id).and_then(|session| session.project.clone()) {
-            self.active_project = Some(project);
-        }
-        let owner = Owner::Session(id.clone());
-        let key = self.set_key(&owner);
-        let panes = self.tab_sets.entry(key).or_default();
+        self.open_session(id);
+    }
+
+    /// The session in front when nobody has written in it yet.
+    pub fn session_draft(&self) -> Option<&SessionId> {
+        let session = self.focused_session()?;
+        let front = self.centre_panes()?.active_set().active_item();
+        (session.message_count == 0 && session.imported_session.is_none() && front == Some(&TabItem::Session { id: session.id.clone() })).then_some(&session.id)
+    }
+
+    /// Closes a session's tab wherever it is open in the tabs its session sits with.
+    fn close_session_tab(&mut self, id: &SessionId) {
+        let key = self.set_key(&Owner::Session(id.clone()));
+        let Some(panes) = self.tab_sets.get_mut(&key) else { return };
         for group in &mut panes.groups {
             if let Some(index) = group.tabs.tabs.iter().position(|item| matches!(item, TabItem::Session { id: tab } if tab == id)) {
                 group.tabs.close(index);
             }
         }
-        panes.active_set_mut().active = None;
-        self.focus = Some(owner);
-    }
-
-    pub fn session_draft(&self) -> Option<&SessionId> {
-        let session = self.focused_session()?;
-        (session.message_count == 0 && self.centre_panes()?.active_set().active.is_none()).then_some(&session.id)
     }
 
     fn unused_session(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
@@ -1371,6 +1362,34 @@ impl WorkspaceState {
             branch: None,
         });
         id
+    }
+
+    pub fn release_session_tab(&mut self, id: &SessionId) {
+        self.leave_session(id);
+        for panes in self.every_panes_mut() {
+            for group in &mut panes.groups {
+                if let Some(index) = group.tabs.tabs.iter().position(|item| matches!(item, TabItem::Session { id: tab } if tab == id)) {
+                    group.tabs.close(index);
+                }
+            }
+            panes.prune_empty();
+        }
+    }
+
+    pub fn drop_session(&mut self, id: &SessionId, target: u64, zone: DropZone) {
+        if self.session(id).is_none() { return; }
+        let same_set = self.focus.as_ref().is_some_and(|owner| self.set_key(owner) == self.set_key(&Owner::Session(id.clone())));
+        self.open_session(id);
+        if !same_set { return; }
+        let Some(panes) = self.centre_panes() else { return };
+        if panes.group(target).is_none() { return; }
+        let from = panes.active;
+        let Some(index) = panes.active_set().active else { return };
+        if let Some((axis, before)) = zone.split() {
+            self.split_with_tab(from, index, target, axis, before);
+        } else if from != target {
+            self.move_tab(from, index, target);
+        }
     }
 
     /// Puts a session in front, with the tabs it keeps.
@@ -1653,6 +1672,8 @@ impl WorkspaceState {
                 folders.push(path);
             }
         }
+        // The tab goes with the session to the project it now works in.
+        self.close_session_tab(id);
         let project = self.open_project(&primary);
         self.set_session_project(id, Some(project));
         self.session_mut(id).unwrap().additional_folders = Some(folders);
@@ -1839,6 +1860,22 @@ impl WorkspaceState {
         self.focused_panes_mut().map(|panes| panes.split(axis))
     }
 
+    pub fn open_dropped_files(&mut self, target: u64, zone: DropZone, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        self.focus_group(target);
+        if let Some((axis, before)) = zone.split()
+            && let Some(panes) = self.focused_panes_mut()
+            && panes.group(target).is_some_and(|group| !group.tabs.tabs.is_empty())
+        {
+            panes.insert_split(target, axis, before, TabSet::default());
+        }
+        for path in paths {
+            self.open_file(path);
+        }
+    }
+
     /// Makes a group the one new tabs open in and keys go to.
     pub fn focus_group(&mut self, group: u64) {
         if self.bottom.group(group).is_some() {
@@ -1854,13 +1891,22 @@ impl WorkspaceState {
         self.follow_active_tab();
     }
 
+    fn panes_for_drop(&mut self, from: u64, target: u64) -> Option<&mut Panes> {
+        let bottom = self.bottom.group(from).is_some();
+        let panes = if bottom { &self.bottom } else { self.centre_panes()? };
+        panes.group(from)?;
+        panes.group(target)?;
+        self.bottom_focused = bottom;
+        self.focused_panes_mut()
+    }
+
     /// Moves a tab to another group, in front there; a group it leaves empty goes away.
     pub fn move_tab(&mut self, from_group: u64, index: usize, to_group: u64) {
         if self.move_tab_across(from_group, index, to_group) {
             return;
         }
-        let Some(panes) = self.focused_panes_mut() else { return };
-        if from_group == to_group || panes.group(to_group).is_none() {
+        let Some(panes) = self.panes_for_drop(from_group, to_group) else { return };
+        if from_group == to_group {
             return;
         }
         let Some(source) = panes.group_mut(from_group) else { return };
@@ -1876,17 +1922,19 @@ impl WorkspaceState {
     /// Drops a tab on another tab: it lands in front of it, in that tab's group.
     pub fn drop_tab_before(&mut self, from_group: u64, index: usize, to_group: u64, before: usize) {
         if self.move_tab_across(from_group, index, to_group) {
+            if let Some(tabs) = self.focused_panes_mut().map(Panes::active_set_mut)
+                && let Some(index) = tabs.active
+            {
+                tabs.move_before(index, before);
+            }
             return;
         }
-        let Some(panes) = self.focused_panes_mut() else { return };
+        let Some(panes) = self.panes_for_drop(from_group, to_group) else { return };
         if from_group == to_group {
             if let Some(group) = panes.group_mut(from_group) {
                 group.tabs.move_before(index, before);
             }
             panes.active = to_group;
-            return;
-        }
-        if panes.group(to_group).is_none() {
             return;
         }
         let Some(source) = panes.group_mut(from_group) else { return };
@@ -1908,7 +1956,13 @@ impl WorkspaceState {
 
     /// Drops a tab on an edge of a group: it opens in a new group split off that side.
     pub fn split_with_tab(&mut self, from_group: u64, index: usize, target_group: u64, axis: SplitAxis, before: bool) {
-        if let Some(panes) = self.focused_panes_mut() {
+        if self.move_tab_across(from_group, index, target_group) {
+            if let Some(panes) = self.focused_panes_mut()
+                && let Some(index) = panes.active_set().active
+            {
+                panes.split_with_tab(target_group, index, target_group, axis, before);
+            }
+        } else if let Some(panes) = self.panes_for_drop(from_group, target_group) {
             panes.split_with_tab(from_group, index, target_group, axis, before);
         }
     }
@@ -2486,6 +2540,50 @@ mod tests {
     }
 
     #[test]
+    fn file_drops_split_once_and_preserve_the_original_tabs() {
+        let mut state = WorkspaceState::default();
+        state.open_project("/tmp/drop");
+        state.open_file("a");
+        let original = state.focused_panes().unwrap().active;
+        state.open_dropped_files(original, DropZone::Left, &[]);
+        assert_eq!(state.focused_panes().unwrap().groups.len(), 1);
+        state.open_dropped_files(original, DropZone::Left, &["a".into(), "b".into()]);
+        let panes = state.focused_panes().unwrap();
+        let file = |name: &str| TabItem::File { path: name.into() };
+        assert_eq!(panes.root.group_ids(), [panes.active, original]);
+        assert_eq!(panes.group(original).unwrap().tabs.tabs, [file("a")]);
+        assert_eq!(panes.active_set().tabs, [file("a"), file("b")]);
+        state.open_dropped_files(original, DropZone::Center, &["c".into()]);
+        assert_eq!(state.focused_panes().unwrap().groups.len(), 2);
+        assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&file("c")));
+    }
+
+    #[test]
+    fn drops_across_panels_keep_the_slot_and_split_side() {
+        let mut state = WorkspaceState::default();
+        state.open_project("/tmp/drop");
+        for name in ["a", "b", "c"] {
+            state.open_file(name);
+        }
+        let centre = state.focused_panes().unwrap().active;
+        let bottom = state.bottom.active;
+        state.move_tab_to_bottom(centre, 2);
+        state.drop_tab_before(centre, 1, bottom, 0);
+        let file = |name: &str| TabItem::File { path: name.into() };
+        assert_eq!(state.bottom.active_set().tabs, [file("b"), file("c")]);
+        state.focus_group(centre);
+        state.drop_tab_before(bottom, 1, bottom, 0);
+        assert_eq!(state.bottom.active_set().tabs, [file("c"), file("b")]);
+        assert!(state.bottom_focused);
+        state.split_with_tab(bottom, 1, centre, SplitAxis::Vertical, true);
+        let panes = state.centre_panes().unwrap();
+        assert_eq!(panes.root.group_ids(), [panes.active, centre]);
+        assert_eq!(panes.active_set().tabs, [file("b")]);
+        assert_eq!(state.bottom.active_set().tabs, [file("c")]);
+        assert!(!state.bottom_focused);
+    }
+
+    #[test]
     fn tabs_move_into_the_bottom_pane_and_back() {
         let mut state = WorkspaceState::default();
         state.open_project("/tmp/bottom");
@@ -2739,36 +2837,37 @@ mod tests {
     }
 
     #[test]
-    fn restoring_an_unused_session_embeds_it_without_a_tab() {
+    fn restoring_an_unused_session_reopens_its_tab() {
         let mut state = WorkspaceState::default();
         let id = state.new_session(None, "codex");
         let mut restored = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
         restored.restore_draft();
         assert_eq!(restored.session_draft(), Some(&id));
-        assert!(restored.focused_tabs().unwrap().tabs.is_empty());
+        assert_eq!(restored.focused_tabs().unwrap().tabs, vec![TabItem::Session { id }]);
     }
 
     #[test]
-    fn draft_does_not_open_a_tab_until_the_first_message() {
+    fn a_new_session_opens_a_tab_of_its_own() {
         let mut state = WorkspaceState::default();
         let project = state.open_project("/code/app");
         state.open_file("/code/app/main.rs");
-        let before = state.focused_tabs().unwrap().tabs.clone();
         let id = state.start_draft(Some(project.clone()), "codex");
-        assert_eq!(state.focused_tabs().unwrap().tabs, before);
         assert_eq!(state.session_draft(), Some(&id));
-        state.activate_tab(0);
-        assert_eq!(state.session_draft(), None);
-        assert_eq!(state.start_draft(Some(project), "codex"), id);
-        state.touch_session(&id, now_ms());
-        state.touch_session(&id, now_ms());
-        assert_eq!(state.session_draft(), None);
         assert_eq!(state.focused_tabs().unwrap().tabs.len(), 2);
+        assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&TabItem::Session { id: id.clone() }));
+        let file = state.focused_tabs().unwrap().tabs.iter().position(|tab| matches!(tab, TabItem::File { .. })).unwrap();
+        state.activate_tab(file);
+        assert_eq!(state.session_draft(), None);
+        // Pressing New session again comes back to the same unused one, not a second tab.
+        assert_eq!(state.start_draft(Some(project), "codex"), id);
+        assert_eq!(state.focused_tabs().unwrap().tabs.len(), 2);
+        state.touch_session(&id, now_ms());
+        assert_eq!(state.session_draft(), None);
         assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&TabItem::Session { id }));
     }
 
     #[test]
-    fn choosing_a_folder_keeps_the_draft_embedded() {
+    fn choosing_a_folder_moves_the_draft_tab_with_it() {
         let mut state = WorkspaceState::default();
         let old = state.open_project("/code/old");
         state.open_file("/code/old/main.rs");
@@ -2777,7 +2876,7 @@ mod tests {
         assert_eq!(state.focused_session().unwrap().id, id);
         assert_eq!(state.session(&id).unwrap().workspace_path.as_deref(), Some("/code/new"));
         assert_eq!(state.active_project().unwrap().path, "/code/new");
-        assert!(state.focused_tabs().unwrap().tabs.is_empty());
+        assert_eq!(state.focused_tabs().unwrap().tabs, [TabItem::Session { id: id.clone() }]);
         state.activate_project(&old);
         assert_eq!(state.focused_tabs().unwrap().active, Some(0));
         assert_eq!(state.focused_tabs().unwrap().tabs, [TabItem::File { path: "/code/old/main.rs".into() }]);
@@ -2896,6 +2995,37 @@ mod tests {
         assert_eq!(saved.color.as_deref(), Some("red"));
         assert_eq!(saved.icon.as_deref(), Some("Bug"));
         assert!(saved.pinned);
+    }
+
+    #[test]
+    fn transferring_a_background_session_preserves_history_and_foreground() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/a");
+        let id = state.new_session(Some(project), "claude-code");
+        state.open_session(&id);
+        let foreground = state.open_project("/b");
+        state.open_file("/b/file");
+        state.release_session_tab(&id);
+        assert_eq!(state.active_project, Some(foreground));
+        assert!(state.session(&id).is_some());
+        assert!(!state.all_group_tabs().any(|(_, item)| matches!(item, TabItem::Session { .. })));
+        assert!(matches!(state.focused_tabs().unwrap().active_item(), Some(TabItem::File { path }) if path == "/b/file"));
+    }
+
+    #[test]
+    fn session_drop_moves_one_tab_between_groups() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/code/athas");
+        let id = state.new_session(Some(project), "claude-code");
+        state.show_project_view();
+        state.open_file("/code/athas/main.rs");
+        let target = state.centre_panes().unwrap().active;
+        state.drop_session(&id, target, DropZone::Right);
+        assert_eq!(state.centre_panes().unwrap().groups.len(), 2);
+        state.drop_session(&id, target, DropZone::Center);
+        let panes = state.centre_panes().unwrap();
+        assert_eq!(panes.active, target);
+        assert_eq!(panes.all_tabs().filter(|t| matches!(t, TabItem::Session { .. })).count(), 1);
     }
 
     #[test]

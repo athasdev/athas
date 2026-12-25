@@ -57,7 +57,7 @@ pub struct CommandInfo {
     pub title: String,
     pub category: String,
     pub description: Option<String>,
-    /// The Nucleo icon's name without `Icon`, such as `Sidebar`.
+    /// The Athas icon's name without `Icon`, such as `Sidebar`.
     pub icon: Option<String>,
 }
 

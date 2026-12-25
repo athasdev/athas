@@ -98,7 +98,7 @@ pub(crate) fn menus(cx: &App) -> Vec<Menu> {
                 agent_items(vec![
                     sep(),
                     command("New Chat", "agent.newChat"),
-                    command("New Athas Agent Session", "workbench.hostedAgent"),
+                    agent_ui::builtin::available_provider(cx).and_then(|_| command("New Athas Agent Session", "workbench.hostedAgent")),
                     command("History", "ai.searchHistory"),
                 ]),
                 vec![
@@ -225,6 +225,11 @@ pub(crate) fn menus(cx: &App) -> Vec<Menu> {
                 command("Go to Type Definition", "editor.goToTypeDefinition"),
                 command("Go to References", "editor.goToReferences"),
                 command("Rename Symbol", "editor.renameSymbol"),
+                sep(),
+                command("Toggle Bookmark", "editor.toggleBookmark"),
+                command("Next Bookmark", "bookmarks.next"),
+                command("Previous Bookmark", "bookmarks.previous"),
+                command("Show Bookmarks…", "bookmarks.show"),
                 sep(),
                 command("Show Next Tab", "workbench.nextTab"),
                 command("Show Previous Tab", "workbench.previousTab"),

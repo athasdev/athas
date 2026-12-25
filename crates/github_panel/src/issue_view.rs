@@ -816,6 +816,7 @@ impl IssueView {
                 .absolute()
                 .bottom(px(16.))
                 .right(px(16.))
+                .occlude()
                 .max_w(px(420.))
                 .flex()
                 .items_start()

@@ -5,6 +5,7 @@
 //! element that shapes only the visible rows) follow Zed's editor (GPL-3.0), adapted for Athas.
 
 mod agent;
+mod bookmark;
 mod buffer;
 mod code_lens;
 mod commands;
@@ -70,7 +71,7 @@ pub use commands::{
 };
 pub use fs::{FileBackend, Loaded, LocalFs, is_snapshot, is_untitled, new_untitled_path, register_snapshot};
 pub use git::{GitHunk, HunkKind, set_author_avatar_lookup};
-pub use lsp::{LspEvent, LspStatus};
+pub use lsp::{LspEvent, LspStatus, SharedSymbols};
 pub use markdown_preview::{MarkdownEdited, MarkdownPreview};
 pub use status_actions::EditorStatusActions;
 pub use markdown::extension_for_language;
@@ -189,6 +190,9 @@ actions!(
         FoldLevel6,
         FoldLevel7,
         ToggleBreakpoint,
+        ToggleBookmark,
+        BookmarkEnclosingSymbol,
+        ClearBookmarks,
         SelectLargerSyntaxNode,
         SelectSmallerSyntaxNode,
         SaveAs,
@@ -219,8 +223,8 @@ pub enum EditorEvent {
 /// `ATHAS_EDITOR_DEMO=minimap,sticky,vim,fold,preview` switches features on for headless
 /// snapshots (`athas_snapshot` cannot change settings): the minimap, sticky scroll, vim mode
 /// (with relative numbers), the first nested scope folded, the markdown preview, and sample
-/// `breakpoints`, sample code `lens`es and the references `peek` of the word at the caret;
-/// `goto:LINE` moves the caret.
+/// `breakpoints`, sample `bookmarks`, sample code `lens`es and the references `peek` of the word
+/// at the caret; `goto:LINE` moves the caret.
 pub(crate) fn demo(feature: &str) -> bool {
     static DEMO: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
         std::env::var("ATHAS_EDITOR_DEMO").map(|value| value.split(',').map(|part| part.trim().to_string()).collect()).unwrap_or_default()
@@ -339,6 +343,20 @@ fn demo_breakpoints(path: &Path, cx: &mut App) {
     dap::BreakpointStore::set_global(store, cx);
 }
 
+/// For snapshots: an in-memory bookmark store with a line bookmark on line 3 and one on line 7
+/// that is stale, as after its function was renamed.
+fn demo_bookmarks(path: &Path, cx: &mut App) {
+    let store = cx.new(|_| bookmarks::BookmarkStore::new(None));
+    store.update(cx, |store, cx| {
+        store.toggle_line(path, 2, cx);
+        let renamed = vec![bookmarks::SymbolStep { name: "renamed".into(), kind: "function".into() }];
+        store.toggle_symbol(path, 6, renamed, cx);
+        let id = store.bookmarks_for(path)[1].id;
+        store.resolve(path, vec![(id, None)], cx);
+    });
+    bookmarks::BookmarkStore::set_global(store, cx);
+}
+
 /// Binds the editor's keys. `Editor::open` calls it, so the workbench need not.
 pub fn init(cx: &mut App) {
     ui::bind_keys_once(cx, "editor", bind_keys);
@@ -442,6 +460,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(if mac { "cmd-k cmd-0" } else { "ctrl-k ctrl-0" }, FoldAll, editor),
         KeyBinding::new(if mac { "cmd-k cmd-j" } else { "ctrl-k ctrl-j" }, UnfoldAll, editor),
         KeyBinding::new("f9", ToggleBreakpoint, editor),
+        KeyBinding::new(cmd!("alt-k"), ToggleBookmark, editor),
         KeyBinding::new("ctrl-shift-up", SelectLargerSyntaxNode, editor),
         KeyBinding::new("ctrl-shift-down", SelectSmallerSyntaxNode, editor),
         KeyBinding::new(cmd!("shift-s"), SaveAs, pane),
@@ -560,6 +579,8 @@ pub struct Editor {
     pub(crate) folds: FoldState,
     pub(crate) git: GitState,
     pub(crate) breakpoints: Entity<dap::BreakpointStore>,
+    pub(crate) bookmarks: Entity<bookmarks::BookmarkStore>,
+    pub(crate) bookmark_symbols: bookmark::BookmarkSymbols,
     pub(crate) minimap_hovered: bool,
     /// The fold chevrons show while the pointer is over the gutter, as VS Code's do.
     pub(crate) gutter_hovered: bool,
@@ -636,6 +657,10 @@ impl Editor {
             demo_breakpoints(&path, cx);
         }
         let breakpoints = dap::BreakpointStore::global(cx);
+        if demo("bookmarks") && path.is_absolute() {
+            demo_bookmarks(&path, cx);
+        }
+        let bookmarks = bookmarks::BookmarkStore::global(cx);
         let mut subscriptions = vec![
             cx.on_focus(&focus_handle, window, |editor, _, cx| {
                 editor.focused = true;
@@ -643,6 +668,13 @@ impl Editor {
                 editor.refresh_git_on_focus(cx);
             }),
             cx.observe(&breakpoints, |_, _, cx| cx.notify()),
+            // Redrawn only for its own file's bookmarks, not for every bookmark anywhere.
+            cx.subscribe(&bookmarks, |editor, _, event: &bookmarks::BookmarkStoreEvent, cx| {
+                let bookmarks::BookmarkStoreEvent::Changed { path } = event;
+                if *path == editor.path {
+                    cx.notify();
+                }
+            }),
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             cx.observe_global::<workbench_api::Repositories>(|editor, cx| editor.repository_changed(cx)),
             cx.on_blur(&focus_handle, window, |editor, _, cx| {
@@ -725,6 +757,8 @@ impl Editor {
             folds: FoldState::default(),
             git: GitState::default(),
             breakpoints,
+            bookmarks,
+            bookmark_symbols: Default::default(),
             minimap_hovered: false,
             gutter_hovered: false,
             context_menu: None,
@@ -783,6 +817,12 @@ impl Editor {
 
     pub fn is_dirty(&self) -> bool {
         self.last_dirty
+    }
+
+    pub fn text_for_lines(&self, first: usize, last: usize) -> String {
+        let buffer = &self.document.buffer;
+        if first > last || first >= buffer.line_count() { return String::new(); }
+        buffer.slice(buffer.line_start(first)..buffer.line_end(last))
     }
 
     pub fn text(&self) -> String {
@@ -1380,7 +1420,9 @@ impl Editor {
         self.folds_edited(&changes);
         self.peek_edited(&changes);
         self.git_edited(&changes, cx);
-        self.shift_breakpoints(&line_shifts(&changes), cx);
+        let shifts = line_shifts(&changes);
+        self.shift_breakpoints(&shifts, cx);
+        self.shift_bookmarks(&shifts, cx);
         self.lsp_buffer_changed(&changes, cx);
         self.refresh_script_cells();
         self.refresh_conflicts();
@@ -2487,6 +2529,9 @@ impl Render for Editor {
                     .on_action(cx.listener(|editor, _: &FoldLevel6, _, cx| editor.fold_level(6, cx)))
                     .on_action(cx.listener(|editor, _: &FoldLevel7, _, cx| editor.fold_level(7, cx)))
                     .on_action(cx.listener(Self::toggle_breakpoint))
+                    .on_action(cx.listener(Self::toggle_bookmark))
+                    .on_action(cx.listener(Self::bookmark_enclosing_symbol))
+                    .on_action(cx.listener(Self::clear_bookmarks))
                     .on_action(cx.listener(Self::keep_agent_hunk))
                     .on_action(cx.listener(Self::reject_agent_hunk))
                     .on_action(cx.listener(Self::select_larger_syntax_node))

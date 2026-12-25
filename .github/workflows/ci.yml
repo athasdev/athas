@@ -28,6 +28,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
           shared-key: gpui-ci-macos
 
       - name: Check the workspace
@@ -53,6 +54,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
           shared-key: gpui-ci-linux
 
       # The same set the release workflow installs, so a release build is not the
@@ -68,9 +70,12 @@ jobs:
       - name: Check the workspace
         run: cargo check --workspace --all-targets --locked
 
+      - name: Test release reporting
+        run: python3 -B -m unittest discover -s scripts/release
+
       - name: Test native agent discovery and protocols
         run: |
-          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p agent_ui --lib -- agent_registry::native:: native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
 
       - name: Check language server discovery on a case-sensitive filesystem
@@ -88,12 +93,13 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
           shared-key: gpui-ci-windows-agents
 
       - name: Test native agent discovery and protocols
         shell: bash
         run: |
-          cargo test --locked -p agent_ui --lib -- native_cli:: native_questions:: acp::agents:: codex::tests::
+          cargo test --locked -p agent_ui --lib -- agent_registry::native:: native_cli:: native_questions:: acp::agents:: codex::tests::
           cargo test --locked -p extensions -p extensions_ui --lib -- native_
 
       - name: Check the Windows app
@@ -114,6 +120,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
           shared-key: gpui-ci-wasm
 
       - name: Check athas_web

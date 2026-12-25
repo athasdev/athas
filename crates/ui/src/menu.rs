@@ -93,6 +93,25 @@ pub(crate) enum Trailing {
     Text(SharedString),
 }
 
+/// What a [`MenuEntry::Meter`] row shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuMeter {
+    pub label: SharedString,
+    /// At the end of the label row, such as `66% left`.
+    pub value: SharedString,
+    /// 0 to 100: how much of the bar is filled.
+    pub percent: f32,
+    pub tone: crate::ProgressTone,
+    /// Under the bar, such as `Resets in 3h 20m`.
+    pub note: Option<SharedString>,
+}
+
+impl From<MenuMeter> for MenuEntry {
+    fn from(meter: MenuMeter) -> Self {
+        MenuEntry::Meter(meter)
+    }
+}
+
 pub struct MenuItem {
     pub(crate) label: SharedString,
     pub(crate) icon: Option<IconName>,
@@ -203,7 +222,7 @@ impl MenuItem {
         self
     }
 
-    /// A one-colour SVG outside the Nucleo set, such as the mark an agent's extension ships.
+    /// A one-colour SVG outside the Athas set, such as the mark an agent's extension ships.
     /// It takes the icon's place and follows the row's text colour.
     pub fn icon_path(mut self, path: impl Into<SharedString>) -> Self {
         self.icon_path = Some(path.into());
@@ -332,6 +351,9 @@ pub enum MenuEntry {
     /// A short dimmed paragraph, such as a description under a label (`<p className="px-2 pb-1
     /// text-subtle-foreground ui-text-sm">` in a dropdown). It wraps and takes no clicks.
     Text(SharedString),
+    /// An allowance read at a glance: the name and what is left on one line, a bar filled to
+    /// what is spent, and a dimmed note under it, such as when it resets. It takes no clicks.
+    Meter(MenuMeter),
 }
 
 impl From<MenuItem> for MenuEntry {
@@ -794,6 +816,19 @@ impl Render for Menu {
                     .line_height(px(16.))
                     .text_color(colors.subtle_foreground)
                     .child(text.clone())
+                    .into_any_element(),
+                MenuEntry::Meter(meter) => div()
+                    .min_w(px(240.))
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .pb(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(crate::Progress::new(meter.percent).tone(meter.tone).label(meter.label.clone()).value_label(meter.value.clone()))
+                    .children(meter.note.clone().map(|note| {
+                        div().text_size(typography::text_caption()).line_height(px(16.)).text_color(colors.subtle_foreground).child(note)
+                    }))
                     .into_any_element(),
                 MenuEntry::Item(item) => {
                     let open_submenu = self.submenu.as_ref().filter(|open| open.index == index);

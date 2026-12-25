@@ -72,7 +72,8 @@ fn run_with(project: &std::path::Path, server: &MockServer, prompt: &str, answer
         user_rules: String::new(),
         mcp_servers: Vec::new(),
         history: Vec::new(),
-        secrets: Arc::new(MemorySecrets::default()),
+        // run_agent requires a second available model even when the child uses test-model.
+        secrets: Arc::new(MemorySecrets::with(&[(&ai_providers::secrets::provider_key_account("anthropic"), "test-only")])),
         sleep: thread_sleep(),
         on_write: None,
         unsaved,
@@ -360,6 +361,21 @@ fn provider_failures_end_the_turn_with_their_message() {
     assert_eq!(sent["messages"][1]["content"], "Earlier question", "the saved conversation goes along");
     let tools: Vec<&str> = sent["tools"].as_array().unwrap().iter().filter_map(|tool| tool["function"]["name"].as_str()).collect();
     assert_eq!(tools, ["todo_write"], "a chat of no project has no workspace tools");
+}
+
+#[test]
+fn agent_availability_uses_chat_policy_and_provider_access() {
+    let mut gate = ai_providers::ConnectionGate::default();
+    assert!(!super::permitted("athas", false, &gate));
+    assert!(super::permitted("athas", true, &gate));
+    assert!(super::permitted("ollama", false, &gate));
+    gate.completion_disabled = true;
+    assert!(super::permitted("openai", false, &gate));
+    gate.byok_disabled = true;
+    assert!(!super::permitted("openai", true, &gate));
+    assert!(super::permitted("athas", true, &gate));
+    gate.chat_disabled = true;
+    assert!(!super::permitted("athas", true, &gate));
 }
 
 #[test]

@@ -62,8 +62,6 @@ impl Workbench {
     }
 }
 
-/// The rail's icons draw bigger than a Large button's 16px: at 32px of chip, 16 left the glyph
-/// swimming, and Nucleo's 18px art is what the set was drawn at.
 fn rail_icon() -> ui::IconSize {
     ui::IconSize::Custom(ui::scale::px(18.))
 }
@@ -90,8 +88,8 @@ impl Workbench {
         let agents_shown = self.tool_available(SidebarView::Agents, cx);
         let item = |view: SidebarView, cx: &mut Context<Self>| {
             let button = match view {
-                SidebarView::Agents => Button::icon("activity-agents", IconName::ChatBubbleText),
-                SidebarView::Files => Button::icon("activity-files", IconName::Files),
+                SidebarView::Agents => Button::icon("activity-agents", IconName::Agents),
+                SidebarView::Files => Button::icon("activity-files", IconName::Folder),
                 SidebarView::Git => Button::icon("activity-git", IconName::GitBranch),
                 SidebarView::GitHub => Button::new("activity-github", "").icon_path("icons/github.svg").icon_only(),
                 SidebarView::Settings => Button::icon("activity-settings", IconName::Settings),
@@ -144,7 +142,7 @@ impl Workbench {
                     .pb(metrics::workbench_gap())
                     .children(self.render_diagnostics_control(cx))
                     .child(
-                        Button::icon("integrations", IconName::PuzzlePiece)
+                        Button::icon("integrations", IconName::Extensions)
                             .size(ButtonSize::Large)
                             .icon_size(rail_icon())
                             .variant(ui::ButtonVariant::Chrome)

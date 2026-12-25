@@ -350,6 +350,7 @@ fn send(socket: &Path, window: Option<u64>, command: DevCommand) -> Result<Value
     match reply {
         Ok(Reply::Dev { data }) => Ok(data),
         Ok(Reply::Ok) => Ok(Value::Null),
+        Ok(Reply::Output { text }) => Ok(Value::String(text)),
         Ok(Reply::Error { message }) => Err(message),
         Err(error) => Err(format!("no development build of Athas answers on {}: {error}", socket.display())),
     }

@@ -124,7 +124,7 @@ pub fn summarize(call: &ToolCall, streaming: bool, root: Option<&Path>) -> Summa
         .or_else(|| first_string(input, &["file_path", "path", "filename", "filePath"]).map(Into::into));
     let shown_path = path.as_deref().map(|path| display_path(path, root));
     let (additions, deletions) = diffs.iter().fold((0, 0), |(additions, deletions), (_, old, new)| {
-        let (added, removed) = diff::stats(&diff::diff_rows(old.unwrap_or(""), new));
+        let (added, removed) = diff::stats(&diff::shared_rows(old.unwrap_or(""), new));
         (additions + added, deletions + removed)
     });
     let mut count = None;

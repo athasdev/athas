@@ -195,7 +195,7 @@ impl Store {
         if self.background {
             #[cfg(not(target_family = "wasm"))]
             {
-                writer().send((dir.clone(), session.to_string(), edits.clone())).ok();
+                writer().send(Write::Save(dir.clone(), session.to_string(), edits.clone())).ok();
                 return;
             }
         }
@@ -224,22 +224,32 @@ fn write_session(dir: &Path, session: &str, edits: &SessionEdits) {
 /// The thread the app's store saves on. Saves queued while it writes collapse to the newest of
 /// each session, so a burst of agent writes costs one write.
 #[cfg(not(target_family = "wasm"))]
-fn writer() -> &'static std::sync::mpsc::Sender<(PathBuf, String, SessionEdits)> {
-    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<(PathBuf, String, SessionEdits)>> = std::sync::OnceLock::new();
+enum Write {
+    Save(PathBuf, String, SessionEdits),
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn writer() -> &'static std::sync::mpsc::Sender<Write> {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Write>> = std::sync::OnceLock::new();
     WRITER.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel::<(PathBuf, String, SessionEdits)>();
+        let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("agent-checkpoints".into())
             .spawn(move || {
                 while let Ok(first) = receiver.recv() {
-                    let mut pending: Vec<(PathBuf, String, SessionEdits)> = vec![first];
-                    while let Ok(next) = receiver.try_recv() {
-                        pending.retain(|(dir, session, _)| !(dir == &next.0 && session == &next.1));
-                        pending.push(next);
+                    let mut pending = HashMap::new();
+                    let mut barrier = None;
+                    for request in std::iter::once(first).chain(receiver.try_iter()) {
+                        match request {
+                            Write::Save(dir, id, edits) => { pending.insert((dir, id), edits); }
+                            Write::Flush(done) => { barrier = Some(done); break; }
+                        }
                     }
-                    for (dir, session, edits) in pending {
+                    for ((dir, session), edits) in pending {
                         write_session(&dir, &session, &edits);
                     }
+                    if let Some(done) = barrier { let _ = done.send(()); }
                 }
             })
             .ok();
@@ -602,9 +612,32 @@ impl Store {
         });
     }
 
+    fn flush_pending(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.background {
+            let (done, wait) = std::sync::mpsc::channel();
+            if writer().send(Write::Flush(done)).is_ok() { let _ = wait.recv(); }
+        }
+    }
+
+    pub fn remap_turns(&self, session: &str, first: usize) {
+        self.update(session, |edits| {
+            let remap = |turn: usize| turn.checked_sub(first).map(|offset| offset + 1);
+            edits.checkpoints.retain_mut(|checkpoint| {
+                let Some(turn) = remap(checkpoint.turn) else { return false };
+                checkpoint.turn = turn;
+                true
+            });
+            for entry in edits.entries.values_mut() { entry.turn = entry.turn.and_then(remap); }
+            edits.truncated_at = None;
+        });
+    }
+
     /// Forgets every session's review and checkpoints (Clear chat history).
     pub fn forget_all(&self) {
-        self.lock().clear();
+        let mut sessions = self.lock();
+        self.flush_pending();
+        sessions.clear();
         if let Some(dir) = &self.dir {
             crate::persistence::remove_json_files(dir);
         }
@@ -612,7 +645,9 @@ impl Store {
 
     /// Forgets a session's review and checkpoints, as when it is deleted.
     pub fn forget(&self, session: &str) {
-        self.lock().remove(session);
+        let mut sessions = self.lock();
+        self.flush_pending();
+        sessions.remove(session);
         if let Some(dir) = &self.dir {
             let _ = std::fs::remove_file(dir.join(file_name(session)));
         }
@@ -731,6 +766,18 @@ mod tests {
         assert_eq!(store.pending_hunks("first", &file).len(), 1);
         assert_eq!(store.pending_hunks("second", &file).len(), 1);
         assert_eq!(store.hunks_for_path(&file).len(), 2);
+    }
+
+    #[test]
+    fn compact_and_clear_never_reuse_checkpoints() {
+        let store = Store::new(None);
+        let file = Path::new("example.rs");
+        store.record("s", Some(0), change(file, None, Some("a")));
+        store.record("s", Some(4), change(file, Some("a"), Some("b")));
+        store.remap_turns("s", 4);
+        assert_eq!(store.checkpoints("s").iter().map(|c| c.turn).collect::<Vec<_>>(), vec![1]);
+        store.remap_turns("s", 3);
+        assert!(store.checkpoints("s").is_empty());
     }
 
     #[test]

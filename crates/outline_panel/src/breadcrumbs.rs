@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Entity, Focusable as _, IntoElement, Render, Sha
 use theme::ActiveTheme;
 use ui::{Icon, IconName, IconSize, PathBreadcrumb, typography};
 
-use crate::{REFRESH_DELAY, Symbol, kind_icon, symbol_at_line, symbols_from_response};
+use crate::{REFRESH_DELAY, Symbol, kind_icon, symbol_at_line};
 
 /// The symbols from the outermost to the innermost one holding `line` (0-based).
 pub fn symbol_chain(symbols: &[Symbol], line: u32) -> Vec<&Symbol> {
@@ -81,10 +81,11 @@ impl Breadcrumbs {
             if debounce {
                 cx.background_executor().timer(REFRESH_DELAY).await;
             }
-            let Some(request) = editor.update(cx, |editor, _| editor.request_document_symbols()) else { return };
-            let response = request.await.ok().flatten();
+            // Shared with the outline and bookmarks: one request for the three of them.
+            let Some(symbols) = editor.update(cx, |editor, cx| editor.document_symbols(cx)) else { return };
+            let symbols = symbols.await.flatten();
             this.update(cx, |this, cx| {
-                this.symbols = response.map(symbols_from_response).unwrap_or_default();
+                this.symbols = symbols.unwrap_or_default();
                 cx.notify();
             })
             .ok();

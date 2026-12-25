@@ -1,7 +1,6 @@
 //! The content of Settings > AI: the model and provider, API keys (kept in the keychain), the
 //! custom endpoint and Ollama with model discovery, tab completion, the built-in agent's default
-//! mode and rules, MCP servers (secrets in the keychain), installable agents and
-//! skills.
+//! mode and rules, MCP server configuration and personal skills.
 //!
 //! # Mounting (settings_ui)
 //!
@@ -32,7 +31,6 @@ use ui::{
 };
 
 use crate::{
-    agent_registry::{AgentRegistry, CatalogAgent, InstallState, Operation},
     builtin::prompt::Mode,
     provider_key_dialog::{ProviderKeyChanged, keyed_providers},
     composer::{Composer, ComposerEvent},
@@ -84,56 +82,25 @@ struct McpEditor {
     focus: FocusHandle,
 }
 
-/// The kinds Settings > Integrations lists (`integrations-settings.tsx`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Integration {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolSection {
     Mcp,
-    Agents,
     Skills,
-    Extensions,
 }
 
-impl Integration {
-    const ALL: [Integration; 4] = [Integration::Mcp, Integration::Agents, Integration::Skills, Integration::Extensions];
-
+impl ToolSection {
     fn id(self) -> &'static str {
         match self {
-            Integration::Mcp => "mcp",
-            Integration::Agents => "agents",
-            Integration::Skills => "skills",
-            Integration::Extensions => "extensions",
+            Self::Mcp => "ai-mcp",
+            Self::Skills => "ai-skills",
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            Integration::Mcp => "MCP servers",
-            Integration::Agents => "Agents",
-            Integration::Skills => "Skills",
-            Integration::Extensions => "Extensions",
+            Self::Mcp => "MCP servers",
+            Self::Skills => "Skills",
         }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Integration::Mcp => "Give agents tools from your apps and services",
-            Integration::Agents => "Coding agents that run in Athas with their own accounts",
-            Integration::Skills => "Reusable instructions you can hand to any agent",
-            Integration::Extensions => "Languages, themes and icons for the editor",
-        }
-    }
-
-    fn placeholder(self) -> &'static str {
-        match self {
-            Integration::Mcp => "Search MCP servers",
-            Integration::Agents => "Search agents",
-            Integration::Skills => "Search skills",
-            Integration::Extensions => "Search extensions",
-        }
-    }
-
-    fn installed_label(self) -> &'static str {
-        if self == Integration::Skills { "Personal" } else { "Installed" }
     }
 }
 
@@ -161,7 +128,6 @@ pub struct AiSettingsView {
     rules: Entity<Composer>,
     rules_dirty: bool,
     mcp_editor: Option<McpEditor>,
-    registry: Entity<AgentRegistry>,
     notice: Option<String>,
     open_menu: Option<OpenMenu>,
     focus: FocusHandle,
@@ -173,13 +139,13 @@ pub struct AiSettingsView {
     /// Connect / Refresh, or a sign-in or sign-out, running.
     codex_busy: Option<Task<()>>,
     /// Whether "Models per feature" is unfolded; `None` follows whether any feature has its own.
-    features_open: Option<bool>,
-    integration: Integration,
-    /// Kinds showing what is installed instead of the catalog.
-    integration_installed: HashSet<Integration>,
-    integration_query: Entity<TextInput>,
-    /// An installed MCP server or agent another surface asked to show: its row keeps a quiet fill
-    /// until the next reveal or kind change (`revealedItemId`).
+    features_open: bool,
+    providers_open: bool,
+    more_open: bool,
+    tools_open: Option<ToolSection>,
+    browse_tools: bool,
+    mcp_query: Entity<TextInput>,
+    skill_query: Entity<TextInput>,
     revealed: Option<String>,
     /// Set by a reveal until the page has scrolled the row to its middle.
     reveal_scroll: std::rc::Rc<std::cell::Cell<bool>>,
@@ -301,15 +267,33 @@ impl AiSettingsView {
             rules.set_placeholder("Instructions for Athas Agent in every project… (Shift-Enter for a new line)", cx);
             rules.set_text(current.ai_user_rules.clone(), cx);
         });
-        let registry = AgentRegistry::global(cx);
-        let integration_query = cx.new(|cx| TextInput::new(window, cx).placeholder(Integration::Mcp.placeholder()).appearance(ui::InputAppearance::Search).leading_icon(IconName::Search));
-        let mut subscriptions = vec![
-            cx.subscribe(&integration_query, |_, input, event: &TextInputEvent, cx| match event {
+        let search = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            let input = cx.new(|cx| TextInput::new(window, cx).placeholder(placeholder).appearance(ui::InputAppearance::Search).leading_icon(IconName::Search));
+            let subscription = cx.subscribe(&input, |_, input, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed(_) => cx.notify(),
                 TextInputEvent::Cancelled => input.update(cx, |input, cx| input.set_text("", cx)),
                 _ => {}
+            });
+            (input, subscription)
+        };
+        let (mcp_query, mcp_search) = search("Search MCP servers", window, cx);
+        let (skill_query, skill_search) = search("Search skills", window, cx);
+        let registry = crate::agent_registry::AgentRegistry::global(cx);
+        let mut subscriptions = vec![
+            mcp_search,
+            skill_search,
+            cx.observe(&registry, |this, registry, cx| {
+                let registry = registry.read(cx);
+                if registry.agent(crate::codex::AGENT_ID).is_some() {
+                    let installed = registry.state(crate::codex::AGENT_ID).is_installed();
+                    if installed != this.codex_installed {
+                        this.codex_installed = installed;
+                        this.codex_connection = Default::default();
+                        this.read_codex_status(cx);
+                    }
+                }
+                cx.notify();
             }),
-            cx.observe(&registry, |_, _, cx| cx.notify()),
             cx.observe_global::<ProviderKeyChanged>(|this, cx| {
                 let provider = cx.global::<ProviderKeyChanged>().0;
                 this.remote_models.remove(provider);
@@ -394,7 +378,6 @@ impl AiSettingsView {
             rules,
             rules_dirty: false,
             mcp_editor: None,
-            registry,
             notice: None,
             open_menu: None,
             focus: cx.focus_handle(),
@@ -403,14 +386,17 @@ impl AiSettingsView {
             codex_installed: crate::codex::is_installed(),
             codex_connection: crate::codex::probe::last().unwrap_or_default(),
             codex_busy: None,
-            features_open: None,
-            integration: Integration::Mcp,
-            integration_installed: HashSet::new(),
+            features_open: false,
+            providers_open: false,
+            more_open: false,
+            tools_open: None,
+            browse_tools: false,
+            mcp_query,
+            skill_query,
             revealed: None,
             reveal_scroll: std::rc::Rc::default(),
             page_scroll: None,
             section_target: None,
-            integration_query,
             installing_skills: HashSet::new(),
             codex_skills: None,
             codex_skills_task: None,
@@ -1081,73 +1067,99 @@ impl AiSettingsView {
         rows
     }
 
-    fn key_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        keyed_providers()
-            .enumerate()
-            .map(|(index, provider)| {
-                let id = provider.id;
-                let colors = cx.theme().colors.clone();
-                let status = self.key_status(id);
-                let description: SharedString = match &status {
-                    KeyStatus::Saved(mask) => format!("Saved in the keychain · {mask}").into(),
-                    KeyStatus::Environment(name) => format!("From ${name}").into(),
-                    KeyStatus::Missing if self.loading_keys.is_some() => "Checking…".into(),
-                    KeyStatus::Missing => "Not set".into(),
-                };
-                let control = if self.editing_key == Some(id) {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(metrics::space())
-                        .child(div().w(px(260.)).child(self.key_input.clone()))
-                        .child(Button::new(("key-save", index), "Save").variant(ButtonVariant::Accent).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_key(cx))))
-                        .into_any_element()
-                } else {
-                    let saved = matches!(status, KeyStatus::Saved(_));
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(metrics::space())
-                        .when_some(provider.key_url, |this, url| {
-                            this.child(Button::icon(("key-url", index), IconName::OpenExternal).size(ButtonSize::Small).tooltip("Create a key").on_click(move |_, _, cx| cx.open_outbound(url)))
-                        })
-                        .when(saved, |this| {
-                            this.child(Button::new(("key-remove", index), "Remove").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_key(id, cx))))
-                        })
-                        .child(
-                            Button::new(("key-edit", index), if saved { "Replace" } else { "Add key" })
-                                .variant(ButtonVariant::Default)
-                                .size(ButtonSize::Small)
-                                .leading_icon(IconName::Key)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.edit_key(id, window, cx))),
-                        )
-                        .into_any_element()
-                };
-                let label = div()
+    fn key_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let open = self.providers_open;
+        let amount = ui::disclosure_frame("provider-options", open, window, cx);
+        let mut rows = Vec::new();
+        let mut missing = Vec::new();
+        let mut available = false;
+        for (index, provider) in keyed_providers().enumerate() {
+            let id = provider.id;
+            let colors = cx.theme().colors.clone();
+            let status = self.key_status(id);
+            let configured = !matches!(status, KeyStatus::Missing);
+            if !configured {
+                available = true;
+                if amount <= 0. { continue; }
+            }
+            let description: SharedString = match &status {
+                KeyStatus::Saved(mask) => format!("Saved in the keychain · {mask}").into(),
+                KeyStatus::Environment(name) => format!("From ${name}").into(),
+                KeyStatus::Missing if self.loading_keys.is_some() => "Checking…".into(),
+                KeyStatus::Missing => "Not set".into(),
+            };
+            let control = if self.editing_key == Some(id) {
+                div()
                     .flex()
                     .items_center()
                     .gap(metrics::space())
-                    .child(provider.name)
-                    .when(matches!(status, KeyStatus::Saved(_) | KeyStatus::Environment(_)), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)));
-                row_with_label(label, Some(description), control, index == 0, cx)
-            })
-            .collect()
+                    .child(div().w(px(260.)).child(self.key_input.clone()))
+                    .child(Button::new(("key-save", index), "Save").variant(ButtonVariant::Accent).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_key(cx))))
+                    .into_any_element()
+            } else {
+                let saved = matches!(status, KeyStatus::Saved(_));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(metrics::space())
+                    .when_some(provider.key_url, |this, url| {
+                        this.child(Button::icon(("key-url", index), IconName::OpenExternal).size(ButtonSize::Small).tooltip("Create a key").on_click(move |_, _, cx| cx.open_outbound(url)))
+                    })
+                    .when(saved, |this| {
+                        this.child(Button::new(("key-remove", index), "Remove").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_key(id, cx))))
+                    })
+                    .child(
+                        Button::new(("key-edit", index), if saved { "Replace" } else { "Add key" })
+                            .variant(ButtonVariant::Default)
+                            .size(ButtonSize::Small)
+                            .leading_icon(IconName::Key)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.edit_key(id, window, cx))),
+                    )
+                    .into_any_element()
+            };
+            let label = div()
+                .flex()
+                .items_center()
+                .gap(metrics::space())
+                .child(provider.name)
+                .when(matches!(status, KeyStatus::Saved(_) | KeyStatus::Environment(_)), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)));
+            let first = configured && rows.is_empty();
+            let item = row_with_label(label, Some(description), control, first, cx);
+            if configured { rows.push(item); } else { missing.push(item); }
+        }
+        if available {
+            let toggle = Button::new("add-provider", if open { "Done" } else { "Add provider" })
+                .leading_icon(if open { IconName::Check } else { IconName::Plus })
+                .variant(ButtonVariant::Ghost).size(ButtonSize::Small)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.providers_open = !open;
+                    if open && this.editing_key.is_some_and(|id| matches!(this.key_status(id), KeyStatus::Missing)) {
+                        this.key_input.update(cx, |input, cx| input.set_text("", cx));
+                        this.editing_key = None;
+                    }
+                    cx.notify();
+                }));
+            rows.push(div().p(metrics::space()).child(toggle).into_any_element());
+            let body = div().flex().flex_col().children(missing);
+            rows.extend(ui::disclosure_body("provider-options", amount, body, window, cx));
+        }
+        rows
     }
 
     /// "Other features": a model per feature, folded away until asked for
     /// (`settings/components/ai/feature-models-section.tsx`).
     fn feature_rows(&self, current: &settings::Settings, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let count = crate::intelligence::override_count(current);
-        let open = self.features_open.unwrap_or(count > 0);
+        let open = self.features_open;
         let toggle = Button::new("features-toggle", if open { "Hide" } else { "Show" })
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Small)
             .leading_icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.features_open = Some(!open);
+                this.features_open = !open;
                 cx.notify();
             }));
-        let description: SharedString = if count > 0 { format!("{count} with their own model").into() } else { "All use the default model".into() };
+        let description: SharedString = if count > 0 { format!("{count} custom model{}", if count == 1 { "" } else { "s" }).into() } else { "All use the default model".into() };
         let mut rows = vec![row("Models per feature", Some(description), toggle, true, cx)];
         let amount = ui::disclosure_frame("feature-models", open, window, cx);
         if amount <= 0. {
@@ -1289,7 +1301,7 @@ impl AiSettingsView {
 
     /// Suggestions (`tab-completion-section.tsx`): the switch and Tab completion's own model, on
     /// Automatic Athas's Tab model or the default model when it runs locally or without Athas.
-    fn completion_rows(&self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn completion_rows(&self, current: &settings::Settings, reveal: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let allowed = crate::intelligence::completion_allowed(cx);
         let enabled = current.ai_completion && allowed;
         let model = crate::tab_completion::completion_model(current, cx);
@@ -1321,7 +1333,7 @@ impl AiSettingsView {
             .gap(metrics::space())
             .child("Model")
             .when(enabled && !model.resolved, |this| this.child(ui::Badge::new("Off until chosen").tone(ui::Tone::Warning)));
-        vec![
+        let mut rows = vec![
             row(
                 "Tab completion",
                 Some(if allowed { "Ghost text at the cursor, accepted with Tab".into() } else { "Turned off by your organization".into() }),
@@ -1329,8 +1341,9 @@ impl AiSettingsView {
                 true,
                 cx,
             ),
-            row_with_label(label, Some(model.description.into()), picker, false, cx),
-        ]
+        ];
+        rows.extend(ui::disclosure("completion-model", enabled || reveal, row_with_label(label, Some(model.description.into()), picker, false, cx), window, cx));
+        rows
     }
 
     fn agent_rows(&self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1348,7 +1361,7 @@ impl AiSettingsView {
                 .gap(metrics::space_md())
                 .py(px(10.))
                 .px(px(12.))
-                .child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
+                .child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider))
                 .child(
                     div()
                         .flex()
@@ -1665,15 +1678,6 @@ impl AiSettingsView {
 
     /// The installed Codex's version, off the main thread, unless a Connect already said more.
     fn read_codex_status(&mut self, cx: &mut Context<Self>) {
-        // Whether a newer CLI is published, for the row below: Athas does not install Codex, so
-        // nothing else would ever notice that this one is behind.
-        if self.codex_installed {
-            cx.spawn(async move |this, cx| {
-                cx.background_spawn(async { crate::codex::check_update() }).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
-        }
         if !self.codex_installed || self.codex_connection.status.initialized {
             self.codex_connection.status.installed = self.codex_installed || self.codex_connection.status.installed;
             return;
@@ -1682,7 +1686,7 @@ impl AiSettingsView {
         cx.spawn(async move |this, cx| {
             let status = cx.background_spawn(async move { crate::codex::probe::status() }).await;
             this.update(cx, |this, cx| {
-                if !this.codex_connection.status.initialized {
+                if this.codex_installed && !this.codex_connection.status.initialized {
                     this.codex_connection.status = status;
                     cx.notify();
                 }
@@ -1816,26 +1820,8 @@ impl AiSettingsView {
         let status = &connection.status;
         let busy = self.codex_busy.is_some();
         let installed = status.installed || self.codex_installed;
-        let update = installed.then(crate::codex::update_available).flatten();
-        let description: SharedString = match (&update, installed) {
-            (Some(update), _) => format!("{} installed · {} is out", update.installed, update.latest).into(),
-            (None, true) => status.description().into(),
-            (None, false) => format!("Not installed. {}", crate::codex::INSTALL_HINT).into(),
-        };
+        let description = if installed { status.description().into() } else { "Install Codex to connect your account.".into() };
         let badge = ui::Badge::new(status.badge()).tone(if status.initialized { ui::Tone::Success } else { ui::Tone::Neutral });
-        // Codex is the user's own install: the button opens a terminal with the command rather
-        // than installing over it.
-        let update_button = update.map(|_| {
-            Button::new("codex-update", "Update")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Small)
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    let command = crate::codex::update_command();
-                    let cwd = Some(Self::codex_cwd(cx));
-                    workbench_api::run_in_terminal(cx, command, cwd);
-                }))
-                .into_any_element()
-        });
         let connect = if busy {
             div().px(px(8.)).child(ui::Spinner::new("codex-connecting").label("Connecting").compact()).into_any_element()
         } else {
@@ -1899,7 +1885,7 @@ impl AiSettingsView {
         .disabled(!installed || busy);
 
         vec![
-            row("Codex CLI", Some(description), div().flex().items_center().gap(metrics::space_md()).child(badge).children(update_button).child(connect), true, cx),
+            row("Codex", Some(description), div().flex().items_center().gap(metrics::space_md()).child(badge).child(connect), true, cx),
             row("Model", None, model_picker, false, cx),
             row("Reasoning", None, effort_picker, false, cx),
             row("Workspace Access", None, sandbox_picker, false, cx),
@@ -1913,123 +1899,25 @@ impl AiSettingsView {
         ]
     }
 
-    fn agents_rows(&self, current: &settings::Settings, query: &str, installed_only: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let registry = self.registry.read(cx);
-        let tools = registry.tools().clone();
-        let agents: Vec<_> = registry
-            .agents()
-            .iter()
-            .filter(|agent| matches_query(query, &[&agent.name, agent.description.as_deref().unwrap_or_default(), &agent.id]))
-            .filter(|agent| !installed_only || registry.state(&agent.id).is_installed())
-            .map(|agent| (agent.clone(), registry.state(&agent.id), registry.operation(&agent.id), registry.error(&agent.id).map(str::to_string))).collect();
-        let loading = registry.is_loading();
-        if agents.is_empty() {
-            let message = if loading {
-                "Loading agents…"
-            } else if !query.trim().is_empty() {
-                "No agents match"
-            } else if installed_only {
-                "No agents installed"
-            } else {
-                "No agents in the catalog"
-            };
-            return vec![row(message, None, div(), true, cx)];
-        }
-        agents
-            .into_iter()
-            .enumerate()
-            .map(|(index, (agent, state, operation, error))| {
-                let colors = cx.theme().colors.clone();
-                let id = agent.id.clone();
-                let registry = self.registry.clone();
-                let issue = agent.install_issue(&tools, current);
-                let description: SharedString = if let Some(error) = &error {
-                    error.clone().into()
-                } else {
-                    match &state {
-                        InstallState::Managed { version, update: Some(update) } => format!("Installed {} · {update} available", version.as_deref().unwrap_or("")).into(),
-                        InstallState::Managed { version, .. } => format!("Installed{}", version.as_deref().map(|version| format!(" · {version}")).unwrap_or_default()).into(),
-                        InstallState::External(path) => format!("Found at {}", path.display()).into(),
-                        InstallState::NotInstalled => issue.clone()
-                            .or_else(|| agent.description.clone())
-                            .unwrap_or_else(|| "Not installed".into())
-                            .into(),
-                    }
-                };
-                let control: AnyElement = match (operation, &state) {
-                    (Some(Operation::Installing), _) => caption("Installing…", cx).into_any_element(),
-                    (Some(Operation::Uninstalling), _) => caption("Removing…", cx).into_any_element(),
-                    (None, InstallState::Managed { update, .. }) => {
-                        let wanted = agent.clone();
-                        div()
-                            .flex()
-                            .gap(metrics::space())
-                            .when(update.is_some() && issue.is_none(), |this| {
-                                this.child(Button::new(("agent-update", index), "Update").variant(ButtonVariant::Default).size(ButtonSize::Small)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&wanted, window, cx))))
-                            })
-                            .child(Button::new(("agent-uninstall", index), "Uninstall").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| {
-                                registry.update(cx, |registry, cx| registry.uninstall(&id, cx));
-                            }))
-                            .into_any_element()
-                    }
-                    // Found on PATH or in the Tauri app's folder: Athas runs it but cannot update
-                    // it, so it offers to take over with its own copy, which it can.
-                    (None, InstallState::External(_)) => div()
-                        .flex()
-                        .items_center()
-                        .gap(metrics::space())
-                        .child(caption("Installed outside this app", cx))
-                        .when(issue.is_none(), |this| {
-                            let adopted = agent.clone();
-                            this.child(Button::new(("agent-adopt", index), "Install here").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(
-                                cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&adopted, window, cx)),
-                            ))
-                        })
-                        .into_any_element(),
-                    (None, InstallState::NotInstalled) => {
-                        let wanted = agent.clone();
-                        Button::new(("agent-install", index), "Install")
-                            .variant(ButtonVariant::Default)
-                            .size(ButtonSize::Small)
-                            .leading_icon(IconName::Download)
-                            .disabled(issue.is_some())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.start_install(&wanted, window, cx)))
-                            .into_any_element()
-                    }
-                };
-                let label = div()
-                    .flex()
-                    .items_center()
-                    .gap(metrics::space())
-                    .child(crate::model_vendor::agent_mark(&agent.id, metrics::space_xl(), colors.muted_foreground))
-                    .child(agent.name.clone())
-                    .when(state.is_installed(), |this| this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success)))
-                    .when(agent.source == crate::agent_registry::Source::Local, |this| this.child(caption("Local", cx)));
-                let element = row_with_label(label, Some(description), control, index == 0, cx);
-                self.revealed_row(&agent.id, element, cx)
-            })
-            .collect()
-    }
-}
-
-impl AiSettingsView {
     pub fn show_section(&mut self, section: &'static str, cx: &mut Context<Self>) {
         let target = match section {
             "Custom endpoint" => "Default model",
-            "Other features" => {
-                self.features_open = Some(true);
+            "API keys" => {
+                self.providers_open = true;
                 section
             }
-            "MCP Servers" | "Agents" | "Skills" => {
-                let kind = match section {
-                    "Agents" => Integration::Agents,
-                    "Skills" => Integration::Skills,
-                    _ => Integration::Mcp,
-                };
-                self.show_integration(kind.id(), kind != Integration::Agents, cx);
-                self.integration_query.update(cx, |input, cx| input.set_text("", cx));
-                "Integrations"
+            "Ollama" | "Athas Agent" | "Allowed Commands" | "Codex" | "Chat history" => {
+                self.more_open = true;
+                section
+            }
+            "Other features" => {
+                self.features_open = true;
+                section
+            }
+            "Agents" => "Agent tools",
+            "MCP Servers" | "Skills" => {
+                self.show_integration(if section == "Skills" { "skills" } else { "mcp" }, true, cx);
+                "Agent tools"
             }
             _ => section,
         };
@@ -2038,24 +1926,24 @@ impl AiSettingsView {
     }
 
     pub fn show_integration(&mut self, kind: &str, installed: bool, cx: &mut Context<Self>) {
-        let Some(kind) = Integration::ALL.into_iter().find(|candidate| candidate.id() == kind) else { return };
-        self.set_integration(kind, cx);
-        if installed {
-            self.integration_installed.insert(kind);
-        } else {
-            self.integration_installed.remove(&kind);
-        }
-        cx.notify();
+        let kind = match kind {
+            "mcp" => ToolSection::Mcp,
+            "skills" => ToolSection::Skills,
+            "agents" | "extensions" => {
+                self.show_section("Agents", cx);
+                return;
+            }
+            _ => return,
+        };
+        self.open_tools(Some(kind), cx);
+        self.browse_tools = !installed;
     }
 
-    /// Shows an installed MCP server (`mcp`) or agent (`agents`) another surface points at: its
-    /// kind's installed view, scrolled to the row, which keeps a quiet fill
-    /// (`useCustomizeStore.reveal`).
     pub fn reveal(&mut self, kind: &str, item_id: &str, cx: &mut Context<Self>) {
-        let Some(kind) = Integration::ALL.into_iter().find(|candidate| candidate.id() == kind) else { return };
-        self.set_integration(kind, cx);
-        self.integration_installed.insert(kind);
-        self.integration_query.update(cx, |input, cx| input.set_text("", cx));
+        self.show_integration(kind, true, cx);
+        if kind != "mcp" {
+            return;
+        }
         self.revealed = Some(item_id.to_string());
         self.reveal_scroll.set(true);
         cx.notify();
@@ -2103,121 +1991,75 @@ impl AiSettingsView {
             .into_any_element()
     }
 
-    fn set_integration(&mut self, integration: Integration, cx: &mut Context<Self>) {
-        if self.integration == integration {
-            return;
-        }
+    fn open_tools(&mut self, kind: Option<ToolSection>, cx: &mut Context<Self>) {
+        self.tools_open = kind;
+        self.browse_tools = false;
         self.revealed = None;
-        self.integration = integration;
-        self.integration_query.update(cx, |input, cx| {
-            input.set_text("", cx);
-            input.set_placeholder(integration.placeholder(), cx);
-        });
-        cx.notify();
-    }
-
-    fn refresh_integrations(&mut self, cx: &mut Context<Self>) {
-        self.registry.update(cx, |registry, cx| registry.refresh(cx));
-        if cx.try_global::<extensions::Extensions>().is_some() {
-            extensions::refresh_catalog(cx).detach();
+        if let Some(kind) = kind {
+            self.tool_query(kind).update(cx, |input, cx| input.set_text("", cx));
         }
-        self.codex_installed = crate::codex::is_installed();
-        self.read_codex_status(cx);
         cx.notify();
     }
 
-    fn open_add_menu(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let entries = vec![
-            MenuItem::new("MCP server…")
-                .icon(IconName::PlugsConnected)
-                .on_select(move |window, cx| {
-                    this.update(cx, |this, cx| {
-                        this.set_integration(Integration::Mcp, cx);
-                        this.integration_installed.insert(Integration::Mcp);
-                        this.open_mcp_editor(None, window, cx);
-                    })
-                    .ok();
-                })
-                .into(),
-            MenuItem::new("Skill…").icon(IconName::MagicWand).on_select(|_, cx| workbench_api::open_resource(cx, crate::skills::RESOURCE_KIND, "", "Skills")).into(),
-            MenuEntry::Separator,
-            MenuItem::new("Browse integrations").icon(IconName::Package).on_select(|_, cx| workbench_api::open_resource(cx, "extensions", "", "Extensions")).into(),
-        ];
-        self.show_menu("integrations-add", entries, event, window, cx);
+    fn tool_query(&self, kind: ToolSection) -> &Entity<TextInput> {
+        match kind {
+            ToolSection::Mcp => &self.mcp_query,
+            ToolSection::Skills => &self.skill_query,
+        }
     }
 
-    /// Settings > Integrations: MCP servers, agents and skills for the agents, extensions for the
-    /// editor, each with its catalog and what is installed, filtered by one search.
-    fn render_integrations(&mut self, current: &settings::Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let kind = self.integration;
-        let installed = self.integration_installed.contains(&kind);
-        let query = self.integration_query.read(cx).text().to_string();
-        let rows = match kind {
-            Integration::Mcp if installed => self.mcp_rows(current, &query, cx),
-            Integration::Mcp => {
-                let rows = self.mcp_catalog_rows(current, &query, cx);
-                if rows.is_empty() { vec![row(if query.trim().is_empty() { "No MCP servers to add" } else { "No MCP servers match" }, None, div(), true, cx)] } else { rows }
+    fn tool_rows(&mut self, current: &settings::Settings, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let manage = Button::new("manage-agents", "Open Integrations")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Small)
+            .on_click(|_, _, cx| crate::open_agent_integrations(cx));
+        let mut rows = vec![row("Agents", Some("Install, update or remove coding agents.".into()), manage, true, cx)];
+        for kind in [ToolSection::Mcp, ToolSection::Skills] {
+            let open = self.tools_open == Some(kind);
+            let weak = cx.weak_entity();
+            let trigger = ui::AccordionTrigger::named(kind.id(), kind.label()).open(open).on_toggle(move |open, _, cx| {
+                weak.update(cx, |this, cx| this.open_tools(open.then_some(kind), cx)).ok();
+            });
+            rows.push(div().px(metrics::space_sm()).py(metrics::space_sm()).child(trigger).into_any_element());
+            let amount = ui::disclosure_frame(kind.id(), open, window, cx);
+            if amount == 0. {
+                continue;
             }
-            Integration::Agents => self.agents_rows(current, &query, installed, cx),
-            Integration::Skills if installed => self.personal_skill_rows(current, &query, cx),
-            Integration::Skills => self.catalog_skill_rows(current, &query, cx),
-            Integration::Extensions => self.extension_rows(current, &query, installed, cx),
-        };
-        let sections = Integration::ALL.iter().map(|kind| ui::TabsTrigger::new(kind.id(), kind.label())).collect();
-        let tabs = vec![ui::TabsTrigger::new("catalog", "Catalog"), ui::TabsTrigger::new("installed", kind.installed_label())];
-        let toolbar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(metrics::space_lg())
-            .child(ui::Tabs::new("integration-kinds", sections, kind.id()).size(ui::TabsSize::Medium).wrap().on_change({
-                let this = cx.weak_entity();
-                move |value, _, cx| {
-                    if let Some(kind) = Integration::ALL.into_iter().find(|kind| kind.id() == value.as_ref()) {
-                        this.update(cx, |this, cx| this.set_integration(kind, cx)).ok();
-                    }
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(metrics::space_md())
-                    .child(div().w(px(224.)).child(self.integration_query.clone()))
-                    .child(Button::icon("integrations-refresh", IconName::ArrowClockwise).size(ButtonSize::Small).tooltip("Refresh").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_integrations(cx))))
-                    .child(
-                        Button::new("integrations-add", "Add")
-                            .variant(ButtonVariant::Accent)
-                            .size(ButtonSize::Small)
-                            .trailing_icon(IconName::ChevronDown)
-                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_add_menu(event, window, cx))),
-                    ),
-            );
-        let view_row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(metrics::space_lg())
-            .child(caption(kind.description(), cx))
-            .child(ui::Tabs::new("integration-view", tabs, if installed { "installed" } else { "catalog" }).size(ui::TabsSize::Medium).natural().on_change({
-                let this = cx.weak_entity();
-                move |value, _, cx| {
-                    this.update(cx, |this, cx| {
-                        if value.as_ref() == "installed" {
-                            this.integration_installed.insert(kind);
-                        } else {
-                            this.integration_installed.remove(&kind);
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }));
-        let header = div().flex().flex_col().p(metrics::space_lg()).gap(metrics::space_md()).child(toolbar).child(view_row);
-        std::iter::once(header.into_any_element()).chain(rows).collect()
+            let input = self.tool_query(kind).clone();
+            let query = input.read(cx).text().to_string();
+            let browse = open && self.browse_tools;
+            let mut items = match (kind, browse) {
+                (ToolSection::Mcp, false) => self.mcp_rows(current, &query, cx),
+                (ToolSection::Mcp, true) => self.mcp_catalog_rows(current, &query, cx),
+                (ToolSection::Skills, false) => self.personal_skill_rows(current, &query, cx),
+                (ToolSection::Skills, true) => self.catalog_skill_rows(current, &query, cx),
+            };
+            if items.is_empty() {
+                items.push(row("No servers found", None, div(), true, cx));
+            }
+            let label = match (kind, browse) {
+                (_, false) => "Browse catalog",
+                (ToolSection::Mcp, true) => "My servers",
+                (ToolSection::Skills, true) => "My skills",
+            };
+            let switch = Button::new(("browse-tools", kind as usize), label).variant(ButtonVariant::Outline).size(ButtonSize::Small)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.browse_tools = !browse;
+                    this.tool_query(kind).update(cx, |input, cx| input.set_text("", cx));
+                    cx.notify();
+                }));
+            let toolbar = div().flex().flex_wrap().items_center().gap(metrics::space_md()).p(metrics::space_lg())
+                .child(div().flex_1().min_w_0().child(input))
+                .child(switch)
+                .when(kind == ToolSection::Skills && !browse && !current.ai_skills.is_empty(), |bar| {
+                    bar.child(Button::new("new-skill", "Write a skill").size(ButtonSize::Small).on_click(|_, _, cx| {
+                        workbench_api::open_resource(cx, crate::skills::RESOURCE_KIND, "", "Skills");
+                    }))
+                });
+            let body = div().flex().flex_col().child(toolbar).children(items);
+            rows.extend(ui::disclosure_body(kind.id(), amount, body, window, cx));
+        }
+        rows
     }
 
     fn personal_skill_rows(&mut self, current: &settings::Settings, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2233,10 +2075,6 @@ impl AiSettingsView {
                     .flex()
                     .items_center()
                     .gap(metrics::space())
-                    .child(Button::new("skills-browse", "Browse the catalog").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.integration_installed.remove(&Integration::Skills);
-                        cx.notify();
-                    })))
                     .child(Button::new("skills-manage", "Write a skill").variant(ButtonVariant::Default).size(ButtonSize::Small).leading_icon(IconName::Plus).on_click(|_, _, cx| {
                         workbench_api::open_resource(cx, crate::skills::RESOURCE_KIND, "", "Skills")
                     })),
@@ -2390,29 +2228,6 @@ impl AiSettingsView {
         cx.notify();
     }
 
-    /// Installs an agent, asking first when its build arrives without a published checksum.
-    fn start_install(&mut self, agent: &CatalogAgent, window: &mut Window, cx: &mut Context<Self>) {
-        if !agent.unverified_download() {
-            let id = agent.id.clone();
-            self.registry.update(cx, |registry, cx| registry.install(&id, cx));
-            return;
-        }
-        let (id, registry) = (agent.id.clone(), self.registry.clone());
-        let dialog = ui::AlertDialog::confirm(
-            "Install an unverified build",
-            format!(
-                "The registry publishes no checksum for {}'s build on this platform, so Athas cannot check the download against one. It records the hash of what it downloads now, and refuses any later build at the same address that does not match it.",
-                agent.name
-            ),
-            ui::ConfirmOptions { confirm_label: "Install".into(), ..Default::default() },
-            move |_, cx| {
-                registry.update(cx, |registry, cx| registry.install(&id, cx));
-            },
-            cx,
-        );
-        self.show_confirm(dialog, window, cx);
-    }
-
     fn catalog_skill_rows(&self, current: &settings::Settings, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let skills = self.catalog_skills(cx);
         let saved = crate::skills::setting_skills(&current.ai_skills);
@@ -2547,59 +2362,6 @@ impl AiSettingsView {
         .detach();
     }
 
-    fn extension_rows(&self, current: &settings::Settings, query: &str, installed_only: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use extensions::ExtensionKind;
-        let Some(extensions) = cx.try_global::<extensions::Extensions>() else { return vec![row("Extensions are not available", None, div(), true, cx)] };
-        let mut entries: Vec<(extensions::CatalogEntry, extensions::ExtensionStatus)> = extensions
-            .entries()
-            .into_iter()
-            .filter(|entry| matches!(entry.kind, ExtensionKind::Language | ExtensionKind::Theme | ExtensionKind::IconTheme))
-            .filter(|entry| matches_query(query, &[&entry.manifest.display_name, &entry.manifest.description]))
-            .map(|entry| {
-                let status = extensions.status(&entry.manifest.id, current, cx);
-                (entry, status)
-            })
-            .filter(|(_, status)| !installed_only || status.installed)
-            .collect();
-        entries.sort_by_key(|(entry, _)| (ExtensionKind::ALL.iter().position(|kind| *kind == entry.kind), entry.manifest.display_name.to_lowercase()));
-        if entries.is_empty() {
-            return vec![row("No extensions match", None, div(), true, cx)];
-        }
-        entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, (entry, status))| {
-                let id = entry.manifest.id.clone();
-                let description = format!("{} · {}", entry.kind.label(), entry.manifest.description);
-                let control: AnyElement = if status.operation.is_some() {
-                    caption("Working…", cx).into_any_element()
-                } else if status.installed {
-                    div()
-                        .flex()
-                        .gap(metrics::space())
-                        .when(status.can_update(), |this| {
-                            let id = id.clone();
-                            this.child(Button::new(("extension-update", index), "Update").variant(ButtonVariant::Default).size(ButtonSize::Small).on_click(move |_, _, cx| {
-                                extensions::install(&id, cx).detach();
-                            }))
-                        })
-                        .child(Button::new(("extension-uninstall", index), "Uninstall").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| {
-                            extensions::uninstall(&id, cx).detach();
-                        }))
-                        .into_any_element()
-                } else {
-                    Button::new(("extension-install", index), "Install")
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Small)
-                        .leading_icon(IconName::Download)
-                        .disabled(status.blocked)
-                        .on_click(move |_, _, cx| extensions::install(&id, cx).detach())
-                        .into_any_element()
-                };
-                row(entry.manifest.display_name.clone(), Some(description.into()), control, index == 0, cx)
-            })
-            .collect()
-    }
 }
 
 fn row_with_label(label: impl IntoElement, description: Option<SharedString>, control: impl IntoElement, first: bool, cx: &App) -> AnyElement {
@@ -2613,7 +2375,7 @@ fn row_with_label(label: impl IntoElement, description: Option<SharedString>, co
         .min_h(px(44.))
         .py(px(10.))
         .px(px(12.))
-        .when(!first, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
+        .when(!first, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
         .child(
             div()
                 .flex()
@@ -2630,6 +2392,12 @@ fn row_with_label(label: impl IntoElement, description: Option<SharedString>, co
 
 impl Render for AiSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_with_behavior(Vec::new(), None, window, cx)
+    }
+}
+
+impl AiSettingsView {
+    pub fn render_with_behavior(&mut self, behavior: Vec<AnyElement>, flash: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(install) = cx.try_global::<crate::mcp_install_link::PendingMcpInstall>().is_some().then(|| cx.global_mut::<crate::mcp_install_link::PendingMcpInstall>().0.take()).flatten() {
             self.add_linked_mcp(install, window, cx);
         }
@@ -2637,20 +2405,30 @@ impl Render for AiSettingsView {
         let colors = cx.theme().colors.clone();
         let athas = self.athas_rows(cx);
         let model = self.model_rows(&current, cx);
-        let keys = self.key_rows(cx);
+        let keys = self.key_rows(window, cx);
         let extension_actions = self.extension_action_rows(cx);
-        let ollama = self.ollama_rows(cx);
-        let completion = self.completion_rows(&current, cx);
+        let amount = ui::disclosure_frame("more-ai", self.more_open, window, cx);
+        let completion = self.completion_rows(&current, flash == Some("Suggestions"), window, cx);
         let features = self.feature_rows(&current, window, cx);
-        let agent = self.agent_rows(&current, cx);
-        let allowed = self.allowed_rows(cx);
-        let codex = self.codex_rows(cx);
-        let history = vec![self.clear_history_row(cx)];
-        let integrations = self.render_integrations(&current, cx);
-        let target = self.section_target.take();
+        let tools = self.tool_rows(&current, window, cx);
+        let extra = (amount > 0.).then(|| (
+            self.agent_rows(&current, cx), self.allowed_rows(cx), self.ollama_rows(cx),
+            self.codex_rows(cx), vec![self.clear_history_row(cx)],
+        ));
+        let target = if amount < 1. && self.more_open {
+            None
+        } else {
+            self.section_target.take()
+        };
         let radius = metrics::island_radius() + gpui::px(current.shell_border_width as f32);
         let section = |title: &'static str, rows, cx: &App| {
-            let block = ui::settings_section(Some(title), rows, radius, false, cx);
+            let heading = match title {
+                "Other features" => None,
+                "API keys" => Some("Providers & API keys"),
+                _ => Some(title),
+            };
+            let block = ui::settings_section(heading, rows, radius, false, cx)
+                .when(flash == Some(title), |el| el.rounded(radius).bg(colors.primary_soft));
             block.when(target == Some(title), |block| {
                 let scroll = self.page_scroll.clone();
                 block.relative().child(gpui::canvas(move |bounds, window, _| {
@@ -2663,6 +2441,21 @@ impl Render for AiSettingsView {
                 }, |_, _, _, _| {}).absolute().inset_0())
             })
         };
+        let more = ui::AccordionTrigger::named("ai-more", "More AI settings").open(self.more_open).on_toggle({
+            let weak = cx.weak_entity();
+            move |open, _, cx| {
+                weak.update(cx, |this, cx| { this.more_open = open; cx.notify(); }).ok();
+            }
+        });
+        let advanced = extra.and_then(|(agent, allowed, ollama, codex, history)| {
+            let details = div().flex().flex_col().gap(metrics::space_2xl())
+                .child(section("Athas Agent", agent, cx))
+                .child(section("Allowed Commands", allowed, cx))
+                .child(section("Ollama", ollama, cx))
+                .child(section("Codex", codex, cx))
+                .child(section("Chat history", history, cx));
+            ui::disclosure_body("more-ai", amount, details, window, cx)
+        });
         let mcp_dialog = self.mcp_editor.as_ref().map(|editor| self.render_mcp_editor(editor, window, cx));
         div()
             .id("ai-settings")
@@ -2688,18 +2481,16 @@ impl Render for AiSettingsView {
                         .child(notice),
                 )
             })
-            .child(section("Athas", athas, cx))
             .child(section("Default model", model, cx))
+            .children(behavior)
+            .child(section("Suggestions", completion, cx))
             .child(section("Other features", features, cx))
             .child(section("API keys", keys, cx))
+            .child(section("Athas", athas, cx))
             .when(!extension_actions.is_empty(), |this| this.child(section("From extensions", extension_actions, cx)))
-            .child(section("Ollama", ollama, cx))
-            .child(section("Suggestions", completion, cx))
-            .child(section("Athas Agent", agent, cx))
-            .child(section("Integrations", integrations, cx))
-            .child(section("Allowed Commands", allowed, cx))
-            .child(section("Codex", codex, cx))
-            .child(section("Chat history", history, cx))
+            .child(section("Agent tools", tools, cx))
+            .child(more)
+            .children(advanced)
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .children(mcp_dialog)
             // Anchored to the window, as the MCP editor is: this page is taller than the window
@@ -2722,7 +2513,7 @@ impl Render for AiSettingsView {
                     ),
                 )
                 .with_priority(3)
-            }))
+            })).into_any_element()
     }
 }
 

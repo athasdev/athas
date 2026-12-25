@@ -768,6 +768,7 @@ impl DiagnosticsPanel {
             .child(
                 div()
                     .id(SharedString::from(format!("problem-{index}")))
+                    .on_drag(ui::DraggedEntry::file(&problem.path).at(problem.line() as u32, Some(problem.column() as u32)), ui::DraggedEntry::preview)
                     .flex()
                     .items_start()
                     .gap(px(8.))

@@ -570,6 +570,10 @@ impl GitHubPanel {
         if let Some((label, tone)) = model::review_decision_badge(pr.review_decision.as_deref()) {
             badges.push((label.into(), tone));
         }
+        const CHANGES: usize = 3;
+        let counts = pr.additions.zip(pr.deletions);
+        let panel = cx.weak_entity();
+        let updated_at = pr.updated_at.clone();
         let preview = Preview {
             title: pr.title.clone().into(),
             subtitle: format!("#{} by {}", pr.number, pr.author.login).into(),
@@ -580,9 +584,9 @@ impl GitHubPanel {
                 ("Updated".into(), model::time_ago(&pr.updated_at, now).into(), false),
                 ("Created".into(), model::time_ago(&pr.created_at, now).into(), false),
                 ("Branches".into(), format!("{} ← {}", pr.base_ref, pr.head_ref).into(), true),
-                ("Changes".into(), format!("+{} / −{}", pr.additions, pr.deletions).into(), true),
+                ("Changes".into(), counts.map_or_else(|| "Loading…".into(), |(added, removed)| format!("+{added} / −{removed}").into()), true),
             ],
-            action: Some((3, {
+            action: Some((CHANGES, {
                 let (entity, number, title) = (cx.entity().downgrade(), pr.number, pr.title.clone());
                 std::rc::Rc::new(move |_: &mut Window, cx: &mut gpui::App| {
                     entity
@@ -604,7 +608,43 @@ impl GitHubPanel {
         let menu_pr = pr.clone();
         let dragged = ui::DraggedResource::new("github-pr", number.to_string(), title.clone(), format!("#{number} {title}"), IconName::GitPullRequest);
         row.render(colors)
-            .hoverable_tooltip(preview.tooltip())
+            .hoverable_tooltip(move |_, cx| {
+                let mut card = preview.clone();
+                if counts.is_some() {
+                    return cx.new(|_| card).into();
+                }
+                let request = panel.read_with(cx, |this, _| this.repo_path().zip(this.auth.token())).ok().flatten();
+                let Some((path, token)) = request else {
+                    card.details[CHANGES].1 = "Unavailable".into();
+                    return cx.new(|_| card).into();
+                };
+                let panel = panel.clone();
+                let updated_at = updated_at.clone();
+                cx.new(|cx: &mut Context<Preview>| {
+                    cx.spawn(async move |tooltip, cx| {
+                        let repo = path.clone();
+                        let result = cx.background_spawn(async move { crate::gh::github_get_pr_changes(repo, number, Some(token)) }).await;
+                        if let Ok((added, removed)) = result {
+                            panel.update(cx, |this, cx| {
+                                if this.repo_path().as_ref() != Some(&path) { return; }
+                                let Some(items) = this.pulls.items.as_mut() else { return };
+                                let Some(pr) = std::sync::Arc::make_mut(items).iter_mut().find(|pr| pr.number == number && pr.updated_at == updated_at) else { return };
+                                pr.additions = Some(added);
+                                pr.deletions = Some(removed);
+                                cx.notify();
+                            }).ok();
+                        }
+                        tooltip.update(cx, |card, cx| {
+                            card.details[CHANGES].1 = match result {
+                                Ok((added, removed)) => format!("+{added} / −{removed}").into(),
+                                Err(_) => "Unavailable".into(),
+                            };
+                            cx.notify();
+                        }).ok();
+                    }).detach();
+                    card
+                }).into()
+            })
             .on_drag(dragged, |dragged, _, _, cx| dragged.preview(cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() == 2 {

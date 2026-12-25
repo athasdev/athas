@@ -71,7 +71,7 @@ pub fn summarize_raw_input(raw_input: &Value) -> Option<String> {
 }
 
 fn line_counts(old: Option<&str>, new: &str) -> (usize, usize) {
-    crate::diff::stats(&crate::diff::diff_rows(old.unwrap_or_default(), new))
+    crate::diff::stats(&crate::diff::shared_rows(old.unwrap_or_default(), new))
 }
 
 /// The preview of the call a permission request asks about; `None` when there is nothing to show

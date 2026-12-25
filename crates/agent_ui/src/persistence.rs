@@ -45,7 +45,16 @@ pub(crate) fn read_transcript(dir: &Path, session_id: &str) -> Result<Option<Tra
 /// Orders saves of the same session: each takes a number when it is asked for, and a write
 /// that finishes after a newer one (a background save overtaken by a save on close) is dropped.
 static SAVE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WRITTEN: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> = std::sync::Mutex::new(None);
+#[derive(Default)]
+struct Writes {
+    latest: std::collections::HashMap<PathBuf, u64>,
+    deleted: std::collections::HashMap<PathBuf, u64>,
+}
+
+fn writes() -> std::sync::MutexGuard<'static, Writes> {
+    static STATE: std::sync::LazyLock<std::sync::Mutex<Writes>> = std::sync::LazyLock::new(Default::default);
+    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// A number for a save about to be made; pass it to [`save_numbered`].
 pub fn next_save() -> u64 {
@@ -53,16 +62,25 @@ pub fn next_save() -> u64 {
 }
 
 /// [`save`] unless a newer save of the session was already written. Writes of one session
-/// never overlap.
-pub fn save_numbered(dir: &Path, session_id: &str, transcript: &Transcript, number: u64) -> Result<()> {
-    let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let written = written.get_or_insert_with(Default::default);
-    if written.get(session_id).is_some_and(|newest| *newest > number) {
-        return Ok(());
-    }
-    save(dir, session_id, transcript)?;
-    written.insert(session_id.to_string(), number);
-    Ok(())
+/// may prepare concurrently but only commit newer versions.
+pub fn save_numbered(dir: &Path, session_id: &str, transcript: &Transcript, opened: u64, number: u64) -> Result<()> {
+    let path = dir.join(file_name(session_id));
+    let bytes = serde_json::to_vec(transcript)?;
+    std::fs::create_dir_all(dir)?;
+    let temp = path.with_extension(format!("{number}.json.tmp"));
+    let result = (|| -> Result<()> {
+        std::fs::write(&temp, bytes)?;
+        let mut state = writes();
+        if state.latest.get(&path).is_some_and(|&last| last >= number)
+            || [dir, path.as_path()].iter().any(|key| state.deleted.get(*key).is_some_and(|&last| last > opened)) {
+            return Ok(());
+        }
+        std::fs::rename(&temp, &path)?;
+        state.latest.insert(path, number);
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(temp);
+    result
 }
 
 /// Writes the transcript, replacing the file in one step so a crash never leaves half of it.
@@ -89,42 +107,55 @@ pub(crate) fn remove_json_files(dir: &Path) -> usize {
         .count()
 }
 
-/// Deletes a session's saved transcript, so History and a new chat's Recent stop listing a
-/// session the user deleted. Its view, closing with its tab, may save once more: swept twice,
-/// as `clear_chat_history` does.
-pub fn delete_saved_session(session_id: &str, cx: &mut gpui::App) {
+pub fn delete_saved_session(session_id: &str, _: &mut gpui::App) {
     let Some(dir) = sessions_dir() else { return };
-    let path = dir.join(file_name(session_id));
-    let _ = std::fs::remove_file(&path);
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-        let _ = std::fs::remove_file(&path);
-    })
-    .detach();
+    let mut state = writes();
+    state.deleted.insert(dir.join(file_name(session_id)), next_save());
+    remove(&dir, session_id);
 }
 
-/// Clear chat history (`clearAllChats`): every session leaves the workspace and its transcript
-/// and checkpoints are deleted. Views closing with their tabs may save once more, so the files
-/// are swept again once the workbench has taken the sessions away.
+fn clear_dir(dir: &Path) {
+    let mut state = writes();
+    state.deleted.insert(dir.to_owned(), next_save());
+    remove_json_files(dir);
+}
+
 pub fn clear_chat_history(cx: &mut gpui::App) {
-    fn sweep() {
-        if let Some(dir) = sessions_dir() {
-            remove_json_files(&dir);
-        }
-        crate::review::Store::global().forget_all();
-    }
     workbench_api::clear_chat_history(cx);
-    sweep();
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-        sweep();
-    })
-    .detach();
+    if let Some(dir) = sessions_dir() { clear_dir(&dir); }
+    crate::review::Store::global().forget_all();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_rejects_late_writes_from_old_views_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = next_save();
+        clear_dir(dir.path());
+        let mut transcript = Transcript::default();
+        transcript.push_user("fresh".into(), vec![]);
+        save_numbered(dir.path(), "chat", &transcript, next_save(), next_save()).unwrap();
+        save_numbered(dir.path(), "chat", &Transcript::default(), old, next_save()).unwrap();
+        assert_eq!(load(dir.path(), "chat").unwrap(), transcript);
+    }
+
+    #[test]
+    fn newer_saves_win_and_failed_writes_are_retryable() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions");
+        std::fs::write(&dir, "blocked").unwrap();
+        let mut transcript = Transcript::default();
+        transcript.push_user("latest".into(), vec![]);
+        let (opened, old, new) = (next_save(), next_save(), next_save());
+        assert!(save_numbered(&dir, "chat", &transcript, opened, new).is_err());
+        std::fs::remove_file(&dir).unwrap();
+        save_numbered(&dir, "chat", &transcript, opened, new).unwrap();
+        save_numbered(&dir, "chat", &Transcript::default(), opened, old).unwrap();
+        assert_eq!(load(&dir, "chat"), Some(transcript));
+    }
 
     #[test]
     fn removes_only_json_files() {

@@ -20,10 +20,12 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true
-semver = "1"
+semver.workspace = true
 url.workspace = true
 ureq = { workspace = true, features = ["rustls"] }
 cli.workspace = true
+extensions.workspace = true
+git_diff.workspace = true
 keymap.workspace = true
 logging.workspace = true
 notifications.workspace = true

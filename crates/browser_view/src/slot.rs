@@ -1,7 +1,12 @@
-//! The element a native page sits over. It measures where it lands each frame, finds the floating
-//! workbench UI over it, and moves, cuts, hides or makes the native page to match.
+//! The element a native page sits over. It measures where it lands each frame and makes the page.
+//! A page GPUI composites (macOS) is painted as the slot's child, and workbench UI painted after
+//! it covers it. Any other page is a window of its own over the slot: the slot finds the floating
+//! workbench UI over it, and moves, cuts or hides the page to match.
 
-use gpui::{App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Position, Style, Window};
+use gpui::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement as _, LayoutId, Pixels, Position, Style,
+    Window,
+};
 
 use crate::{
     frame,
@@ -24,8 +29,21 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     Rect::new(f64::from(bounds.origin.x), f64::from(bounds.origin.y), f64::from(bounds.size.width), f64::from(bounds.size.height))
 }
 
+/// Whether a tab is being dragged over the visible part of the slot, where the pane shows its drop
+/// zones and the page steps aside.
+fn dragging_over(geometry: Option<Rect>, window: &Window, cx: &App) -> bool {
+    let Some(geometry) = geometry else { return false };
+    if !cx.has_active_drag() {
+        return false;
+    }
+    let mouse = window.mouse_position();
+    let (x, y) = (f64::from(mouse.x), f64::from(mouse.y));
+    x >= geometry.x && x <= geometry.x + geometry.width && y >= geometry.y && y <= geometry.y + geometry.height
+}
+
 impl Element for WebviewSlot {
-    type RequestLayoutState = ();
+    /// The composited page, painted inside the slot.
+    type RequestLayoutState = Option<AnyElement>;
     type PrepaintState = Bounds<Pixels>;
 
     fn id(&self) -> Option<ElementId> {
@@ -36,18 +54,37 @@ impl Element for WebviewSlot {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Option<AnyElement>) {
         let mut style = Style { position: Position::Absolute, ..Style::default() };
         style.inset.top = ui::scale::px(0.).into();
         style.inset.left = ui::scale::px(0.).into();
         style.size.width = gpui::relative(1.).into();
         style.size.height = gpui::relative(1.).into();
-        (window.request_layout(style, [], cx), ())
+        let composited = self.host.borrow().composited();
+        let mut page = composited.map(|view| view.into_any_element());
+        let children: Vec<LayoutId> = page.iter_mut().map(|page| page.request_layout(window, cx)).collect();
+        (window.request_layout(style, children, cx), page)
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) -> Bounds<Pixels> {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        page: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Bounds<Pixels> {
         let viewport = Bounds { origin: gpui::Point::default(), size: window.viewport_size() };
-        window.content_mask().bounds.intersect(&viewport)
+        let clip = window.content_mask().bounds.intersect(&viewport);
+        // Left unpainted, GPUI hides the page, and the drop zones show where it was.
+        if dragging_over(layout::visible_slot_geometry(rect(bounds), rect(clip)), window, cx) {
+            *page = None;
+        }
+        if let Some(page) = page {
+            page.prepaint(window, cx);
+        }
+        clip
     }
 
     fn paint(
@@ -55,13 +92,18 @@ impl Element for WebviewSlot {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut (),
+        page: &mut Option<AnyElement>,
         clip: &mut Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
         frame::painted(&self.host, window, cx);
         let geometry = layout::visible_slot_geometry(rect(bounds), rect(*clip));
+        self.host.borrow_mut().painted_bounds = geometry.is_some().then(|| bounds.intersect(clip));
+        if let Some(page) = page {
+            page.paint(window, cx);
+            return;
+        }
         let mut holes = match geometry {
             Some(geometry) => {
                 let overlays: Vec<Rect> = ui::occlusion::overlays(window, cx).into_iter().map(rect).collect();
@@ -71,18 +113,19 @@ impl Element for WebviewSlot {
         };
         // A tab dragged over the page shows the pane's drop zones there, so the page steps aside.
         if let Some(geometry) = geometry
-            && cx.has_active_drag()
+            && dragging_over(Some(geometry), window, cx)
         {
-            let mouse = window.mouse_position();
-            let (x, y) = (f64::from(mouse.x), f64::from(mouse.y));
-            if x >= geometry.x && x <= geometry.x + geometry.width && y >= geometry.y && y <= geometry.y + geometry.height {
-                holes = vec![Rect::new(0.0, 0.0, geometry.width, geometry.height)];
-            }
+            holes = vec![Rect::new(0.0, 0.0, geometry.width, geometry.height)];
         }
 
         let mut host = self.host.borrow_mut();
         if host.unavailable {
             return;
+        }
+        // A page GPUI will composite can be made under workbench UI, which covers it as it would
+        // any element; until it is made there is nothing to cut.
+        if host.native.is_none() && cfg!(target_os = "macos") {
+            holes.clear();
         }
         let plan = layout::plan(PlanInput {
             geometry,
@@ -106,8 +149,12 @@ impl Element for WebviewSlot {
                     key_bindings: host.key_bindings.clone(),
                     events: host.events.clone(),
                 };
-                match NativeWebView::create(window, options) {
+                match NativeWebView::create(window, cx, options) {
                     Ok(Some(native)) => {
+                        // A composited page shows once the slot paints it, on the next frame.
+                        if native.composited().is_some() {
+                            window.refresh();
+                        }
                         host.native = Some(native);
                         host.applied = Some(Some((geometry, Vec::new())));
                     }

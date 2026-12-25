@@ -745,6 +745,7 @@ pub fn row_visible(def: &SettingDef, settings: &Settings) -> bool {
 /// Whether a row's control takes input, or waits on the setting it depends on.
 pub fn row_enabled(def: &SettingDef, settings: &Settings) -> bool {
     match def.key {
+        Some("wrappingIndent") => settings.word_wrap,
         Some("vimRelativeLineNumbers") => settings.line_numbers,
         Some("compactMenuBar") => !settings.native_menu_bar,
         Some("aiAgentFinishNotifications" | "aiAgentNotificationSound") => settings.ai_agent_notifications,
@@ -1125,6 +1126,15 @@ mod tests {
             assert!(defaults.get(key).is_some(), "{key}");
             assert!(SETTING_DEFS.iter().any(|def| def.key == Some(*key)), "{key} has no Settings row");
         }
+    }
+
+    #[test]
+    fn wrapping_indent_requires_word_wrap() {
+        let mut settings = Settings { word_wrap: true, ..Default::default() };
+        let indent = SETTING_DEFS.iter().find(|row| row.key == Some("wrappingIndent")).unwrap();
+        assert!(row_enabled(indent, &settings));
+        settings.word_wrap = false;
+        assert!(!row_enabled(indent, &settings));
     }
 
     #[test]

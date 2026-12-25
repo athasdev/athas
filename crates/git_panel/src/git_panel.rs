@@ -402,6 +402,7 @@ pub struct GitPanel {
     /// The Changes list, flattened into the rows the virtualised list draws, and what it was
     /// built from: the rows are rebuilt when that changes, not every frame. A working tree with
     /// thousands of changes built every one of its rows on every frame before this.
+    pub(crate) stage_drag: Option<(bool, ui::DraggedResource)>,
     pub(crate) rows: Vec<crate::view::ChangeRow>,
     rows_key: Option<(u64, String)>,
     rows_epoch: u64,
@@ -589,6 +590,7 @@ impl GitPanel {
             filter_open: false,
             history_filter_open: false,
             collapsed_folders: HashSet::new(),
+            stage_drag: None,
             rows: Vec::new(),
             rows_key: None,
             rows_epoch: 0,

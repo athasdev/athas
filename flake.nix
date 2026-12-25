@@ -138,7 +138,7 @@
               install -Dm644 packaging/icons/128x128.png $out/share/icons/hicolor/128x128/apps/athas.png
               install -Dm644 packaging/icons/128x128@2x.png $out/share/icons/hicolor/256x256/apps/athas.png
               mkdir -p $out/share/applications
-              cat > $out/share/applications/athas.desktop <<EOF
+              cat > $out/share/applications/dev.athas.gpui.desktop <<EOF
               [Desktop Entry]
               Type=Application
               Name=Athas

@@ -78,6 +78,9 @@ impl Launcher for ProcessLauncher {
             });
         };
         let mut options = entry.initialization_options.clone();
+        if name == "pyright" {
+            options = crate::pyright::project_options(root, options);
+        }
         if name == "jdtls"
             && let Some(bundle) = self.paths.java_debug_bundle()
         {

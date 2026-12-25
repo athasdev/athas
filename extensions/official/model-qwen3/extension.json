@@ -1,0 +1,90 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.qwen3",
+  "name": "qwen3",
+  "displayName": "Qwen3",
+  "version": "1.0.0",
+  "description": "General Qwen3 models that switch between quick answers and step-by-step thinking, with tool calling. Runs on this machine.",
+  "publisher": "Qwen",
+  "categories": [
+    "AI"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen3"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "qwen3:4b",
+        "name": "Qwen3 4B",
+        "parameters": "4B",
+        "quantization": "Q4_K_M",
+        "size": 2497280256,
+        "contextLength": 40960,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen3-4B-GGUF",
+          "file": "Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+        }
+      },
+      {
+        "id": "qwen3:8b",
+        "name": "Qwen3 8B",
+        "parameters": "8B",
+        "quantization": "Q4_K_M",
+        "size": 5027783488,
+        "contextLength": 40960,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen3-8B-GGUF",
+          "file": "Qwen3-8B-Q4_K_M.gguf",
+          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
+        }
+      },
+      {
+        "id": "qwen3:14b",
+        "name": "Qwen3 14B",
+        "parameters": "14B",
+        "quantization": "Q4_K_M",
+        "size": 9001752960,
+        "contextLength": 40960,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen3-14B-GGUF",
+          "file": "Qwen3-14B-Q4_K_M.gguf",
+          "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"
+        }
+      },
+      {
+        "id": "qwen3:32b",
+        "name": "Qwen3 32B",
+        "parameters": "32B",
+        "quantization": "Q4_K_M",
+        "size": 19762149024,
+        "contextLength": 40960,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen3-32B-GGUF",
+          "file": "Qwen3-32B-Q4_K_M.gguf",
+          "sha256": "efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689"
+        }
+      }
+    ]
+  }
+}

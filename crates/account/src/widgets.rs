@@ -13,7 +13,7 @@ pub fn section(title: Option<&str>, rows: Vec<AnyElement>, cx: &App) -> AnyEleme
         div()
             .relative()
             .when(index > 0, |this| {
-                this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(theme.colors.divider))
+                this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(theme.colors.divider))
             })
             .child(row)
     });
@@ -30,12 +30,7 @@ pub fn section(title: Option<&str>, rows: Vec<AnyElement>, cx: &App) -> AnyEleme
                 .child(SharedString::from(title.to_string()))
         }))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(metrics::radius_lg())
-                .bg(theme.colors.raised)
-                .shadow(theme.shadows.raised.clone())
+            ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
                 .children(rows),
         )
         .into_any_element()

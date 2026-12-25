@@ -11,6 +11,11 @@
 
 #[cfg(not(target_family = "wasm"))]
 pub mod binary;
+mod external;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod process;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod native;
 mod store;
 
 /// The web build installs no agents on this machine.
@@ -135,6 +140,10 @@ impl CatalogAgent {
         if let Some(reason) = &self.unavailable {
             return Some(reason.clone());
         }
+        #[cfg(not(target_family = "wasm"))]
+        if native::provider(&self.id).is_some() {
+            return manifest_platform().is_none().then(|| "No native build for this platform".into());
+        }
         let Some(spec) = &self.install else { return Some("No installer for this platform".into()) };
         tools.missing_for(&spec.runtime).map(|missing| format!("{missing} to install"))
     }
@@ -205,9 +214,7 @@ pub fn is_valid_npm_name(name: &str) -> bool {
 
 /// An exact version (`1.2.3`, `1.2.3-beta.1`): ranges and tags are refused so installs repeat.
 pub fn is_exact_version(version: &str) -> bool {
-    let core = version.split(['-', '+']).next().unwrap_or_default();
-    let parts: Vec<&str> = core.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    semver::Version::parse(version).is_ok()
 }
 
 /// Agent ids become folder and file names.
@@ -301,6 +308,105 @@ impl Installs {
         Self { dir, download: binary::download_https }
     }
 
+    fn lock(&self, id: &str) -> Result<std::fs::File, String> {
+        if !is_valid_agent_id(id) {
+            return Err("Invalid agent identifier".into());
+        }
+        let locks = self.dir.join(".locks");
+        std::fs::create_dir_all(&locks).map_err(|e| e.to_string())?;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+            .open(locks.join(id)).map_err(|e| e.to_string())?;
+        file.try_lock().map_err(|_| "Another window is changing this agent. Try again shortly.".to_string())?;
+        Ok(file)
+    }
+
+    fn recover(&self, id: &str) -> Result<(), String> {
+        let dir = self.package_dir(id);
+        let backup = self.dir.join(format!(".{id}-previous"));
+        if backup.is_dir() && !dir.exists() {
+            std::fs::rename(&backup, &dir).map_err(|e| format!("Could not restore {id}: {e}"))?;
+        }
+        if backup.is_dir() || !self.launcher(id).is_file() {
+            let Ok(bytes) = std::fs::read(dir.join("install.json")) else { return Ok(()) };
+            let Ok(installed) = serde_json::from_slice::<Installed>(&bytes) else {
+                if backup.is_dir() { return Err("The installation record is incomplete. The previous version was kept.".into()); }
+                return Ok(());
+            };
+            self.write_launcher(id, &installed)?;
+            if backup.is_dir() {
+                std::fs::remove_dir_all(backup).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn needs_repair(&self, id: &str) -> bool {
+        let Some(installed) = self.installed(id) else { return self.package_dir(id).join("install.json").is_file() };
+        if !installed.runner.is_file() {
+            return true;
+        }
+        if installed.spec.runtime != Runtime::Node {
+            return false;
+        }
+        let dir = self.package_dir(id);
+        let bin = dir.join("node_modules/.bin").join(&installed.spec.command);
+        let missing = !bin.is_file() && !(cfg!(windows) && ["cmd", "exe"].iter().any(|extension| bin.with_extension(extension).is_file()));
+        missing || installed_npm_version(&dir, &installed.spec.package).is_none()
+    }
+
+    fn rollback_dir(&self, id: &str) -> PathBuf {
+        self.dir.join(format!(".{id}-rollback"))
+    }
+
+    fn rollback_version(&self, id: &str) -> Option<String> {
+        let bytes = std::fs::read(self.rollback_dir(id).join("install.json")).ok()?;
+        let previous: Installed = serde_json::from_slice(&bytes).ok()?;
+        let active = self.installed(id)?;
+        if previous.spec.runtime != Runtime::Node || previous.spec.package != active.spec.package {
+            return None;
+        }
+        previous.spec.version.filter(|version| active.spec.version.as_ref().is_some_and(|v| version_cmp(version, v).is_lt()))
+    }
+
+    fn rollback(&self, id: &str, expected: &str) -> Result<(), String> {
+        let _guard = self.lock(id)?;
+        self.recover(id)?;
+        if self.rollback_version(id).as_deref() != Some(expected) {
+            return Err("The previous version is no longer available.".into());
+        }
+        let saved = self.rollback_dir(id);
+        let active = self.package_dir(id);
+        let backup = self.dir.join(format!(".{id}-previous"));
+        let bytes = std::fs::read(saved.join("install.json")).map_err(|e| e.to_string())?;
+        let installed: Installed = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if !saved.join("node_modules/.bin").join(&installed.spec.command).is_file() {
+            return Err("The previous installation is incomplete.".into());
+        }
+        std::fs::rename(&active, &backup).map_err(|e| e.to_string())?;
+        if let Err(error) = std::fs::rename(&saved, &active).map_err(|e| e.to_string()).and_then(|_| self.write_launcher(id, &installed)) {
+            if active.exists() {
+                std::fs::rename(&active, saved).map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&backup, active).map_err(|e| e.to_string())?;
+            return Err(error);
+        }
+        let _ = std::fs::remove_dir_all(backup);
+        Ok(())
+    }
+
+    fn recover_all(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let id = name.strip_prefix('.').and_then(|s| s.strip_suffix("-previous")).unwrap_or(&name);
+            if is_valid_agent_id(id) && (id != name || (!self.launcher(id).is_file() && entry.path().join("install.json").is_file()))
+                && let Ok(_guard) = self.lock(id)
+            {
+                let _ = self.recover(id);
+            }
+        }
+    }
+
     pub fn launcher(&self, id: &str) -> PathBuf {
         let name = if cfg!(windows) { format!("{id}.cmd") } else { id.to_string() };
         self.dir.join("bin").join(name)
@@ -322,7 +428,19 @@ impl Installs {
     /// asked (see [`AgentRegistry::refresh`]); an update is offered for whichever of it and the
     /// catalog's own version is newer than what is installed.
     pub fn state(&self, agent: &CatalogAgent, search_path: &[PathBuf], latest: Option<&str>) -> InstallState {
-        if let Some(installed) = self.installed(&agent.id) {
+        Self::resolve_state(Some(self), agent, search_path, latest)
+    }
+
+    fn resolve_state(installs: Option<&Self>, agent: &CatalogAgent, search_path: &[PathBuf], latest: Option<&str>) -> InstallState {
+        // Native agents can share an id with a retired adapter still on disk.
+        if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
+            #[cfg(not(target_family = "wasm"))]
+            return native::state(installs, native, search_path);
+            #[cfg(target_family = "wasm")]
+            return crate::acp::agents::find_on_path(native.binary, search_path)
+                .map_or(InstallState::NotInstalled, InstallState::External);
+        }
+        if let Some(installed) = installs.and_then(|installs| installs.installed(&agent.id)) {
             let current = installed.spec.version.clone();
             let update = [agent.available_version(), latest]
                 .into_iter()
@@ -353,8 +471,12 @@ impl Installs {
         if !is_valid_agent_id(&agent.id) {
             return Err(format!("{:?} is not a valid agent id", agent.id));
         }
+        let _guard = self.lock(&agent.id)?;
+        self.recover(&agent.id)?;
         let mut spec = agent.install.clone().ok_or_else(|| format!("{} does not say how to install it", agent.name))?;
         let package_dir = self.package_dir(&agent.id);
+        let mut staged = None;
+        let mut binary_dir = None;
         let runner = match spec.runtime {
             Runtime::Node => {
                 // Without Node.js or Bun on the machine, Athas's managed Node.js runs npm, as the
@@ -399,7 +521,7 @@ impl Installs {
                     return Err(error);
                 }
                 let bin = staging.join("node_modules").join(".bin");
-                if !bin.join(&spec.command).exists() {
+                if !bin.join(&spec.command).is_file() && !(cfg!(windows) && ["cmd", "exe"].iter().any(|ext| bin.join(&spec.command).with_extension(ext).is_file())) {
                     // A registry package names no program: take the only one it installed.
                     let programs: Vec<String> = std::fs::read_dir(&bin)
                         .map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
@@ -414,11 +536,17 @@ impl Installs {
                 }
                 // What landed, not what was asked for: a range leaves `install.json` exact, so
                 // the next update compares against the version that actually runs.
-                if let Some(version) = installed_npm_version(&staging, &spec.package) {
-                    spec.version = Some(version);
+                let Some(version) = installed_npm_version(&staging, &spec.package).filter(|v| is_exact_version(v)) else {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err("Could not verify the installed package version.".into());
+                };
+                let previous = self.installed(&agent.id).and_then(|installed| installed.spec.version);
+                if spec.version.iter().chain(previous.iter()).any(|minimum| version_cmp(&version, minimum).is_lt()) {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err(format!("Refusing to downgrade {} to {version}.", agent.name));
                 }
-                let _ = std::fs::remove_dir_all(&package_dir);
-                std::fs::rename(&staging, &package_dir).map_err(|error| format!("Could not finish the install: {error}"))?;
+                spec.version = Some(version);
+                staged = Some(staging);
                 runner
             }
             Runtime::Uvx => {
@@ -437,15 +565,52 @@ impl Installs {
                     .and_then(|installed| installed.spec.sha256);
                 let expected = binary::Expected { published: spec.sha256.as_deref(), pinned: pinned.as_deref() };
                 let build = binary::install(self.download, &package_dir, &version, &archive, expected, &spec.command)?;
-                binary::remove_stale_versions(&package_dir, &[&build.dir, "install.json"]);
+                binary_dir = Some(build.dir);
                 // `install.json` carries the pin: the hash of the build that is now in place.
                 spec.sha256 = build.sha256.or(spec.sha256);
                 build.executable
             }
         };
         let installed = Installed { spec, runner };
-        std::fs::write(package_dir.join("install.json"), serde_json::to_vec_pretty(&installed).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
-        self.write_launcher(&agent.id, &installed)?;
+        let metadata = serde_json::to_vec_pretty(&installed).map_err(|error| error.to_string())?;
+        let destination = staged.as_ref().unwrap_or(&package_dir);
+        let manifest = destination.join("install.json");
+        let previous = std::fs::read(&manifest).ok();
+        let temporary = destination.join(".install.json.tmp");
+        std::fs::write(&temporary, metadata).and_then(|_| std::fs::rename(&temporary, &manifest)).map_err(|error| error.to_string())?;
+        if let Some(staging) = staged {
+            let backup = self.dir.join(format!(".{}-previous", agent.id));
+            let replacing = package_dir.exists();
+            if replacing {
+                std::fs::rename(&package_dir, &backup).map_err(|error| format!("Could not back up {}: {error}", agent.name))?;
+            }
+            let result = std::fs::rename(&staging, &package_dir).map_err(|error| error.to_string())
+                .and_then(|_| self.write_launcher(&agent.id, &installed));
+            if let Err(error) = result {
+                if package_dir.exists() {
+                    std::fs::rename(&package_dir, &staging).map_err(|e| format!("{error}. Could not move failed install: {e}"))?;
+                }
+                if replacing {
+                    std::fs::rename(&backup, &package_dir).map_err(|e| format!("{error}. Could not restore {}: {e}", backup.display()))?;
+                }
+                let _ = std::fs::remove_dir_all(staging);
+                return Err(error);
+            }
+            if replacing {
+                let rollback = self.rollback_dir(&agent.id);
+                let _ = std::fs::remove_dir_all(&rollback);
+                let _ = std::fs::rename(backup, rollback);
+            }
+        } else if let Err(error) = self.write_launcher(&agent.id, &installed) {
+            match previous {
+                Some(bytes) => std::fs::write(manifest, bytes),
+                None => std::fs::remove_file(manifest),
+            }.map_err(|e| format!("{error}. Could not restore the install record: {e}"))?;
+            return Err(error);
+        }
+        if let Some(dir) = binary_dir {
+            binary::remove_stale_versions(&package_dir, &[&dir, "install.json"]);
+        }
         Ok(installed)
     }
 
@@ -455,6 +620,7 @@ impl Installs {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let quote = |path: &Path| format!("\"{}\"", path.display());
+        #[cfg(not(windows))]
         let script = match installed.spec.runtime {
             Runtime::Node => {
                 let program = self.package_dir(id).join("node_modules").join(".bin").join(&installed.spec.command);
@@ -476,22 +642,52 @@ impl Installs {
             }
             Runtime::Binary => format!("#!/bin/sh\nexec {} \"$@\"\n", quote(&installed.runner)),
         };
-        std::fs::write(&launcher, script).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        let script = match installed.spec.runtime {
+            Runtime::Node => {
+                let bin = self.package_dir(id).join("node_modules/.bin").join(&installed.spec.command);
+                let cmd = bin.with_extension("cmd");
+                let exe = bin.with_extension("exe");
+                let program = if cmd.is_file() { cmd } else if exe.is_file() { exe } else { bin };
+                format!("@echo off\r\n{} %*\r\n", quote(&program))
+            }
+            Runtime::Binary => format!("@echo off\r\n{} %*\r\n", quote(&installed.runner)),
+            Runtime::Uvx => {
+                let mut package = installed.spec.package.clone();
+                if let Some(version) = &installed.spec.version && !package.contains(['=', '@', '<', '>']) {
+                    package.push_str(&format!("=={version}"));
+                }
+                format!("@echo off\r\n{} \"{package}\" %*\r\n", quote(&installed.runner))
+            }
+        };
+        let temporary = launcher.with_file_name(format!(".{id}.tmp"));
+        std::fs::write(&temporary, script).map_err(|error| error.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
         }
-        Ok(())
+        std::fs::rename(&temporary, &launcher).map_err(|error| error.to_string())
     }
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(provider) = native::provider(id) {
+            let _guard = self.lock(id)?;
+            return native::uninstall(self, provider).map_err(|error| format!("{error:#}"));
+        }
         if !is_valid_agent_id(id) {
             return Err(format!("{id:?} is not a valid agent id"));
         }
+        let _guard = self.lock(id)?;
+        self.recover(id)?;
         let launcher = self.launcher(id);
         if launcher.exists() {
             std::fs::remove_file(&launcher).map_err(|error| format!("Could not remove the launcher: {error}"))?;
+        }
+        let rollback = self.rollback_dir(id);
+        if rollback.exists() {
+            std::fs::remove_dir_all(rollback).map_err(|error| error.to_string())?;
         }
         let dir = self.package_dir(id);
         if dir.exists() {
@@ -568,6 +764,7 @@ fn managed_node() -> Result<(Manager, PathBuf), String> {
 }
 
 /// Puts the folders the caller gave on PATH (the managed Node.js) in front of the search path.
+#[cfg(not(target_family = "wasm"))]
 fn with_search_path(command: &mut Command) {
     let first: Vec<PathBuf> = command
         .get_envs()
@@ -590,8 +787,10 @@ fn with_search_path(command: &mut Command) {
 
 /// Runs an install command, failing with the end of its output when it fails.
 pub fn run_command(command: &mut Command) -> Result<(), String> {
-    with_search_path(command);
-    let output = command.output().map_err(|error| format!("Could not run the installer: {error}"))?;
+    #[cfg(not(target_family = "wasm"))]
+    let output = process::output(command, std::time::Duration::from_secs(300))?;
+    #[cfg(target_family = "wasm")]
+    let output = command.output().map_err(|error| error.to_string())?;
     if output.status.success() {
         return Ok(());
     }
@@ -635,53 +834,30 @@ fn installed_npm_version(dir: &Path, package: &str) -> Option<String> {
 
 /// Runs a command for what it prints; `None` when it cannot run or ends badly.
 fn command_output(command: &mut Command) -> Option<String> {
-    with_search_path(command);
+    #[cfg(not(target_family = "wasm"))]
+    let output = process::output(command, std::time::Duration::from_secs(25)).ok()?;
+    #[cfg(target_family = "wasm")]
     let output = command.output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Orders two versions the way npm does: the numeric parts first, then a prerelease behind the
-/// release it leads to (`1.2.3-beta.2` < `1.2.3`, and `-beta.2` < `-beta.10`). A part that is
-/// not a number compares as text, so an unexpected version never panics and never wins.
 pub fn version_cmp(a: &str, b: &str) -> Ordering {
-    let parts = |version: &str| {
-        let core = version.split(['-', '+']).next().unwrap_or_default().to_string();
-        let pre = version.split_once('-').map(|(_, rest)| rest.split('+').next().unwrap_or_default().to_string());
-        (core, pre)
-    };
-    let (a_core, a_pre) = parts(a);
-    let (b_core, b_pre) = parts(b);
-    let (a_numbers, b_numbers): (Vec<&str>, Vec<&str>) = (a_core.split('.').collect(), b_core.split('.').collect());
-    for index in 0..a_numbers.len().max(b_numbers.len()) {
-        let number = |parts: &[&str]| parts.get(index).and_then(|part| part.parse::<u64>().ok()).unwrap_or(0);
-        match number(&a_numbers).cmp(&number(&b_numbers)) {
-            Ordering::Equal => {}
-            other => return other,
+    fn parse(version: &str) -> Option<semver::Version> {
+        let split = version.find(['-', '+']).unwrap_or(version.len());
+        let (core, suffix) = version.split_at(split);
+        let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+        let major = parts.next()??;
+        let minor = parts.next().unwrap_or(Some(0))?;
+        let patch = parts.next().unwrap_or(Some(0))?;
+        if parts.next().is_some() {
+            return None;
         }
+        let normalized = format!("{major}.{minor}.{patch}{suffix}");
+        let mut parsed = semver::Version::parse(&normalized).ok()?;
+        parsed.build = semver::BuildMetadata::EMPTY;
+        Some(parsed)
     }
-    match (&a_pre, &b_pre) {
-        (None, None) => Ordering::Equal,
-        // A release outranks any prerelease of the same numbers.
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(a_pre), Some(b_pre)) => {
-            let (a_ids, b_ids): (Vec<&str>, Vec<&str>) = (a_pre.split('.').collect(), b_pre.split('.').collect());
-            for (a_id, b_id) in a_ids.iter().zip(b_ids.iter()) {
-                let order = match (a_id.parse::<u64>(), b_id.parse::<u64>()) {
-                    (Ok(a_number), Ok(b_number)) => a_number.cmp(&b_number),
-                    // Numbers rank below text, as semver says.
-                    (Ok(_), Err(_)) => Ordering::Less,
-                    (Err(_), Ok(_)) => Ordering::Greater,
-                    (Err(_), Err(_)) => a_id.cmp(b_id),
-                };
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            // All the identifiers they share match: the longer one is the later prerelease.
-            a_ids.len().cmp(&b_ids.len())
-        }
-    }
+    parse(a).cmp(&parse(b))
 }
 
 /// The newest version npm offers for `package` within `range` (`*` is npm's own latest), never
@@ -708,12 +884,12 @@ pub fn npm_latest(manager: &Manager, package: &str, range: &str, floor: Option<&
             command.env("PATH", dir);
         }
     }
-    command.args(["view", &target, "version", "--json", "--fetch-retry-mintimeout", "2000", "--fetch-retry-maxtimeout", "5000"]);
+    command.args(["view", &target, "version", "--json", "--fetch-timeout", "10000", "--fetch-retries", "1", "--fetch-retry-mintimeout", "1000"]);
     let printed = command_output(&mut command)?;
     // One matching version prints as a string, several as an array.
     let newest = match serde_json::from_str::<Value>(printed.trim()).ok()? {
-        Value::String(version) => Some(version),
-        Value::Array(versions) => versions.iter().filter_map(Value::as_str).max_by(|a, b| version_cmp(a, b)).map(str::to_string),
+        Value::String(version) if is_exact_version(&version) => Some(version),
+        Value::Array(versions) => versions.iter().filter_map(Value::as_str).filter(|v| is_exact_version(v)).max_by(|a, b| version_cmp(a, b)).map(str::to_string),
         _ => None,
     }?;
     match floor {
@@ -831,12 +1007,15 @@ mod tests {
     #[test]
     fn versions_order_as_npm_orders_them() {
         let newer = |a: &str, b: &str| version_cmp(a, b) == Ordering::Greater;
+        assert!(newer("2026.12.10-5c6ebdc", "2026.12.02-abc"));
         assert!(newer("0.107.0", "0.73.0"), "0.107 is not 0.1 followed by 07");
         assert!(newer("1.0.0", "0.99.9") && newer("1.2.10", "1.2.9"));
         assert!(newer("1.2.3", "1.2.3-beta.1"), "a release outranks its prerelease");
         assert!(newer("1.2.3-beta.10", "1.2.3-beta.2") && newer("1.2.3-beta.2", "1.2.3-alpha.9"));
         assert!(newer("1.2.3-rc.1", "1.2.3-1"), "text outranks a number in a prerelease");
-        assert_eq!(version_cmp("1.2.3", "1.2.3"), Ordering::Equal);
+        assert_eq!(version_cmp("1.2.3+build-1", "1.2.3"), Ordering::Equal);
+        assert!(!is_exact_version("1.2.3-") && !is_exact_version("1.2.3+bad tag"));
+        assert!(!newer("99.99.invalid", "1.0.0"));
         assert_eq!(version_cmp("1.2", "1.2.0"), Ordering::Equal, "a missing part is zero");
     }
 
@@ -866,6 +1045,57 @@ mod tests {
         assert_eq!(output.stdout, b"--acp one two\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn native_updates_ignore_retired_adapters_but_require_the_active_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let installs = Installs::new(dir.path().to_owned());
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        for native in extensions::catalog::NATIVE_AGENTS {
+            let agent = node_agent(native.id, "1.0.0");
+            let installed = Installed { spec: agent.install.clone().unwrap(), runner: "node".into() };
+            std::fs::write(installs.launcher(native.id), "").unwrap();
+            std::fs::create_dir(installs.package_dir(native.id)).unwrap();
+            std::fs::write(installs.package_dir(native.id).join("install.json"), serde_json::to_vec(&installed).unwrap()).unwrap();
+            assert!(installs.installed(native.id).is_some());
+            assert_eq!(installs.state(&agent, &[], None), InstallState::NotInstalled);
+            let binary = external.path().join(native.binary);
+            std::fs::write(&binary, "").unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let path = [external.path().to_owned()];
+            assert_eq!(installs.state(&agent, &path, None), InstallState::External(binary));
+        }
+    }
+
+    #[test]
+    fn cached_updates_are_scoped_to_package_and_range_and_can_be_refreshed() {
+        let dir = tempfile::tempdir().unwrap();
+        let installs = Installs::new(dir.path().to_owned());
+        let mut agent = node_agent("test-agent", "1.0.0");
+        agent.install.as_mut().unwrap().range = Some("^1".into());
+        let installed = Installed { spec: agent.install.clone().unwrap(), runner: "node".into() };
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        std::fs::write(installs.launcher(&agent.id), "").unwrap();
+        std::fs::create_dir(installs.package_dir(&agent.id)).unwrap();
+        std::fs::write(installs.package_dir(&agent.id).join("install.json"), serde_json::to_vec(&installed).unwrap()).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let cache = dir.path().join("latest.json");
+        let check = |agent: &CatalogAgent, force| {
+            let entries = serde_json::json!({"test-agent:@test/agent:^1:1.0.0": [now, "1.2.3"]});
+            std::fs::write(&cache, entries.to_string()).unwrap();
+            store::latest_versions(Some(&installs), std::slice::from_ref(agent), &Tools::default(), force).0
+        };
+        assert_eq!(check(&agent, false)["test-agent"].1, "1.2.3");
+        assert!(check(&agent, true).is_empty());
+        agent.install.as_mut().unwrap().range = Some("~1.0".into());
+        assert!(check(&agent, false).is_empty());
+        agent.install.as_mut().unwrap().range = Some("^1".into());
+        agent.install.as_mut().unwrap().package = "other".into();
+        assert!(check(&agent, false).is_empty());
+    }
+
     #[test]
     fn installs_with_the_users_package_manager_and_uninstalls() {
         let dir = tempfile::tempdir().unwrap();
@@ -882,6 +1112,9 @@ mod tests {
             let bin = prefix.join("node_modules").join(".bin");
             std::fs::create_dir_all(&bin).unwrap();
             std::fs::write(bin.join("test-agent"), "#!/usr/bin/env node\n").unwrap();
+            let package = prefix.join("node_modules/@test/agent");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(package.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
             commands.lock().unwrap().push(args);
             Ok(())
         };
@@ -896,6 +1129,31 @@ mod tests {
         assert_eq!(installs.state(&agent, &[], Some("1.4.0")), InstallState::Managed { version: Some("1.0.0".into()), update: Some("1.4.0".into()) });
         assert_eq!(installs.state(&agent, &[], Some("0.9.0")), InstallState::Managed { version: Some("1.0.0".into()), update: None });
 
+        let guard = installs.lock("test-agent").unwrap();
+        assert!(installs.uninstall("test-agent").is_err());
+        assert!(installs.install(&agent, &tools, &fake_npm).is_err());
+        drop(guard);
+        std::fs::rename(dir.path().join("test-agent"), dir.path().join(".test-agent-previous")).unwrap();
+        std::fs::remove_file(installs.launcher("test-agent")).unwrap();
+        installs.recover_all();
+        assert_eq!(std::fs::read_to_string(installs.launcher("test-agent")).unwrap(), launcher);
+        let newer = node_agent("test-agent", "1.1.0");
+        assert!(installs.install(&newer, &tools, &fake_npm).unwrap_err().contains("downgrade"));
+        let fake_new = |command: &mut Command| -> Result<(), String> {
+            fake_npm(command)?;
+            let package = command.get_current_dir().unwrap().join("node_modules/@test/agent/package.json");
+            std::fs::write(package, r#"{"version":"1.1.0"}"#).unwrap();
+            Ok(())
+        };
+        installs.install(&newer, &tools, &fake_new).unwrap();
+        assert_eq!(installs.rollback_version("test-agent").as_deref(), Some("1.0.0"));
+        assert!(installs.rollback("test-agent", "0.9.0").is_err());
+        installs.rollback("test-agent", "1.0.0").unwrap();
+        assert_eq!(installs.installed("test-agent").unwrap().spec.version.as_deref(), Some("1.0.0"));
+        std::fs::create_dir(dir.path().join("bin/.test-agent.tmp")).unwrap();
+        assert!(installs.install(&agent, &tools, &fake_npm).is_err());
+        assert_eq!(installs.installed("test-agent").unwrap().spec.version.as_deref(), Some("1.0.0"));
+        assert_eq!(std::fs::read_to_string(installs.launcher("test-agent")).unwrap(), launcher);
         installs.uninstall("test-agent").unwrap();
         assert_eq!(installs.state(&agent, &[], None), InstallState::NotInstalled);
         assert!(!dir.path().join("test-agent").exists());
@@ -955,7 +1213,8 @@ mod tests {
         let error = installs.install(&node_agent("test-agent", "1.0.0"), &tools, &|_| Err("network down".into())).unwrap_err();
         assert_eq!(error, "network down");
         assert!(installs.installed("test-agent").is_none());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(!dir.path().join(".test-agent-staging").exists());
+        assert!(!dir.path().join("test-agent").exists());
     }
 }
 

@@ -27,10 +27,9 @@ pub(crate) enum Provider {
 }
 
 impl Provider {
-    pub fn for_agent(id: &str) -> Option<Self> {
+    pub fn for_stream_json(id: &str) -> Option<Self> {
         match agents::catalog_id(id) {
             "claude-acp" => Some(Self::Claude),
-            "antigravity-acp" | "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -41,10 +40,10 @@ impl Provider {
         }
     }
     pub fn hint(self) -> String {
-        format!("Install {} and sign in from the terminal.", self.binary())
+        format!("Install {} from Integrations, then choose Sign in.", self.binary())
     }
     pub fn resolve(self) -> Option<PathBuf> {
-        agents::find_on_path(self.binary(), &agents::search_path())
+        crate::agent_registry::native::resolve(self.binary())
     }
     fn args(self, resume: Option<&str>, settings: &Settings, folders: &[PathBuf]) -> Vec<String> {
         let mut args: Vec<String> = ["--input-format", "stream-json", "--output-format", "stream-json"].into_iter().map(str::to_owned).collect();
@@ -316,7 +315,12 @@ impl Session {
             None => {
                 let resume = self.resume.lock().unwrap().clone();
                 let args = self.provider.args(resume.as_deref(), &settings, &self.folders);
-                let mut command = AgentCommand { program: self.program.clone(), args, env: vec![] };
+                let program = if self.program.is_file() {
+                    self.program.clone()
+                } else {
+                    self.provider.resolve().ok_or_else(|| RpcError::internal(self.provider.hint()))?
+                };
+                let mut command = AgentCommand { program, args, env: vec![] };
                 let mcp = mcp::prepare(self.provider, &mut command, &self.mcp).map_err(|e| RpcError::internal(e.to_string()))?;
                 let (child, io) = AgentProcess::spawn(&command, &self.cwd).map_err(|e| RpcError::internal(e.to_string()))?;
                 Process { child, _mcp: mcp, io, settings }
@@ -590,7 +594,15 @@ impl<'a> Stream<'a> {
         };
         if result["is_error"] == true || result["status"] == "ERROR" || result["subtype"].as_str().is_some_and(|s| s.starts_with("error")) {
             let msg = result["error"].as_str().or_else(|| result["result"].as_str()).or_else(|| result["errors"][0].as_str()).unwrap_or("The agent failed");
-            return Err(RpcError::internal(msg));
+            let lower = msg.to_ascii_lowercase();
+            let code = if ["authentication required", "not logged in", "please log in", "please run /login", "token expired", "invalid api key", "unauthenticated"].iter().any(|phrase| lower.contains(phrase)) {
+                RpcError::AUTH_REQUIRED
+            } else if lower.contains("model") && (lower.contains("not found") || lower.contains("unavailable") || lower.contains("does not exist")) {
+                RpcError::RESOURCE_NOT_FOUND
+            } else {
+                RpcError::INTERNAL
+            };
+            return Err(RpcError::new(code, msg));
         }
         if !self.wrote {
             self.text(if self.provider == Provider::Claude { &result["result"] } else { &result["response"] }, "agent_message_chunk");

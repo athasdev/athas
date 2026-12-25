@@ -113,9 +113,18 @@ fn main() -> Result<()> {
         workbench::init(cx);
         agent_ui::review::Store::init_global(None);
         if std::env::var_os("ATHAS_SNAPSHOT_ACCOUNT_USAGE").is_some() {
-            // What the sessions footer draws for a connected Athas account and GitHub Copilot.
+            // What the sessions footer draws for Claude and Codex subscriptions, a connected Athas
+            // account and GitHub Copilot.
+            use agent_ui::plan_usage::{PlanUsage, PlanWindow};
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+            let window = |label: &str, used_percent: f32, resets_in: i64| PlanWindow { label: label.into(), used_percent, resets_at: Some(now + resets_in) };
+            let claude = PlanUsage { plan: Some("max".into()), windows: vec![window("5-hour", 34., 3 * 3600 + 20 * 60), window("Weekly", 86., 4 * 86400)] };
+            let codex = PlanUsage { plan: Some("prolite".into()), windows: vec![window("Weekly", 12., 6 * 86400)] };
+            let mut rows = workbench::agent_usage::plan_rows("claude", ui::IconName::BrandClaude, "Claude", &claude, "https://claude.ai/settings/usage", now);
+            rows.extend(workbench::agent_usage::plan_rows("codex", ui::IconName::BrandOpenai, "Codex", &codex, "https://chatgpt.com/codex/settings/usage", now));
             workbench::agent_usage::set_sample_rows(
-                vec![
+                rows.into_iter().chain([
+
                     workbench::agent_usage::athas_row(
                         &agent_ui::hosted_usage::HostedUsage {
                             used_percent: 25,
@@ -138,7 +147,7 @@ fn main() -> Result<()> {
                         resets_on: Some("2026-12-01".into()),
                     })
                     .expect("the sample allowance is metered"),
-                ],
+                ]).collect(),
                 cx,
             );
         }
@@ -298,7 +307,8 @@ fn main() -> Result<()> {
     if scene == "session-placeholder" {
         cx.update(|cx| {
             workbench::set_detached_opener(cx, |_, cx| {
-                cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Blank)).ok().map(Into::into)
+                let opening = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Blank));
+                cx.spawn(async move |_| opening.await.ok().map(Into::into))
             });
             let session = workbench::DetachedSession {
                 id: "s2".into(),
@@ -504,6 +514,9 @@ fn main() -> Result<()> {
         cx.update_window(window.into(), |_, window, _| window.refresh())?;
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(settle_ms / 6));
+        // The headless executor keeps its own clock, which animations read: without moving it on,
+        // an opening menu stays at its first, transparent frame.
+        cx.advance_clock(std::time::Duration::from_millis(settle_ms.max(300) / 6));
     }
     // `ATHAS_SNAPSHOT_TREE=properties:/path` or `hover:/path`: the Files tool's Properties card,
     // or the pointer resting on a row (a folder's size, a symlink's tooltip).

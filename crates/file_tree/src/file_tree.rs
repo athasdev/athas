@@ -392,45 +392,21 @@ impl Render for PropertiesDialog {
     }
 }
 
-/// A tree row being dragged (`use-file-explorer-drag-drop.ts`): onto a folder it moves there,
-/// onto an editor group a file opens in it.
-#[derive(Clone, Debug)]
-pub struct DraggedEntry {
-    pub path: PathBuf,
-    pub is_dir: bool,
-    name: String,
-    /// Everything dragged when the row is part of a selection, `path` among them.
-    pub paths: Vec<(PathBuf, bool)>,
+pub use ui::DraggedEntry;
+
+fn copy_modifier(window: &Window) -> bool {
+    if cfg!(target_os = "macos") { window.modifiers().alt } else { window.modifiers().control }
 }
 
-impl DraggedEntry {
-    /// The dragged entries with whether each is a folder.
-    pub fn sources(&self) -> impl Iterator<Item = (&Path, bool)> {
-        let single = self.paths.is_empty().then_some((self.path.as_path(), self.is_dir));
-        single.into_iter().chain(self.paths.iter().map(|(path, is_dir)| (path.as_path(), *is_dir)))
-    }
-}
-
-struct DraggedEntryPreview(DraggedEntry);
-
-impl Render for DraggedEntryPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(metrics::radius())
-            .bg(colors.overlay)
-            .shadow(cx.theme().shadows.popover.clone())
-            .text_size(typography::text_sm())
-            .text_color(colors.foreground)
-            .child(if self.0.paths.len() > 1 { format!("{} items", self.0.paths.len()) } else { self.0.name.clone() })
-    }
+fn accepts_entry(drag: &DraggedEntry, target: &Path, copy: bool) -> bool {
+    drag.can_move() && drag.sources().any(|(path, dir)| {
+        if copy { !target.to_string_lossy().starts_with("remote://") && !target.starts_with(path) } else { !is_invalid_drop_target(target, path, dir) }
+    })
 }
 
 /// `isInvalidDropTarget`: an entry cannot go onto itself or inside itself.
 fn is_invalid_drop_target(target: &Path, dragged: &Path, is_dir: bool) -> bool {
-    target == dragged || (is_dir && target.starts_with(dragged))
+    target == dragged || dragged.parent() == Some(target) || (is_dir && target.starts_with(dragged))
 }
 
 /// Measured folder sizes and the scans still to run (`use-directory-size.ts`).
@@ -520,6 +496,11 @@ pub struct FileTree {
     /// workspace.
     _watcher: Subscription,
     _settings_subscription: Option<Subscription>,
+    /// Files bookmarked whole, for the mark on their rows: kept from the bookmark store's
+    /// events, so drawing a row does not look through the store.
+    bookmarked_files: HashSet<PathBuf>,
+    /// Redraws when a file is bookmarked or unbookmarked, and only then.
+    _bookmarks: Subscription,
 }
 
 impl EventEmitter<FileTreeEvent> for FileTree {}
@@ -557,6 +538,23 @@ impl FileTree {
                 }
             })
         });
+        let bookmark_store = bookmarks::BookmarkStore::global(cx);
+        let bookmarked_files: HashSet<PathBuf> = bookmark_store
+            .read(cx)
+            .files()
+            .filter(|(_, marks)| marks.iter().any(|mark| mark.target == bookmarks::BookmarkTarget::File))
+            .map(|(path, _)| path.to_path_buf())
+            .collect();
+        // A line moving in an editor changes the store too; the tree redraws only when a file's
+        // own bookmark comes or goes.
+        let bookmarks_subscription = cx.subscribe(&bookmark_store, |tree, store, event: &bookmarks::BookmarkStoreEvent, cx| {
+            let bookmarks::BookmarkStoreEvent::Changed { path } = event;
+            let bookmarked = store.read(cx).is_file_bookmarked(path);
+            let changed = if bookmarked { tree.bookmarked_files.insert(path.clone()) } else { tree.bookmarked_files.remove(path) };
+            if changed {
+                cx.notify();
+            }
+        });
         let mut tree = Self {
             model: TreeModel::new(root.clone()),
             gitignore: GitignoreRules::new(root.clone()),
@@ -589,6 +587,8 @@ impl FileTree {
             scroll_handle: UniformListScrollHandle::new(),
             _watcher: watching,
             _settings_subscription: settings_subscription,
+            bookmarked_files,
+            _bookmarks: bookmarks_subscription,
         };
         tree.load_dirs(vec![tree.root.clone()], cx);
         tree
@@ -978,7 +978,9 @@ impl FileTree {
                 cx.background_executor().timer(DRAG_HOVER_EXPAND_DELAY).await;
                 this.update(cx, |this, cx| {
                     this.drag_hover = None;
-                    this.set_dir_expanded(&open, true, cx);
+                    if cx.has_active_drag() {
+                        this.set_dir_expanded(&open, true, cx);
+                    }
                 })
                 .ok();
             });
@@ -989,6 +991,14 @@ impl FileTree {
     /// A drag reaching the window's edge leaves as a system drag of the same files, which other
     /// apps can take, as Finder does (`handOffToNativeDrag`).
     fn drag_to_window_edge(&mut self, event: &gpui::DragMoveEvent<DraggedEntry>, window: &mut Window, cx: &mut Context<Self>) {
+        if !event.bounds.contains(&event.event.position)
+            && matches!(cx.active_drag_cursor_style(), Some(gpui::CursorStyle::DragCopy | gpui::CursorStyle::OperationNotAllowed))
+        {
+            cx.set_active_drag_cursor_style(gpui::CursorStyle::ClosedHand, window);
+        }
+        if !event.drag(cx).can_move() {
+            return;
+        }
         let position = event.event.position;
         let size = window.viewport_size();
         if !model::at_window_edge((f32::from(position.x), f32::from(position.y)), (f32::from(size.width), f32::from(size.height))) {
@@ -1384,6 +1394,18 @@ impl FileTree {
             entries.push(item("Duplicate", IconName::FileText, Box::new(move |tree, _, cx| tree.duplicate(file.clone(), cx))).into());
             let file = path.clone();
             entries.push(item("Local History", IconName::History, Box::new(move |_, _, cx| cx.emit(FileTreeEvent::ShowLocalHistory(file.clone())))).into());
+            if !path.to_string_lossy().starts_with("remote://") {
+                let label = if bookmarks::BookmarkStore::global(cx).read(cx).is_file_bookmarked(&path) { "Remove Bookmark" } else { "Bookmark" };
+                let file = path.clone();
+                entries.push(
+                    item(label, IconName::Bookmark, Box::new(move |_, _, cx| {
+                        bookmarks::BookmarkStore::global(cx).update(cx, |store, cx| {
+                            store.toggle_file(&file, cx);
+                        });
+                    }))
+                    .into(),
+                );
+            }
             let file_name = display_name(&path);
             if env_template::is_env_file_name(&file_name) && !path.to_string_lossy().starts_with("remote://") {
                 entries.push(MenuEntry::Separator);
@@ -1911,13 +1933,16 @@ impl FileTree {
     /// the entry itself or inside it.
     /// Moves every dragged entry into `dir`.
     fn move_entries_into(&mut self, dragged: &DraggedEntry, dir: PathBuf, cx: &mut Context<Self>) {
+        if !dragged.can_move() {
+            return;
+        }
         for (path, is_dir) in dragged.sources().map(|(path, is_dir)| (path.to_path_buf(), is_dir)).collect::<Vec<_>>() {
             self.move_into(path, is_dir, dir.clone(), cx);
         }
     }
 
     fn move_into(&mut self, source: PathBuf, is_dir: bool, dir: PathBuf, cx: &mut Context<Self>) {
-        if is_invalid_drop_target(&dir, &source, is_dir) || parent_of(&source) == dir {
+        if is_invalid_drop_target(&dir, &source, is_dir) {
             return;
         }
         let Some(name) = source.file_name() else { return };
@@ -1985,11 +2010,24 @@ impl FileTree {
         let Some(clipboard) = &self.clipboard else { return };
         let op = clipboard.op;
         let sources = clipboard.paths.clone();
-        let mut reload: Vec<PathBuf> = sources.iter().map(|source| parent_of(source)).collect();
-        reload.push(dir.clone());
         if op == ClipboardOp::Cut {
             self.clipboard = None;
         }
+        self.transfer_entries(sources, dir, op, cx);
+    }
+
+    fn copy_drop(&mut self, paths: &[PathBuf], dir: PathBuf, cx: &mut Context<Self>) {
+        self.drag_hover = None;
+        if dir.to_string_lossy().starts_with("remote://") { return; }
+        let sources = model::without_nested(paths.to_vec()).into_iter().filter(|path| !dir.starts_with(path)).collect::<Vec<_>>();
+        if !sources.is_empty() {
+            self.transfer_entries(sources, dir, ClipboardOp::Copy, cx);
+        }
+    }
+
+    fn transfer_entries(&mut self, sources: Vec<PathBuf>, dir: PathBuf, op: ClipboardOp, cx: &mut Context<Self>) {
+        let mut reload: Vec<PathBuf> = sources.iter().map(|source| parent_of(source)).collect();
+        reload.push(dir.clone());
         let target_dir = dir.clone();
         self.run(
             move |fs| {
@@ -2000,6 +2038,12 @@ impl FileTree {
                     let Some(name) = source.file_name() else { continue };
                     match op {
                         ClipboardOp::Copy => {
+                            if fs.is_dir(&source) {
+                                if target_dir.starts_with(&source) { continue; }
+                                #[cfg(not(target_family = "wasm"))]
+                                if let (Ok(from), Ok(to)) = (source.canonicalize(), target_dir.canonicalize())
+                                    && to.starts_with(from) { continue; }
+                            }
                             let target = if fs.exists(&target_dir.join(name)) {
                                 free_copy_path(fs, &target_dir, &source)?
                             } else {
@@ -2136,7 +2180,8 @@ impl FileTree {
                 let is_highlighted = !row.draft
                     && if self.multi.is_empty() { highlighted.as_ref() == Some(&row.path) } else { self.multi.contains(&row.path) };
                 let has_ring = is_highlighted && focused && self.keyboard_navigation;
-                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, cx))
+                let is_bookmarked = !row.is_dir && self.bookmarked_files.contains(&row.path);
+                Some(self.render_row(index, row, previous_depth, next_depth, is_highlighted, has_ring, is_bookmarked, cx))
             })
             .collect()
     }
@@ -2150,6 +2195,7 @@ impl FileTree {
         next_depth: usize,
         highlighted: bool,
         has_ring: bool,
+        bookmarked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -2277,12 +2323,13 @@ impl FileTree {
             .children(arrow)
             .children(icon)
             .child(label)
+            .when(bookmarked, |this| this.child(Icon::new(IconName::Bookmark).size(IconSize::XSmall).color(colors.primary)))
             .children(directory_size);
 
         let mut element = div()
             .id(("file-tree-row", index))
             .role(gpui::Role::TreeItem)
-            .aria_label(row.label.clone())
+            .aria_label(if bookmarked { format!("{}, bookmarked", row.label).into() } else { row.label.clone() })
             .aria_selected(highlighted)
             .aria_level(row.depth + 1)
             .when(row.is_dir, |this| this.aria_expanded(row.expanded))
@@ -2322,6 +2369,9 @@ impl FileTree {
             let drop_dir = if is_dir { row.path.clone() } else { parent_of(&row.path) };
             let drop_check = drop_dir.clone();
             let hover_dir = row.path.clone();
+            let external_dir = drop_dir.clone();
+            let external_check = drop_dir.clone();
+            let external_hover = row.path.clone();
             let drop_fill = colors.primary_soft;
             if !self.is_root(&row.path) {
                 let paths = self
@@ -2338,22 +2388,45 @@ impl FileTree {
                         (target, is_dir)
                     })
                     .collect();
-                let dragged = DraggedEntry { path: row.path.clone(), is_dir, name: display_name(&row.path), paths };
-                element = element.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| DraggedEntryPreview(dragged.clone())));
+                let dragged = DraggedEntry::tree(row.path.clone(), is_dir, paths);
+                element = element.on_drag(dragged, DraggedEntry::preview);
             }
             element = element
-                .drag_over::<DraggedEntry>(move |style, dragged, _, _| {
-                    if dragged.sources().all(|(path, is_dir)| is_invalid_drop_target(&drop_check, path, is_dir)) { style } else { style.bg(drop_fill) }
+                .drag_over::<gpui::ExternalPaths>(move |style, paths, _, _| {
+                    if !external_check.to_string_lossy().starts_with("remote://") && paths.paths().iter().any(|p| !external_check.starts_with(p)) { style.bg(drop_fill) } else { style }
                 })
-                .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<DraggedEntry>, _, cx| {
+                .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                    this.copy_drop(paths.paths(), external_dir.clone(), cx);
+                }))
+                .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                     if event.bounds.contains(&event.event.position) {
-                        this.drag_hover(is_dir.then(|| hover_dir.clone()), cx);
+                        this.drag_hover(is_dir.then(|| external_hover.clone()), cx);
+                    } else if this.drag_hover.as_ref().is_some_and(|(path, _)| path == &external_hover) {
+                        this.drag_hover = None;
                     }
                 }))
-                .on_drop(cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
-                    cx.stop_propagation();
+                .drag_over::<DraggedEntry>(move |style, drag, window, _| {
+                    if accepts_entry(drag, &drop_check, copy_modifier(window)) { style.bg(drop_fill) } else { style }
+                })
+                .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<DraggedEntry>, window, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        let copy = copy_modifier(window);
+                        let target = if is_dir { hover_dir.clone() } else { parent_of(&hover_dir) };
+                        let valid = accepts_entry(event.drag(cx), &target, copy);
+                        let cursor = if !valid { gpui::CursorStyle::OperationNotAllowed } else if copy { gpui::CursorStyle::DragCopy } else { gpui::CursorStyle::ClosedHand };
+                        if cx.active_drag_cursor_style() != Some(cursor) { cx.set_active_drag_cursor_style(cursor, window); }
+                        this.drag_hover((valid && is_dir).then(|| hover_dir.clone()), cx);
+                    } else if this.drag_hover.as_ref().is_some_and(|(path, _)| path == &hover_dir) {
+                        this.drag_hover = None;
+                    }
+                }))
+                .on_drop(cx.listener(move |this, dragged: &DraggedEntry, window, cx| {
                     this.drag_hover = None;
-                    this.move_entries_into(dragged, drop_dir.clone(), cx);
+                    if dragged.can_move() && copy_modifier(window) {
+                        this.copy_drop(dragged.external_paths().paths(), drop_dir.clone(), cx);
+                    } else {
+                        this.move_entries_into(dragged, drop_dir.clone(), cx);
+                    }
                 }))
                 .on_hover(cx.listener(move |this, hovered_now: &bool, _, cx| this.hover_row(&hovered, *hovered_now, cx)))
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click_row(&clicked, event, window, cx)))
@@ -2371,6 +2444,9 @@ impl FileTree {
 
 impl Render for FileTree {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.drag_hover = None;
+        }
         let body: AnyElement = if let Some(error) = self.root_error.clone() {
             div()
                 .flex()
@@ -2406,11 +2482,19 @@ impl Render for FileTree {
         };
         let root = self.root.clone();
         let drop_root = self.root.clone();
+        let import_root = self.root.clone();
         div()
             .id("file-tree")
-            .on_drop(cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
+            .relative()
+            .child(ui::drag_scroll(&self.scroll_handle.0.borrow().base_handle, false))
+            .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| this.copy_drop(paths.paths(), import_root.clone(), cx)))
+            .on_drop(cx.listener(move |this, dragged: &DraggedEntry, window, cx| {
                 this.drag_hover = None;
-                this.move_entries_into(dragged, drop_root.clone(), cx)
+                if dragged.can_move() && copy_modifier(window) {
+                    this.copy_drop(dragged.external_paths().paths(), drop_root.clone(), cx);
+                } else {
+                    this.move_entries_into(dragged, drop_root.clone(), cx);
+                }
             }))
             .on_drag_move(cx.listener(Self::drag_to_window_edge))
             .key_context("FileTree")
@@ -2610,7 +2694,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn copy_targets_allow_siblings_but_never_descendants_or_references() {
+        let folder = DraggedEntry::tree("/p/src".into(), true, Vec::new());
+        assert!(accepts_entry(&folder, Path::new("/p"), true));
+        assert!(!accepts_entry(&folder, Path::new("/p"), false));
+        assert!(!accepts_entry(&folder, Path::new("/p/src/sub"), true));
+        assert!(!accepts_entry(&folder, Path::new("remote://host/p"), true));
+        assert!(!accepts_entry(&DraggedEntry::file(Path::new("/p/a")), Path::new("/q"), true));
+    }
+
+    #[test]
     fn entries_cannot_be_dropped_onto_or_into_themselves() {
+        assert!(is_invalid_drop_target(Path::new("/p/src"), Path::new("/p/src/a.rs"), false));
         assert!(is_invalid_drop_target(Path::new("/p/src"), Path::new("/p/src"), true));
         assert!(is_invalid_drop_target(Path::new("/p/src/ui"), Path::new("/p/src"), true));
         assert!(!is_invalid_drop_target(Path::new("/p/srcs"), Path::new("/p/src"), true));

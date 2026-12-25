@@ -12,13 +12,14 @@ publish = false
 # GPUI from crates.io: the `gpui-pre-*` weekly snapshots of Zed's crates (the ones gpui-kit
 # builds on), so a build never clones the Zed repository. A snapshot may change GPUI's API, so
 # the pin is exact; bump every `gpui-pre-*` crate together.
-gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui = { package = "gpui-pre", version = "=0.3.16" }
 # Linux needs wayland and x11 turned on, or GPUI only builds its headless backend and the
 # window never draws (#795).
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
-http_client = { package = "gpui-pre-http-client", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+http_client = { package = "gpui-pre-http-client", version = "=0.3.16" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
+semver = "1"
 serde_json = "1"
 # libgit2 is built without its HTTPS/SSH transports: every remote operation shells out to the
 # git CLI, so neither native-tls nor OpenSSL comes in.
@@ -68,6 +69,7 @@ ai_mcp = { path = "crates/ai_mcp" }
 ai_providers = { path = "crates/ai_providers" }
 ai_tools = { path = "crates/ai_tools" }
 athas_server = { path = "crates/athas_server" }
+bookmarks = { path = "crates/bookmarks" }
 browser = { path = "crates/browser" }
 browser_view = { path = "crates/browser_view" }
 claude_ide = { path = "crates/claude_ide" }
@@ -151,7 +153,7 @@ gpui-pre-derive-refineable = { opt-level = 3 }
 # longer first build and nothing after it -- they are dependencies, so an edit to `crates/`
 # never rebuilds them, and the iteration loop stays as fast as it was.
 cosmic-text = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 swash = { opt-level = 3 }
 zeno = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }

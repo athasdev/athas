@@ -106,11 +106,21 @@ impl Element for FrameEnd {
         // A click on the workbench never reaches a page, and the window's view does not take
         // keyboard focus on its own: hand it back from the page that has it.
         let hosts: Vec<_> = hosts.iter().map(std::rc::Rc::downgrade).collect();
-        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture {
                 return;
             }
             for host in hosts.iter().filter_map(Weak::upgrade) {
+                // GPUI hears a press on a composited page too, so only one outside it takes
+                // keyboard focus from the page.
+                let leaves_page = {
+                    let host = host.borrow();
+                    host.composited_focused(window, cx) && !host.painted_bounds.is_some_and(|bounds| bounds.contains(&event.position))
+                };
+                if leaves_page {
+                    window.blur(cx);
+                    continue;
+                }
                 let mut host = host.borrow_mut();
                 if host.native_focused {
                     host.native_focused = false;

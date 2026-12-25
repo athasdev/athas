@@ -937,19 +937,23 @@ impl Workbench {
 
     /// Opens a saved remote connection by id, as `athas remote` and `athas://open?type=remote` ask.
     pub fn open_remote_connection(&mut self, id: &str, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(message) = self.try_open_remote_connection(id, name, window, cx) {
+            notifications::error(cx, message, None);
+        }
+    }
+
+    pub fn try_open_remote_connection(&mut self, id: &str, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         #[cfg(not(target_family = "wasm"))]
         {
-            match remote::connections::load_default().into_iter().find(|connection| connection.id == id) {
-                Some(connection) => self.connect_remote(connection, window, cx),
-                None => {
-                    notifications::error(cx, format!("No saved remote connection named {}", name.unwrap_or(id)), None);
-                }
-            }
+            let connection = remote::connections::load_default().into_iter().find(|connection| connection.id == id)
+                .ok_or_else(|| format!("No saved remote connection named {}", name.unwrap_or(id)))?;
+            self.connect_remote(connection, window, cx);
+            Ok(())
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = (id, name, window);
-            notifications::info(cx, "Remote projects need the desktop app");
+            let _ = (id, name, window, cx);
+            Err("Remote projects need the desktop app".into())
         }
     }
 

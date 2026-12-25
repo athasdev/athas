@@ -2,7 +2,7 @@
 //! made, and the tab shows its placeholder.
 
 use futures::channel::mpsc::UnboundedSender;
-use gpui::Window;
+use gpui::{App, Window};
 
 use crate::host::{CreateOptions, NativeEvent, NavigationAction};
 use crate::layout::Rect;
@@ -10,8 +10,12 @@ use crate::layout::Rect;
 pub enum NativeWebView {}
 
 impl NativeWebView {
-    pub fn create(_: &Window, _: CreateOptions) -> Result<Option<Self>, String> {
+    pub fn create(_: &mut Window, _: &mut App, _: CreateOptions) -> Result<Option<Self>, String> {
         Ok(None)
+    }
+
+    pub fn composited(&self) -> Option<gpui::NativeView> {
+        None
     }
 
     pub fn is_visible(&self) -> bool {

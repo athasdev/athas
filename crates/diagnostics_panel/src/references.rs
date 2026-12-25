@@ -221,6 +221,7 @@ impl Render for ReferencesView {
                 let hover_bg = colors.accent;
                 let trigger = div()
                     .id(SharedString::from(format!("references-file-{group_index}")))
+                    .on_drag(ui::DraggedEntry::file(&group.path), ui::DraggedEntry::preview)
                     .flex()
                     .items_center()
                     .gap(metrics::chrome_gap_tight())
@@ -266,10 +267,14 @@ impl Render for ReferencesView {
                 let mut items = div().flex().flex_col().gap(px(4.)).pl(px(20.));
                 for (index, (location, preview)) in group.items.iter().enumerate() {
                     let (path, line, column) = (location.path.clone(), location.line(), location.column());
+                    let row = SidebarListItem::new(SharedString::from(format!("reference-{group_index}-{index}")), preview.clone())
+                        .leading(div().child(line.to_string()))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::OpenLocation { path: path.clone(), line, column })));
                     items = items.child(
-                        SidebarListItem::new(SharedString::from(format!("reference-{group_index}-{index}")), preview.clone())
-                            .leading(div().child(line.to_string()))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::OpenLocation { path: path.clone(), line, column }))),
+                        div()
+                            .id(SharedString::from(format!("reference-drag-{group_index}-{index}")))
+                            .on_drag(ui::DraggedEntry::file(&location.path).at(line as u32, Some(column as u32)), ui::DraggedEntry::preview)
+                            .child(row),
                     );
                 }
                 list = list.child(items);

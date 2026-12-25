@@ -198,6 +198,125 @@ fn move_tab_to_new_window(id: WindowId, cx: &mut App) {
 }
 
 impl Workbench {
+    pub(crate) fn release_outside(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.platform == Platform::Web || !cx.has_active_drag()
+            || gpui::Bounds::new(gpui::Point::default(), window.viewport_size()).contains(&event.position) { return; }
+        let Some((group, item)) = self.outgoing_drag.take() else { return };
+        let Some(source) = window.window_handle().downcast::<Workbench>() else { return };
+        let position = window.bounds().origin + event.position;
+        cx.stop_active_drag(window);
+        cx.defer(move |cx| {
+            let target = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter()
+                .filter(|w| w.window_id() != AnyWindowHandle::from(source).window_id())
+                .find(|w| w.update(cx, |_, window, _| window.bounds().contains(&position)).unwrap_or(false));
+            if let Some(target) = target {
+                if let Some(dest) = target.downcast::<Workbench>() {
+                    dest.update(cx, |dest, window, cx| dest.receive_tab(source, group, item, window, cx)).ok();
+                }
+                return;
+            }
+            source.update(cx, |this, _, cx| {
+                if let TabItem::Session { id } = &item {
+                    this.move_session_to_new_window(id, cx);
+                    return;
+                }
+                if group.is_some_and(|g| this.dirty_tabs.contains(&crate::centre_views::view_key(g, &item))) {
+                    notifications::info(cx, "Save the file before moving it to another window.");
+                    return;
+                }
+                this.open_new_window(false, Some(Box::new(move |dest, window, cx| {
+                    dest.receive_tab(source, group, item, window, cx);
+                })), cx);
+            }).ok();
+        });
+    }
+
+    fn drop_on_window(&mut self, id: WindowId, window: &Window, cx: &mut Context<Self>) {
+        let Some((group, item)) = self.outgoing_drag.take() else { return };
+        let Some(source) = window.window_handle().downcast::<Workbench>() else { return };
+        if id == window.window_handle().window_id() { return; }
+        cx.defer(move |cx| {
+            if let Some(dest) = find_window(id, cx).and_then(|handle| handle.downcast::<Workbench>()) {
+                dest.update(cx, |dest, window, cx| dest.receive_tab(source, group, item, window, cx)).ok();
+            }
+        });
+    }
+
+    fn receive_tab(&mut self, source: gpui::WindowHandle<Workbench>, group: Option<u64>, item: TabItem, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::centre_views::tab_key(&item);
+        if let TabItem::Session { id } = &item
+            && (self.centre_views.contains_key(&key) || crate::detached::session_is_detached(&id.0, cx)) {
+            notifications::info(cx, "This session is already open in another view.");
+            return;
+        }
+        let transfer = source.update(cx, |this, window, cx| {
+            let mut project = this.state.active_project().cloned();
+            let mut session = None;
+            let mut terminal = None;
+            let origin = group.or_else(|| this.state.all_group_tabs().find(|(_, tab)| **tab == item).map(|(g, _)| g));
+            let location = origin.and_then(|g| {
+                let pane = this.state.bottom.group(g).or_else(|| this.state.centre_panes()?.group(g))?;
+                pane.tabs.tabs.iter().position(|tab| tab == &item).map(|i| (g, i))
+            });
+            if group.is_some() && location.is_none() { return None; }
+            if origin.is_some_and(|g| this.dirty_tabs.contains(&crate::centre_views::view_key(g, &item))) {
+                notifications::info(cx, "Save the file before moving it to another window.");
+                return None;
+            }
+            match &item {
+                TabItem::Session { id } => {
+                    let data = this.state.session(id)?.clone();
+                    project = data.project.as_ref().and_then(|p| this.state.project(p)).cloned();
+                    if let Some(view) = this.centre_views.get(&key).and_then(|v| v.session.clone()) {
+                        if let Some(reason) = view.read(cx).transfer_blocker() {
+                            notifications::info(cx, reason);
+                            return None;
+                        }
+                        view.update(cx, |view, cx| view.hand_off_draft(cx));
+                    }
+                    session = Some(data);
+                }
+                TabItem::Resource { kind, .. } if kind == "terminal" => {
+                    project.as_ref()?;
+                    let key = crate::centre_views::view_key(origin?, &item);
+                    let panel = this.centre_views.get(&key)?.view.clone().downcast::<terminal_view::TerminalPanel>().ok()?;
+                    terminal = Some(panel.update(cx, |panel, cx| panel.take_active_terminal(window, cx))?);
+                }
+                TabItem::Resource { .. } => { project.as_ref()?; }
+                TabItem::File { .. } => { project.as_ref()?; }
+                TabItem::Gone => return None,
+            }
+            this.update_state(cx, |state| {
+                if let TabItem::Session { id } = &item {
+                    state.release_session_tab(id);
+                } else if let Some((g, i)) = location {
+                    state.focus_group(g);
+                    state.close_tab(i);
+                }
+            });
+            if session.is_some() { this.centre_views.remove(&key); }
+            Some((project, session, terminal))
+        });
+        let Ok(Some((project, session, terminal))) = transfer else { return };
+        self.update_state(cx, |state| {
+            if let Some(project) = project { state.open_project(&project.path); }
+            match &item {
+                TabItem::Session { id } => {
+                    if let Some(data) = session && state.session(id).is_none() { state.insert_session(data); }
+                    state.open_session(id);
+                }
+                TabItem::File { path } => state.open_file(path),
+                TabItem::Resource { kind, id, title } if terminal.is_none() => state.open_resource(kind, id, title),
+                _ => {}
+            }
+        });
+        if let (Some(moved), TabItem::Resource { title, .. }) = (terminal, &item) {
+            self.open_terminal_tab(crate::centre_views::PendingTerminal::Moved(moved), title, cx);
+        }
+        if let TabItem::Session { id } = item { self.pending_session_focus = Some(id); }
+        window.activate_window();
+    }
+
     /// What a new window starts with: no projects or sessions, the folders opened before.
     pub(crate) fn new_window_state(&self) -> WorkspaceState {
         let mut state = WorkspaceState::default();
@@ -359,11 +478,20 @@ impl Workbench {
                 // The row moves the window on a press and a drag; a tab keeps its own press so a
                 // slight move between down and up does not swallow the click. The wrapper takes
                 // the stretched tab's place in the strip.
-                keep_press().flex_1().min_w_0().child(tab_element).into_any_element()
+                let target = cx.theme().colors.primary_soft;
+                keep_press().flex_1().min_w_0().rounded(metrics::radius_md())
+                    .when(!tab.active, |row| row
+                        .drag_over::<agent_ui::DraggedTab>(move |style, _, _, _| style.bg(target))
+                        .drag_over::<crate::session_folders::DraggedSession>(move |style, _, _, _| style.bg(target))
+                        .on_drop(cx.listener(move |this, _: &agent_ui::DraggedTab, window, cx| this.drop_on_window(id, window, cx)))
+                        .on_drop(cx.listener(move |this, _: &crate::session_folders::DraggedSession, window, cx| this.drop_on_window(id, window, cx)))
+                    )
+                    .child(tab_element).into_any_element()
             })
             .collect();
         let row = div()
             .id("window-tabs")
+            .relative().child(ui::drag_scroll(&self.window_tab_scroll, true))
             .flex()
             .flex_none()
             .items_center()

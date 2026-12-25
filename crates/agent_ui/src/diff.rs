@@ -29,17 +29,22 @@ thread_local! {
 /// The rows that show how `old` became `new`. Computed once per pair of texts; later calls
 /// with the same texts (every redraw) only hash them.
 pub fn diff_rows(old: &str, new: &str) -> Vec<DiffRow> {
+    shared_rows(old, new).as_ref().clone()
+}
+
+pub(crate) fn shared_rows(old: &str, new: &str) -> std::rc::Rc<Vec<DiffRow>> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (old, new).hash(&mut hasher);
     let key = hasher.finish();
     if let Some(rows) = DIFF_CACHE.with(|cache| cache.borrow().0.get(&key).cloned()) {
-        return (*rows).clone();
+        return rows;
     }
-    let rows = compute_rows(old, new);
+    let rows = std::rc::Rc::new(compute_rows(old, new));
+    if old.len() + new.len() > 512 * 1024 { return rows; }
     DIFF_CACHE.with(|cache| {
         let (map, order) = &mut *cache.borrow_mut();
-        if map.insert(key, std::rc::Rc::new(rows.clone())).is_none() {
+        if map.insert(key, rows.clone()).is_none() {
             order.push_back(key);
         }
         while order.len() > CACHED_DIFFS {
@@ -59,15 +64,6 @@ fn compute_rows(old: &str, new: &str) -> Vec<DiffRow> {
 
 /// The edit script between two line lists, removals before the additions that replace them.
 pub(crate) fn ops<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(LineKind, &'a str)> {
-    if old.len().saturating_mul(new.len()) > MAX_CELLS {
-        old.iter().map(|line| (LineKind::Removed, *line)).chain(new.iter().map(|line| (LineKind::Added, *line))).collect()
-    } else {
-        line_ops(old, new)
-    }
-}
-
-/// The edit script between two line lists, from their longest common subsequence.
-fn line_ops<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(LineKind, &'a str)> {
     // Common prefix and suffix need no table.
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
@@ -75,6 +71,12 @@ fn line_ops<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(LineKind, &'a str)> {
     let new_mid = &new[prefix..new.len() - suffix];
 
     let (n, m) = (old_mid.len(), new_mid.len());
+    if n == 0 || m == 0 || n.saturating_mul(m) > MAX_CELLS {
+        return old[..prefix].iter().map(|line| (LineKind::Context, *line))
+            .chain(old_mid.iter().map(|line| (LineKind::Removed, *line)))
+            .chain(new_mid.iter().map(|line| (LineKind::Added, *line)))
+            .chain(old[old.len() - suffix..].iter().map(|line| (LineKind::Context, *line))).collect();
+    }
     let mut table = vec![0u32; (n + 1) * (m + 1)];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
@@ -209,6 +211,16 @@ mod tests {
 
     fn line(kind: LineKind, text: &str) -> DiffRow {
         DiffRow::Line { kind, text: text.into() }
+    }
+
+    #[test]
+    fn large_files_keep_common_lines() {
+        for size in [2000, 2001, 5000] {
+            let old = "line\n".repeat(size);
+            let new = old.replacen("line", "other", 1);
+            assert_eq!(stats(&diff_rows(&old, &old)), (0, 0));
+            assert_eq!(stats(&diff_rows(&old, &new)), (1, 1));
+        }
     }
 
     #[test]

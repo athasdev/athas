@@ -16,8 +16,9 @@ use std::{
 };
 
 use gpui::{App, Global, SharedString};
+use onboarding::whats_new::WhatsNewInfo;
 use ui::OpenOutbound;
-use notifications::{NotificationCategory, NotificationKind};
+use notifications::{NotificationAction, NotificationCategory, NotificationKind, ToastOptions};
 use serde::{Deserialize, Serialize};
 
 const UPDATE_URL: &str = "https://athas.dev/api/update/stable";
@@ -126,6 +127,15 @@ impl Manifest {
         self.platforms.get(&platform_key())
     }
 
+    fn release_notes(&self) -> WhatsNewInfo {
+        WhatsNewInfo {
+            version: self.version.trim_start_matches('v').to_string(),
+            previous_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            body: self.notes.clone(),
+            date: self.pub_date.clone(),
+        }
+    }
+
     pub fn release_page(&self) -> String {
         format!("{RELEASES_URL}/tag/v{}", self.version.trim_start_matches('v'))
     }
@@ -198,13 +208,39 @@ fn announce(cx: &mut App, message: impl Into<SharedString>, description: Option<
     notifications::notify(cx, kind, NotificationCategory::Athas, message, description, Some(NOTIFICATION_ID.into()));
 }
 
+fn offer_update(cx: &mut App, manifest: &Manifest, mode: UpdateMode, manual: bool) {
+    let (label, detail) = match mode {
+        UpdateMode::External => return,
+        UpdateMode::Notify => ("Download", "Open the Athas download page to get this version."),
+        UpdateMode::SelfUpdate if manifest.asset().is_none() => ("View release", "No automatic update is available for this platform."),
+        UpdateMode::SelfUpdate => ("Update now", "Athas will download the update and restart to finish installing it."),
+    };
+    let notes = (mode == UpdateMode::Notify || manifest.asset().is_some())
+        .then(|| NotificationAction::new("Release notes", |_, cx| view_release_notes(cx)));
+    notifications::notify_with(
+        cx,
+        NotificationKind::Info,
+        NotificationCategory::Athas,
+        format!("Athas {} is available", manifest.version),
+        Some(detail.into()),
+        Some(NOTIFICATION_ID.into()),
+        ToastOptions {
+            action: Some(NotificationAction::new(label, |_, cx| download_available(cx))),
+            secondary_action: notes,
+            tertiary_action: Some(NotificationAction::new("Later", |_, cx| download_later(cx))),
+            sticky: manual,
+            ..Default::default()
+        },
+    );
+}
+
 /// Checks for an update. `manual` checks also report "up to date" and errors.
 pub fn check(manual: bool, cx: &mut App) {
     if update_mode() == UpdateMode::External {
         return;
     }
     let state = cx.default_global::<UpdaterState>();
-    if state.checking {
+    if state.checking || state.downloading {
         return;
     }
     state.checking = true;
@@ -231,7 +267,7 @@ fn finish_check(result: anyhow::Result<Option<Manifest>>, manual: bool, cx: &mut
         Ok(_) => telemetry::record_update_check(cx, telemetry::UpdateCheckStatus::UpToDate, current, None),
         Err(_) => telemetry::record_update_check(cx, telemetry::UpdateCheckStatus::Failed, current, None),
     };
-    let download_only = update_mode() == UpdateMode::Notify;
+    let mode = update_mode();
     let result = match result {
         Ok(Some(manifest)) if is_newer(&manifest.version, current) => {
             let suppressed = cli::data_dir().is_some_and(|dir| {
@@ -248,7 +284,7 @@ fn finish_check(result: anyhow::Result<Option<Manifest>>, manual: bool, cx: &mut
     };
     workbench_api::set_update_status(cx, |status| {
         status.checking = false;
-        status.download_only = download_only;
+        status.download_only = mode == UpdateMode::Notify;
         match &result {
             Ok(Some(manifest)) if is_newer(&manifest.version, current) => status.available = Some(manifest.version.clone()),
             Ok(_) => status.available = None,
@@ -260,17 +296,14 @@ fn finish_check(result: anyhow::Result<Option<Manifest>>, manual: bool, cx: &mut
             let version = manifest.version.clone();
             let already_announced =
                 cx.default_global::<UpdaterState>().available.as_ref().is_some_and(|known| known.version == version);
-            cx.default_global::<UpdaterState>().available = Some(manifest);
             if manual || !already_announced {
-                announce(
-                    cx,
-                    format!("Athas {version} is available"),
-                    Some(if download_only { "Run Download Update to get it, or View Release Notes to read what changed." } else { "Run Download Update to install it, or View Release Notes to read what changed." }.into()),
-                    NotificationKind::Info,
-                );
+                offer_update(cx, &manifest, mode, manual);
             }
+            cx.default_global::<UpdaterState>().available = Some(manifest);
         }
         Ok(_) => {
+            cx.default_global::<UpdaterState>().available = None;
+            notifications::remove(cx, &NOTIFICATION_ID.into());
             if manual {
                 announce(cx, format!("Athas {current} is up to date"), None, NotificationKind::Success);
             }
@@ -283,6 +316,7 @@ fn finish_check(result: anyhow::Result<Option<Manifest>>, manual: bool, cx: &mut
             }
         }
     }
+    cx.refresh_windows();
 }
 
 /// How this installation is updated (`app_update_mode`).
@@ -521,6 +555,8 @@ pub fn download_available(cx: &mut App) {
         return;
     };
     state.downloading = true;
+    notifications::remove(cx, &NOTIFICATION_ID.into());
+    cx.refresh_windows();
     workbench_api::set_update_status(cx, |status| {
         status.downloading = true;
         status.progress = Some(0);
@@ -572,12 +608,7 @@ fn finish_install(result: anyhow::Result<bool>, manifest: Manifest, cx: &mut App
             return;
         }
     };
-    onboarding::whats_new::WhatsNewStore::default_location().queue_pending(onboarding::whats_new::WhatsNewInfo {
-        version: manifest.version.clone(),
-        previous_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-        body: manifest.notes.clone(),
-        date: manifest.pub_date.clone(),
-    });
+    onboarding::whats_new::WhatsNewStore::default_location().queue_pending(manifest.release_notes());
     announce(cx, format!("Athas {} is installed", manifest.version), Some("Restarting to finish updating.".into()), NotificationKind::Success);
     cx.set_global(workbench_api::RestartAfterQuit(restart));
     match crate::target_window(cx) {
@@ -590,12 +621,15 @@ fn finish_install(result: anyhow::Result<bool>, manifest: Manifest, cx: &mut App
 }
 
 pub fn view_release_notes(cx: &mut App) {
-    let page = cx
-        .try_global::<UpdaterState>()
-        .and_then(|state| state.available.as_ref())
-        .map(Manifest::release_page)
-        .unwrap_or_else(|| RELEASES_URL.to_string());
-    cx.open_outbound(&page);
+    let Some(handle) = crate::target_window(cx) else { return };
+    let preview = cx.try_global::<UpdaterState>().and_then(|state| state.available.as_ref()).map(Manifest::release_notes);
+    notifications::dismiss_toast(cx, &NOTIFICATION_ID.into());
+    cx.defer(move |cx| {
+        handle.update(cx, |workbench, window, cx| {
+            workbench.show_whats_new(preview, cx);
+            window.activate_window();
+        }).ok();
+    });
 }
 
 /// Hides the offered version until a day has passed (`remindLater`, the title bar's "Download later").
@@ -614,7 +648,8 @@ fn put_off(cx: &mut App, preferences: impl FnOnce(&str) -> UpdatePreferences) {
         write_preferences(&dir, &preferences(&manifest.version));
     }
     workbench_api::set_update_status(cx, |status| status.available = None);
-    notifications::close_toast(cx, &NOTIFICATION_ID.into());
+    notifications::remove(cx, &NOTIFICATION_ID.into());
+    cx.refresh_windows();
 }
 
 /// Checks shortly after launch and then hourly while `autoCheckForUpdates` is on. Debug builds
@@ -642,6 +677,28 @@ pub fn start_background_checks(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn update_offer_matches_install_capability(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut manifest = parse_manifest(r#"{"version":"1.2.3"}"#).unwrap();
+            for (mode, manual, label, notes) in [
+                (UpdateMode::SelfUpdate, true, "View release", false),
+                (UpdateMode::Notify, false, "Download", true),
+                (UpdateMode::SelfUpdate, true, "Update now", true),
+            ] {
+                offer_update(cx, &manifest, mode, manual);
+                let store = cx.global::<notifications::Notifications>();
+                let toast = store.get(NOTIFICATION_ID).unwrap();
+                assert_eq!(store.toasts().count(), 1);
+                assert_eq!(toast.sticky, manual);
+                assert_eq!(toast.action.as_ref().unwrap().label.as_ref(), label);
+                assert_eq!(toast.secondary_action.is_some(), notes);
+                assert_eq!(toast.tertiary_action.as_ref().unwrap().label.as_ref(), "Later");
+                manifest.platforms.insert(platform_key(), PlatformAsset { url: "https://example.org/setup.exe".into(), signature: None });
+            }
+        });
+    }
 
     #[test]
     fn update_preferences() {
@@ -692,6 +749,10 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.version, "0.19.0");
         assert_eq!(manifest.release_page(), "https://github.com/athasdev/athas/releases/tag/v0.19.0");
+        let preview = manifest.release_notes();
+        assert_eq!(preview.version, "0.19.0");
+        assert_eq!(preview.body.as_deref(), Some("Faster"));
+        assert_eq!(preview.date.as_deref(), Some("2026-11-01T00:00:00Z"));
         assert_eq!(manifest.platforms.len(), 2);
         assert!(parse_manifest(r#"{"notes":"no version"}"#).is_err());
     }

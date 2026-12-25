@@ -111,15 +111,37 @@ the `athas` command, sends its requests there as one JSON line and gets one back
 {"type":"ok"}
 ```
 
-When nothing answers, the command starts Athas (`open -a` on the bundle it ships in, the `athas`
+The app replies after handling the request on the UI thread. A successful reply confirms that
+the tab opened or the operation started. Terminal commands and remote connections can still
+fail later. If confirmation times out, the command reports an error and does not resend the request.
+
+When the socket cannot be reached, the command starts Athas (`open -a` on the bundle it ships in, the `athas`
 binary next to it, or `open -b` with the build's bundle id; `ATHAS_APP` overrides) and waits for the socket.
-`athas --wait` creates an empty marker in `$TMPDIR/athas-cli-wait/` and returns once Athas deletes
+`athas --wait` works with either `--new-window` or `--reuse-window`. It creates an empty marker
+in `$TMPDIR/athas-cli-wait/` and returns once Athas deletes
 it: when every file it sent was opened and closed, when a file did not open within 15 seconds, or
 when Athas quits.
 
 "CLI: Install Terminal Command" (`platform::InstallCliCommand`) links `~/.local/bin/athas` to the
 bundle's `athas-cli` and adds `~/.local/bin` to the shell's PATH when no startup file mentions it.
 Launchers the Tauri app wrote there are replaced; any other file of that name is left alone.
+
+### Terminal examples
+
+| Command | Behavior |
+| --- | --- |
+| `athas notes.txt` | Opens the file, creating it if the parent directory exists. Only a single file argument can create a file. |
+| `git log -5 \| athas -` | Saves stdin to a private temporary file and opens it. The CLI prints its path to stderr and leaves it available for edits. |
+| `athas diff old.rs new.rs` | Opens both files in a native comparison tab. |
+| `athas agent "Explain this project" --cwd .` | Starts a session with the default agent and sends the prompt immediately. |
+| `athas sessions` | Lists non-archived sessions with history across open windows, most recent first. |
+| `athas sessions resume <id>` | Focuses the window and session identified by the first column. |
+| `athas extensions install <id>` | Requests installation from the catalog. Check Integrations for download progress and the final result. |
+| `athas status` | Lists running windows and their projects without launching the app. |
+| `athas doctor` | Checks the installed command, app launcher and socket connection. |
+
+For shell completion, run `source <(athas completions bash)` in Bash, `source <(athas completions zsh)`
+in Zsh after `compinit`, or `athas completions fish | source` in Fish.
 
 ## Links
 

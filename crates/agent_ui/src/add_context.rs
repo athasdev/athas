@@ -14,6 +14,21 @@ use crate::{
     mentions::Attachment,
 };
 
+#[derive(Clone)]
+pub struct DraggedTab {
+    pub owner: gpui::EntityId,
+    pub group: u64,
+    pub index: usize,
+    pub item: workspace::TabItem,
+    pub url: Option<String>,
+}
+
+impl DraggedTab {
+    pub fn attachable(&self) -> bool {
+        matches!(&self.item, workspace::TabItem::File { .. } | workspace::TabItem::Resource { .. })
+    }
+}
+
 const ADD_CONTEXT_MENU: &str = "add-context";
 const PULL_REQUESTS: &str = "Pull requests";
 const ISSUES: &str = "Issues";
@@ -113,8 +128,27 @@ impl SessionView {
         .detach();
     }
 
-    /// A pull request, issue, commit or diff dragged from a sidebar (`addSidebarResourceToContext`):
-    /// its tab opens and goes along as context.
+    pub fn attach_tab_drop(&mut self, drag: &DraggedTab, cx: &mut Context<Self>) {
+        let reference = match &drag.item {
+            workspace::TabItem::File { path } => {
+                let path = PathBuf::from(path);
+                if crate::mentions::image_media_type(&path).is_some() {
+                    self.attach_paths(vec![path], cx);
+                    return;
+                }
+                let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                ContextRef::Tab { title, path: Some(path), kind: None, id: None }
+            }
+            workspace::TabItem::Resource { title, kind, id } => ContextRef::Tab {
+                title: drag.url.clone().unwrap_or_else(|| title.clone()), path: None, kind: Some(kind.clone()), id: Some(id.clone()),
+            },
+            _ => return,
+        };
+        if !self.has_context(&reference) {
+            self.attach_context(reference, cx);
+        }
+    }
+
     pub fn attach_dragged_resource(&mut self, resource: &ui::DraggedResource, cx: &mut Context<Self>) {
         if resource.kind == ui::WORKTREE_KIND {
             let reference = ContextRef::Folder(PathBuf::from(&resource.id));

@@ -1,9 +1,10 @@
 // Generated from assets/icons by the icon export; one variant per outline icon.
 
-/// Every icon the workbench draws (Nucleo UI, 18px grid, outline; some have a solid variant).
+/// Every icon the workbench draws (Athas, 18px grid, outline; some have a solid variant).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconName {
     Activity,
+    Agents,
     Archive,
     ArrowClockwise,
     ArrowCornerDownLeft,
@@ -21,6 +22,7 @@ pub enum IconName {
     Bolt,
     BoltSlash,
     BookOpen,
+    Bookmark,
     BracketsCurly,
     BrandApple,
     BrandClaude,
@@ -193,6 +195,7 @@ impl IconName {
     pub fn path(self) -> &'static str {
         match self {
             IconName::Activity => "icons/activity.svg",
+            IconName::Agents => "icons/agents.svg",
             IconName::Archive => "icons/archive.svg",
             IconName::ArrowClockwise => "icons/arrow_clockwise.svg",
             IconName::ArrowCornerDownLeft => "icons/arrow_corner_down_left.svg",
@@ -210,6 +213,7 @@ impl IconName {
             IconName::Bolt => "icons/bolt.svg",
             IconName::BoltSlash => "icons/bolt_slash.svg",
             IconName::BookOpen => "icons/book_open.svg",
+            IconName::Bookmark => "icons/bookmark.svg",
             IconName::BracketsCurly => "icons/brackets_curly.svg",
             IconName::BrandApple => "icons/brand_apple.svg",
             IconName::BrandClaude => "icons/brand_claude.svg",
@@ -382,6 +386,14 @@ impl IconName {
     /// The solid variant, for icons that have one.
     pub fn filled_path(self) -> Option<&'static str> {
         match self {
+            IconName::Agents => Some("icons/agents_filled.svg"),
+            IconName::Folder => Some("icons/folder_filled.svg"),
+            IconName::CodeBlock => Some("icons/code_block_filled.svg"),
+            IconName::Keyboard => Some("icons/keyboard_filled.svg"),
+            IconName::PaintBrush => Some("icons/paint_brush_filled.svg"),
+            IconName::Gear => Some("icons/gear_filled.svg"),
+            IconName::CreditCard => Some("icons/credit_card_filled.svg"),
+            IconName::Users => Some("icons/users_filled.svg"),
             IconName::Bug => Some("icons/bug_filled.svg"),
             IconName::Download => Some("icons/download_filled.svg"),
             IconName::FileText => Some("icons/file_text_filled.svg"),
@@ -414,6 +426,7 @@ impl IconName {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "Activity" => Some(IconName::Activity),
+            "Agents" => Some(IconName::Agents),
             "Archive" => Some(IconName::Archive),
             "ArrowClockwise" => Some(IconName::ArrowClockwise),
             "ArrowCornerDownLeft" => Some(IconName::ArrowCornerDownLeft),
@@ -431,6 +444,7 @@ impl IconName {
             "Bolt" => Some(IconName::Bolt),
             "BoltSlash" => Some(IconName::BoltSlash),
             "BookOpen" => Some(IconName::BookOpen),
+            "Bookmark" => Some(IconName::Bookmark),
             "BracketsCurly" => Some(IconName::BracketsCurly),
             "BrandApple" => Some(IconName::BrandApple),
             "BrandClaude" => Some(IconName::BrandClaude),

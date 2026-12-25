@@ -38,5 +38,15 @@ extensions/icons/athas.mcp.slack.svg
 extensions/icons/athas.mcp.stripe.svg
 extensions/icons/athas.mcp.supabase.svg
 extensions/icons/athas.mcp.vercel.svg
+extensions/icons/athas.model.deepseek-r1.svg
+extensions/icons/athas.model.devstral.svg
+extensions/icons/athas.model.gemma3.svg
+extensions/icons/athas.model.gpt-oss.svg
+extensions/icons/athas.model.llama.svg
+extensions/icons/athas.model.mistral-small.svg
+extensions/icons/athas.model.phi4.svg
+extensions/icons/athas.model.qwen2-5-coder.svg
+extensions/icons/athas.model.qwen3-coder.svg
+extensions/icons/athas.model.qwen3.svg
 extensions/icons/athas.sandbox.daytona.svg
 extensions/icons/athas.theme.vercel.svg

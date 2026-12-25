@@ -98,7 +98,7 @@ pub fn format_transcript(title: &str, transcript: &Transcript, running: bool) ->
                 }
                 let sections = messages.last_mut().expect("an agent message was just added");
                 match entry {
-                    Entry::Agent(message) if !message.text.trim().is_empty() => sections.push(message.text.clone()),
+                    Entry::Agent(message) if !message.text.trim().is_empty() => sections.push(crate::follow_ups::visible(&message.text).to_owned()),
                     Entry::Thought(thought) if !thought.text.trim().is_empty() => sections.push(format!("> {}", thought.text.trim().replace('\n', "\n> "))),
                     Entry::ToolCall(call) => {
                         let mut tool = vec![format!("### Tool: {} ({})", call.title.split_whitespace().collect::<Vec<_>>().join(" "), tool_state(call.status))];

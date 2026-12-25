@@ -1,0 +1,39 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.qwen3-coder",
+  "name": "qwen3-coder",
+  "displayName": "Qwen3 Coder",
+  "version": "1.0.0",
+  "description": "Qwen's agentic coding model: a 30B mixture of experts that reads like a large model and runs like a 3B one. Strong at tool calls and long repositories. Runs on this machine.",
+  "publisher": "Qwen",
+  "categories": [
+    "AI"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen3-coder"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "qwen3-coder:30b",
+        "name": "Qwen3 Coder 30B",
+        "parameters": "30B (3B active)",
+        "quantization": "Q4_K_M",
+        "size": 18556689568,
+        "contextLength": 262144,
+        "capabilities": [
+          "code",
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+          "file": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+          "sha256": "fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad"
+        }
+      }
+    ]
+  }
+}

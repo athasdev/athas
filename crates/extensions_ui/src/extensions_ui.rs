@@ -7,6 +7,9 @@ mod extension_dialog;
 mod extension_view;
 mod icon_theme_picker;
 mod install_prompt;
+mod local_models;
+#[cfg(not(target_family = "wasm"))]
+mod model_hub;
 mod sandbox_actions;
 mod tool_watch;
 pub mod ui_extensions;
@@ -44,6 +47,7 @@ pub fn init(cx: &mut App) {
     });
     tool_watch::init(cx);
     ui_extensions::init(cx);
+    extensions::local_models::init(cx);
 }
 
 /// What the view asks of the workbench.
@@ -109,6 +113,41 @@ impl Filter {
     }
 }
 
+/// What the Models category narrows its list to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ModelFilter {
+    #[default]
+    All,
+    Fits,
+    Coding,
+    Vision,
+    Reasoning,
+}
+
+impl ModelFilter {
+    const ALL: [ModelFilter; 5] = [ModelFilter::All, ModelFilter::Fits, ModelFilter::Coding, ModelFilter::Vision, ModelFilter::Reasoning];
+
+    fn id(self) -> &'static str {
+        match self {
+            ModelFilter::All => "all",
+            ModelFilter::Fits => "fits",
+            ModelFilter::Coding => "coding",
+            ModelFilter::Vision => "vision",
+            ModelFilter::Reasoning => "reasoning",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ModelFilter::All => "All",
+            ModelFilter::Fits => "Fits this machine",
+            ModelFilter::Coding => "Coding",
+            ModelFilter::Vision => "Vision",
+            ModelFilter::Reasoning => "Reasoning",
+        }
+    }
+}
+
 #[derive(Default)]
 struct CatalogPage {
     entries: Vec<(CatalogEntry, ExtensionStatus)>,
@@ -154,6 +193,10 @@ pub struct ExtensionsView {
     sandbox_notice: Option<(SharedString, bool)>,
     /// The provider's saved snapshots, once asked.
     saved_snapshots: Option<Vec<sandbox_actions::SnapshotRow>>,
+    /// Hugging Face in the Models category.
+    #[cfg(not(target_family = "wasm"))]
+    hub: model_hub::Hub,
+    model_filter: ModelFilter,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -209,6 +252,7 @@ impl ExtensionsView {
             }),
             cx.observe_global::<settings::SettingsStore>(|_, cx| cx.notify()),
         ];
+        extensions::local_models::refresh(cx);
         if matches!(extensions::get(cx).catalog_source(), CatalogSource::Empty | CatalogSource::Cached) {
             extensions::refresh_catalog(cx).detach();
         }
@@ -236,6 +280,9 @@ impl ExtensionsView {
             sandbox_busy: Default::default(),
             sandbox_notice: None,
             saved_snapshots: None,
+            #[cfg(not(target_family = "wasm"))]
+            hub: Default::default(),
+            model_filter: ModelFilter::default(),
             editing_key: None,
             selected: None,
             list_scroll: ScrollHandle::new(),
@@ -280,6 +327,9 @@ impl ExtensionsView {
             SandboxInventory::refresh(&provider.id, false, cx);
         }
         self.page_scroll.as_ref().unwrap_or(&self.detail_scroll).set_offset(Default::default());
+        if entry.kind == ExtensionKind::Model {
+            extensions::local_models::refresh(cx);
+        }
         extensions::refresh_tool_status(id, cx).detach();
         cx.emit(ExtensionsViewEvent::TitleChanged(entry.manifest.display_name.clone().into()));
         cx.notify();
@@ -304,6 +354,10 @@ impl ExtensionsView {
     }
 
     pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.close_hub_model(cx) {
+            return;
+        }
         if self.selected.take().is_some() {
             cx.emit(ExtensionsViewEvent::TitleChanged("Integrations".into()));
             cx.notify();
@@ -313,7 +367,11 @@ impl ExtensionsView {
     fn on_back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
         // Escape leaves an extension's page. With the catalog open there is nothing to leave,
         // so it belongs to whatever holds the view — the Settings dialog closes on it.
-        if self.selected.is_none() {
+        #[cfg(not(target_family = "wasm"))]
+        let hub_open = self.hub.open.is_some();
+        #[cfg(target_family = "wasm")]
+        let hub_open = false;
+        if self.selected.is_none() && !hub_open {
             cx.propagate();
             return;
         }
@@ -632,6 +690,10 @@ impl ExtensionsView {
     /// the hash of what it downloads and refuses a later build at that address that differs,
     /// but the first download is taken on trust, so it is the user's to take.
     pub(crate) fn install(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if extensions::get(cx).entry(id).is_some_and(|entry| entry.kind == ExtensionKind::Model) {
+            self.open_extension(id, cx);
+            return;
+        }
         let settings = settings::get(cx);
         if extensions::get(cx).status(id, settings, cx).unverified {
             let name = extensions::get(cx).entry(id).map_or_else(|| id.to_string(), |entry| entry.manifest.display_name.clone());
@@ -712,6 +774,9 @@ impl ExtensionsView {
             if filter.kind.is_some_and(|kind| entry.kind != kind) || !matches_query(&entry, &query) {
                 continue;
             }
+            if entry.kind == ExtensionKind::Model && !local_models::matches_filter(&entry, self.model_filter, cx) {
+                continue;
+            }
             page.entries.push((entry, status));
         }
         if let Some(kind) = filter.kind.filter(|kind| !page.kinds.contains(kind)) {
@@ -771,7 +836,6 @@ impl ExtensionsView {
                 let kind = ExtensionKind::from_id(value);
                 view.update(cx, |this, cx| this.set_filter(Filter { kind, ..filter }, cx)).ok();
             });
-        let loading = matches!(extensions::get(cx).catalog_source(), CatalogSource::Loading);
         div()
             .flex()
             .flex_col()
@@ -802,12 +866,7 @@ impl ExtensionsView {
                             .min_w_0()
                             .items_center()
                             .gap(metrics::space_sm())
-                            .child(div().w(px(248.)).min_w_0().child(self.search.clone()))
-                            .child(Button::icon("integrations-refresh", IconName::ArrowClockwise)
-                                .size(ButtonSize::Medium)
-                                .tooltip("Refresh catalog")
-                                .disabled(loading)
-                                .on_click(cx.listener(|_, _, _, cx| extensions::refresh_catalog(cx).detach()))),
+                            .child(div().w(px(248.)).min_w_0().child(self.search.clone())),
                     ),
             )
             .child(
@@ -821,8 +880,27 @@ impl ExtensionsView {
                     .border_t_1()
                     .border_color(colors.divider)
                     .child(kinds)
-                    .when(filter.scope == Scope::Updates, |this| this.children(self.render_update_all(page, cx))),
+                    .when(filter.scope == Scope::Updates, |this| this.children(self.render_update_all(page, cx)))
+                    .when(filter.kind == Some(ExtensionKind::Model), |this| this.child(self.render_model_filter(cx))),
             )
+    }
+
+    fn render_model_filter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let options = ModelFilter::ALL.iter().map(|filter| ui::TabsTrigger::new(filter.id(), filter.label())).collect();
+        let view = cx.weak_entity();
+        ui::Tabs::new("model-filter", options, self.model_filter.id())
+            .size(ui::TabsSize::Small)
+            .wrap()
+            .on_change(move |value, _, cx| {
+                let filter = ModelFilter::ALL.into_iter().find(|filter| filter.id() == value.as_ref()).unwrap_or_default();
+                view.update(cx, |this, cx| {
+                    this.model_filter = filter;
+                    this.scroll_to_top();
+                    cx.notify();
+                })
+                .ok();
+            })
+            .into_any_element()
     }
 
     fn render_update_all(&self, page: &CatalogPage, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -895,33 +973,46 @@ impl ExtensionsView {
         )
     }
 
-    fn render_state(&self, entry: &CatalogEntry, status: &ExtensionStatus, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+    fn render_state(&self, entry: &CatalogEntry, status: &ExtensionStatus, _colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        if entry.kind == ExtensionKind::Model {
+            return local_models::card_state(entry, status, cx);
+        }
+        use widgets::CardAction;
         let id = entry.manifest.id.clone();
-        if let Some(operation) = status.operation {
-            return ui::Spinner::new(SharedString::from(format!("busy-{id}"))).label(operation_label(operation)).compact().into_any_element();
-        }
-        if status.installed && has_tool_issue(&id, cx) {
-            return ui::Badge::new("Needs attention").tone(ui::Tone::Warning).into_any_element();
-        }
-        let update = status.can_update();
-        if !update && let Some(badge) = widgets::status_badge(status, colors) {
-            return badge;
-        }
-        let setup = entry.native_agent().is_some();
-        let label = if setup { "Set up" } else if update { "Update" } else { "Install" };
-        Button::new(SharedString::from(format!("integration-action-{id}")), label)
-            .variant(if update { ButtonVariant::Accent } else { ButtonVariant::Outline })
-            .size(ButtonSize::Small)
-            .tooltip(format!("{label} {}", entry.manifest.display_name))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                if setup {
-                    this.open_extension(&id, cx);
-                } else {
-                    this.install(&id, window, cx);
-                }
-            }))
-            .into_any_element()
+        let name = entry.manifest.display_name.clone();
+        let action = if let Some(operation) = status.operation {
+            CardAction::Busy(operation_label(operation))
+        } else if status.error.is_some() {
+            CardAction::Attention("Failed")
+        } else if status.installed && has_tool_issue(&id, cx) {
+            CardAction::Attention("Needs attention")
+        } else if status.can_update() {
+            CardAction::Update
+        } else if status.installed && !status.enabled {
+            CardAction::Attention("Disabled")
+        } else if status.installed || status.external {
+            CardAction::Installed
+        } else if status.blocked {
+            CardAction::Unavailable("Blocked")
+        } else if status.unavailable.is_some() {
+            CardAction::Unavailable("Unavailable")
+        } else {
+            CardAction::Install
+        };
+        let acts = matches!(action, CardAction::Install | CardAction::Update);
+        let tooltip = match &action {
+            CardAction::Install => Some(format!("Install {name}")),
+            CardAction::Update => Some(format!("Update {name}")),
+            _ => None,
+        };
+        widgets::card_action(SharedString::from(format!("integration-action-{id}")), action, tooltip, cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            if acts {
+                this.install(&id, window, cx);
+            } else {
+                this.open_extension(&id, cx);
+            }
+        }))
     }
 
     fn render_card(&self, entry: &CatalogEntry, status: &ExtensionStatus, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -997,7 +1088,13 @@ impl ExtensionsView {
     fn render_catalog(&self, page: &CatalogPage, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.filter(cx);
         let searching = !self.search.read(cx).text().trim().is_empty();
-        if page.entries.is_empty() {
+        let models = filter.kind == Some(ExtensionKind::Model) && filter.scope == Scope::Browse && !cfg!(target_family = "wasm");
+        let columns = if self.embedded() { 1 } else { self.columns.get() };
+        #[cfg(not(target_family = "wasm"))]
+        let (hub_cards, hub_status) = if models { model_hub::cards(self, colors, cx) } else { (Vec::new(), None) };
+        #[cfg(target_family = "wasm")]
+        let (hub_cards, hub_status): (Vec<AnyElement>, Option<AnyElement>) = (Vec::new(), None);
+        if page.entries.is_empty() && hub_cards.is_empty() && hub_status.is_none() {
             let loading = matches!(extensions::get(cx).catalog_source(), CatalogSource::Loading);
             let (title, action) = if searching {
                 ("No integrations found", Some("Clear search"))
@@ -1025,9 +1122,25 @@ impl ExtensionsView {
             });
             return div().flex().min_h(px(256.)).items_center().justify_center().child(state).into_any_element();
         }
-        let columns = if self.embedded() { 1 } else { self.columns.get() };
         let preview = filter == Filter::default() && !searching;
         let mut sections = div().flex().flex_col().gap(metrics::space_2xl());
+        if models {
+            // The catalog's models and Hugging Face's, one list like every other category's.
+            let count = page.entries.len() + hub_cards.len();
+            let header = div()
+                .flex()
+                .items_center()
+                .min_h(metrics::control_sm())
+                .gap(metrics::space_md())
+                .child(div().font_weight(typography::SEMIBOLD).text_size(typography::text_base()).child(ExtensionKind::Model.label()))
+                .child(ui::Badge::new(count.to_string()));
+            let mut cards: Vec<AnyElement> = page.entries.iter().map(|(entry, status)| self.render_card(entry, status, colors, cx)).collect();
+            cards.extend(hub_cards);
+            let grid = div().grid().grid_cols(columns as u16).gap(metrics::space_lg()).children(cards);
+            return sections
+                .child(div().flex().flex_col().gap(metrics::space_md()).child(header).child(grid).children(hub_status))
+                .into_any_element();
+        }
         for group in page.entries.chunk_by(|a, b| a.0.kind == b.0.kind) {
             let kind = group[0].0.kind;
             let limit = if preview { columns } else { group.len() };
@@ -1146,8 +1259,16 @@ fn matches_query(entry: &CatalogEntry, query: &str) -> bool {
 impl Render for ExtensionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
+        #[cfg(not(target_family = "wasm"))]
+        if self.selected.is_none() && self.filter(cx).kind == Some(ExtensionKind::Model) {
+            self.hub_search(cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        let hub_page = self.hub.open.clone();
         let body = match self.selected.clone().and_then(|id| extensions::get(cx).entry(&id)) {
             Some(entry) => detail::render(self, &entry, &colors, cx),
+            #[cfg(not(target_family = "wasm"))]
+            None if let Some(model) = hub_page => model_hub::render_page(self, &model, &colors, cx),
             None => {
                 let page = self.catalog_page(cx);
                 let embedded = self.embedded();
@@ -1283,9 +1404,11 @@ mod catalog_tests {
     #[test]
     fn marketplace_labels_distinguish_installed_and_catalog_versions() {
         let catalog = extensions::Catalog::fixture();
-        for entry in catalog.entries() {
+        for entry in catalog.entries().iter().filter(|entry| entry.kind != ExtensionKind::Model) {
             assert!(widgets::version_label(entry, &ExtensionStatus::default()).contains(" · v"), "{}", entry.path);
         }
+        let qwen = catalog.get("athas.model.qwen2-5-coder").unwrap();
+        assert_eq!(widgets::version_label(qwen, &ExtensionStatus::default()), "Qwen · 1.5B–32B");
         let agent = catalog.get("athas.agent.codex-acp").unwrap();
         let version = agent.manifest.agents().next().unwrap().install_version().unwrap();
         let external = ExtensionStatus { installed: true, external: true, ..Default::default() };

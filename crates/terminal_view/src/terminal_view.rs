@@ -326,13 +326,14 @@ pub struct DraggedTerminalTab {
     id: usize,
     pub title: SharedString,
     panel: gpui::WeakEntity<TerminalPanel>,
+    pinned: bool,
 }
 
 struct DraggedTabPreview(SharedString);
 
 impl Render for DraggedTabPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().child(Tab::new("terminal-tab-drag", self.0.clone()).icon(IconName::Terminal).active(true)).text_color(cx.theme().colors.foreground)
+        ui::drag_preview(self.0.clone(), Some(ui::IconName::Terminal), cx)
     }
 }
 
@@ -1585,9 +1586,8 @@ impl TerminalPanel {
         let leading = leading_indicator(id, progress, tab.last_command.filter(|_| !active), show_icons, &colors);
         let split = self.layouts.is_split(id);
         let pinned = tab.pinned;
-        let dragged = DraggedTerminalTab { id, title: title.clone(), panel: cx.weak_entity() };
+        let dragged = DraggedTerminalTab { id, pinned, title: title.clone(), panel: cx.weak_entity() };
         let bounds = self.tab_bounds.clone();
-        let drop_group = SharedString::from(format!("terminal-tab-drop-{id}"));
         let cwd = tab.view.read(cx).terminal.cwd.clone();
         let tooltip: SharedString = if cwd.as_os_str().is_empty() { title.clone() } else { format!("{title} — {}", cwd.display()).into() };
         div()
@@ -1613,20 +1613,17 @@ impl TerminalPanel {
                 }),
             )
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| DraggedTabPreview(dragged.title.clone())))
-            
-            .group(drop_group.clone())
-            .on_drop(cx.listener(move |this, dragged: &DraggedTerminalTab, _, cx| this.reorder(dragged.id, id, cx)))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .bottom(px(4.))
-                    .left_0()
-                    .w(px(2.))
-                    .bg(colors.primary)
-                    .invisible()
-                    .group_drag_over::<DraggedTerminalTab>(drop_group, |style| style.visible()),
-            )
+            .children([false, true].map(|after| {
+                let panel = cx.weak_entity();
+                ui::tab_drop_target::<DraggedTerminalTab>(after, colors.primary, move |drag| {
+                    drag.panel == panel && drag.id != id && drag.pinned == pinned
+                })
+                .on_drop(cx.listener(move |this, drag: &DraggedTerminalTab, _, cx| {
+                    if drag.panel == cx.weak_entity() && drag.pinned == pinned {
+                        this.reorder(drag.id, id, after, cx);
+                    }
+                }))
+            }))
             .child(
                 Tab::new(("terminal-tab", id), title)
                     .when(leading.is_some() || split, |tab| {
@@ -1664,13 +1661,14 @@ impl TerminalPanel {
     }
 
     /// Moves the dragged tab to where `target` is.
-    fn reorder(&mut self, dragged: usize, target: usize, cx: &mut Context<Self>) {
+    fn reorder(&mut self, dragged: usize, target: usize, after: bool, cx: &mut Context<Self>) {
         if dragged == target {
             return;
         }
         let (Some(from), Some(to)) = (self.index_of(dragged), self.index_of(target)) else { return };
         let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
+        let slot = to + usize::from(after) - usize::from(from < to);
+        self.tabs.insert(slot, tab);
         cx.notify();
     }
 
@@ -1742,6 +1740,7 @@ impl TerminalPanel {
                             .children(regular.into_iter().map(|id| self.render_tab(id, tabs_focused, cx).into_any_element()))
                             .children(self.failed.as_ref().map(|failed| self.render_failed_tab(failed, cx))),
                     )
+                    .child(ui::drag_scroll(&self.tab_scroll, true))
                     .when(offset < px(-1.), |this| this.child(fade(true)))
                     .when(max > px(0.) && -offset < max - px(1.), |this| this.child(fade(false)))
             })
@@ -1885,7 +1884,8 @@ impl TerminalPanel {
 
     fn render_leaf(&self, id: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(tab) = self.tab(id) else { return div().into_any_element() };
-        let zone = self.drop_target.filter(|(target, _)| *target == id).map(|(_, zone)| zone);
+        let bounds = ui::DropBounds::default();
+        let zone = self.drop_target.filter(|(target, _)| *target == id && cx.has_active_drag()).map(|(_, zone)| zone);
         let colors = cx.theme().colors.clone();
         let overlay = zone.map(|zone| {
             let base = div().absolute().border_2().border_color(colors.primary).bg(colors.primary_soft).rounded(metrics::radius());
@@ -1903,9 +1903,10 @@ impl TerminalPanel {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .child(bounds.measure())
             .on_drag_move::<DraggedTerminalTab>(cx.listener(move |this, event: &DragMoveEvent<DraggedTerminalTab>, _, cx| {
-                let dragged = event.drag(cx).id;
-                let next = if event.bounds.contains(&event.event.position) && dragged != id {
+                let dragged = event.drag(cx);
+                let next = if event.bounds.contains(&event.event.position) && dragged.panel == cx.weak_entity() && dragged.id != id {
                     DropZone::at(event.event.position, event.bounds).map(|zone| (id, zone))
                 } else if this.drop_target.is_some_and(|(target, _)| target == id) {
                     None
@@ -1918,10 +1919,13 @@ impl TerminalPanel {
                 }
             }))
             .on_drop(cx.listener(move |this, dragged: &DraggedTerminalTab, window, cx| {
-                let target = this.drop_target.take();
-                if let Some((target, zone)) = target.filter(|(target, _)| *target == id && dragged.id != id) {
+                this.drop_target = None;
+                if dragged.panel == cx.weak_entity() && dragged.id != id
+                    && let Some((point, area)) = bounds.hit(window)
+                    && let Some(zone) = DropZone::at(point, area)
+                {
                     let (axis, placement) = zone.split();
-                    this.layouts.split(target, dragged.id, axis, placement);
+                    this.layouts.split(id, dragged.id, axis, placement);
                     this.activate(dragged.id, window, cx);
                 }
                 cx.notify();
@@ -1968,6 +1972,9 @@ fn today() -> String {
 
 impl Render for TerminalPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.drop_target = None;
+        }
         let layout = self.active.map(|active| self.layouts.find(active).cloned().unwrap_or(PaneNode::Leaf(active)));
         let failed = self.failed.as_ref().filter(|_| self.failed_active).map(|failed| failed.error.clone());
         let body = match layout {

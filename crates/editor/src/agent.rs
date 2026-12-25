@@ -354,6 +354,10 @@ impl Editor {
         }
         let edit = edit
             .on_click(cx.listener(|editor, _, window, cx| editor.inline_edit(&crate::InlineEdit, window, cx)));
+        let first = buffer.line_of(range.start) + 1;
+        let last = buffer.line_of(range.end.saturating_sub(1)) + 1;
+        let selection_drag = ui::DraggedSelection::new(self.path().to_owned(), first, last, (first as u32, None));
+        let editor = cx.entity();
         let toolbar = div()
             .flex()
             .items_center()
@@ -368,15 +372,19 @@ impl Editor {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(edit)
             .child(
-                Button::icon("selection-add-to-chat", IconName::ChatBubbleText)
+                div().id("selection-chat-drag")
+                    .on_drag(selection_drag, move |drag, _, _, cx| {
+                        drag.capture(editor.read(cx).selection_points().2, cx)
+                    })
+                    .child(Button::icon("selection-add-to-chat", IconName::ChatBubbleText)
                     .size(ButtonSize::XSmall)
                     .variant(ButtonVariant::Ghost)
-                    .tooltip("Add to chat")
+                    .tooltip("Add to chat or drag selection to a chat")
                     .on_click(|_, window, cx| {
                         if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action("editor.addSelectionToChat")) {
                             window.dispatch_action(action, cx);
                         }
-                    }),
+                    })),
             );
         let origin = point(x, visible.top() - px(6.));
         Some(deferred(anchored().anchor(Anchor::BottomCenter).position(origin).snap_to_window_with_margin(px(8.)).child(toolbar)).with_priority(1).into_any_element())
@@ -422,6 +430,7 @@ impl Editor {
             let keep = hunk.clone();
             let reject = hunk.clone();
             let lens = div()
+                .occlude()
                 .flex()
                 .items_center()
                 .gap(font_size * 0.85 * 0.75)

@@ -51,24 +51,13 @@ pub(crate) struct NotebookState {
 
 /// A cell being dragged by its handle.
 #[derive(Clone)]
-struct CellDrag(usize);
+struct CellDrag { owner: gpui::EntityId, index: usize }
 
 struct CellDragPreview(SharedString);
 
 impl Render for CellDragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = &cx.theme().colors;
-        div()
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(ui::metrics::radius())
-            .bg(colors.overlay)
-            .border_1()
-            .border_color(colors.border)
-            .font_family(typography::ui_font())
-            .text_size(typography::text_caption())
-            .text_color(colors.muted_foreground)
-            .child(self.0.clone())
+        ui::drag_preview(self.0.clone(), Some(ui::IconName::Rows), cx)
     }
 }
 
@@ -418,6 +407,7 @@ impl Editor {
     }
 
     fn render_cell(&mut self, index: usize, cell: &Value, language: &str, input: Option<Entity<TextArea>>, base_dir: &Path, cx: &mut Context<Self>) -> AnyElement {
+        let owner = cx.entity_id();
         let colors = cx.theme().colors.clone();
         let cell_type = model::cell_type(cell).to_string();
         let code = cell_type == "code";
@@ -448,7 +438,7 @@ impl Editor {
             .cursor_grab()
             .text_color(colors.subtle_foreground)
             .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-            .on_drag(CellDrag(index), {
+            .on_drag(CellDrag { owner: cx.entity_id(), index }, {
                 let label: SharedString = if code { "Code cell".into() } else { "Markdown cell".into() };
                 move |_, _, _, cx| cx.new(|_| CellDragPreview(label.clone()))
             })
@@ -536,8 +526,14 @@ impl Editor {
                     cx.notify();
                 }),
             )
-            .drag_over::<CellDrag>(move |style, _, _, _| style.border_color(colors.primary.opacity(0.5)))
-            .on_drop(cx.listener(move |editor, drag: &CellDrag, window, cx| editor.move_notebook_cell(drag.0, index, window, cx)))
+            .drag_over::<CellDrag>(move |style, drag, _, _| {
+                if drag.owner == owner && drag.index != index { style.border_color(colors.primary.opacity(0.5)) } else { style }
+            })
+            .on_drop(cx.listener(move |editor, drag: &CellDrag, window, cx| {
+                if drag.owner == owner && drag.index != index {
+                    editor.move_notebook_cell(drag.index, index, window, cx);
+                }
+            }))
             .when(selected, |this| this.child(div().absolute().top(px(4.)).bottom(px(4.)).left_0().w(px(2.)).rounded_full().bg(colors.primary)))
             .child(div().flex_none().w(px(58.)).pt(px(32.)).flex().justify_end().child(handle))
             .child(

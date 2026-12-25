@@ -112,7 +112,11 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn open_file_at(&mut self, path: PathBuf, line: Option<u32>, column: Option<u32>, cx: &mut Context<Self>) {
+    pub fn open_resource_tab(&mut self, kind: &str, id: &str, title: &str, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| state.open_resource(kind, id, title));
+    }
+
+    pub fn open_file_at(&mut self, path: PathBuf, line: Option<u32>, column: Option<u32>, cx: &mut Context<Self>) {
         palette::track_file_access(&path, cx);
         let path = path.to_string_lossy().into_owned();
         if let Some(line) = line {
@@ -175,7 +179,15 @@ impl Workbench {
                 }
                 workbench_api::OpenRequest::Resource { kind, id, .. } if kind == ui::WORKTREE_KIND => self.open_project_path(PathBuf::from(id), cx),
                 workbench_api::OpenRequest::Resource { kind, id, title } => {
-                    self.update_state(cx, |state| state.open_resource(&kind, &id, &title))
+                    self.open_resource_tab(&kind, &id, &title, cx);
+                    if kind == "extensions" && id.is_empty() {
+                        // An existing tab can already be in front, behind Settings or on a detail page.
+                        self.dismiss_settings(window, cx);
+                        if let Some(view) = self.active_centre_view().and_then(|view| view.downcast::<extensions_ui::ExtensionsView>().ok()) {
+                            let category = settings::get(cx).extensions_active_tab.clone();
+                            view.update(cx, |view, cx| view.show_category(&category, cx));
+                        }
+                    }
                 }
                 workbench_api::OpenRequest::RenameResource { kind, id, title } => {
                     self.update_state(cx, |state| state.rename_resource(&kind, &id, &title))
@@ -293,6 +305,7 @@ impl Workbench {
         for group in &groups {
             if let Some(TabItem::File { path }) = group.tabs.active_item()
                 && let Some((line, column)) = self.pending_lines.get(path).copied()
+                && (Some(group.id) == focused_group || self.state.focused_tabs().and_then(|tabs| tabs.active_item()) != group.tabs.active_item())
                 && let Some(editor) = self.centre_views.get(&view_key(group.id, &TabItem::File { path: path.clone() })).and_then(|view| view.editor.clone())
             {
                 self.pending_lines.remove(path);
@@ -481,6 +494,7 @@ impl Workbench {
                     let root = project_root.clone();
                     if let Some(root) = root.clone() {
                         dap::BreakpointStore::global(cx).update(cx, |store, cx| store.load_project(&root, cx));
+                        bookmarks::BookmarkStore::global(cx).update(cx, |store, cx| store.load_project(&root, cx));
                     }
                     let editor = cx.new(|cx| {
                         let mut editor = match backend {
@@ -606,7 +620,7 @@ impl Workbench {
                 view.update(cx, |view, _| {
                     view.set_terminal_starter(crate::remote_projects::terminal_starter());
                     view.set_workspace_folders(folders);
-                    view.set_usage_button(move |cx| crate::agent_usage::usage_button(workbench.clone(), cx));
+                    view.set_usage_button(move |agent, cx| crate::agent_usage::usage_button(workbench.clone(), agent, cx));
                 });
                 if session.imported_session.is_some() || session.message_count > 0 || session.title != workspace::NEW_SESSION_TITLE {
                     view.update(cx, |view, cx| view.restore_history(session.imported_session, cx));

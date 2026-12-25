@@ -7,7 +7,7 @@ use ui::{IconName, MenuEntry, MenuItem, OpenMenu};
 use crate::{Editor, Status, document::Target, history::EditKind};
 
 /// A shortcut as the menu shows it: `⌘X` on macOS, `Ctrl+X` elsewhere.
-fn keys(mac: &'static str, other: &'static str) -> &'static str {
+pub(crate) fn keys(mac: &'static str, other: &'static str) -> &'static str {
     if cfg!(target_os = "macos") { mac } else { other }
 }
 
@@ -95,6 +95,11 @@ impl Editor {
                 .icon(IconName::CircleDot)
                 .shortcut("F9")
                 .into(),
+            item("Toggle Bookmark", |editor, window, cx| editor.toggle_bookmark(&crate::ToggleBookmark, window, cx))
+                .icon(IconName::Bookmark)
+                .shortcut(keys("⌘⌥K", "Ctrl+Alt+K"))
+                .into(),
+            item("Bookmark Function or Class", |editor, window, cx| editor.bookmark_enclosing_symbol(&crate::BookmarkEnclosingSymbol, window, cx)).into(),
             item("Fold / Unfold", |editor, window, cx| editor.toggle_fold(&crate::ToggleFold, window, cx)).disabled(!foldable).into(),
             item("Expand Selection", |editor, window, cx| editor.select_larger_syntax_node(&crate::SelectLargerSyntaxNode, window, cx))
                 .shortcut(keys("⌃⇧↑", "Ctrl+Shift+Up"))

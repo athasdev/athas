@@ -20,6 +20,8 @@ mod extension_contributions;
 mod menu_model;
 mod menus;
 mod agent_commands;
+mod bookmark_commands;
+mod bookmark_picker;
 mod more_commands;
 mod navigation;
 mod dock;
@@ -250,6 +252,11 @@ fn browser_frame_tracker() -> Option<impl IntoElement> {
 
 /// Registers the workbench's commands and binds the keys the settings ask for.
 pub fn init(cx: &mut App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
+            cx.stop_propagation();
+        }
+    }).detach();
     cx.set_global(onboarding::AppearanceChoices(settings_ui::theme_choices));
     agent_ui::init(cx);
     browser_view::init(cx);
@@ -271,6 +278,7 @@ pub fn init(cx: &mut App) {
         }
     });
     more_commands::register(cx);
+    bookmark_commands::register(cx);
     agent_commands::register(cx);
     git_commands::register(cx);
     // One account lookup for every avatar in the app: commits, the team, GitHub and the activity
@@ -455,15 +463,12 @@ pub struct Workbench {
     /// Switch between the light and dark theme with the system.
     pub follow_system_appearance: bool,
     file_tree: Option<(Entity<FileTree>, Subscription)>,
-    /// Settings, which shows in the sidebar like any other tool. It is kept once opened, so
-    /// going back to it returns to the page it was left on.
     settings_panel: Option<(Entity<settings_ui::SettingsView>, Vec<Subscription>)>,
-    /// The page list the sidebar shows, drawn from the same view.
-    settings_nav: Option<Entity<settings_ui::SettingsNav>>,
+    settings_open: bool,
+    settings_motion: ui::Transition,
+    settings_previous_focus: Option<FocusHandle>,
     /// Archived Sessions: what is ticked there.
     pub(crate) archived_selected: std::collections::HashSet<SessionId>,
-    /// The tool the sidebar was on when Settings took it over, for Escape to go back to.
-    settings_return_view: SidebarView,
     /// The Git panel, its events and the observer that publishes its repository
     /// (`workbench_api::git_repository`).
     git_panel: Option<(Entity<GitPanel>, [Subscription; 2])>,
@@ -556,14 +561,15 @@ pub struct Workbench {
     /// The editor group that fills the centre on its own (`togglePaneFullscreen`).
     fullscreen_group: Option<u64>,
     /// The group a dragged tab is over, and where in it it would land.
+    outgoing_drag: Option<(Option<u64>, TabItem)>,
+    tab_hover: Option<(u64, usize, gpui::Task<()>)>,
     tab_drop_zone: Option<(u64, workspace::DropZone)>,
     /// The bottom pane fills the workbench (the terminal's full screen button).
     bottom_full_screen: bool,
     jump_list: navigation::JumpList,
     /// Help > Onboarding asked for the welcome over the centre, tabs or not.
     onboarding_reopened: bool,
-    /// A tab has come to the front, so the centre is wanted for it. Settings, which fills the
-    /// centre while its sidebar is up, hands it back on the next frame.
+    /// Opening a document from Settings should reveal the new tab.
     settings_yield_centre: bool,
     /// The git status the Files tool colors its rows with: the project's repository's shared
     /// store, once found.
@@ -627,7 +633,7 @@ impl Workbench {
     }
 
     pub fn with_state(
-        state: WorkspaceState,
+        mut state: WorkspaceState,
         store: Option<Rc<dyn StateStore>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -742,6 +748,10 @@ impl Workbench {
         #[cfg(not(target_family = "wasm"))]
         collaboration::device_list::watch(cx);
         Self::watch_hosted_browser_runs(cx);
+        // Older layouts persisted Settings as a sidebar tool.
+        if state.layout.sidebar_view == SidebarView::Settings {
+            state.layout.sidebar_view = SidebarView::Agents;
+        }
         let (sidebar_visible, bottom_visible) = (state.layout.sidebar_visible, state.layout.bottom_pane_visible);
         let mut this = Self {
             state,
@@ -761,9 +771,10 @@ impl Workbench {
             follow_system_appearance: true,
             file_tree: None,
             settings_panel: None,
-            settings_nav: None,
+            settings_open: false,
+            settings_motion: ui::Transition::new(false),
+            settings_previous_focus: None,
             archived_selected: Default::default(),
-            settings_return_view: SidebarView::Agents,
             git_panel: None,
             terminal: None,
             parked_terminals: HashMap::new(),
@@ -812,6 +823,8 @@ impl Workbench {
             tab_scrolls: Default::default(),
             fullscreen_group: None,
             _references_full_screen: None,
+            outgoing_drag: None,
+            tab_hover: None,
             tab_drop_zone: None,
             bottom_full_screen: false,
             jump_list: Default::default(),
@@ -877,6 +890,7 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let draft_before = self.state.session_draft().is_some();
         let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
             Some(TabItem::File { path }) => Some(PathBuf::from(path)),
             _ => None,
@@ -892,8 +906,7 @@ impl Workbench {
             self.group_history.insert(0, active);
             self.group_history.truncate(32);
         }
-        // A tab that opens or comes to the front covers the welcome, and wants the centre
-        // Settings may be filling.
+        // A newly opened tab replaces the welcome screen or Settings.
         if self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len())) != front {
             self.onboarding_reopened = false;
             self.settings_yield_centre = true;
@@ -906,8 +919,9 @@ impl Workbench {
         });
         // A window with no tabs has nothing to do with itself: the session ⌘N would have
         // started takes the place of the last tab to close, so closing everything lands on a
-        // new session rather than on an empty centre.
-        let emptied = front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
+        // new session rather than on an empty centre -- unless the tab that closed was that new
+        // session, which would only open again under the pointer.
+        let emptied = !draft_before && front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
         if emptied && self.state.session_draft().is_none() && self.onboarding.is_none() && self.tool_available(SidebarView::Agents, cx) {
             let project = self.state.active_project.clone();
             let weak = cx.weak_entity();
@@ -1014,11 +1028,8 @@ impl Workbench {
     /// Creates the tool views the layout shows, for the project in front, and drops the ones of
     /// a project that left.
     fn sync_tool_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Settings fills the centre while its sidebar is up, so a tab opened from anywhere else
-        // -- the palette, a shortcut, the title row -- would open behind it and show nothing.
-        // Settings hands the centre back, sidebar and all, as closing it does.
-        if std::mem::take(&mut self.settings_yield_centre) && self.settings_takes_the_centre() {
-            cx.defer_in(window, |this, window, cx| this.close_settings_sidebar(window, cx));
+        if std::mem::take(&mut self.settings_yield_centre) && self.settings_open {
+            cx.defer_in(window, |this, window, cx| this.dismiss_settings(window, cx));
         }
         let root = self.state.active_project().map(|project| PathBuf::from(&project.path));
         let view = self.state.layout.sidebar_view;
@@ -1057,10 +1068,12 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 FileTreeEvent::Moved { from, to } => {
+                    this.relocate_bookmarks(from, to, cx);
                     let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
                     this.update_state(cx, |state| state.relocate_paths(&from, &to));
                 }
                 FileTreeEvent::Deleted(paths) => {
+                    this.mark_bookmarks_missing(paths, cx);
                     this.update_state(cx, |state| {
                         for path in paths {
                             state.close_paths_under(&path.to_string_lossy());
@@ -1128,10 +1141,6 @@ impl Workbench {
                 }
             });
             self.github_panel = Some((github, subscription));
-        }
-
-        if view == SidebarView::Settings {
-            self.ensure_settings_panel(None, window, cx);
         }
 
         self.sync_centre_views(window, cx);
@@ -1367,6 +1376,7 @@ impl Workbench {
     // Commands.
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_settings(window, cx);
         if Self::is_narrow(window) {
             if self.secondary.is_some() {
                 self.close_secondary(window, cx);
@@ -1382,7 +1392,7 @@ impl Workbench {
 
     /// Picks what the sidebar shows; picking the view that already shows puts the sidebar away.
     fn toggle_sidebar_view(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
-        if self.leave_extension_view() {
+        if view == SidebarView::Settings || self.leave_extension_view() {
             self.show_sidebar_view(view, window, cx);
             return;
         }
@@ -1391,7 +1401,6 @@ impl Workbench {
             self.close_secondary(window, cx);
         }
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
-        self.remember_settings_return(view);
         if shown && self.state.layout.sidebar_view == view {
             if narrow {
                 self.sidebar_overlay_open = false;
@@ -1411,14 +1420,11 @@ impl Workbench {
                     state.layout.sidebar_visible = true;
                 }
             });
-            // The page list alone says nothing: the centre shows the page it is on.
-            if view == SidebarView::Settings {
-                self.ensure_settings_panel(None, window, cx);
-            }
         }
     }
 
     fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_settings(window, cx);
         self.update_state(cx, |state| {
             let shown = state.layout.bottom_pane_visible && state.layout.bottom_tab == workspace::BottomTab::Terminal;
             state.layout.bottom_pane_visible = !shown;
@@ -1456,7 +1462,7 @@ impl Workbench {
     }
 
     fn start_session(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
-        let agent = self.new_session_agent(cx);
+        let Some(agent) = self.new_session_agent(cx) else { return };
         self.start_agent_draft(project, &agent, cx);
     }
 
@@ -1470,16 +1476,14 @@ impl Workbench {
         self.pending_session_focus = started;
     }
 
-    /// The agent a new session starts with: the one used last, while this machine can run it,
-    /// else Athas Agent, which it always can.
-    pub(crate) fn new_session_agent(&self, cx: &mut Context<Self>) -> String {
-        self.state
-            .sessions
-            .iter()
-            .max_by_key(|session| session.last_activity_at)
-            .map(|session| session.agent.clone())
-            .filter(|agent| agent_ui::agent_is_usable(agent, cx))
-            .unwrap_or_else(|| agent_ui::builtin::AGENT_ID.to_string())
+    pub(crate) fn new_session_agent(&self, cx: &mut Context<Self>) -> Option<String> {
+        let choices = agent_ui::agent_registry::new_chat_agents(cx);
+        let recent = self.state.sessions.iter()
+            .filter(|session| choices.iter().any(|(id, ..)| id == agent_ui::canonical_agent(&session.agent)))
+            .max_by_key(|session| session.last_activity_at);
+        let picked = recent.map(|session| agent_ui::canonical_agent(&session.agent).to_owned()).or_else(|| choices.into_iter().next().map(|(id, ..)| id));
+        if picked.is_none() { agent_ui::open_agent_integrations(cx); }
+        picked
     }
 
     fn open_project(&mut self, _: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {
@@ -1541,12 +1545,20 @@ impl Workbench {
     }
 
     /// Opens what was dropped on the window: folders as projects, files in the editor.
-    fn open_dropped_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    fn open_dropped_paths(&mut self, paths: &[PathBuf], target: Option<(u64, workspace::DropZone)>, cx: &mut Context<Self>) {
         let paths = paths.to_vec();
         let kinds = cx.background_spawn(async move { paths.into_iter().map(|path| (path.is_dir(), path.exists(), path)).collect::<Vec<_>>() });
         cx.spawn(async move |this, cx| {
             let kinds = kinds.await;
             this.update(cx, |this, cx| {
+                if let Some((group, zone)) = target
+                    && !kinds.is_empty() && kinds.iter().all(|(dir, exists, _)| !dir && *exists)
+                    && this.state.centre_panes().is_some_and(|panes| panes.group(group).is_some())
+                {
+                    let files = kinds.into_iter().map(|(_, _, path)| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+                    this.update_state(cx, |state| state.open_dropped_files(group, zone, &files));
+                    return;
+                }
                 let mut opened = 0;
                 for (is_dir, exists, path) in kinds {
                     if !exists {
@@ -1635,7 +1647,23 @@ impl Workbench {
         });
     }
 
-    fn open_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_prompt(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.tool_available(SidebarView::Agents, cx) {
+            return Err("AI features are disabled".into());
+        }
+        let agent = self.new_session_agent(cx).ok_or("Install an agent or configure a model first")?;
+        let mut started = None;
+        self.update_state(cx, |state| {
+            started = Some(state.new_session(state.active_project.clone(), &agent));
+        });
+        let id = started.ok_or("Could not start a session")?;
+        let view = self.ensure_session_view(&id, window, cx).ok_or("Could not open the agent")?;
+        self.pending_session_focus = Some(id);
+        view.update(cx, |session, cx| session.send(prompt, cx));
+        Ok(())
+    }
+
+    pub fn open_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         if Self::is_narrow(window) {
             self.sidebar_overlay_open = false;
         }
@@ -1644,16 +1672,13 @@ impl Workbench {
     }
 
     fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.dismiss_settings(window, cx);
+            return;
+        }
         // Cmd-W in a terminal closes that terminal (`terminal.close`), not the tab behind it.
         if self.focused_terminal(window, cx).is_some() {
             window.dispatch_action(Box::new(terminal_view::CloseTerminal), cx);
-            return;
-        }
-        if !self.state.bottom_focused && self.state.session_draft().is_some() {
-            if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.tabs.len().checked_sub(1)) {
-                self.update_state(cx, |state| state.activate_tab(index));
-                self.focus_front_tab(window, cx);
-            }
             return;
         }
         if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.active) {
@@ -1819,7 +1844,7 @@ impl Workbench {
     /// Whether an overlay over the workbench holds the keyboard: a modal, a menu, the account
     /// menu or the secondary column. Views built underneath must not take it from them.
     pub(crate) fn overlay_has_focus(&self) -> bool {
-        self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some() || self.secondary.is_some()
+        self.settings_open || self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some() || self.secondary.is_some()
     }
 
     /// Remembers where the keyboard is before an overlay takes it, unless an overlay already has
@@ -2453,8 +2478,20 @@ impl Workbench {
     }
 
     /// Moves a centre tab into the bottom pane's groups and shows them.
-    pub(crate) fn move_tab_to_bottom(&mut self, group: u64, index: usize, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_tab_to_bottom(&mut self, group: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tab_drop_zone = None;
+        if self.state.layout.bottom_tab == workspace::BottomTab::Terminal
+            && let Some(item @ TabItem::Resource { kind, .. }) = self.state.centre_panes().and_then(|p| p.group(group)).and_then(|g| g.tabs.tabs.get(index))
+            && kind == "terminal"
+        {
+            let key = centre_views::view_key(group, item);
+            if let Some(panel) = self.centre_views.get(&key).and_then(|v| v.view.clone().downcast::<TerminalPanel>().ok())
+                && let Some(moved) = panel.update(cx, |panel, cx| panel.take_active_terminal(window, cx))
+            {
+                self.ensure_terminal(window, cx).update(cx, |panel, cx| panel.adopt(moved, window, cx));
+            }
+            return;
+        }
         self.update_state(cx, |state| {
             if state.move_tab_to_bottom(group, index) {
                 state.show_bottom_tab(workspace::BottomTab::Buffers);
@@ -2934,16 +2971,8 @@ impl Workbench {
     }
 }
 
-impl Render for Workbench {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.folder_picker_requested {
-            self.open_folder_picker(window, cx);
-        }
-        self.sync_tool_views(window, cx);
-        self.sync_window_label(window, cx);
-        self.sync_document_state(window);
-        self.publish_editor_index(window, cx);
-        let theme = cx.theme().clone();
+impl Workbench {
+    fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let narrow = Self::is_narrow(window);
         // A full-screen editor group takes the whole workbench, sidebars included.
         let pane_fullscreen = self
@@ -2957,9 +2986,7 @@ impl Render for Workbench {
         let sidebar_column = sidebar_open || self.sidebar_motion.visible();
         let window_tabs = self.window_tabs(window, cx);
         // With window tabs, the traffic lights sit in the tab row above the workbench.
-        self.centre_traffic_lights(window);
         let traffic_lights = self.platform.has_traffic_lights() && !window.is_fullscreen() && window_tabs.is_empty();
-        let dragging = self.drag.is_some();
 
         // The window chrome frames the workbench: a title strip the whole way across, then the
         // activity bar beside the shell. The window controls live in the strip, so no pane has to
@@ -3029,23 +3056,94 @@ impl Render for Workbench {
             .child(shell);
 
         let window_tab_row = (!window_tabs.is_empty()).then(|| self.render_window_tabs(window_tabs, window, cx));
-        let content = div()
+        div()
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .children(window_tab_row)
             .child(title_row)
-            .child(body);
+            .child(body)
+    }
+
+    fn render_settings_drawer(&self, amount: f32, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let inset = if self.platform.has_traffic_lights() && !window.is_fullscreen() {
+            metrics::traffic_lights_inset()
+        } else {
+            metrics::space_lg()
+        };
+        let back = ui::Button::new("settings-back", "Back to workspace")
+            .leading_icon(ui::IconName::ArrowLeft)
+            .variant(ui::ButtonVariant::Chrome)
+            .size(ui::ButtonSize::Medium)
+            .tooltip("Close Settings")
+            .on_click(cx.listener(|this, _, window, cx| this.dismiss_settings(window, cx)));
+        let title = div()
+            .id("settings-title")
+            .absolute()
+            .top_0()
+            .w_full()
+            .h(metrics::pane_header())
+            .flex()
+            .items_center()
+            .pl(inset)
+            .pr(metrics::workbench_gap())
+            .child(over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())).child(back))
+            .child(div().flex_1())
+            .children(self.render_window_controls(window, cx));
+        div()
+            .id("settings-drawer")
+            .role(gpui::Role::Dialog)
+            .aria_label("Settings")
+            .absolute()
+            .top_0()
+            .left(metrics::pane_header() * (1. - amount))
+            .size_full()
+            .opacity(amount)
+            .occlude()
+            .bg(cx.theme().colors.background)
+            .children(self.settings_panel.as_ref().map(|(view, _)| view.clone()))
+            .child(self.drag_region(title, cx))
+    }
+}
+
+impl Render for Workbench {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.tab_hover = None;
+            self.outgoing_drag = None;
+            self.tab_drop_zone = None;
+            self.folder_drop = None;
+            self.folder_spring = None;
+        }
+        if self.folder_picker_requested {
+            self.open_folder_picker(window, cx);
+        }
+        self.sync_tool_views(window, cx);
+        self.sync_window_label(window, cx);
+        self.sync_document_state(window);
+        self.publish_editor_index(window, cx);
+        let theme = cx.theme().clone();
+        self.centre_traffic_lights(window);
+        let dragging = self.drag.is_some();
+        if theme::accessibility(cx).reduce_motion {
+            self.settings_motion = ui::Transition::new(self.settings_open);
+        }
+        let amount = self.settings_motion.frame(self.settings_open, window);
+        let workspace = (amount < 1.).then(|| self.render_workspace(window, cx));
+        let drawer = (self.settings_open || amount > 0.).then(|| self.render_settings_drawer(amount, window, cx));
 
         let root = div()
             .id("workbench")
             .group("workbench")
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_outside))
             // `App` is on every window root, workbench or detached, so a binding that holds
             // anywhere reaches this window too; `Workbench` is what `when` clauses name.
             .key_context(keymap::when::WORKBENCH_CONTEXT)
             .track_focus(&self.focus_handle)
             .map(|this| more_commands::handlers(this, cx))
+            .map(|this| bookmark_commands::handlers(this, cx))
             .map(|this| agent_commands::handlers(this, cx))
             .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), cx))
             .on_action(cx.listener(Self::toggle_sidebar))
@@ -3070,7 +3168,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &SwitchToTab7, window, cx| this.switch_to_tab(6, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchToTab8, window, cx| this.switch_to_tab(7, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchToTab9, window, cx| this.switch_to_tab(8, window, cx)))
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.open_dropped_paths(paths.paths(), cx)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.open_dropped_paths(paths.paths(), None, cx)))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::show_global_search))
             .on_action(cx.listener(Self::quick_open))
@@ -3140,7 +3238,11 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &agent_ui::review::RejectAgentHunk, _, cx| this.resolve_agent_hunk(false, cx)))
             .on_action(cx.listener(|this, _: &NewAthasAgentSession, _, cx| {
                 let project = this.state.active_project.clone();
-                this.start_agent_draft(project, agent_ui::builtin::AGENT_ID, cx);
+                if agent_ui::builtin::available_provider(cx).is_some() {
+                    this.start_agent_draft(project, agent_ui::builtin::AGENT_ID, cx);
+                } else {
+                    agent_ui::open_agent_integrations(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SendFeedback, window, cx| {
                 let dialog = cx.new(|cx| account::FeedbackDialog::new(env!("CARGO_PKG_VERSION"), window, cx));
@@ -3232,8 +3334,8 @@ impl Render for Workbench {
             .text_size(typography::ui(cx).base())
             .text_color(theme.colors.foreground)
             .when(dragging, |this| this.cursor_col_resize())
-            .children(window_tab_row)
-            .child(content)
+            .children(workspace)
+            .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {
                 gpui::deferred(
                     gpui::anchored()
@@ -3459,6 +3561,7 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
                     .right(inset)
                     .top(px(-10. * depth as f32))
                     .h(px(40.))
+                    .occlude()
                     .rounded(metrics::radius_xl())
                     .bg(theme.colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -3474,9 +3577,14 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
             .absolute()
             .bottom(px(24.))
             .right(px(24.))
+            // `ui::occluder` below only reports where the stack paints; this is what keeps a
+            // press on a toast from also landing on what it covers.
+            .occlude()
             // Toasts float over the editor and the chat: without a cursor of their own they
             // wear the I-beam of the text they cover.
             .cursor(gpui::CursorStyle::Arrow)
+            // A browser page under a toast would otherwise share its clicks.
+            .occlude()
             .on_hover(|hovered, window, cx| {
                 cx.set_global(notifications::ToastStackHover(*hovered));
                 window.refresh();

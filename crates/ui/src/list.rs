@@ -30,6 +30,7 @@ pub enum SidebarListItemTone {
 pub struct SidebarListItem {
     id: ElementId,
     label: SharedString,
+    label_highlights: Vec<std::ops::Range<usize>>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     hover_trailing: Option<AnyElement>,
@@ -55,6 +56,7 @@ impl SidebarListItem {
         Self {
             id: id.into(),
             label: single_line(label.into()),
+            label_highlights: Vec::new(),
             leading: None,
             trailing: None,
             hover_trailing: None,
@@ -78,6 +80,11 @@ impl SidebarListItem {
     /// Room before the leading element, for a row nested in a tree.
     pub fn indent(mut self, indent: Pixels) -> Self {
         self.indent = indent;
+        self
+    }
+
+    pub fn highlight_matches(mut self, ranges: Vec<std::ops::Range<usize>>) -> Self {
+        self.label_highlights = ranges;
         self
     }
 
@@ -299,7 +306,18 @@ impl RenderOnce for SidebarListItem {
                                         this.text_color(colors.foreground).font_weight(typography::MEDIUM)
                                     })
                                     .when(self.struck, |this| this.line_through().text_color(colors.subtle_foreground))
-                                    .child(self.label),
+                                    .map(|row| {
+                                        if self.label_highlights.is_empty() {
+                                            return row.child(self.label);
+                                        }
+                                        let style = gpui::HighlightStyle {
+                                            color: Some(colors.foreground),
+                                            font_weight: Some(typography::SEMIBOLD),
+                                            ..Default::default()
+                                        };
+                                        row.child(gpui::StyledText::new(self.label)
+                                            .with_highlights(self.label_highlights.into_iter().map(|range| (range, style))))
+                                    }),
                             )
                             .children(self.detail.map(|detail| {
                                 div().min_w_0().truncate().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(detail)

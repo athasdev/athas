@@ -151,7 +151,7 @@ pub(crate) fn handlers(root: Stateful<Div>, cx: &mut Context<Workbench>) -> Stat
         }
     }))
     .on_action(cx.listener(|this, _: &OpenOnboarding, window, cx| this.reopen_onboarding(window, cx)))
-    .on_action(cx.listener(|this, _: &ShowWhatsNew, _, cx| this.show_whats_new(cx)))
+    .on_action(cx.listener(|this, _: &ShowWhatsNew, _, cx| this.show_whats_new(None, cx)))
     .on_action(cx.listener(|this, _: &onboarding::ImportSettings, window, cx| {
         this.open_settings_with(Some("general"), |view, window, cx| view.open_importer(window, cx), window, cx);
     }))
@@ -268,21 +268,23 @@ impl Workbench {
     }
 
     /// `help.showWhatsNew`: the running version's release notes in the welcome's pane.
-    fn show_whats_new(&mut self, cx: &mut Context<Self>) {
-        let fixture = std::env::var("ATHAS_SNAPSHOT_WHATS_NEW").ok().filter(|notes| !notes.is_empty());
-        let view = cx.new(|cx| match fixture {
-            Some(body) => onboarding::OnboardingView::whats_new_with(
-                onboarding::whats_new::WhatsNewInfo {
-                    version: env!("CARGO_PKG_VERSION").into(),
-                    body: Some(body),
-                    date: Some("2026-11-23T00:00:00Z".into()),
-                    ..Default::default()
-                },
-                cx,
-            ),
+    pub fn show_whats_new(&mut self, preview: Option<onboarding::whats_new::WhatsNewInfo>, cx: &mut Context<Self>) {
+        if preview.is_none() {
+            self.whats_new_unread = Some(false);
+        }
+        let info = preview.or_else(|| {
+            let body = std::env::var("ATHAS_SNAPSHOT_WHATS_NEW").ok().filter(|notes| !notes.is_empty())?;
+            Some(onboarding::whats_new::WhatsNewInfo {
+                version: env!("CARGO_PKG_VERSION").into(),
+                body: Some(body),
+                date: Some("2026-11-23T00:00:00Z".into()),
+                ..Default::default()
+            })
+        });
+        let view = cx.new(|cx| match info {
+            Some(info) => onboarding::OnboardingView::whats_new_with(info, cx),
             None => onboarding::OnboardingView::whats_new(env!("CARGO_PKG_VERSION"), cx),
         });
-        self.whats_new_unread = Some(false);
         self.onboarding = None;
         self.onboarding_reopened = true;
         self.settings_yield_centre = true;

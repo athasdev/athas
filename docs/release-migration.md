@@ -82,7 +82,8 @@ Source: `tauri-plugin-updater` 2.14.1 (what `athas/src-tauri/Cargo.lock` pins), 
 
 | | development (default) | shipping (`ATHAS_IDENTITY=release`) |
 |---|---|---|
-| bundle id, Wayland/Windows app id | `dev.athas.gpui` | `com.code.athas` |
+| bundle id, Windows app id | `dev.athas.gpui` | `com.code.athas` |
+| Wayland app id / X11 class (the desktop file's name) | `dev.athas.gpui` | `Athas` (`Athas.desktop`); the Flatpak id in a Flatpak |
 | data folder (settings, workspace, sessions, socket, extensions, …) | `<data dir>/dev.athas.gpui` | `<data dir>/dev.athas.app` |
 | keychain service | `dev.athas.gpui` (`…gpui.github` for GitHub) | `dev.athas.app` (`…app.github`) |
 | logs | `~/Library/Logs/dev.athas.gpui` | `~/Library/Logs/dev.athas.app` |

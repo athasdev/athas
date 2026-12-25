@@ -35,7 +35,7 @@ concurrency:
 # The release is created in this repository with the run's own token.
 permissions:
   contents: write
-  actions: write # prune stale build caches in `assemble`
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -103,6 +103,8 @@ jobs:
 
   build:
     needs: metadata
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -120,13 +122,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set the workspace version from the tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          perl -0pi -e 's/(\[workspace\.package\][^\[]*?version = ")[^"]+(")/${1}'"$VERSION"'${2}/s' Cargo.toml
-          grep -A3 '^\[workspace.package\]' Cargo.toml
-
       - name: Install Rust (rust-toolchain.toml)
         shell: bash
         run: |
@@ -139,6 +134,14 @@ jobs:
           # A failed build (a flaky signing step, a one-off compile error) still keeps its compiled
           # dependencies, so the retry starts warm instead of rebuilding OpenSSL and GPUI.
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Set the workspace version from the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl -0pi -e 's/(\[workspace\.package\][^\[]*?version = ")[^"]+(")/${1}'"$VERSION"'${2}/s' Cargo.toml
+          grep -A3 '^\[workspace.package\]' Cargo.toml
 
       - name: Setup Bun (Tauri bundler CLI)
         uses: oven-sh/setup-bun@v2
@@ -152,6 +155,18 @@ jobs:
           sudo apt-get install -y build-essential clang cmake pkg-config libssl-dev libfontconfig-dev \
             libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev libzstd-dev libasound2-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xdg-utils file
+
+      - name: Compile Athas and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(build --release -p athas -p cli)
+          if [ -n "${{ matrix.target }}" ]; then args+=(--target "${{ matrix.target }}"); fi
+          # libssh2 builds OpenSSL from source; Git Bash's perl lacks the modules its Configure
+          # needs, the runner's Strawberry Perl has them.
+          if [ "${{ matrix.os }}" = windows ]; then export OPENSSL_SRC_PERL="C:/Strawberry/perl/bin/perl.exe"; fi
+          if [ "${{ matrix.os }}" = macos ]; then export CARGO_BUILD_JOBS=4; fi
+          cargo "${args[@]}"
 
       # ---- macOS: scripts/bundle-mac.sh signs, notarizes, archives and signs the updater archive.
       - name: Import Apple certificate
@@ -173,7 +188,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain"
           security list-keychain -d user -s "$keychain"
 
-      - name: Build and bundle (macOS)
+      - name: Bundle (macOS)
         if: matrix.os == 'macos'
         env:
           ATHAS_SIGN_IDENTITY: "${{ secrets.APPLE_SIGNING_IDENTITY || 'Developer ID Application: Mehmet Ozgul (N43BXFX4H4)' }}"
@@ -184,10 +199,9 @@ jobs:
           ATHAS_TAURI_CLI: bunx @tauri-apps/cli@2
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          CARGO_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
-          scripts/bundle-mac.sh --release --target "${{ matrix.target }}"
+          scripts/bundle-mac.sh --release --no-build --target "${{ matrix.target }}"
           out="target/${{ matrix.target }}/release/bundle"
           mkdir -p release-dist
           cp "$out"/Athas_*.app.tar.gz "$out"/Athas_*.app.tar.gz.sig "$out"/Athas_*.dmg release-dist/
@@ -196,18 +210,6 @@ jobs:
       # ---- Windows and Linux: the prebuilt binary goes through the Tauri bundler (packaging/tauri),
       # so the NSIS installer keeps the Tauri app's product name, per-user install folder
       # (%LOCALAPPDATA%\Athas), uninstall and registry keys, and the deb/rpm keep the package name.
-      - name: Build (Windows, Linux)
-        if: matrix.os != 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(build --release -p athas -p cli)
-          if [ -n "${{ matrix.target }}" ]; then args+=(--target "${{ matrix.target }}"); fi
-          # libssh2 builds OpenSSL from source; Git Bash's perl lacks the modules its Configure
-          # needs, the runner's Strawberry Perl has them.
-          if [ "${{ matrix.os }}" = windows ]; then export OPENSSL_SRC_PERL="C:/Strawberry/perl/bin/perl.exe"; fi
-          cargo "${args[@]}"
-
       - name: Import Windows certificate
         if: matrix.os == 'windows'
         shell: pwsh
@@ -299,8 +301,27 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.artifact }}
+          compression-level: 0
           path: release-dist/*
           if-no-files-found: error
+
+  performance:
+    needs: build
+    if: always() && needs.build.result != 'skipped' && !cancelled()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare platform builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/performance.py >> "$GITHUB_STEP_SUMMARY"
 
   assemble:
     needs: [metadata, build]
@@ -381,15 +402,3 @@ jobs:
               echo "::warning title=Not published::\`publish\` was set but the AUTO_PUBLISH_RELEASE variable is not \"true\"."
             fi
           fi
-      # GitHub evicts the least recently used caches past 10 GB. Every Cargo.lock change leaves a
-      # full set of stale caches behind, and those push the release caches out. Keep only the
-      # newest cache of each kind (the key minus its trailing Cargo.lock hash).
-      - name: Prune stale build caches
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --limit 100 --json id,key,createdAt \
-            --jq '[.[] | select(.key | startswith("v0-rust-gpui-"))]
-                  | group_by(.key | sub("-[^-]+$"; "")) | .[] | sort_by(.createdAt) | .[:-1][] | .id' \
-            | while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done

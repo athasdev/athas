@@ -69,7 +69,16 @@ fn main() {
 
 fn open_workspace(primary: platform::Primary, started: std::time::Instant, cx: &mut App) {
     logging::startup_milestone("workspace:opening");
-    if !primary.start(cx) {
+    let starting = primary.start(cx);
+    cx.spawn(async move |cx| {
+        let opened = starting.await;
+        cx.update(|cx| workspace_opened(opened, started, cx));
+    })
+    .detach();
+}
+
+fn workspace_opened(opened: bool, started: std::time::Instant, cx: &mut App) {
+    if !opened {
         eprintln!("athas: could not open a window");
         cx.quit();
         return;

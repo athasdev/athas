@@ -32,6 +32,7 @@
 
 pub mod acp;
 mod add_context;
+pub use add_context::DraggedTab;
 pub mod acp_inspector;
 pub mod agent_registry;
 pub mod ai_settings;
@@ -59,6 +60,7 @@ pub mod elicitation;
 pub mod extension_hooks;
 mod follow_ups;
 pub mod handoff;
+mod image_attachments;
 mod image_preview;
 pub mod history;
 pub mod hosted_usage;
@@ -74,6 +76,7 @@ pub mod native_notification;
 pub mod outside_sessions;
 pub mod overview;
 pub mod plan_block;
+pub mod plan_usage;
 mod mentions;
 pub mod permission_preview;
 pub mod persistence;
@@ -158,14 +161,32 @@ pub enum SessionViewEvent {
     Fork { title: String, transcript: Box<crate::thread::Transcript> },
 }
 
-/// Whether a session can start `agent` on this machine: Athas Agent always, another once its
+#[test]
+fn old_session_ids_match_picker_entries() {
+    assert_eq!(canonical_agent("claude-code"), "claude-acp");
+    assert_eq!(canonical_agent("gemini"), "gemini-cli");
+    assert_eq!(canonical_agent("intelligence"), "athas");
+    #[cfg(not(target_family = "wasm"))]
+    assert_eq!(canonical_agent("codex-cli"), "codex");
+}
+
+pub fn canonical_agent(agent: &str) -> &str {
+    if builtin::is_builtin(agent) { builtin::AGENT_ID }
+    else if codex::is_codex(agent) { codex::AGENT_ID }
+    else { acp::agents::catalog_id(agent) }
+}
+
+/// Whether a session can start `agent` on this machine: Athas Agent with a provider, another once its
 /// program is installed.
 pub fn agent_is_usable(agent: &str, cx: &mut App) -> bool {
     if builtin::is_builtin(agent) {
-        return true;
+        return builtin::available_provider(cx).is_some();
     }
-    if codex::is_codex(agent) {
-        return codex::is_installed();
+    if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == canonical_agent(agent)) {
+        #[cfg(not(target_family = "wasm"))]
+        return agent_registry::native::resolve(native.binary).is_some();
+        #[cfg(target_family = "wasm")]
+        return acp::agents::find_on_path(native.binary, &acp::agents::search_path()).is_some();
     }
     let registry = agent_registry::AgentRegistry::global(cx);
     registry.read(cx).state(acp::agents::catalog_id(agent)).is_installed()
