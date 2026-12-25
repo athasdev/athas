@@ -359,7 +359,14 @@ impl Element for FadeEdges {
         }
         let Some(plane) = self.plane.color(cx) else { return };
         for (bounds, angle) in crate::scroll_fade::edge_bounds(viewport, self.source.offset(), self.source.max()) {
-            window.paint_quad(fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.))));
+            // Content masks are square, so a square fade would paint over the arc of a rounded
+            // panel's bottom border. Round it as the div fade in `scroll_fade` does.
+            let radius = if angle == 0. { crate::metrics::island_radius() } else { px(0.) };
+            let corners = gpui::Corners { top_left: px(0.), top_right: px(0.), bottom_right: radius, bottom_left: radius };
+            window.paint_quad(
+                fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.)))
+                    .corner_radii(corners),
+            );
         }
     }
 }
