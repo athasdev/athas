@@ -27,10 +27,9 @@ pub(crate) enum Provider {
 }
 
 impl Provider {
-    pub fn for_agent(id: &str) -> Option<Self> {
+    pub fn for_stream_json(id: &str) -> Option<Self> {
         match agents::catalog_id(id) {
             "claude-acp" => Some(Self::Claude),
-            "antigravity-acp" | "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -41,10 +40,10 @@ impl Provider {
         }
     }
     pub fn hint(self) -> String {
-        format!("Install {} and sign in from the terminal.", self.binary())
+        format!("Install {} from Integrations, then choose Sign in.", self.binary())
     }
     pub fn resolve(self) -> Option<PathBuf> {
-        agents::find_on_path(self.binary(), &agents::search_path())
+        crate::agent_registry::native::resolve(self.binary())
     }
     fn args(self, resume: Option<&str>, settings: &Settings, folders: &[PathBuf]) -> Vec<String> {
         let mut args: Vec<String> = ["--input-format", "stream-json", "--output-format", "stream-json"].into_iter().map(str::to_owned).collect();
@@ -316,7 +315,12 @@ impl Session {
             None => {
                 let resume = self.resume.lock().unwrap().clone();
                 let args = self.provider.args(resume.as_deref(), &settings, &self.folders);
-                let mut command = AgentCommand { program: self.program.clone(), args, env: vec![] };
+                let program = if self.program.is_file() {
+                    self.program.clone()
+                } else {
+                    self.provider.resolve().ok_or_else(|| RpcError::internal(self.provider.hint()))?
+                };
+                let mut command = AgentCommand { program, args, env: vec![] };
                 let mcp = mcp::prepare(self.provider, &mut command, &self.mcp).map_err(|e| RpcError::internal(e.to_string()))?;
                 let (child, io) = AgentProcess::spawn(&command, &self.cwd).map_err(|e| RpcError::internal(e.to_string()))?;
                 Process { child, _mcp: mcp, io, settings }

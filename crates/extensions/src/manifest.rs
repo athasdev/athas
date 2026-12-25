@@ -35,6 +35,8 @@ pub struct ExtensionManifest {
     pub skills: Vec<SkillContribution>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerContribution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_models: Vec<LocalModelContribution>,
     #[serde(default)]
     pub themes: Vec<ThemeContribution>,
     #[serde(default)]
@@ -121,6 +123,8 @@ pub struct Contributes {
     pub skills: Vec<SkillContribution>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerContribution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_models: Vec<LocalModelContribution>,
     #[serde(default)]
     pub themes: Vec<ThemeContribution>,
     #[serde(default)]
@@ -240,6 +244,72 @@ pub struct McpServerContribution {
     /// What the user still has to fill in before the server works.
     pub setup_note: Option<String>,
     pub config: McpServerConfig,
+}
+
+/// One size of an open-weight model that runs on this machine through Ollama: the tag Ollama
+/// pulls, what the download weighs and the memory it needs loaded.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalModelContribution {
+    /// The Ollama tag, `qwen3-coder:30b`; also the model id chats use.
+    pub id: String,
+    pub name: String,
+    /// `8B`, or `30B (3B active)` for a mixture of experts.
+    pub parameters: String,
+    /// `Q4_K_M`, `MXFP4`.
+    pub quantization: String,
+    /// Bytes downloaded, and taken on disk.
+    pub size: u64,
+    /// Bytes of memory the model needs loaded with a working context; about 1.1x its size plus
+    /// a gigabyte when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+    /// Tokens of context the model was trained for.
+    #[serde(default)]
+    pub context_length: u64,
+    /// `tools`, `vision`, `thinking`, `code`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// The GGUF file Athas downloads and runs with its own engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hugging_face: Option<HuggingFaceFile>,
+}
+
+/// The name Athas's engine serves the model with id `id` under: `qwen3:8b` → `qwen3-8b`.
+pub fn engine_name(id: &str) -> String {
+    id.replace([':', '/', '\\'], "-")
+}
+
+/// One file of a Hugging Face model repository.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HuggingFaceFile {
+    /// `Qwen/Qwen3-8B-GGUF`.
+    pub repo: String,
+    pub file: String,
+    pub sha256: String,
+}
+
+impl HuggingFaceFile {
+    pub fn url(&self) -> String {
+        format!("https://huggingface.co/{}/resolve/main/{}", self.repo, self.file)
+    }
+
+    pub fn page(&self) -> String {
+        format!("https://huggingface.co/{}", self.repo)
+    }
+}
+
+impl LocalModelContribution {
+    /// The name the built-in engine serves the model under, and its file name without `.gguf`:
+    /// the id with `:` made file-safe, `qwen3:8b` → `qwen3-8b`.
+    pub fn engine_name(&self) -> String {
+        engine_name(&self.id)
+    }
+
+    pub fn memory_required(&self) -> u64 {
+        self.memory.unwrap_or(self.size + self.size / 10 + (1 << 30))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -433,6 +503,16 @@ impl ExtensionManifest {
                 bail!("{}: category {category:?} is listed twice", self.id);
             }
         }
+        for model in self.local_models() {
+            if model.id.trim().is_empty() || model.id.contains(char::is_whitespace) || model.size == 0 {
+                bail!("{}: `{}` is not a valid local model", self.id, model.id);
+            }
+            if let Some(file) = &model.hugging_face
+                && (!file.file.ends_with(".gguf") || file.sha256.len() != 64 || file.repo.split('/').count() != 2)
+            {
+                bail!("{}: `{}` points at no valid GGUF file", self.id, model.id);
+            }
+        }
         for server in self.mcp_servers() {
             if !is_lower_id(&server.id, false) {
                 bail!("{}: `{}` is not a valid MCP server id", self.id, server.id);
@@ -487,6 +567,10 @@ impl ExtensionManifest {
 
     pub fn mcp_servers(&self) -> impl Iterator<Item = &McpServerContribution> {
         self.mcp_servers.iter().chain(&self.contributes.mcp_servers)
+    }
+
+    pub fn local_models(&self) -> impl Iterator<Item = &LocalModelContribution> {
+        self.local_models.iter().chain(&self.contributes.local_models)
     }
 
     pub fn themes(&self) -> impl Iterator<Item = &ThemeContribution> {

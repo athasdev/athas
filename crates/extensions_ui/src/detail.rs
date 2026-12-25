@@ -80,12 +80,30 @@ pub(crate) fn render(
                     ),
             )
             .child(div().text_size(typography::text_base()).line_height(gpui::relative(1.5)).text_color(colors.muted_foreground).child(manifest.description.clone()))
-            .child(render_actions(entry, &status, colors, cx)),
+            .child(if kind == extensions::ExtensionKind::Model {
+                crate::local_models::render_actions(entry, colors, cx)
+            } else {
+                render_actions(entry, &status, colors, cx)
+            }),
     );
 
     let tool_statuses = extensions::get(cx).tool_statuses(&manifest.id);
     // `ExtensionDetailView`: Details first, then what it contributes.
-    let mut sections = vec![section("What’s included", render_contributions(entry, colors, cx), colors)];
+    let mut sections = if kind == extensions::ExtensionKind::Model {
+        vec![
+            section("Sizes", crate::local_models::render_sizes(entry, colors, cx), colors),
+            section_with_action("This Machine", crate::local_models::render_system(colors, cx), Some(
+                Button::new("models-recheck", "Check again")
+                    .leading_icon(IconName::ArrowClockwise)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Small)
+                    .on_click(|_: &ClickEvent, _, cx| extensions::local_models::refresh(cx))
+                    .into_any_element(),
+            ), colors),
+        ]
+    } else {
+        vec![section("What’s included", render_contributions(entry, colors, cx), colors)]
+    };
     if let Some(sandboxes) = render_running_sandboxes(view, entry, &status, colors, cx) {
         let provider = entry.manifest.sandbox_providers().next().map(|provider| provider.id.clone());
         let refresh = provider.map(|provider| {
@@ -132,7 +150,8 @@ pub(crate) fn render(
         .w_full()
         .when(!embedded, |this| this.max_w(px(800.)).mx_auto().px(metrics::space_2xl()).pt(metrics::space_xl()).pb(metrics::space::broad()))
         .child(header)
-        .children(status.error.clone().map(|error| render_error(&manifest.id, error, colors, cx)))
+        .children((kind == extensions::ExtensionKind::Model).then(|| crate::local_models::render_ollama_notice(colors, cx)).flatten())
+        .children(status.error.clone().filter(|_| kind != extensions::ExtensionKind::Model).map(|error| render_error(&manifest.id, error, colors, cx)))
         .children(
             tool_statuses
                 .as_ref()
@@ -166,6 +185,9 @@ fn render_actions(
     let mut row = div().flex().flex_wrap().items_center().gap(metrics::space_md());
 
     if let Some(operation) = status.operation {
+        if entry.native_agent().is_some() {
+            return ui::Spinner::new("native-operation").label(operation_label(operation)).compact().into_any_element();
+        }
         let fraction = match operation {
             Operation::Installing(fraction) => fraction,
             Operation::Uninstalling => 1.,
@@ -191,9 +213,18 @@ fn render_actions(
     if !status.installed {
         if let Some(native) = entry.native_agent() {
             let guide = native.guide;
-            return row
-                .child(Button::new("native-install-guide", "Installation guide")
+            if status.unavailable.is_none() {
+                let install_id = id.clone();
+                row = row.child(Button::new("extension-install", "Install")
+                    .leading_icon(IconName::Download)
                     .variant(ButtonVariant::Accent)
+                    .size(ButtonSize::Small)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.install(&install_id, window, cx))));
+            }
+            return row
+                .children(status.unavailable.clone().map(|reason| div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(reason)))
+                .child(Button::new("native-install-guide", "Installation guide")
+                    .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Small)
                     .on_click(move |_: &ClickEvent, _, cx| cx.open_outbound(guide)))
                 .child(Button::new("native-detect", "Check again")
@@ -257,6 +288,19 @@ fn render_actions(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.install(&repair_id, window, cx)))
                 .into_any_element(),
         );
+    }
+
+    if let Some(native) = entry.native_agent().filter(|_| status.installed && !status.blocked) {
+        let agent = native.id;
+        actions.push(Button::new("native-sign-in", "Sign in")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Small)
+            .on_click(move |_: &ClickEvent, _, cx| {
+                if let Some(sign_in) = cx.try_global::<extensions::AgentHost>().map(|host| host.sign_in.clone()) {
+                    sign_in(agent, cx);
+                }
+            })
+            .into_any_element());
     }
 
     if status.can_update() {
@@ -392,6 +436,11 @@ fn platform() -> String {
 }
 
 fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Context<ExtensionsView>) -> AnyElement {
+    let heading = if extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.extension == id) {
+        "Agent setup failed"
+    } else {
+        "The extension could not be installed"
+    };
     let id = id.to_string();
     div()
         .flex()
@@ -410,7 +459,7 @@ fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Co
                 .min_w_0()
                 .gap(px(2.))
                 .text_size(typography::text_sm())
-                .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child("The extension could not be installed"))
+                .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(heading))
                 .child(div().text_color(colors.muted_foreground).child(error)),
         )
         .child(

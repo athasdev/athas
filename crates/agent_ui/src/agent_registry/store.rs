@@ -47,17 +47,19 @@ impl Global for GlobalRegistry {}
 /// then each installed agent, as (id, name).
 pub fn new_chat_agents(cx: &mut App) -> Vec<(String, String)> {
     let mut agents = Vec::new();
-    if crate::builtin::available_provider(cx).is_some() {
+    // Athas Agent on the local models is offered as Local, which the agent menu adds itself.
+    let on_local = cx.try_global::<settings::SettingsStore>().is_some_and(|_| crate::intelligence::task_provider(settings::get(cx), "agent").provider_id == ai_providers::catalog::LOCAL);
+    if !on_local && crate::builtin::available_provider(cx).is_some() {
         agents.push((crate::builtin::AGENT_ID.to_owned(), crate::builtin::NAME.to_owned()));
-    }
-    let path = crate::acp::agents::search_path();
-    for native in extensions::catalog::NATIVE_AGENTS {
-        if crate::acp::agents::find_on_path(native.binary, &path).is_some() {
-            agents.push((native.id.into(), native.name.into()));
-        }
     }
     let registry = AgentRegistry::global(cx);
     let registry = registry.read(cx);
+    let path = crate::acp::agents::search_path();
+    for native in extensions::catalog::NATIVE_AGENTS {
+        if registry.state(native.id).is_installed() || crate::acp::agents::find_on_path(native.binary, &path).is_some() {
+            agents.push((native.id.into(), native.name.into()));
+        }
+    }
     for agent in registry.agents() {
         let id = crate::canonical_agent(&agent.id);
         if crate::builtin::is_builtin(id) || extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id)
@@ -89,10 +91,32 @@ impl AgentRegistry {
     /// only place that state is kept.
     fn host_extensions(registry: &Entity<Self>, cx: &mut App) {
         let (status, install, uninstall) = (registry.downgrade(), registry.downgrade(), registry.downgrade());
+        let dismiss = registry.downgrade();
         let refresh = registry.downgrade();
         let rollback = registry.downgrade();
+        #[cfg(not(target_family = "wasm"))]
+        let login = registry.downgrade();
         extensions::set_agent_host(
             extensions::AgentHost {
+                dismiss_error: std::rc::Rc::new(move |id, cx| {
+                    dismiss.update(cx, |registry, cx| {
+                        registry.errors.remove(id);
+                        cx.notify();
+                    }).ok();
+                }),
+                sign_in: std::rc::Rc::new(move |id, cx| {
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Some(native) = super::native::provider(id)
+                        && let Err(error) = super::native::login(native, cx)
+                    {
+                        login.update(cx, |registry, cx| {
+                            registry.errors.insert(id.to_owned(), error.to_string());
+                            cx.notify();
+                        }).ok();
+                    }
+                    #[cfg(target_family = "wasm")]
+                    let _ = (id, cx);
+                }),
                 refresh: std::rc::Rc::new(move |cx| {
                     refresh.update(cx, |registry, cx| registry.refresh_versions(cx)).ok();
                 }),
@@ -106,7 +130,7 @@ impl AgentRegistry {
                     let external = registry.external_update(id);
                     let unavailable = match registry.agent(id) {
                         _ if external.is_some() => None,
-                        _ if extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id) => None,
+                        _ if matches!(state, InstallState::External(_)) => None,
                         Some(agent) => agent.install_issue(registry.tools(), settings::get(cx)),
                         None => Some("Agent catalog unavailable".into()),
                     };
@@ -259,13 +283,6 @@ impl AgentRegistry {
                     #[cfg(not(target_family = "wasm"))]
                     agents.retain(|agent| !crate::codex::is_codex(&agent.id) || agent.id == crate::codex::AGENT_ID);
                     let search_path = crate::acp::agents::search_path();
-                    #[cfg(not(target_family = "wasm"))]
-                    for agent in &mut agents {
-                        if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
-                            agent.install = None;
-                            agent.unavailable = Some(format!("Install {} and run {} in a terminal to sign in.", native.name, native.binary));
-                        }
-                    }
                     let tools = Tools::find(&search_path);
                     let states = agents
                         .iter()
@@ -274,19 +291,12 @@ impl AgentRegistry {
                             (agent.id.clone(), state)
                         })
                         .collect::<HashMap<_, _>>();
-                    #[cfg(not(target_family = "wasm"))]
-                    let states = {
-                        let mut states = states;
-                        if let Some(binary) = crate::codex::resolve() {
-                            states.insert(crate::codex::AGENT_ID.into(), InstallState::External(binary));
-                        }
-                        states
-                    };
                     agents.retain(|agent| agent.source != super::Source::Local || states[&agent.id].is_installed());
-                    let rollbacks = states.iter().filter(|(_, state)| matches!(state, InstallState::Managed { .. }))
+                    let packages = states.iter().filter(|(id, state)| matches!(state, InstallState::Managed { .. })
+                        && !extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id.as_str()));
+                    let rollbacks = packages.clone()
                         .filter_map(|(id, _)| Some((id.clone(), installs.as_ref()?.rollback_version(id)?))).collect();
-                    let repairs = states.iter().filter(|(id, state)| matches!(state, InstallState::Managed { .. })
-                        && installs.as_ref().is_some_and(|i| i.needs_repair(id))).map(|(id, _)| id.clone()).collect();
+                    let repairs = packages.filter(|(id, _)| installs.as_ref().is_some_and(|i| i.needs_repair(id))).map(|(id, _)| id.clone()).collect();
                     (agents, states, tools, rollbacks, repairs)
                 })
                 .await;
@@ -445,8 +455,7 @@ impl AgentRegistry {
         let _ = binary;
     }
 
-    /// Installs or updates the agent with npm or bun, or with Athas's managed Node.js when the
-    /// machine has neither.
+    /// Installs the provider CLI or the extension's declared agent package.
     pub fn install(&mut self, id: &str, cx: &mut Context<Self>) {
         let (Some(agent), Some(installs)) = (self.agent(id).cloned(), self.installs.clone()) else { return };
         if self.operations.contains_key(id) {
@@ -455,6 +464,17 @@ impl AgentRegistry {
         if let Some(reason) = agent.install_issue(&self.tools, settings::get(cx)) {
             self.errors.insert(id.to_string(), reason);
             cx.notify();
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(native) = super::native::provider(id) {
+            if matches!(self.state(id), InstallState::External(_)) {
+                return;
+            }
+            self.run(id, Operation::Installing, cx, move || {
+                let _guard = installs.lock(native.id)?;
+                super::native::install(&installs, native).map_err(|error| format!("{error:#}"))
+            });
             return;
         }
         let mut agent = agent;
@@ -518,7 +538,7 @@ impl AgentRegistry {
                     this.external_updates.remove(&id);
                 }
                 if let (Some(agent), Some(installs)) = (this.agent(&id).cloned(), this.installs.clone()) {
-                    // What just installed is the newest npm offered; the next refresh asks again.
+                    // The next registry refresh checks for updates again.
                     let state = installs.state(&agent, &crate::acp::agents::search_path(), None);
                     if this.loading.is_some() || (agent.source == super::Source::Local && !state.is_installed()) {
                         this.refresh(cx);
@@ -529,7 +549,10 @@ impl AgentRegistry {
                     this.scan = this.scan.wrapping_add(1);
                     this.repairs.remove(&id);
                     this.rollback_versions.remove(&id);
-                    if matches!(state, InstallState::Managed { .. }) && let Some(version) = installs.rollback_version(&id) {
+                    if matches!(state, InstallState::Managed { .. })
+                        && !extensions::catalog::NATIVE_AGENTS.iter().any(|native| native.id == id)
+                        && let Some(version) = installs.rollback_version(&id)
+                    {
                         this.rollback_versions.insert(id.clone(), version);
                     }
                     this.states.insert(id.clone(), state);
@@ -566,6 +589,10 @@ pub(super) fn latest_versions(installs: Option<&Installs>, agents: &[CatalogAgen
     let mut entries = HashMap::new();
     let mut failed = std::collections::HashSet::new();
     let online = crate::connectivity::is_online();
+    #[cfg(not(target_family = "wasm"))]
+    if online {
+        latest.extend(super::native::updates(installs).into_iter().map(|(id, version)| (id, (now, version))));
+    }
     for agent in agents {
         let Some(install) = agent.install.as_ref() else { continue };
         let Some(range) = install.range.as_deref() else { continue };

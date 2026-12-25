@@ -1,0 +1,52 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.phi4",
+  "name": "phi4",
+  "displayName": "Phi-4",
+  "version": "1.0.0",
+  "description": "Microsoft's small models trained on carefully picked data, strong at reasoning and maths for their size. Runs on this machine.",
+  "publisher": "Microsoft",
+  "categories": [
+    "AI"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-phi4"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "phi4-mini:3.8b",
+        "name": "Phi-4 mini 3.8B",
+        "parameters": "3.8B",
+        "quantization": "Q4_K_M",
+        "size": 2491874272,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "unsloth/Phi-4-mini-instruct-GGUF",
+          "file": "Phi-4-mini-instruct-Q4_K_M.gguf",
+          "sha256": "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+        }
+      },
+      {
+        "id": "phi4:14b",
+        "name": "Phi-4 14B",
+        "parameters": "14B",
+        "quantization": "Q4_K_M",
+        "size": 8890306112,
+        "contextLength": 16384,
+        "capabilities": [],
+        "huggingFace": {
+          "repo": "unsloth/phi-4-GGUF",
+          "file": "phi-4-Q4_K_M.gguf",
+          "sha256": "01e1f25b3e6931054c6c2227b06f4969828434eebc299e8e171f55dab6814485"
+        }
+      }
+    ]
+  }
+}

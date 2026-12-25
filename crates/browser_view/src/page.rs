@@ -155,7 +155,7 @@ impl BrowserPage {
                     this.sync_address(cx);
                     this.address.update(cx, |input, cx| input.select_all_text(cx));
                 } else if !this.state.is_blank() {
-                    this.focus_page();
+                    this.focus_page(window, cx);
                 }
             }
             TextInputEvent::Focused => this.address.update(cx, |input, cx| input.select_all_text(cx)),
@@ -372,12 +372,16 @@ impl BrowserPage {
         self.sync_address(cx);
         if !is_blank_page(&url) {
             window.focus(&self.focus_handle, cx);
-            self.focus_page();
+            self.focus_page(window, cx);
         }
     }
 
-    fn focus_page(&self) {
-        if let Some(native) = &self.host.borrow().native {
+    fn focus_page(&self, window: &mut Window, cx: &mut App) {
+        let host = self.host.borrow();
+        if let Some(view) = host.composited() {
+            drop(host);
+            window.focus(&view.focus_handle(cx), cx);
+        } else if let Some(native) = &host.native {
             native.focus();
         }
     }
@@ -449,6 +453,9 @@ impl BrowserPage {
 
     /// Runs a workbench shortcut pressed while the page had keyboard focus.
     fn run_shortcut(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A composited page keeps keyboard focus through its own commands: the action dispatches
+        // from inside the page's element, which this view's handlers enclose.
+        let keep_page_focus = is_page_command(command) && self.host.borrow().composited_focused(window, cx);
         if !is_page_command(command) {
             self.release_native_focus();
         }
@@ -459,7 +466,9 @@ impl BrowserPage {
             _ => None,
         });
         if let Some(action) = action {
-            window.focus(&self.focus_handle, cx);
+            if !keep_page_focus {
+                window.focus(&self.focus_handle, cx);
+            }
             window.dispatch_action(action, cx);
         }
     }
@@ -469,6 +478,12 @@ impl BrowserPage {
             return;
         }
         match event {
+            NativeEvent::Page(BrowserEvent::Focused) if self.host.borrow().composited().is_some() => {
+                // GPUI saw the click into the page: it closed the workbench's popups and focused
+                // the page's handle, which is where keyboard focus stays.
+                self.editing = false;
+                self.sync_address(cx);
+            }
             NativeEvent::Page(BrowserEvent::Focused) => {
                 // A click on the page never reaches the workbench, so a menu open over part of
                 // the page would otherwise stay open.

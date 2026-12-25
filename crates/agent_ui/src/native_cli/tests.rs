@@ -4,13 +4,16 @@ use futures::executor::block_on;
 #[test]
 fn legacy_ids_select_native_providers() {
     for id in ["claude", "claude-code", "claude-acp"] {
-        assert_eq!(Provider::for_agent(id), Some(Provider::Claude));
+        assert_eq!(Provider::for_stream_json(id), Some(Provider::Claude));
     }
     for id in ["codex", "codex-cli", "codex-acp"] {
         assert!(crate::codex::is_codex(id));
     }
-    assert_eq!(Provider::for_agent("antigravity-acp"), Some(Provider::Antigravity));
-    assert_eq!(Provider::for_agent("gemini-cli"), None);
+    for id in ["antigravity", "antigravity-acp"] {
+        assert_eq!(agents::catalog_id(id), "antigravity-acp");
+        assert_eq!(Provider::for_stream_json(id), None);
+    }
+    assert_eq!(Provider::for_stream_json("gemini-cli"), None);
     assert!(!valid_id("../abc"));
     assert!(!valid_id("--help"));
 }

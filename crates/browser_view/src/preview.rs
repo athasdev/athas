@@ -261,8 +261,11 @@ impl PreviewView {
         }
         match event {
             NativeEvent::Page(BrowserEvent::Focused) => {
-                host.borrow_mut().native_focused = true;
-                window.focus(&self.focus_handle, cx);
+                // GPUI focused a composited page's handle on the click; it keeps keyboard focus.
+                if host.borrow().composited().is_none() {
+                    host.borrow_mut().native_focused = true;
+                    window.focus(&self.focus_handle, cx);
+                }
             }
             NativeEvent::Page(BrowserEvent::Shortcut { command }) => {
                 if !is_page_command(&command) {
@@ -273,7 +276,9 @@ impl PreviewView {
                     }
                 }
                 if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action(&command)) {
-                    window.focus(&self.focus_handle, cx);
+                    if !(is_page_command(&command) && host.borrow().composited_focused(window, cx)) {
+                        window.focus(&self.focus_handle, cx);
+                    }
                     window.dispatch_action(action, cx);
                 }
             }

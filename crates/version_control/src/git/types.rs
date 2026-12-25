@@ -98,7 +98,23 @@ pub struct GitBlameCommit {
    pub author: String,
    pub email: String,
    pub time: i64,
+   /// The author's time zone, in minutes from UTC.
+   pub offset_minutes: i32,
    pub message: String,
+}
+
+impl GitBlameCommit {
+   /// The first paragraph of the message on one line, as libgit2's `Commit::summary` gives it.
+   pub fn summary(&self) -> String {
+      self
+         .message
+         .trim_start()
+         .lines()
+         .map(str::trim_end)
+         .take_while(|line| !line.is_empty())
+         .collect::<Vec<_>>()
+         .join(" ")
+   }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]

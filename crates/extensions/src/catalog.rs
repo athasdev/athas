@@ -21,6 +21,7 @@ const MONOCHROME_ICONS: &str = include_str!("../../../assets/extensions/monochro
 pub enum ExtensionKind {
     Sandbox,
     Agent,
+    Model,
     Mcp,
     Integration,
     Skill,
@@ -30,9 +31,10 @@ pub enum ExtensionKind {
 }
 
 impl ExtensionKind {
-    pub const ALL: [ExtensionKind; 8] = [
+    pub const ALL: [ExtensionKind; 9] = [
         ExtensionKind::Sandbox,
         ExtensionKind::Agent,
+        ExtensionKind::Model,
         ExtensionKind::Mcp,
         ExtensionKind::Integration,
         ExtensionKind::Skill,
@@ -51,6 +53,7 @@ impl ExtensionKind {
             ExtensionKind::Mcp => "mcp",
             ExtensionKind::Skill => "skill",
             ExtensionKind::Agent => "agent",
+            ExtensionKind::Model => "model",
             ExtensionKind::Sandbox => "sandbox",
         }
     }
@@ -64,6 +67,7 @@ impl ExtensionKind {
             ExtensionKind::Mcp => "MCP",
             ExtensionKind::Skill => "Skills",
             ExtensionKind::Agent => "Agents",
+            ExtensionKind::Model => "Models",
             ExtensionKind::Sandbox => "Sandboxes",
         }
     }
@@ -80,6 +84,8 @@ impl ExtensionKind {
             ExtensionKind::Sandbox
         } else if manifest.agents().next().is_some() {
             ExtensionKind::Agent
+        } else if manifest.local_models().next().is_some() {
+            ExtensionKind::Model
         } else if manifest.languages().next().is_some() {
             ExtensionKind::Language
         } else if manifest.themes().next().is_some() {
@@ -223,7 +229,7 @@ impl Catalog {
             manifest.publisher = "Athas".into();
             manifest.repository = None;
             manifest.description = format!(
-                "Runs {} directly using the {} CLI installed on this computer. Sign in from your terminal before starting a chat.",
+                "Run {} with the {} CLI. Install it here or use an existing copy, then choose Sign in.",
                 native.name, native.binary
             );
             let agent = &mut manifest.agents[0];
@@ -256,6 +262,14 @@ impl Catalog {
             }
         }
         self
+    }
+
+    /// The local models in the bundled catalog.
+    pub fn bundled_models() -> &'static [CatalogEntry] {
+        static MODELS: std::sync::LazyLock<Vec<CatalogEntry>> = std::sync::LazyLock::new(|| {
+            Catalog::bundled().entries.into_iter().filter(|entry| entry.kind == ExtensionKind::Model).collect()
+        });
+        &MODELS
     }
 
     pub fn fixture() -> Self {

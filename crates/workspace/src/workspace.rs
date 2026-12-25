@@ -1292,26 +1292,28 @@ impl WorkspaceState {
         }
     }
 
+    /// Puts a session nobody has written in yet in front, in a tab of its own like any other
+    /// session: New session opens a tab, and closing it drops the unused session.
     fn show_draft(&mut self, id: &SessionId) {
-        self.bottom_focused = false;
-        if let Some(project) = self.session(id).and_then(|session| session.project.clone()) {
-            self.active_project = Some(project);
-        }
-        let owner = Owner::Session(id.clone());
-        let key = self.set_key(&owner);
-        let panes = self.tab_sets.entry(key).or_default();
+        self.open_session(id);
+    }
+
+    /// The session in front when nobody has written in it yet.
+    pub fn session_draft(&self) -> Option<&SessionId> {
+        let session = self.focused_session()?;
+        let front = self.centre_panes()?.active_set().active_item();
+        (session.message_count == 0 && session.imported_session.is_none() && front == Some(&TabItem::Session { id: session.id.clone() })).then_some(&session.id)
+    }
+
+    /// Closes a session's tab wherever it is open in the tabs its session sits with.
+    fn close_session_tab(&mut self, id: &SessionId) {
+        let key = self.set_key(&Owner::Session(id.clone()));
+        let Some(panes) = self.tab_sets.get_mut(&key) else { return };
         for group in &mut panes.groups {
             if let Some(index) = group.tabs.tabs.iter().position(|item| matches!(item, TabItem::Session { id: tab } if tab == id)) {
                 group.tabs.close(index);
             }
         }
-        panes.active_set_mut().active = None;
-        self.focus = Some(owner);
-    }
-
-    pub fn session_draft(&self) -> Option<&SessionId> {
-        let session = self.focused_session()?;
-        (session.message_count == 0 && self.centre_panes()?.active_set().active.is_none()).then_some(&session.id)
     }
 
     fn unused_session(&mut self, project: Option<ProjectId>, agent: &str) -> SessionId {
@@ -1670,6 +1672,8 @@ impl WorkspaceState {
                 folders.push(path);
             }
         }
+        // The tab goes with the session to the project it now works in.
+        self.close_session_tab(id);
         let project = self.open_project(&primary);
         self.set_session_project(id, Some(project));
         self.session_mut(id).unwrap().additional_folders = Some(folders);
@@ -2833,36 +2837,37 @@ mod tests {
     }
 
     #[test]
-    fn restoring_an_unused_session_embeds_it_without_a_tab() {
+    fn restoring_an_unused_session_reopens_its_tab() {
         let mut state = WorkspaceState::default();
         let id = state.new_session(None, "codex");
         let mut restored = WorkspaceState::from_json(&state.to_json().unwrap()).unwrap();
         restored.restore_draft();
         assert_eq!(restored.session_draft(), Some(&id));
-        assert!(restored.focused_tabs().unwrap().tabs.is_empty());
+        assert_eq!(restored.focused_tabs().unwrap().tabs, vec![TabItem::Session { id }]);
     }
 
     #[test]
-    fn draft_does_not_open_a_tab_until_the_first_message() {
+    fn a_new_session_opens_a_tab_of_its_own() {
         let mut state = WorkspaceState::default();
         let project = state.open_project("/code/app");
         state.open_file("/code/app/main.rs");
-        let before = state.focused_tabs().unwrap().tabs.clone();
         let id = state.start_draft(Some(project.clone()), "codex");
-        assert_eq!(state.focused_tabs().unwrap().tabs, before);
         assert_eq!(state.session_draft(), Some(&id));
-        state.activate_tab(0);
-        assert_eq!(state.session_draft(), None);
-        assert_eq!(state.start_draft(Some(project), "codex"), id);
-        state.touch_session(&id, now_ms());
-        state.touch_session(&id, now_ms());
-        assert_eq!(state.session_draft(), None);
         assert_eq!(state.focused_tabs().unwrap().tabs.len(), 2);
+        assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&TabItem::Session { id: id.clone() }));
+        let file = state.focused_tabs().unwrap().tabs.iter().position(|tab| matches!(tab, TabItem::File { .. })).unwrap();
+        state.activate_tab(file);
+        assert_eq!(state.session_draft(), None);
+        // Pressing New session again comes back to the same unused one, not a second tab.
+        assert_eq!(state.start_draft(Some(project), "codex"), id);
+        assert_eq!(state.focused_tabs().unwrap().tabs.len(), 2);
+        state.touch_session(&id, now_ms());
+        assert_eq!(state.session_draft(), None);
         assert_eq!(state.focused_tabs().unwrap().active_item(), Some(&TabItem::Session { id }));
     }
 
     #[test]
-    fn choosing_a_folder_keeps_the_draft_embedded() {
+    fn choosing_a_folder_moves_the_draft_tab_with_it() {
         let mut state = WorkspaceState::default();
         let old = state.open_project("/code/old");
         state.open_file("/code/old/main.rs");
@@ -2871,7 +2876,7 @@ mod tests {
         assert_eq!(state.focused_session().unwrap().id, id);
         assert_eq!(state.session(&id).unwrap().workspace_path.as_deref(), Some("/code/new"));
         assert_eq!(state.active_project().unwrap().path, "/code/new");
-        assert!(state.focused_tabs().unwrap().tabs.is_empty());
+        assert_eq!(state.focused_tabs().unwrap().tabs, [TabItem::Session { id: id.clone() }]);
         state.activate_project(&old);
         assert_eq!(state.focused_tabs().unwrap().active, Some(0));
         assert_eq!(state.focused_tabs().unwrap().tabs, [TabItem::File { path: "/code/old/main.rs".into() }]);

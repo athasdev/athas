@@ -254,6 +254,10 @@ pub fn github_checkout_pr(path: String, number: i64, _token: Option<String>) -> 
     done(GitHubCall::CheckoutPr { path, number })
 }
 
+pub fn github_get_pr_changes(path: String, number: i64, _token: Option<String>) -> Result<(i64, i64), String> {
+    call(GitHubCall::PrChanges { path, number })
+}
+
 pub fn github_get_pr_details(path: String, number: i64, _token: Option<String>) -> Result<PullRequestDetails, String> {
     pull_request(call_value(GitHubCall::PrDetails { path, number })?)
 }

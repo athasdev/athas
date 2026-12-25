@@ -848,8 +848,9 @@ impl Workbench {
     /// draw it (`ATHAS_SNAPSHOT_SIDEBAR_MENU`).
     pub fn show_sidebar_menu(&mut self, which: &str, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         match which {
-            "usage" => {
-                let entries = self.usage_entries(cx);
+            // `usage`, or `usage-codex` for the menu a Codex session opens.
+            which if which.starts_with("usage") => {
+                let entries = self.usage_entries(which.strip_prefix("usage-").unwrap_or(""), cx);
                 self.show_menu("composer-usage", entries, position, Anchor::BottomRight, window, cx);
             }
             #[cfg(not(target_family = "wasm"))]

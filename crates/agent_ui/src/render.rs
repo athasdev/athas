@@ -2953,7 +2953,7 @@ impl SessionView {
                             .child(self.agent_picker(cx))
                             .children(self.environment_picker(cx))
                             .children(self.agent_update_button(cx)))
-                        .children(self.usage_button.as_ref().map(|render| render(cx))),
+                        .children(self.usage_button.as_ref().map(|render| render(&self.info.agent, cx))),
                 )
             })
             .into_any_element()
@@ -3176,11 +3176,16 @@ impl SessionView {
         // Reads as the model and its effort ("Opus 5.5 Medium"); the agent's mark leads it, and
         // before the agent offers a model it shows the agent's name.
         let option_of = |category| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == category && !option.choices.is_empty());
-        let model_option = option_of(crate::chat_preferences::OptionCategory::Model);
-        let model = model_option.map(|option| option.current_name().to_string()).filter(|name| !name.is_empty());
+        // A model picked before the agent has started (a downloaded model under Local) is held
+        // with no choices yet; it is still the model the chip names.
+        let model_option = option_of(crate::chat_preferences::OptionCategory::Model)
+            .or_else(|| self.transcript.config_options.iter().find(|option| crate::chat_preferences::classify(option) == crate::chat_preferences::OptionCategory::Model && !option.current.is_empty()));
+        let local_model = self.local_model_choice();
+        let model = local_model.as_ref().map(|(name, _)| name.clone()).or_else(|| model_option.map(|option| option.current_name().to_string())).filter(|name| !name.is_empty());
         // The chip reads as the model, so it is the model's maker that belongs beside it; the
         // agent's own mark leads only when the agent has not said which model it runs.
         let model_value = model_option.map(|option| option.current.clone()).filter(|_| model.is_some());
+        let local_icon = local_model.map(|(_, icon)| icon);
         let effort = option_of(crate::chat_preferences::OptionCategory::ThoughtLevel).map(|option| {
             option.choices.iter().find(|choice| choice.value == option.current).map_or_else(|| option.current_name().to_string(), |choice| crate::chat_preferences::effort_label(&choice.value, &choice.name))
         });
@@ -3190,6 +3195,8 @@ impl SessionView {
             .secondary_label(effort.unwrap_or_default())
             .leading(match &model_value {
                 _ if self.is_new_session() && matches!(self.agent, AgentState::Starting) => busy_spinner("agent-starting", colors(cx).muted_foreground),
+                // A downloaded model shows its family's mark (Gemma, Qwen, …), not the agent's.
+                Some(_) if let Some(path) = local_icon => ui::Icon::from_path(path).size(ui::IconSize::Custom(px(14.))).color(colors(cx).muted_foreground).into_any_element(),
                 Some(value) => ui::Icon::new(crate::model_vendor::model_icon(&self.info.agent, value))
                     .size(ui::IconSize::Custom(px(14.)))
                     .color(colors(cx).muted_foreground)
@@ -3336,6 +3343,15 @@ impl SessionView {
         if !connected.is_empty() {
             entries.push(MenuEntry::Label("Your API keys".into()));
         }
+        if builtin::allowed(catalog::LOCAL, cx) && let Some(model) = self.local_model(cx) {
+            let already = current.as_deref() == Some(catalog::LOCAL);
+            let view = view.clone();
+            entries.push(MenuEntry::Item(MenuItem::new("This Machine").icon(IconName::Laptop).checked(already).trailing_text("Local models").on_select(move |_, cx| {
+                if !already {
+                    view.update(cx, |this, cx| this.choose_provider(catalog::LOCAL, &model, cx));
+                }
+            })));
+        }
         for provider in connected {
             let ids: Vec<&str> = provider.models.iter().map(|model| model.id).collect();
             let model = crate::model_vendor::recommended(ids.iter().copied()).first().or(ids.first()).map(|id| id.to_string());
@@ -3362,6 +3378,9 @@ impl SessionView {
         let view = cx.entity();
         let model_option = crate::chat_preferences::classify(&option) == crate::chat_preferences::OptionCategory::Model;
         if model_option && builtin::is_builtin(&self.info.agent) {
+            // A Local session picks among the downloaded models only; the rest is another agent.
+            let local = option.current.starts_with("local::");
+            option.choices.retain(|choice| choice.value.starts_with("local::") == local || !choice.value.contains("::"));
             option.choices.retain(|choice| choice.value.split_once("::").is_none_or(|(id, _)| builtin::allowed(id, cx)));
             if option.choices.is_empty() { return None; }
         }
@@ -3791,6 +3810,17 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                 .into_any_element()
         }
         Block::Paragraph(text) => div().min_w_0().child(render_inline(text, path, sel, cx)).into_any_element(),
+        Block::Image { src, alt } => {
+            let label = SharedString::from(if alt.is_empty() { "Image".to_string() } else { alt.clone() });
+            let muted = colors.subtle_foreground;
+            let image = gpui::img(SharedString::from(src.clone()))
+                .max_w_full()
+                .max_h(px(480.))
+                .object_fit(gpui::ObjectFit::Contain)
+                .rounded(metrics::radius_md())
+                .with_fallback(move || div().text_color(muted).child(label.clone()).into_any_element());
+            div().flex().min_w_0().max_w_full().child(image).into_any_element()
+        }
         Block::Code { language, code } => {
             let copy = code.clone();
             div()
@@ -4275,11 +4305,12 @@ impl SessionView {
     /// one's agent, which cannot be done once it has a history.
     pub(crate) fn agent_choice_entries(&mut self, hand_off: bool, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let current = crate::canonical_agent(&self.info.agent).to_owned();
+        let on_local = builtin::is_builtin(&self.info.agent) && self.session_provider_id(cx).as_deref() == Some(ai_providers::catalog::LOCAL);
         let mut entries: Vec<MenuEntry> = crate::agent_registry::new_chat_agents(cx)
             .into_iter()
             .map(|(id, name)| {
                 let view = cx.entity();
-                let item = MenuItem::new(name).checked(current == crate::canonical_agent(&id));
+                let item = MenuItem::new(name).checked(current == crate::canonical_agent(&id) && !(on_local && builtin::is_builtin(&id)));
                 let item = if id == crate::codex::AGENT_ID {
                     item.icon(IconName::BrandOpenai)
                 } else {
@@ -4295,10 +4326,44 @@ impl SessionView {
                 }))
             })
             .collect();
+        // The models downloaded in Integrations > Models, run by Athas Agent on this machine.
+        // Local opens straight onto the downloaded models: picking one is the whole choice.
+        let local_models = ai_providers::local::downloaded_models();
+        if !hand_off && !local_models.is_empty() {
+            let current_model = on_local.then(|| builtin::session_provider(crate::intelligence::task_provider(&settings_or_default(cx), "agent"), &self.transcript).model_id);
+            let rows: Vec<MenuEntry> = local_models
+                .into_iter()
+                .map(|(id, name)| {
+                    let view = cx.entity();
+                    let checked = current_model.as_deref() == Some(id.as_str());
+                    MenuEntry::Item(MenuItem::new(name).checked(checked).on_select(move |_, cx| {
+                        if !checked {
+                            view.update(cx, |this, cx| this.choose_provider(ai_providers::catalog::LOCAL, &id, cx));
+                        }
+                    }))
+                })
+                .collect();
+            let item = MenuItem::new("Local").icon(IconName::Laptop).checked(on_local).submenu(rows);
+            entries.insert(0, MenuEntry::Item(item));
+        }
         if !entries.is_empty() {
             entries.push(MenuEntry::Separator);
         }
         entries.push(MenuEntry::Item(MenuItem::new("More agents…").icon(IconName::Plus).on_select(|_, cx| crate::open_agent_integrations(cx))));
         entries
+    }
+
+    /// The provider this session's built-in agent runs on, when it runs the built-in agent.
+    fn session_provider_id(&self, cx: &App) -> Option<String> {
+        builtin::is_builtin(&self.info.agent).then(|| builtin::session_provider(crate::intelligence::task_provider(&settings_or_default(cx), "agent"), &self.transcript).provider_id)
+    }
+
+    /// The local model a session switched to Local starts on: the one chosen last, else the first
+    /// downloaded. `None` when nothing is downloaded.
+    fn local_model(&self, cx: &App) -> Option<String> {
+        let models = ai_providers::local::downloaded_models();
+        let settings = settings_or_default(cx);
+        let chosen = (settings.ai_provider_id == ai_providers::catalog::LOCAL).then_some(settings.ai_model_id.clone());
+        chosen.filter(|chosen| models.iter().any(|(id, _)| id == chosen)).or_else(|| models.first().map(|(id, _)| id.clone()))
     }
 }

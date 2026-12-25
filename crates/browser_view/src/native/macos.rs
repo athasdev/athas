@@ -209,3 +209,24 @@ pub fn set_cookies(identifier: [u8; 16], cookies: &[crate::profile::import::Cook
         }
     }
 }
+
+/// Takes the page's `WKWebView` out of the window wry put it in and hands it to GPUI, which then
+/// composites it beneath the window's content: workbench UI painted after the page covers it, and
+/// GPUI places, hides and focuses it.
+pub fn composite(webview: &WebView, window: &mut gpui::Window, cx: &mut gpui::App) -> Result<gpui::NativeView, String> {
+    use objc2::{msg_send, runtime::AnyObject};
+
+    let view = webview.webview();
+    let view = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
+    let pointer = std::ptr::NonNull::new(view.cast::<std::ffi::c_void>()).ok_or("The browser tab has no view")?;
+    // SAFETY: `view` is the live WKWebView that `webview` owns, and this runs on the main thread.
+    // It leaves the window's content view first, so it is in no view hierarchy when GPUI takes it,
+    // and wry never moves or hides it again: `NativeWebView` skips wry's bounds and visibility on
+    // macOS.
+    unsafe {
+        let view = &*view;
+        let _: () = msg_send![view, removeFromSuperview];
+        let _: () = msg_send![view, setAutoresizingMask: 0usize];
+        gpui::NativeView::new(pointer, window, cx).map_err(|error| format!("Failed to show browser tab: {error:#}"))
+    }
+}

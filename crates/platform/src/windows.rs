@@ -129,7 +129,7 @@ fn options(bounds: WindowBounds, display: Option<gpui::DisplayId>) -> WindowOpti
         // client-side decorations. gpui otherwise asks for server-side ones, and a compositor
         // that draws them (KDE) put its own title bar above the app's.
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some(paths::BUNDLE_ID.into()),
+        app_id: Some(if cfg!(any(target_os = "macos", target_os = "windows")) { paths::BUNDLE_ID.into() } else { paths::linux_app_id() }),
         tabbing_identifier: Some(workbench::TABBING_IDENTIFIER.into()),
         ..Default::default()
     }
@@ -154,17 +154,18 @@ fn launch_options(mut options: WindowOptions) -> WindowOptions {
     options
 }
 
-/// Opens the windows open at the last quit; false when none could open.
-pub(crate) fn restore_all(cx: &mut App) -> bool {
+/// Opens the windows open at the last quit; resolves to false when none could open.
+pub(crate) fn restore_all(cx: &mut App) -> Task<bool> {
     let entries = cx.global::<PlatformState>().set.to_restore();
     let legacy = window_state::path().and_then(|path| window_state::load(&path));
+    let mut opening = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let saved = entry.bounds.clone().or_else(|| if index == 0 { legacy.clone() } else { None });
         let restored = window_state::restore_saved(saved.as_ref(), size(px(1280.), px(820.)), cx);
         let id = entry.id.clone();
         let store = store(&id);
         let restored_options = launch_options(options(restored.bounds, restored.display));
-        let opened = open(id.clone(), restored_options, cx, move |window, cx| {
+        let task = open(id.clone(), restored_options, cx, move |window, cx| {
             let store = store.map(|store| store as Rc<dyn StateStore>);
             cx.new(|cx| {
                 let mut workbench = Workbench::new(store, window, cx);
@@ -172,20 +173,27 @@ pub(crate) fn restore_all(cx: &mut App) -> bool {
                 workbench
             })
         });
-        if let Err(error) = opened {
-            eprintln!("athas: could not open the window {id}: {error:#}");
-        }
+        opening.push((id, task));
     }
-    let restored = &cx.global::<PlatformState>().windows;
-    if cfg!(windows) {
-        for entry in restored {
-            let handle = entry.handle;
-            cx.spawn(async move |cx| {
-                handle.update(cx, |_, window, _| window.activate_window()).ok();
-            }).detach();
+    cx.spawn(async move |cx| {
+        for (id, task) in opening {
+            if let Err(error) = task.await {
+                eprintln!("athas: could not open the window {id}: {error:#}");
+            }
         }
-    }
-    !restored.is_empty()
+        cx.update(|cx| {
+            let restored = &cx.global::<PlatformState>().windows;
+            if cfg!(windows) {
+                for entry in restored {
+                    let handle = entry.handle;
+                    cx.spawn(async move |cx| {
+                        handle.update(cx, |_, window, _| window.activate_window()).ok();
+                    }).detach();
+                }
+            }
+            !restored.is_empty()
+        })
+    })
 }
 
 /// Opens a new workbench window for the workbench's New Window, New Window Tab and Open in New
@@ -201,7 +209,7 @@ fn with_window<V: 'static + gpui::Render, R>(handle: WindowHandle<V>, cx: &mut A
     cx.update_window(handle.into(), |_, window, _| read(window)).ok()
 }
 
-pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<WindowHandle<Workbench>> {
+pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Task<Option<WindowHandle<Workbench>>> {
     let parent = crate::target_window(cx);
     let parent_fullscreen = parent.and_then(|parent| with_window(parent, cx, |window| window.is_fullscreen())).unwrap_or(false);
     let id = cx.global_mut::<PlatformState>().set.allocate();
@@ -212,7 +220,7 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
         store.remove();
     }
     let NewWindowRequest { state, as_tab, setup } = request;
-    let opened = open(id.clone(), options(bounds, None), cx, move |window, cx| {
+    let opening = open(id.clone(), options(bounds, None), cx, move |window, cx| {
         let store = store.map(|store| store as Rc<dyn StateStore>);
         cx.new(|cx| {
             let mut workbench = Workbench::with_state(state, store, window, cx);
@@ -224,48 +232,60 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
             workbench
         })
     });
-    let handle = match opened {
-        Ok(handle) => handle,
-        Err(error) => {
-            eprintln!("athas: could not open a new window: {error:#}");
-            let state = cx.global_mut::<PlatformState>();
-            state.set.windows.retain(|entry| entry.id != id);
-            schedule_save(cx);
-            return None;
-        }
-    };
-    if as_tab && let Some(parent) = parent {
-        add_as_tab(parent, handle, cx);
-    }
-    // A new window follows a full-screen one into its own space instead of floating over it; a
-    // tab joins its window's space on its own.
-    with_window(handle, cx, |window| {
-        if parent_fullscreen && !window.is_fullscreen() {
-            window.toggle_fullscreen();
-        }
-    });
-    Some(handle)
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let handle = match opened {
+                Ok(handle) => handle,
+                Err(error) => {
+                    eprintln!("athas: could not open a new window: {error:#}");
+                    let state = cx.global_mut::<PlatformState>();
+                    state.set.windows.retain(|entry| entry.id != id);
+                    schedule_save(cx);
+                    return None;
+                }
+            };
+            if as_tab && let Some(parent) = parent {
+                add_as_tab(parent, handle, cx);
+            }
+            // A new window follows a full-screen one into its own space instead of floating over
+            // it; a tab joins its window's space on its own.
+            with_window(handle, cx, |window| {
+                if parent_fullscreen && !window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            });
+            Some(handle)
+        })
+    })
 }
 
+/// Opens a workbench window and starts following it once it exists: `open_window` builds the
+/// window on a later turn of the run loop, not inside the caller's update.
 fn open(
     id: String,
     options: WindowOptions,
     cx: &mut App,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<Workbench>,
-) -> anyhow::Result<WindowHandle<Workbench>> {
-    let handle = cx.open_window(options, build)?;
-    let state = cx.global_mut::<PlatformState>();
-    state.set.ensure(&id);
-    state.windows.push(OpenWindow { handle, id: id.clone() });
-    schedule_save(cx);
-    crate::watch_window(handle, id, cx);
-    Ok(handle)
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<Workbench> + 'static,
+) -> Task<anyhow::Result<WindowHandle<Workbench>>> {
+    let opening = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let handle = opening.await?;
+        cx.update(|cx| {
+            let state = cx.global_mut::<PlatformState>();
+            state.set.ensure(&id);
+            state.windows.push(OpenWindow { handle, id: id.clone() });
+            schedule_save(cx);
+            crate::watch_window(handle, id, cx);
+        });
+        Ok(handle)
+    })
 }
 
 /// Opens a single-view window (`create_app_window` with `content` or `detached`): AppKit's own
 /// traffic lights over a 32px title bar, outside the workbench windows' tab group, and not
 /// restored after a restart.
-pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -> Task<Option<gpui::AnyWindowHandle>> {
     let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(NEW_WINDOW_SIZE.0), px(NEW_WINDOW_SIZE.1)), cx));
     let mut options = options(bounds, None);
     options.window_min_size = Some(size(px(400.), px(400.)));
@@ -276,13 +296,14 @@ pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -
         // sidebar leaves at the top.
         titlebar.traffic_light_position = content.overlays_title_bar().then(workbench::detached_traffic_lights);
     }
-    match cx.open_window(options, move |window, cx| cx.new(|cx| workbench::DetachedWindow::new(content, window, cx))) {
+    let opening = cx.open_window(options, move |window, cx| cx.new(|cx| workbench::DetachedWindow::new(content, window, cx)));
+    cx.spawn(async move |cx| match opening.await {
         Ok(handle) => Some(handle.into()),
         Err(error) => {
-            notifications::error(cx, "Could not open a new window", Some(error.to_string().into()));
+            cx.update(|cx| notifications::error(cx, "Could not open a new window", Some(error.to_string().into())));
             None
         }
-    }
+    })
 }
 
 /// Makes `tab` a tab of `parent`'s group, right after it (`add_window_tab`), unless macOS

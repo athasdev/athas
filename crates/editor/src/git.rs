@@ -1,8 +1,6 @@
 //! Git in the editor: change markers in the gutter (the buffer against `HEAD`) and inline blame
 //! for the caret line (`features/editor` git gutter and inline blame in Athas).
 
-#[cfg(not(target_family = "wasm"))]
-use std::collections::HashMap;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -211,35 +209,29 @@ fn blame_lines(_: &Path, _: &str) -> Option<Vec<Option<Arc<BlameEntry>>>> {
 #[cfg(not(target_family = "wasm"))]
 fn blame_lines(path: &Path, text: &str) -> Option<Vec<Option<Arc<BlameEntry>>>> {
     let (repository, _, relative) = open_repository(path)?;
-    let blame = repository.blame_file(&relative, None).ok()?;
-    let blame = blame.blame_buffer(text.as_bytes()).ok()?;
-    let mut commits: HashMap<git2::Oid, Arc<BlameEntry>> = HashMap::new();
+    let blame = version_control::git_blame_file(&repository.workdir()?.to_string_lossy(), &relative.to_string_lossy(), text).ok()?;
+    let commits: Vec<Arc<BlameEntry>> = blame
+        .commits
+        .into_iter()
+        .map(|commit| {
+            Arc::new(BlameEntry {
+                summary: commit.summary(),
+                author: commit.author,
+                email: commit.email,
+                time: commit.time,
+                offset_minutes: commit.offset_minutes,
+                commit: Some(commit.hash),
+            })
+        })
+        .collect();
     let uncommitted = Arc::new(BlameEntry { author: "You".into(), email: String::new(), time: now_seconds(), offset_minutes: 0, summary: "Uncommitted changes".into(), commit: None });
     let line_count = text.lines().count().max(1) + usize::from(text.ends_with('\n'));
-    let mut lines = Vec::with_capacity(line_count);
-    for line in 1..=line_count {
-        let entry = blame.get_line(line).map(|hunk| {
-            let id = hunk.final_commit_id();
-            if id.is_zero() {
-                return uncommitted.clone();
-            }
-            commits
-                .entry(id)
-                .or_insert_with(|| {
-                    let commit = repository.find_commit(id).ok();
-                    let signature = hunk.final_signature();
-                    Arc::new(BlameEntry {
-                        author: signature.name().unwrap_or("Unknown").to_string(),
-                        email: signature.email().unwrap_or_default().to_string(),
-                        time: signature.when().seconds(),
-                        offset_minutes: signature.when().offset_minutes(),
-                        summary: commit.as_ref().and_then(|commit| commit.summary().map(str::to_string)).unwrap_or_default(),
-                        commit: Some(id.to_string()),
-                    })
-                })
-                .clone()
-        });
-        lines.push(entry);
+    let mut lines = vec![None; line_count];
+    for hunk in &blame.hunks {
+        let entry = hunk.commit_index.map_or(&uncommitted, |index| &commits[index]);
+        for line in lines.iter_mut().skip(hunk.line_number - 1).take(hunk.total_lines) {
+            *line = Some(entry.clone());
+        }
     }
     Some(lines)
 }

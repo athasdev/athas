@@ -1,0 +1,58 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.gpt-oss",
+  "name": "gpt-oss",
+  "displayName": "gpt-oss",
+  "version": "1.0.0",
+  "description": "OpenAI's open-weight reasoning models with tool use and adjustable reasoning effort. The 20B fits in 16 GB of memory. Runs on this machine.",
+  "publisher": "OpenAI",
+  "categories": [
+    "AI"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-gpt-oss"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "gpt-oss:20b",
+        "name": "gpt-oss 20B",
+        "parameters": "21B (3.6B active)",
+        "quantization": "MXFP4",
+        "size": 12109566624,
+        "memory": 13500000000,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "ggml-org/gpt-oss-20b-GGUF",
+          "file": "gpt-oss-20b-MXFP4.gguf",
+          "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+        }
+      },
+      {
+        "id": "gpt-oss:120b",
+        "name": "gpt-oss 120B",
+        "parameters": "117B (5.1B active)",
+        "quantization": "MXFP4",
+        "size": 63387346208,
+        "memory": 70000000000,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "ggml-org/gpt-oss-120b-GGUF",
+          "file": "gpt-oss-120b-MXFP4.gguf",
+          "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+        }
+      }
+    ]
+  }
+}
