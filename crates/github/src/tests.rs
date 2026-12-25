@@ -27,8 +27,16 @@ fn parses_pull_request_list_items_with_nullish_fields() {
    assert!(!pr.is_draft);
    assert_eq!(pr.head_ref, "");
    assert_eq!(pr.base_ref, "master");
-   assert_eq!(pr.additions, 0);
-   assert_eq!(pr.deletions, 4);
+   assert_eq!(pr.additions, None);
+   assert_eq!(pr.deletions, Some(4));
+}
+
+#[test]
+fn missing_line_counts_are_distinct_from_zero() {
+   let missing: PullRequest = serde_json::from_value(json!({"number": 897})).unwrap();
+   assert_eq!(missing.additions.zip(missing.deletions), None);
+   let zero: PullRequest = serde_json::from_value(json!({"number": 897, "additions": 0, "deletions": 0})).unwrap();
+   assert_eq!(zero.additions.zip(zero.deletions), Some((0, 0)));
 }
 
 #[test]
@@ -186,6 +194,7 @@ fn parses_issue_comment_identity_and_edit_metadata() {
    assert!(comment.url.ends_with("issuecomment-123"));
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn collapses_reviews_to_latest_verdict_per_reviewer() {
    use crate::api::{RestReview, RestUser, collapse_reviews, review_decision};

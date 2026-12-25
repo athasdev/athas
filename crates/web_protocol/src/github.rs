@@ -56,6 +56,7 @@ pub enum GitHubCall {
     ClosePullRequest { path: String, number: i64 },
     DispatchWorkflow { path: String, workflow_id: i64, reference: String },
     CheckoutPr { path: String, number: i64 },
+    PrChanges { path: String, number: i64 },
     PrDetails { path: String, number: i64 },
     PrDiff { path: String, number: i64 },
     PrFiles { path: String, number: i64 },
@@ -127,6 +128,7 @@ impl GitHubCall {
             | ClosePullRequest { path, .. }
             | DispatchWorkflow { path, .. }
             | CheckoutPr { path, .. }
+            | PrChanges { path, .. }
             | PrDetails { path, .. }
             | PrDiff { path, .. }
             | PrFiles { path, .. }
@@ -207,6 +209,15 @@ mod tests {
         assert_eq!(GitHubCall::Auth.to_method().0, "github.auth");
         assert_eq!(GitHubCall::from_method("github.auth", &Map::new()).unwrap(), GitHubCall::Auth);
         assert_eq!(call.path(), Some("/w"));
+    }
+
+    #[test]
+    fn pr_changes_round_trip_with_repository_path() {
+        let call = GitHubCall::PrChanges { path: "/w".into(), number: 897 };
+        let (method, params) = call.to_method();
+        assert_eq!(method, "github.prChanges");
+        assert_eq!(call.path(), Some("/w"));
+        assert_eq!(GitHubCall::from_method(&method, params.as_object().unwrap()).unwrap(), call);
     }
 
     #[test]
