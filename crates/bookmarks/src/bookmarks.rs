@@ -162,6 +162,7 @@ impl BookmarkStore {
         }
         let path = dirs::data_dir().map(|dir| dir.join(paths::APP_ID).join("bookmarks.json"));
         let store = cx.new(|_| Self::new(path));
+        store.update(cx, |store, cx| store.load_project(Path::new(NO_PROJECT), cx));
         cx.set_global(GlobalBookmarkStore(store.clone()));
         // A change still waiting out its delay is written before the app goes.
         let weak = store.downgrade();
@@ -203,7 +204,7 @@ impl BookmarkStore {
     fn finish_loading(&mut self, root: PathBuf, loaded: Vec<(PathBuf, BookmarkTarget, bool)>, cx: &mut Context<Self>) {
         self.loading.retain(|loading| *loading != root);
         // Bookmarks made while the file was being read are not saved yet.
-        let made_meanwhile = self.files.keys().any(|path| path.starts_with(&root));
+        let made_meanwhile = self.dirty || self.files.keys().any(|path| path.starts_with(&root));
         self.roots.push(root);
         let mut changed = Vec::new();
         for (path, target, stale) in loaded {
@@ -450,7 +451,7 @@ impl BookmarkStore {
     /// What there is to save, if anything changed since the last save: each loaded project's
     /// bookmarks with paths relative to its root. Cheap; the disk is left to [`Save::write`].
     fn take_save(&mut self) -> Option<Save> {
-        if !std::mem::take(&mut self.dirty) {
+        if self.loading.iter().any(|root| root.as_os_str().is_empty()) || !std::mem::take(&mut self.dirty) {
             return None;
         }
         let persist_path = self.persist_path.clone()?;
@@ -475,7 +476,9 @@ impl BookmarkStore {
             }));
         }
         let mut replaces: Vec<String> = self.roots.iter().map(|root| root.to_string_lossy().into_owned()).collect();
-        replaces.push(NO_PROJECT.to_string());
+        if !self.roots.iter().any(|root| root.as_os_str().is_empty()) {
+            replaces.push(NO_PROJECT.to_string());
+        }
         let sequence = SAVE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(Save { persist_path, replaces, entries, sequence })
     }
@@ -504,7 +507,7 @@ impl Save {
         if written.get(&self.persist_path).is_some_and(|newest| *newest > self.sequence) {
             return;
         }
-        let mut saved = read_saved(&self.persist_path);
+        let Some(mut saved) = read_saved(&self.persist_path) else { return };
         for key in &self.replaces {
             saved.remove(key);
         }
@@ -523,16 +526,23 @@ impl Save {
     }
 }
 
-fn read_saved(persist_path: &Path) -> BTreeMap<String, Vec<SavedBookmark>> {
-    let Ok(json) = std::fs::read_to_string(persist_path) else { return BTreeMap::new() };
-    let Ok(value) = serde_json::from_str::<Value>(&json) else { return BTreeMap::new() };
-    value.get("projects").cloned().and_then(|projects| serde_json::from_value(projects).ok()).unwrap_or_default()
+fn read_saved(persist_path: &Path) -> Option<BTreeMap<String, Vec<SavedBookmark>>> {
+    let json = match std::fs::read_to_string(persist_path) {
+        Ok(json) => json,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(BTreeMap::new()),
+        Err(_) => return None,
+    };
+    let mut value = serde_json::from_str::<Value>(&json).ok()?;
+    if value.get("version")?.as_u64()? != 1 {
+        return None;
+    }
+    serde_json::from_value(value.get_mut("projects")?.take()).ok()
 }
 
 /// A project's saved bookmarks, with absolute paths and whether each one's file is gone. Reads
 /// the disk: run it on a background thread.
 fn read_project(persist_path: &Path, root: &Path) -> Vec<(PathBuf, BookmarkTarget, bool)> {
-    let saved = read_saved(persist_path);
+    let Some(saved) = read_saved(persist_path) else { return Vec::new() };
     let Some(entries) = saved.get(root.to_string_lossy().as_ref()) else { return Vec::new() };
     entries
         .iter()
@@ -708,6 +718,45 @@ mod tests {
         assert_eq!(step(&locations, Some(a), Some(0), false), Some(at("/p/a.rs", None)));
         assert_eq!(step(&locations, None, None, true), Some(at("/p/a.rs", None)));
         assert_eq!(step(&[], Some(a), Some(0), true), None);
+    }
+
+    #[gpui::test]
+    fn restores_standalone_files(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bookmarks.json");
+        let path = dir.path().join("notes.md");
+        let store = cx.new(|_| BookmarkStore::new(Some(file.clone())));
+        store.update(cx, |store, cx| {
+            store.toggle_file(&path, cx);
+            store.flush();
+        });
+        let reloaded = cx.new(|_| BookmarkStore::new(Some(file.clone())));
+        reloaded.update(cx, |store, cx| {
+            store.load_project(Path::new(NO_PROJECT), cx);
+            store.toggle_file(&dir.path().join("other.md"), cx);
+            store.flush();
+        });
+        cx.run_until_parked();
+        reloaded.update(cx, |store, _| {
+            assert!(store.is_file_bookmarked(&path));
+            store.flush();
+        });
+        assert_eq!(read_project(&file, Path::new(NO_PROJECT)).len(), 2);
+    }
+
+    #[gpui::test]
+    fn preserves_unreadable_or_newer_data(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bookmarks.json");
+        for contents in ["{", r#"{"version":2,"projects":{}}"#] {
+            std::fs::write(&file, contents).unwrap();
+            let store = cx.new(|_| BookmarkStore::new(Some(file.clone())));
+            store.update(cx, |store, cx| {
+                store.toggle_file(&dir.path().join("notes.md"), cx);
+                store.flush();
+            });
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), contents);
+        }
     }
 
     #[gpui::test]

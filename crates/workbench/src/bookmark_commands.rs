@@ -2,10 +2,7 @@
 //! the list of them all (`bookmarks.show`),
 //! and keeping bookmarks on their files when the file tree renames, moves or deletes them.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use bookmarks::BookmarkStore;
 use gpui::{AppContext as _, Context, Div, Stateful, Window, actions, prelude::*};
@@ -47,19 +44,11 @@ impl Workbench {
     /// Opens the list of every bookmark over the workbench.
     fn show_bookmarks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let roots: Vec<PathBuf> = self.state.projects.iter().map(|project| PathBuf::from(&project.path)).collect();
-        // A line bookmark shows its line: from the open editor when there is one, else from disk.
-        let editors: Vec<_> = self.centre_views.values().filter_map(|view| view.editor.clone()).collect();
-        let mut texts: HashMap<PathBuf, Vec<String>> = HashMap::new();
         let store = BookmarkStore::global(cx);
-        for (path, bookmarks) in store.read(cx).files() {
-            if !bookmarks.iter().any(|bookmark| matches!(bookmark.target, bookmarks::BookmarkTarget::Line { .. })) {
-                continue;
-            }
-            let open = editors.iter().find(|editor| editor.read(cx).path() == path).map(|editor| editor.read(cx).text());
-            let text = open.or_else(|| std::fs::read_to_string(path).ok()).unwrap_or_default();
-            texts.insert(path.to_path_buf(), text.lines().map(str::to_string).collect());
-        }
-        let rows = bookmark_picker::rows(store.read(cx), &roots, |path, row| texts.get(path)?.get(row as usize).cloned());
+        let rows = bookmark_picker::rows(store.read(cx), &roots, |path, row| {
+            let editor = self.centre_views.values().filter_map(|view| view.editor.as_ref()).find(|editor| editor.read(cx).path() == path)?;
+            Some(editor.read(cx).text_for_lines(row as usize, row as usize))
+        });
         let delegate = bookmark_picker::BookmarkPickerDelegate::new(cx.weak_entity(), rows);
         let picker = cx.new(|cx| palette::Picker::new(delegate, window, cx));
         self.open_modal(picker, window, cx);

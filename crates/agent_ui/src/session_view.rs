@@ -4181,7 +4181,7 @@ impl SessionView {
         let count = self.list.item_count();
         if index >= count {
             self.list.splice(count..count, self.transcript.entries.len() - count);
-            // A new step can fold previously visible progress rows into the group.
+            // A new step can extend the preceding tool group.
             if let Some(run) = self.activity_run_at(count)
                 && run.start < count
             {

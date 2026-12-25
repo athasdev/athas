@@ -73,25 +73,16 @@ pub fn format_duration(ms: Option<u64>) -> Option<String> {
     ms.filter(|ms| *ms >= 1000).map(|ms| format_elapsed((ms + 500) / 1000))
 }
 
-/// Plain progress updates belong to the work that follows them. Leave the trailing
-/// answer and messages with interactive content in the transcript.
-fn activity_run(entries: &[Entry], index: usize, include_progress: bool) -> Option<Range<usize>> {
+fn activity_run(entries: &[Entry], index: usize) -> Option<Range<usize>> {
     let belongs = |entry: &Entry| match entry {
         Entry::ToolCall(call) => !call.is_subagent() && !call.id.starts_with(crate::session_view::USER_COMMAND_PREFIX),
         Entry::Thought(_) => true,
-        Entry::Agent(message) => include_progress && !message.final_answer && !message.text.contains("[FOLLOW_UP_ACTIONS]") && message.images.is_empty() && message.ui.is_empty()
-            && !crate::plan_block::has_plan_block(&message.text),
         _ => false,
     };
-    let mut end = index;
-    for (offset, entry) in entries.get(index..)?.iter().take_while(|entry| belongs(entry)).enumerate() {
-        if !matches!(entry, Entry::Agent(_)) {
-            end = index + offset + 1;
-        }
-    }
-    if end == index {
+    if !belongs(entries.get(index)?) {
         return None;
     }
+    let end = index + entries[index..].iter().take_while(|entry| belongs(entry)).count();
     let mut start = index;
     while start > 0 && belongs(&entries[start - 1]) {
         start -= 1;
@@ -103,11 +94,11 @@ fn activity_run(entries: &[Entry], index: usize, include_progress: bool) -> Opti
 pub(crate) struct ActivityRuns(std::collections::BTreeMap<usize, usize>);
 
 impl ActivityRuns {
-    pub fn at(&mut self, entries: &[Entry], index: usize, progress: bool) -> Option<Range<usize>> {
+    pub fn at(&mut self, entries: &[Entry], index: usize) -> Option<Range<usize>> {
         if let Some((&start, &end)) = self.0.range(..=index).next_back() && index < end {
             return Some(start..end);
         }
-        let run = activity_run(entries, index, progress)?;
+        let run = activity_run(entries, index)?;
         self.0.insert(run.start, run.end);
         Some(run)
     }
@@ -220,6 +211,19 @@ pub fn describe(summary: &ActivitySummary) -> String {
     }
 }
 
+fn live_title(summary: &ActivitySummary, thinking: bool) -> String {
+    match summary.running.as_deref().map(str::trim) {
+        Some("gh run watch") => "Waiting for GitHub Actions".into(),
+        Some(label) if label.starts_with("gh run watch ") => "Waiting for GitHub Actions".into(),
+        Some("sleep" | "clock.sleep" | "clock__sleep") => "Waiting".into(),
+        Some(label) if label.starts_with("sleep ") => "Waiting".into(),
+        Some(label) if !label.is_empty() => label.to_owned(),
+        _ if thinking => "Thinking".into(),
+        _ if !summary.steps.is_empty() => describe(summary),
+        _ => "Preparing response".into(),
+    }
+}
+
 pub(crate) fn group_key(entries: &[Entry], run: &Range<usize>) -> String {
     match entries.get(run.start) {
         Some(Entry::ToolCall(call)) => format!("group-{}", call.id),
@@ -229,8 +233,7 @@ pub(crate) fn group_key(entries: &[Entry], run: &Range<usize>) -> String {
 
 impl SessionView {
     pub(crate) fn activity_run_at(&self, index: usize) -> Option<Range<usize>> {
-        // Search needs each message to have its own scroll target and highlight.
-        self.activity_runs.borrow_mut().at(&self.transcript.entries, index, self.message_search.as_ref().is_none_or(|search| search.matches.is_empty()))
+        self.activity_runs.borrow_mut().at(&self.transcript.entries, index)
     }
 
     /// The last entry that draws something: the first of a group that ends the transcript.
@@ -281,8 +284,7 @@ impl SessionView {
         // One title for the whole group: what it is doing while it works, how long it took after.
         let (title, detail) = if live {
             let elapsed = started.map_or(0, |start| crate::thread::now_ms().saturating_sub(start) / 1000);
-            let title = if elapsed > 0 { format!("Working {}", format_elapsed(elapsed)) } else { "Working".to_string() };
-            (title, summary.running.clone().or_else(|| thinking.then(|| "Thinking".to_string())))
+            (live_title(&summary, thinking), (elapsed > 0).then(|| format_elapsed(elapsed)))
         } else {
             let seconds = started.zip(ended).map(|(start, end)| (end.saturating_sub(start) + 500) / 1000);
             let detail = summary.background.as_ref().map(|background| format!("{background} still running"))
@@ -321,11 +323,8 @@ impl SessionView {
                     .flex()
                     .items_baseline()
                     .overflow_hidden()
-                    .child(div().min_w_0().truncate().child(title))
-                    // The live step's text shimmers (`<Shimmer active={isRunning}>`).
-                    .children(detail.map(|detail| {
-                        div().min_w_0().truncate().child(ui::Shimmer::new(("tool-group-detail", index), format!(" · {detail}")).active(running))
-                    })),
+                    .child(div().min_w_0().truncate().child(ui::Shimmer::new(("tool-group-title", index), title).active(running)))
+                    .children(detail.map(|detail| div().flex_none().child(format!(" · {detail}")))),
             )
             .when(summary.additions + summary.deletions > 0, |this| {
                 this.child(div().text_color(colors.git_added).child(format!("+{}", summary.additions)))
@@ -357,7 +356,7 @@ mod tests {
     use crate::thread::{Location, ToolContent};
 
     fn run_at(entries: &[Entry], index: usize) -> Option<Range<usize>> {
-        activity_run(entries, index, true)
+        activity_run(entries, index)
     }
 
     fn call(id: &str, kind: ToolKind, path: &str, status: ToolStatus) -> ToolCall {
@@ -429,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_joins_steps_only_after_more_work_arrives() {
+    fn progress_stays_visible_between_tool_groups() {
         let entries = vec![
             Entry::Thought(Default::default()),
             Entry::ToolCall(call("1", ToolKind::Read, "/p/a.rs", ToolStatus::Completed)),
@@ -437,10 +436,26 @@ mod tests {
             Entry::ToolCall(call("2", ToolKind::Read, "/p/b.rs", ToolStatus::Completed)),
         ];
         assert_eq!(run_at(&entries[..3], 2), None);
-        for index in 0..4 {
-            assert_eq!(run_at(&entries, index), Some(0..4));
-        }
-        assert_eq!(activity_run(&entries, 2, false), None);
+        let mut runs = ActivityRuns::default();
+        assert_eq!(runs.at(&entries, 1), Some(0..2));
+        assert_eq!(runs.at(&entries, 0), Some(0..2));
+        assert_eq!(runs.at(&entries, 2), None);
+        assert_eq!(runs.at(&entries, 3), Some(3..4));
+    }
+
+    #[test]
+    fn live_header_names_the_current_step() {
+        let mut summary = ActivitySummary::default();
+        summary.running = Some("gh run watch 123".into());
+        assert_eq!(live_title(&summary, false), "Waiting for GitHub Actions");
+        summary.running = Some("clock.sleep".into());
+        assert_eq!(live_title(&summary, false), "Waiting");
+        summary.running = Some("cargo test".into());
+        assert_eq!(live_title(&summary, false), "cargo test");
+        summary.running = None;
+        assert_eq!(live_title(&summary, true), "Thinking");
+        summary.steps.push((ToolKind::Read, 2));
+        assert_eq!(live_title(&summary, false), "Read 2 files");
     }
 
     #[test]
@@ -449,8 +464,8 @@ mod tests {
             Entry::Agent(crate::thread::AgentMessage { text: "Done".into(), final_answer: true, ..Default::default() }),
             Entry::ToolCall(ToolCall::default()),
         ];
-        assert_eq!(activity_run(&entries, 0, true), None);
-        assert_eq!(activity_run(&entries, 1, true), Some(1..2));
+        assert_eq!(activity_run(&entries, 0), None);
+        assert_eq!(activity_run(&entries, 1), Some(1..2));
     }
 
     #[test]
@@ -463,7 +478,8 @@ mod tests {
             Entry::ToolCall(call("2", ToolKind::Read, "/p/b.rs", ToolStatus::Completed)),
             Entry::Agent(Default::default()),
         ];
-        assert_eq!(run_at(&entries, 0), Some(0..2));
+        assert_eq!(run_at(&entries, 0), None);
+        assert_eq!(run_at(&entries, 1), Some(1..2));
         assert_eq!(run_at(&entries, 2), None);
         assert_eq!(run_at(&entries, 3), None);
         assert_eq!(run_at(&entries, 4), Some(4..5));
