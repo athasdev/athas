@@ -74,12 +74,36 @@ pub fn is_context_preamble(text: &str) -> bool {
         || (text.starts_with("Project: ") && text.contains("Working directory:"))
 }
 
+fn inside_fence(prefix: &str) -> bool {
+    prefix.lines().filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")).count() % 2 != 0
+}
+
 fn split(text: &str, streaming: bool) -> (&str, Vec<FollowUp>) {
+    let (mut visible, actions) = split_actions(text, streaming);
+    const CARD: &str = "\u{e200}genui\u{e202}";
+    while let Some((prefix, payload)) = visible.trim_end().rsplit_once(CARD) {
+        if !prefix.rsplit('\n').next().unwrap_or_default().trim().is_empty() || inside_fence(prefix) {
+            break;
+        }
+        if let Some(json) = payload.strip_suffix('\u{e201}') {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { break };
+            if value.pointer("/display_automation/automation_id").and_then(|id| id.as_str()).is_none() {
+                break;
+            }
+        } else if !streaming || payload.contains('\u{e201}') {
+            break;
+        }
+        visible = prefix.trim_end();
+    }
+    (visible, actions)
+}
+
+fn split_actions(text: &str, streaming: bool) -> (&str, Vec<FollowUp>) {
     let Some(start) = text.rmatch_indices('[').find_map(|(i, _)| {
         text[i..].get(..START.len()).is_some_and(|tag| tag.eq_ignore_ascii_case(START)).then_some(i)
     }) else { return (text, Vec::new()) };
     let prefix = &text[..start];
-    if prefix.lines().filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")).count() % 2 != 0 {
+    if inside_fence(prefix) {
         return (text, Vec::new());
     }
     let body = text[start + START.len()..].trim_end();
@@ -121,6 +145,21 @@ fn parse(json: &str) -> Vec<FollowUp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automation_markup_stays_out_of_text_and_leaves_follow_ups_intact() {
+        let card = "\u{e200}genui\u{e202}{\"display_automation\":{\"automation_id\":\"Automation_test\"}}\u{e201}";
+        let reply = format!("Takip ayarlandı.\n\n{card}\n\n[FOLLOW_UP_ACTIONS]\n[{{\"label\":\"CI\",\"prompt\":\"Check CI\"}}]\n[/FOLLOW_UP_ACTIONS]");
+        let (text, actions) = extract(&reply);
+        assert_eq!(text, "Takip ayarlandı.");
+        assert_eq!(actions[0].prompt, "Check CI");
+        assert_eq!(visible(&reply), text);
+        assert_eq!(rendering("Takip\n\u{e200}genui\u{e202}{", true).0, "Takip");
+        let example = format!("~~~\n{card}\n~~~");
+        assert_eq!(visible(&example), example);
+        let trailing = format!("Before\n{card}\nAfter");
+        assert!(visible(&trailing).ends_with("After"));
+    }
 
     #[test]
     fn blocks_are_cut_and_read() {
