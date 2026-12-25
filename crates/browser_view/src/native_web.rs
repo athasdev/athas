@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures::channel::mpsc::UnboundedSender;
-use gpui::Window;
+use gpui::{App, Window};
 use wasm_bindgen::JsCast as _;
 use web_sys::HtmlIFrameElement;
 
@@ -40,7 +40,7 @@ fn style(frame: &HtmlIFrameElement, property: &str, value: &str) {
 }
 
 impl NativeWebView {
-    pub fn create(_: &Window, options: CreateOptions) -> Result<Option<Self>, String> {
+    pub fn create(_: &mut Window, _: &mut App, options: CreateOptions) -> Result<Option<Self>, String> {
         let document = web_sys::window().and_then(|window| window.document()).ok_or("The page has no document.")?;
         let body = document.body().ok_or("The page has no body.")?;
         let frame: HtmlIFrameElement = document.create_element("iframe").map_err(|error| format!("{error:?}"))?.dyn_into().map_err(|_| "Not a frame.".to_string())?;
@@ -61,6 +61,10 @@ impl NativeWebView {
         view.set_layout(Some((options.bounds, Vec::new())))?;
         view.set_zoom(options.zoom)?;
         Ok(Some(view))
+    }
+
+    pub fn composited(&self) -> Option<gpui::NativeView> {
+        None
     }
 
     pub fn is_visible(&self) -> bool {

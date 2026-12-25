@@ -1,0 +1,84 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.gemma3",
+  "name": "gemma3",
+  "displayName": "Gemma 3",
+  "version": "1.0.0",
+  "description": "Google's Gemma 3 models, built from Gemini research; the 4B and larger read images. Runs on this machine.",
+  "publisher": "Google",
+  "categories": [
+    "AI"
+  ],
+  "license": "Gemma Terms of Use",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-gemma3"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "gemma3:1b",
+        "name": "Gemma 3 1B",
+        "parameters": "1B",
+        "quantization": "Q4_K_M",
+        "size": 806058240,
+        "contextLength": 32768,
+        "capabilities": [],
+        "huggingFace": {
+          "repo": "ggml-org/gemma-3-1b-it-GGUF",
+          "file": "gemma-3-1b-it-Q4_K_M.gguf",
+          "sha256": "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135"
+        }
+      },
+      {
+        "id": "gemma3:4b",
+        "name": "Gemma 3 4B",
+        "parameters": "4B",
+        "quantization": "Q4_K_M",
+        "size": 2489757856,
+        "contextLength": 131072,
+        "capabilities": [
+          "vision"
+        ],
+        "huggingFace": {
+          "repo": "ggml-org/gemma-3-4b-it-GGUF",
+          "file": "gemma-3-4b-it-Q4_K_M.gguf",
+          "sha256": "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863"
+        }
+      },
+      {
+        "id": "gemma3:12b",
+        "name": "Gemma 3 12B",
+        "parameters": "12B",
+        "quantization": "Q4_K_M",
+        "size": 7300574976,
+        "contextLength": 131072,
+        "capabilities": [
+          "vision"
+        ],
+        "huggingFace": {
+          "repo": "ggml-org/gemma-3-12b-it-GGUF",
+          "file": "gemma-3-12b-it-Q4_K_M.gguf",
+          "sha256": "7bb69bff3f48a7b642355d64a90e481182a7794707b3133890646b1efa778ff5"
+        }
+      },
+      {
+        "id": "gemma3:27b",
+        "name": "Gemma 3 27B",
+        "parameters": "27B",
+        "quantization": "Q4_K_M",
+        "size": 16546404736,
+        "contextLength": 131072,
+        "capabilities": [
+          "vision"
+        ],
+        "huggingFace": {
+          "repo": "ggml-org/gemma-3-27b-it-GGUF",
+          "file": "gemma-3-27b-it-Q4_K_M.gguf",
+          "sha256": "edc9aff4d811a285b9157618130b08688b0768d94ee5355b02dc0cb713012e15"
+        }
+      }
+    ]
+  }
+}

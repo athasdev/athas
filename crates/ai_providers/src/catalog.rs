@@ -62,6 +62,8 @@ pub const ATHAS: &str = "athas";
 pub const CUSTOM: &str = "custom";
 pub const OLLAMA: &str = "ollama";
 pub const LITELLM: &str = "litellm";
+/// Models Athas downloaded and runs with its own llama.cpp engine.
+pub const LOCAL: &str = "local";
 
 const fn model(id: &'static str, name: &'static str, context_window: u64, max_output_tokens: u64) -> Model {
     Model { id, name, context_window, max_output_tokens, supports_images: true }
@@ -213,6 +215,18 @@ pub const PROVIDERS: &[Provider] = &[
         requires_api_key: true,
         key_env: &["AI_GATEWAY_API_KEY"],
         key_url: Some("https://vercel.com/dashboard/ai-gateway"),
+        models: &[],
+    },
+    Provider {
+        id: LOCAL,
+        name: "This Machine",
+        format: WireFormat::OpenAi,
+        // Where the engine listens comes from `engine.json` while it runs; its models from
+        // `/v1/models`, which lists every model downloaded in Integrations > Models.
+        url: "",
+        requires_api_key: false,
+        key_env: &[],
+        key_url: None,
         models: &[],
     },
     Provider {

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.qwen2-5-coder",
+  "name": "qwen2-5-coder",
+  "displayName": "Qwen2.5 Coder",
+  "version": "1.0.0",
+  "description": "Code-specialised Qwen models from 1.5B to 32B, good at completion, edits and explaining code. Runs on this machine.",
+  "publisher": "Qwen",
+  "categories": [
+    "AI"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen2-5-coder"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "qwen2.5-coder:1.5b",
+        "name": "Qwen2.5 Coder 1.5B",
+        "parameters": "1.5B",
+        "quantization": "Q4_K_M",
+        "size": 1117320768,
+        "contextLength": 32768,
+        "capabilities": [
+          "code"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+          "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+          "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046"
+        }
+      },
+      {
+        "id": "qwen2.5-coder:7b",
+        "name": "Qwen2.5 Coder 7B",
+        "parameters": "7B",
+        "quantization": "Q4_K_M",
+        "size": 4683073536,
+        "contextLength": 32768,
+        "capabilities": [
+          "code",
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+          "file": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+          "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c"
+        }
+      },
+      {
+        "id": "qwen2.5-coder:14b",
+        "name": "Qwen2.5 Coder 14B",
+        "parameters": "14B",
+        "quantization": "Q4_K_M",
+        "size": 8988110272,
+        "contextLength": 32768,
+        "capabilities": [
+          "code",
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
+          "file": "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
+          "sha256": "c1e659736d89ac1065fb495330fb824d94001974a4bfa78e7270e43476a8d940"
+        }
+      },
+      {
+        "id": "qwen2.5-coder:32b",
+        "name": "Qwen2.5 Coder 32B",
+        "parameters": "32B",
+        "quantization": "Q4_K_M",
+        "size": 19851335872,
+        "contextLength": 32768,
+        "capabilities": [
+          "code",
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF",
+          "file": "qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+          "sha256": "4d64b316b5e6319d9613e0d97935d9ebd631fc7e334da400d00085eca749d085"
+        }
+      }
+    ]
+  }
+}

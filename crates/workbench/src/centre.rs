@@ -349,8 +349,10 @@ impl Workbench {
                 let active = tabs.active == Some(index) && !welcome_active;
                 let pinned = tabs.is_pinned(index);
                 let (brand, attention) = self.tab_decoration(item);
-                let mark = self.tab_mark(group_id, item, cx);
+                let mark = self.tab_mark(group_id, item, cx).or_else(|| self.session_model_mark(item, cx));
                 let leading = show_icons.then(|| match (brand, self.tab_favicon(group_id, item, cx), mark, item) {
+                    // A session on a downloaded model wears the model's family mark, as its chip does.
+                    (Some(_), _, Some((source, monochrome)), TabItem::Session { .. }) => TabLeading::Mark { source, monochrome },
                     (Some(brand), _, _, _) => TabLeading::Brand(brand),
                     (None, Some(url), _, _) => TabLeading::Favicon(url),
                     (None, None, Some((source, monochrome)), _) => TabLeading::Mark { source, monochrome },
@@ -1110,6 +1112,13 @@ impl Workbench {
         let view = self.centre_views.get(&crate::centre_views::view_key(group_id, item))?;
         let page = view.view.clone().downcast::<browser_view::BrowserPage>().ok()?;
         page.read(cx).state().favicon.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://")).map(SharedString::from)
+    }
+
+    /// The mark of the downloaded model a session tab's built-in agent runs, if it runs one.
+    fn session_model_mark(&self, item: &TabItem, cx: &App) -> Option<(SharedString, bool)> {
+        let TabItem::Session { .. } = item else { return None };
+        let session = self.centre_views.get(&crate::centre_views::tab_key(item))?.session.as_ref()?;
+        session.read(cx).local_model_choice().map(|(_, icon)| (SharedString::from(icon), true))
     }
 
     /// The mark an Integrations tab wears: the extension whose page it has open, if any.

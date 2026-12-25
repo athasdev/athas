@@ -1,0 +1,71 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.deepseek-r1",
+  "name": "deepseek-r1",
+  "displayName": "DeepSeek-R1",
+  "version": "1.0.0",
+  "description": "DeepSeek's reasoning models, distilled into sizes that run locally. They think step by step before answering. Runs on this machine.",
+  "publisher": "DeepSeek",
+  "categories": [
+    "AI"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-deepseek-r1"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "deepseek-r1:8b",
+        "name": "DeepSeek-R1 8B",
+        "parameters": "8B",
+        "quantization": "Q4_K_M",
+        "size": 5027785216,
+        "contextLength": 131072,
+        "capabilities": [
+          "thinking",
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF",
+          "file": "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+          "sha256": "a86349a4180c4e6bb43f874c29c404fa2be3f90b15509bd6d86f697dba724ec1"
+        }
+      },
+      {
+        "id": "deepseek-r1:14b",
+        "name": "DeepSeek-R1 14B",
+        "parameters": "14B",
+        "quantization": "Q4_K_M",
+        "size": 8988110240,
+        "contextLength": 131072,
+        "capabilities": [
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF",
+          "file": "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+          "sha256": "0b319bd0572f2730bfe11cc751defe82045fad5085b4e60591ac2cd2d9633181"
+        }
+      },
+      {
+        "id": "deepseek-r1:32b",
+        "name": "DeepSeek-R1 32B",
+        "parameters": "32B",
+        "quantization": "Q4_K_M",
+        "size": 19851335840,
+        "contextLength": 131072,
+        "capabilities": [
+          "thinking"
+        ],
+        "huggingFace": {
+          "repo": "bartowski/DeepSeek-R1-Distill-Qwen-32B-GGUF",
+          "file": "DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf",
+          "sha256": "bed9b0f551f5b95bf9da5888a48f0f87c37ad6b72519c4cbd775f54ac0b9fc62"
+        }
+      }
+    ]
+  }
+}

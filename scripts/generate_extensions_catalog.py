@@ -57,7 +57,7 @@ def registry_path(folder: Path, manifest: dict) -> str:
     extension_id = manifest["id"]
     if manifest.get("agents"):
         return "agents/" + manifest["agents"][0]["id"]
-    for prefix, directory in (("athas.mcp.", "mcp"), ("athas.icon-theme.", "icon-theme"), ("athas.sandbox.", "sandboxes")):
+    for prefix, directory in (("athas.mcp.", "mcp"), ("athas.icon-theme.", "icon-theme"), ("athas.sandbox.", "sandboxes"), ("athas.model.", "models")):
         if extension_id.startswith(prefix):
             return f"{directory}/{extension_id.removeprefix(prefix)}"
     if "Integration" in manifest["categories"]:

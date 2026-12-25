@@ -76,6 +76,7 @@ pub mod native_notification;
 pub mod outside_sessions;
 pub mod overview;
 pub mod plan_block;
+pub mod plan_usage;
 mod mentions;
 pub mod permission_preview;
 pub mod persistence;

@@ -213,6 +213,20 @@ pub async fn list_skills(cwd: PathBuf, executor: gpui::BackgroundExecutor) -> Ve
         .unwrap_or_default()
 }
 
+/// `account/rateLimits/read` for a ChatGPT sign-in; `None` when Codex is missing, signed out or
+/// signed in with an API key (which has no subscription windows).
+#[cfg(not(target_family = "wasm"))]
+pub async fn rate_limits(executor: gpui::BackgroundExecutor) -> Option<Value> {
+    let binary = super::resolve()?;
+    let cwd = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    let (server, account) = AppServer::start(binary, &cwd, &executor).await.ok()?;
+    let kind = account.get("account").and_then(|account| account.get("type")).and_then(Value::as_str);
+    if kind != Some("chatgpt") {
+        return None;
+    }
+    server.request("account/rateLimits/read", json!({})).await.ok()
+}
+
 /// Sign in: starts the ChatGPT login and returns the page to open.
 #[cfg(not(target_family = "wasm"))]
 pub async fn sign_in(cwd: PathBuf, executor: gpui::BackgroundExecutor) -> Result<Option<String>, String> {

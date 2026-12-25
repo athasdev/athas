@@ -340,9 +340,17 @@ pub(crate) mod tests {
                         return;
                     }
                     let mut line = String::new();
+                    let mut length = 0usize;
                     while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
                         line.clear();
                     }
+                    // Read the body before answering: closing on a client still sending it
+                    // resets the connection under it.
+                    let mut body = vec![0u8; length];
+                    let _ = std::io::Read::read_exact(&mut reader, &mut body);
                     let path = request.split_whitespace().nth(1).unwrap_or_default().to_string();
                     let mut stream = &stream;
                     match files.iter().find(|(candidate, _)| *candidate == path) {

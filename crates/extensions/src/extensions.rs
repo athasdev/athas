@@ -12,6 +12,7 @@ pub mod icon_theme;
 #[cfg(not(target_family = "wasm"))]
 pub mod installer;
 pub mod languages;
+pub mod local_models;
 pub mod manifest;
 pub mod sandboxes;
 pub mod skills;
@@ -114,6 +115,8 @@ pub struct Extensions {
     tools_generation: u64,
     /// Installed agents without an extension in the current registry.
     local_agents: Vec<CatalogEntry>,
+    /// Models downloaded from Hugging Face rather than from the catalog, listed like its own.
+    local_models: Vec<CatalogEntry>,
 }
 
 impl Global for Extensions {}
@@ -193,6 +196,14 @@ pub fn set_local_agents(agents: Vec<HostedAgent>, cx: &mut App) {
     }
 }
 
+/// The models on this machine that no catalog entry lists (downloaded from Hugging Face), so the
+/// Integrations page lists them with the rest: installed, with their own page.
+pub fn set_local_model_entries(entries: Vec<CatalogEntry>, cx: &mut App) {
+    if cx.has_global::<Extensions>() {
+        cx.update_global::<Extensions, _>(|extensions, _| extensions.local_models = entries);
+    }
+}
+
 /// Tells the extension views an agent's install state changed, so they draw it again.
 pub fn agent_host_changed(cx: &mut App) {
     if cx.has_global::<Extensions>() {
@@ -226,6 +237,7 @@ impl Extensions {
             tool_repairs: HashSet::new(),
             tools_generation: 0,
             local_agents: Vec::new(),
+            local_models: Vec::new(),
         };
         extensions.read_installed_manifests();
         extensions.rebuild();
@@ -341,6 +353,14 @@ impl Extensions {
                 });
             }
         }
+        // The local models ship with the app, so they list offline and before the registry
+        // carries them; a registry entry with the same id replaces the bundled one.
+        for entry in Catalog::bundled_models() {
+            if !entries.iter().any(|listed| listed.manifest.id == entry.manifest.id) {
+                entries.push(entry.clone());
+            }
+        }
+        entries.extend(self.local_models.iter().filter(|model| !entries.iter().any(|entry| entry.manifest.id == model.manifest.id)).cloned().collect::<Vec<_>>());
         // Local agents, minus any an extension already contributes under the same id:
         // that extension's own entry is the richer one, and it installs the same agent.
         entries.extend(
@@ -408,6 +428,17 @@ impl Extensions {
                 unavailable: install.unavailable,
             };
         }
+        if let Some(entry) = self
+            .catalog
+            .get(id)
+            .or_else(|| Catalog::bundled_models().iter().find(|entry| entry.manifest.id == id))
+            .or_else(|| self.local_models.iter().find(|entry| entry.manifest.id == id))
+            && entry.kind == ExtensionKind::Model
+        {
+            let mut status = local_models::LocalModels::get(cx).map(|models| models.status(&entry.manifest)).unwrap_or_else(|| local_models::LocalModels::default().status(&entry.manifest));
+            status.blocked = !allowed_by_policy(id, settings);
+            return status;
+        }
         let record = self.store.get(id);
         let available = self.catalog.get(id).map(|entry| entry.manifest.version.as_str());
         ExtensionStatus {
@@ -436,7 +467,10 @@ impl Extensions {
             .filter_map(|entry| entry.manifest.agents().next())
             .filter(|agent| hosted.is_some_and(|host| (host.status)(&agent.id, cx).installed))
             .count();
-        self.store.records().filter(|(id, _)| self.hosted_agent(id, cx).is_none()).count() + agents
+        let models = local_models::LocalModels::get(cx).map_or(0, |models| {
+            listed.iter().filter(|entry| entry.kind == ExtensionKind::Model && models.status(&entry.manifest).installed).count()
+        });
+        self.store.records().filter(|(id, _)| self.hosted_agent(id, cx).is_none()).count() + agents + models
     }
 
     pub fn icon_themes(&self) -> &[Arc<IconTheme>] {
@@ -1322,7 +1356,7 @@ mod tests {
         cx.update(restart);
         cx.update(|cx| {
             assert_eq!(get(cx).catalog_source(), &CatalogSource::Empty);
-            assert_eq!(get(cx).entries().len(), 1 + catalog::NATIVE_AGENTS.len());
+            assert_eq!(get(cx).entries().len(), 1 + catalog::NATIVE_AGENTS.len() + Catalog::bundled_models().len());
             for native in catalog::NATIVE_AGENTS {
                 let entry = get(cx).entry(native.extension).unwrap();
                 assert_eq!(entry.manifest.agents[0].binary_name, native.binary);
@@ -1334,7 +1368,7 @@ mod tests {
         cx.update(|cx| {
             let store = get(cx);
             assert_eq!(store.catalog_source(), &CatalogSource::Cached);
-            assert_eq!(store.entries().len(), 2 + catalog::NATIVE_AGENTS.len());
+            assert_eq!(store.entries().len(), 2 + catalog::NATIVE_AGENTS.len() + Catalog::bundled_models().len());
             for native in catalog::NATIVE_AGENTS {
                 let entry = store.catalog.get(native.extension).unwrap();
                 assert!(entry.manifest.agents[0].install.is_none());

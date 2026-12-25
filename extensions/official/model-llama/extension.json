@@ -1,0 +1,70 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.llama",
+  "name": "llama",
+  "displayName": "Llama",
+  "version": "1.0.0",
+  "description": "Meta's Llama models, from the small 3B to the 70B that rivals much larger ones. Runs on this machine.",
+  "publisher": "Meta",
+  "categories": [
+    "AI"
+  ],
+  "license": "Llama Community License",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-llama"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "llama3.2:3b",
+        "name": "Llama 3.2 3B",
+        "parameters": "3B",
+        "quantization": "Q4_K_M",
+        "size": 2019377696,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "bartowski/Llama-3.2-3B-Instruct-GGUF",
+          "file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+          "sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff"
+        }
+      },
+      {
+        "id": "llama3.1:8b",
+        "name": "Llama 3.1 8B",
+        "parameters": "8B",
+        "quantization": "Q4_K_M",
+        "size": 4920739232,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+          "file": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+          "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+        }
+      },
+      {
+        "id": "llama3.3:70b",
+        "name": "Llama 3.3 70B",
+        "parameters": "70B",
+        "quantization": "Q4_K_M",
+        "size": 42520398816,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools"
+        ],
+        "huggingFace": {
+          "repo": "bartowski/Llama-3.3-70B-Instruct-GGUF",
+          "file": "Llama-3.3-70B-Instruct-Q4_K_M.gguf",
+          "sha256": "32df3baccb556f9840059b2528b2dee4d3d516b24afdfb9d0c56ff5f63e3a664"
+        }
+      }
+    ]
+  }
+}

@@ -85,6 +85,7 @@ impl RenderOnce for Progress {
                     div()
                         .flex()
                         .items_center()
+                        .gap(px(12.))
                         .children(self.label.map(|label| div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(label)))
                         .children(self.value_label.map(|value| div().ml_auto().text_color(colors.muted_foreground).child(value))),
                 )

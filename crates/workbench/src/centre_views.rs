@@ -619,7 +619,7 @@ impl Workbench {
                 view.update(cx, |view, _| {
                     view.set_terminal_starter(crate::remote_projects::terminal_starter());
                     view.set_workspace_folders(folders);
-                    view.set_usage_button(move |cx| crate::agent_usage::usage_button(workbench.clone(), cx));
+                    view.set_usage_button(move |agent, cx| crate::agent_usage::usage_button(workbench.clone(), agent, cx));
                 });
                 if session.imported_session.is_some() || session.message_count > 0 || session.title != workspace::NEW_SESSION_TITLE {
                     view.update(cx, |view, cx| view.restore_history(session.imported_session, cx));

@@ -1,5 +1,7 @@
 //! The native page: a wry webview made a child of the GPUI window through its raw window handle,
-//! outside any webview manager, so the window stays a plain GPUI window. Pages talk to Athas only
+//! outside any webview manager, so the window stays a plain GPUI window. On macOS GPUI then takes
+//! the page's view as a `gpui::NativeView` and composites it with the window's content; on Windows
+//! the page stays a child window, moved and cut around workbench UI here. Pages talk to Athas only
 //! through the bridge script's `window.ipc.postMessage`.
 //!
 //! Ported from Athas's `src-tauri/src/browser.rs`.
@@ -16,7 +18,7 @@ use browser::{
     resolve_profile, sanitize_favicon_url,
 };
 use futures::channel::mpsc::UnboundedSender;
-use gpui::Window;
+use gpui::{App, Window};
 use wry::{
     NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
@@ -38,6 +40,9 @@ thread_local! {
 }
 
 pub struct NativeWebView {
+    /// The page as GPUI shows it. Declared first so GPUI lets go of the view before wry drops it.
+    #[cfg(target_os = "macos")]
+    view: gpui::NativeView,
     webview: WebView,
     visible: bool,
     /// Where workbench UI covers the page, relative to it.
@@ -148,8 +153,8 @@ pub fn import_cookies(page: Option<&NativeWebView>, cookies: Vec<crate::profile:
 impl NativeWebView {
     /// Makes the page over `options.bounds` of `window`. `Ok(None)` when the window has no native
     /// handle, as a headless window has none.
-    pub fn create(window: &Window, options: CreateOptions) -> Result<Option<Self>, String> {
-        if HasWindowHandle::window_handle(window).is_err() {
+    pub fn create(window: &mut Window, cx: &mut App, options: CreateOptions) -> Result<Option<Self>, String> {
+        if HasWindowHandle::window_handle(&*window).is_err() {
             return Ok(None);
         }
         let CreateOptions { content, bounds, zoom, corner_radius, key_bindings, events } = options;
@@ -254,7 +259,7 @@ impl NativeWebView {
                     .with_user_agent(browser::safari_user_agent(macos::major_version()))
             };
 
-            builder.build_as_child(window).map_err(|error| format!("Failed to create browser tab: {error}"))
+            builder.build_as_child(&*window).map_err(|error| format!("Failed to create browser tab: {error}"))
         };
 
         #[cfg(target_os = "macos")]
@@ -281,7 +286,30 @@ impl NativeWebView {
         for cookie in PENDING_COOKIES.with(|pending| std::mem::take(&mut *pending.borrow_mut())) {
             let _ = webview.set_cookie(&to_wry_cookie(&cookie));
         }
-        Ok(Some(Self { webview, visible: true, holes: Vec::new() }))
+        #[cfg(target_os = "macos")]
+        let view = macos::composite(&webview, window, cx)?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
+        Ok(Some(Self {
+            #[cfg(target_os = "macos")]
+            view,
+            webview,
+            visible: true,
+            holes: Vec::new(),
+        }))
+    }
+
+    /// The page as GPUI composites it, where GPUI does (macOS): its slot paints it, and GPUI
+    /// places, hides and focuses it, so nothing here moves or cuts it.
+    pub fn composited(&self) -> Option<gpui::NativeView> {
+        #[cfg(target_os = "macos")]
+        {
+            Some(self.view.clone())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
     }
 
     pub fn is_visible(&self) -> bool {
@@ -289,7 +317,11 @@ impl NativeWebView {
     }
 
     /// Moves the page over its slot with `holes` cut out where workbench UI covers it, or hides it.
+    /// GPUI does both for a composited page.
     pub fn set_layout(&mut self, layout: Option<(Rect, Vec<Rect>)>) -> Result<(), String> {
+        if self.composited().is_some() {
+            return Ok(());
+        }
         match layout.filter(|(bounds, _)| bounds.width >= 1.0 && bounds.height >= 1.0) {
             Some((bounds, holes)) => {
                 self.webview.set_bounds(to_wry(bounds)).map_err(|error| format!("Failed to move browser tab: {error}"))?;
@@ -340,13 +372,18 @@ impl NativeWebView {
         self.webview.zoom(zoom.clamp(MIN_ZOOM, MAX_ZOOM)).map_err(|error| format!("Failed to zoom page: {error}"))
     }
 
+    /// Gives the page keyboard focus. A composited page takes it from GPUI's focus instead.
     pub fn focus(&self) {
-        let _ = self.webview.focus();
+        if self.composited().is_none() {
+            let _ = self.webview.focus();
+        }
     }
 
     /// Gives keyboard focus back to the window the page sits in.
     pub fn focus_parent(&self) {
-        let _ = self.webview.focus_parent();
+        if self.composited().is_none() {
+            let _ = self.webview.focus_parent();
+        }
     }
 
     /// The main frame's address, read from the webview itself, never from the page, so a page

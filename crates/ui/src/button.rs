@@ -367,7 +367,9 @@ impl RenderOnce for Button {
                 let hover = colors.destructive.opacity(0.2);
                 (colors.destructive_soft, colors.destructive, hover, colors.destructive)
             }
-            ButtonVariant::Outline => (colors.raised, colors.foreground, colors.accent, colors.foreground),
+            // Hover goes a step past `accent`: an outlined button mostly sits on a card or row that
+            // takes `accent` on hover itself, and the same fill would leave it no hover of its own.
+            ButtonVariant::Outline => (colors.raised, colors.foreground, colors.selected, colors.foreground),
             // The window tab's look, Athas's trigger style: a soft track on hover, a raised knob
             // while active (the sidebar toggle, the project switcher, the rail).
             ButtonVariant::Ghost => (transparent, colors.subtle_foreground, colors.segment_track, colors.foreground),
