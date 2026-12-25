@@ -3810,6 +3810,17 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                 .into_any_element()
         }
         Block::Paragraph(text) => div().min_w_0().child(render_inline(text, path, sel, cx)).into_any_element(),
+        Block::Image { src, alt } => {
+            let label = SharedString::from(if alt.is_empty() { "Image".to_string() } else { alt.clone() });
+            let muted = colors.subtle_foreground;
+            let image = gpui::img(SharedString::from(src.clone()))
+                .max_w_full()
+                .max_h(px(480.))
+                .object_fit(gpui::ObjectFit::Contain)
+                .rounded(metrics::radius_md())
+                .with_fallback(move || div().text_color(muted).child(label.clone()).into_any_element());
+            div().flex().min_w_0().max_w_full().child(image).into_any_element()
+        }
         Block::Code { language, code } => {
             let copy = code.clone();
             div()
