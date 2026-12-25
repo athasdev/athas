@@ -178,6 +178,7 @@ impl Primary {
             windows::open_new(request, cx).detach();
         });
         workbench::set_detached_opener(cx, windows::open_detached);
+        cx.observe_global::<gpui::SystemWindowTabController>(windows::schedule_save).detach();
         let restoring = windows::restore_all(cx);
         cx.spawn(async move |cx| {
             if !restoring.await {
@@ -254,6 +255,7 @@ pub(crate) fn watch_window(handle: WindowHandle<Workbench>, id: String, cx: &mut
         .update(cx, |_, window, cx| {
             window_state::observe(window, cx);
             cx.observe_window_bounds(window, move |_, window, cx| windows::record_bounds(&id, window, cx)).detach();
+            cx.observe_window_activation(window, |_, _, cx| windows::schedule_save(cx)).detach();
         })
         .ok();
     cx.observe(&entity, |entity, cx| {

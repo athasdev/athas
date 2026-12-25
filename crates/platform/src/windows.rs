@@ -3,6 +3,8 @@
 //! them by window label); a window closed for good forgets its state, as the old app dropped the
 //! storage of windows that were gone. The last window to close is kept, since closing it quits.
 
+#[cfg(target_os = "macos")]
+use std::collections::{HashMap, HashSet};
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
@@ -25,12 +27,34 @@ pub struct WindowEntry {
     pub id: String,
     #[serde(default)]
     pub bounds: Option<window_state::WindowState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_group: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active_tab: bool,
 }
 
 impl WindowEntry {
     fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), bounds: None }
+        Self { id: id.into(), bounds: None, tab_group: None, tab_index: None, active_tab: false }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabGroupSnapshot {
+    /// Saved window IDs (e.g. `"main"`, `"window-1"`) in left-to-right tab order.
+    pub members: Vec<String>,
+    /// The selected tab's window ID within this group, if known.
+    pub active: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoreGroup {
+    /// Windows in left-to-right tab order; len == 1 is a standalone window, len > 1 is a tab group.
+    pub entries: Vec<WindowEntry>,
+    /// Index into `entries` of the tab to activate after attaching.
+    pub active_index: usize,
 }
 
 /// The workbench windows, in the order they opened.
@@ -76,9 +100,82 @@ impl WindowSet {
         if self.windows.len() <= 1 {
             return false;
         }
+        let removed_group = self.windows.iter().find(|entry| entry.id == id).and_then(|entry| entry.tab_group);
         let before = self.windows.len();
         self.windows.retain(|entry| entry.id != id);
-        self.windows.len() != before
+        let removed = self.windows.len() != before;
+        if removed && let Some(group) = removed_group {
+            let mut members: Vec<usize> = self
+                .windows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| (entry.tab_group == Some(group)).then_some(index))
+                .collect();
+            if members.len() == 1 {
+                let entry = &mut self.windows[members[0]];
+                entry.tab_group = None;
+                entry.tab_index = None;
+                entry.active_tab = false;
+            } else if members.len() > 1 {
+                members.sort_by_key(|index| self.windows[*index].tab_index.unwrap_or(usize::MAX));
+                for (tab_index, index) in members.into_iter().enumerate() {
+                    self.windows[index].tab_index = Some(tab_index);
+                }
+            }
+        }
+        removed
+    }
+
+    /// Records the live native tab groups against the windows they contain.
+    pub fn set_tab_groups(&mut self, groups: &[TabGroupSnapshot]) {
+        for entry in &mut self.windows {
+            entry.tab_group = None;
+            entry.tab_index = None;
+            entry.active_tab = false;
+        }
+        let mut next_group = 1u32;
+        for snapshot in groups {
+            let mut members = Vec::new();
+            for member in &snapshot.members {
+                if members.iter().any(|known| known == member) || !self.contains(member) {
+                    continue;
+                }
+                members.push(member.clone());
+            }
+            if members.len() <= 1 {
+                continue;
+            }
+            for (index, member) in members.iter().enumerate() {
+                if let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == *member) {
+                    entry.tab_group = Some(next_group);
+                    entry.tab_index = Some(index);
+                    entry.active_tab = snapshot.active.as_deref() == Some(member.as_str());
+                }
+            }
+            next_group += 1;
+        }
+    }
+
+    /// The windows to open at launch, grouped as the native tabs they belonged to.
+    pub fn restore_plan(&self) -> Vec<RestoreGroup> {
+        let mut plan: Vec<(bool, usize, Vec<(usize, WindowEntry)>)> = Vec::new();
+        for (position, entry) in self.to_restore().into_iter().enumerate() {
+            let grouped = entry.tab_group.is_some();
+            let key = entry.tab_group.map(|group| group as usize).unwrap_or(position);
+            if let Some((_, _, entries)) = plan.iter_mut().find(|(kind, group, _)| *kind == grouped && *group == key) {
+                entries.push((position, entry));
+            } else {
+                plan.push((grouped, key, vec![(position, entry)]));
+            }
+        }
+        plan.into_iter()
+            .map(|(_, _, mut entries)| {
+                entries.sort_by_key(|(position, entry)| (entry.tab_index.unwrap_or(usize::MAX), *position));
+                let entries: Vec<WindowEntry> = entries.into_iter().map(|(_, entry)| entry).collect();
+                let active_index = entries.iter().position(|entry| entry.active_tab).unwrap_or(entries.len().saturating_sub(1));
+                RestoreGroup { entries, active_index }
+            })
+            .collect()
     }
 
     pub fn set_bounds(&mut self, id: &str, bounds: window_state::WindowState) {
@@ -156,30 +253,60 @@ fn launch_options(mut options: WindowOptions) -> WindowOptions {
 
 /// Opens the windows open at the last quit; resolves to false when none could open.
 pub(crate) fn restore_all(cx: &mut App) -> Task<bool> {
-    let entries = cx.global::<PlatformState>().set.to_restore();
+    let plan = cx.global::<PlatformState>().set.restore_plan();
     let legacy = window_state::path().and_then(|path| window_state::load(&path));
     let mut opening = Vec::new();
-    for (index, entry) in entries.into_iter().enumerate() {
-        let saved = entry.bounds.clone().or_else(|| if index == 0 { legacy.clone() } else { None });
+    for (group_index, group) in plan.into_iter().enumerate() {
+        let saved = group
+            .entries
+            .get(group.active_index)
+            .and_then(|entry| entry.bounds.clone())
+            .or_else(|| group.entries.iter().find_map(|entry| entry.bounds.clone()))
+            .or_else(|| if group_index == 0 { legacy.clone() } else { None });
         let restored = window_state::restore_saved(saved.as_ref(), size(px(1280.), px(820.)), cx);
-        let id = entry.id.clone();
-        let store = store(&id);
-        let restored_options = launch_options(options(restored.bounds, restored.display));
-        let task = open(id.clone(), restored_options, cx, move |window, cx| {
-            let store = store.map(|store| store as Rc<dyn StateStore>);
-            cx.new(|cx| {
-                let mut workbench = Workbench::new(store, window, cx);
-                share_closed_project_tabs(&mut workbench);
-                workbench
-            })
-        });
-        opening.push((id, task));
+        let mut restore_fullscreen = false;
+        let window_bounds = match restored.bounds {
+            WindowBounds::Fullscreen(inner) if cfg!(target_os = "macos") && group.entries.len() > 1 => {
+                // Opening a tab group straight into full screen lets AppKit split the tabs into
+                // spaces of their own; attach them windowed first, then fill the screen.
+                restore_fullscreen = true;
+                WindowBounds::Windowed(inner)
+            }
+            bounds => bounds,
+        };
+        let mut tasks = Vec::new();
+        for (entry_index, entry) in group.entries.into_iter().enumerate() {
+            let id = entry.id.clone();
+            let store = store(&id);
+            let mut restored_options = launch_options(options(window_bounds, restored.display));
+            if cfg!(target_os = "macos") && (group_index > 0 || entry_index > 0) {
+                restored_options.tabbing_identifier = None;
+            }
+            let opened = open(id.clone(), restored_options, cx, move |window, cx| {
+                let store = store.map(|store| store as Rc<dyn StateStore>);
+                cx.new(|cx| {
+                    let mut workbench = Workbench::new(store, window, cx);
+                    share_closed_project_tabs(&mut workbench);
+                    workbench
+                })
+            });
+            tasks.push((id, opened));
+        }
+        opening.push((group_index, group.active_index, restore_fullscreen, tasks));
     }
     cx.spawn(async move |cx| {
-        for (id, task) in opening {
-            if let Err(error) = task.await {
-                eprintln!("athas: could not open the window {id}: {error:#}");
+        for (group_index, active_index, fullscreen, tasks) in opening {
+            let mut handles = Vec::new();
+            for (index, (id, task)) in tasks.into_iter().enumerate() {
+                match task.await {
+                    Ok(handle) => handles.push((index, handle)),
+                    Err(error) => eprintln!("athas: could not open the window {id}: {error:#}"),
+                }
             }
+            #[cfg(target_os = "macos")]
+            cx.update(|cx| restore_tabs(group_index, active_index, fullscreen, &handles, cx));
+            #[cfg(not(target_os = "macos"))]
+            let _ = (group_index, active_index, fullscreen, handles);
         }
         cx.update(|cx| {
             let restored = &cx.global::<PlatformState>().windows;
@@ -196,6 +323,47 @@ pub(crate) fn restore_all(cx: &mut App) -> Task<bool> {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn restore_tabs(group: usize, selected: usize, fullscreen: bool, handles: &[(usize, WindowHandle<Workbench>)], cx: &mut App) {
+    let Some(&(_, first)) = handles.first() else { return };
+    let mut previous = None;
+    for &(index, handle) in handles {
+        if group > 0 || index > 0 {
+            with_window(handle, cx, |window| window.set_tabbing_identifier(Some(workbench::TABBING_IDENTIFIER.into())));
+            if previous.is_none() {
+                handle.update(cx, |_, window, cx| {
+                    if let Some(tabs) = window.tabbed_windows() {
+                        gpui::SystemWindowTabController::remove_tab(cx, handle.window_id());
+                        gpui::SystemWindowTabController::add_tab(cx, handle.window_id(), tabs);
+                    }
+                }).ok();
+            }
+        }
+        if let Some(parent) = previous {
+            add_as_tab(parent, handle, false, cx);
+        }
+        previous = Some(handle);
+    }
+    let active = handles.iter().find(|(index, _)| *index == selected).map_or(first, |(_, handle)| *handle);
+    if handles.len() > 1 {
+        if let Some(view) = ns_view(active, cx) {
+            native_tabs::select_tab(view);
+        }
+        workbench::set_front_window(active.window_id(), cx);
+        workbench::set_toast_window(active.window_id(), cx);
+        with_window(active, cx, |window| window.activate_window());
+        cx.refresh_windows();
+        schedule_save(cx);
+    }
+    if fullscreen {
+        with_window(active, cx, |window| {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        });
+    }
+}
+
 /// Opens a new workbench window for the workbench's New Window, New Window Tab and Open in New
 /// Window, and for requests from the `athas` command and links that ask for one.
 /// Reads something off an open window without leasing its root view.
@@ -207,6 +375,17 @@ pub(crate) fn restore_all(cx: &mut App) -> Task<bool> {
 /// is itself (#810).
 fn with_window<V: 'static + gpui::Render, R>(handle: WindowHandle<V>, cx: &mut App, read: impl FnOnce(&mut gpui::Window) -> R) -> Option<R> {
     cx.update_window(handle.into(), |_, window, _| read(window)).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn ns_view<V: 'static + gpui::Render>(handle: WindowHandle<V>, cx: &mut App) -> Option<usize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    with_window(handle, cx, |window| match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::AppKit(appkit)) => Some(appkit.ns_view.as_ptr() as usize),
+        _ => None,
+    })
+    .flatten()
 }
 
 pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Task<Option<WindowHandle<Workbench>>> {
@@ -246,7 +425,9 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Task<Option<W
                 }
             };
             if as_tab && let Some(parent) = parent {
-                add_as_tab(parent, handle, cx);
+                add_as_tab(parent, handle, true, cx);
+                cx.refresh_windows();
+                schedule_save(cx);
             }
             // A new window follows a full-screen one into its own space instead of floating over
             // it; a tab joins its window's space on its own.
@@ -308,18 +489,9 @@ pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -
 
 /// Makes `tab` a tab of `parent`'s group, right after it (`add_window_tab`), unless macOS
 /// already grouped it.
-fn add_as_tab(parent: WindowHandle<Workbench>, tab: WindowHandle<Workbench>, cx: &mut App) {
+fn add_as_tab(parent: WindowHandle<Workbench>, tab: WindowHandle<Workbench>, activate: bool, cx: &mut App) {
     #[cfg(target_os = "macos")]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let ns_view = |handle: WindowHandle<Workbench>, cx: &mut App| {
-            with_window(handle, cx, |window| match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
-                Ok(RawWindowHandle::AppKit(appkit)) => Some(appkit.ns_view.as_ptr() as usize),
-                _ => None,
-            })
-            .flatten()
-        };
         let (Some(parent_view), Some(tab_view)) = (ns_view(parent, cx), ns_view(tab, cx)) else { return };
         let grouped = with_window(tab, cx, |window| {
             window.tabbed_windows().is_some_and(|tabs| tabs.iter().any(|other| other.id == parent.window_id()))
@@ -330,16 +502,21 @@ fn add_as_tab(parent: WindowHandle<Workbench>, tab: WindowHandle<Workbench>, cx:
         }
         tab.update(cx, |_, window, cx| {
             if let Some(tabs) = window.tabbed_windows() {
+                if window.tab_bar_visible() {
+                    gpui::SystemWindowTabController::set_visible(cx, true);
+                }
                 gpui::SystemWindowTabController::remove_tab(cx, tab.window_id());
                 gpui::SystemWindowTabController::add_tab(cx, tab.window_id(), tabs);
             }
-            window.activate_window();
+            if activate {
+                window.activate_window();
+            }
         })
         .ok();
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (parent, tab, cx);
+        let _ = (parent, tab, activate, cx);
     }
 }
 
@@ -358,6 +535,38 @@ mod native_tabs {
                 return;
             }
             let _: () = msg_send![parent, addTabbedWindow: tab, ordered: 1isize];
+        }
+    }
+
+    /// Whether this view's window is its tab group's selected window.
+    pub(super) fn is_selected_tab(ns_view: usize) -> bool {
+        unsafe {
+            let view = ns_view as *mut AnyObject;
+            let window: *mut AnyObject = msg_send![view, window];
+            if window.is_null() {
+                return false;
+            }
+            let group: *mut AnyObject = msg_send![window, tabGroup];
+            if group.is_null() {
+                return false;
+            }
+            let selected: *mut AnyObject = msg_send![group, selectedWindow];
+            selected == window
+        }
+    }
+
+    /// Makes this view's window its tab group's selected tab.
+    pub(super) fn select_tab(ns_view: usize) {
+        unsafe {
+            let view = ns_view as *mut AnyObject;
+            let window: *mut AnyObject = msg_send![view, window];
+            if window.is_null() {
+                return;
+            }
+            let group: *mut AnyObject = msg_send![window, tabGroup];
+            if !group.is_null() {
+                let _: () = msg_send![group, setSelectedWindow: window];
+            }
         }
     }
 }
@@ -388,7 +597,63 @@ pub(crate) fn record_bounds(id: &str, window: &gpui::Window, cx: &mut App) {
     schedule_save(cx);
 }
 
-fn schedule_save(cx: &mut App) {
+/// Records which open windows sit in which native tab group, in left-to-right order.
+fn capture_tab_groups(cx: &mut App) {
+    if !cx.has_global::<PlatformState>() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let open: Vec<(WindowHandle<Workbench>, String)> =
+            cx.global::<PlatformState>().windows.iter().map(|open| (open.handle, open.id.clone())).collect();
+        // When the last window closes, `windows` is already empty while `set` keeps that window
+        // for the next launch; capturing now would erase its tab group before it is written.
+        if open.is_empty() {
+            return;
+        }
+        let by_id: HashMap<WindowId, (WindowHandle<Workbench>, String)> =
+            open.iter().map(|(handle, id)| (handle.window_id(), (*handle, id.clone()))).collect();
+        let mut visited = HashSet::new();
+        let mut groups = Vec::new();
+        for (handle, _) in open {
+            if visited.contains(&handle.window_id()) {
+                continue;
+            }
+            let tabs = with_window(handle, cx, |window| window.tabbed_windows()).flatten().unwrap_or_default();
+            let mut members = Vec::new();
+            for tab in tabs {
+                if let Some((tab_handle, saved_id)) = by_id.get(&tab.id) {
+                    members.push((tab.id, *tab_handle, saved_id.clone()));
+                    visited.insert(tab.id);
+                }
+            }
+            if members.len() <= 1 {
+                continue;
+            }
+            let mut active = members
+                .iter()
+                .find(|(_, handle, _)| ns_view(*handle, cx).is_some_and(native_tabs::is_selected_tab))
+                .map(|(_, _, id)| id.clone());
+            if active.is_none() {
+                active = members
+                    .iter()
+                    .find(|(_, handle, _)| with_window(*handle, cx, |window| window.is_window_active()) == Some(true))
+                    .map(|(_, _, id)| id.clone());
+            }
+            if active.is_none() && let Some(front) = workbench::front_window(cx) {
+                active = members.iter().find(|(id, _, _)| *id == front).map(|(_, _, id)| id.clone());
+            }
+            groups.push(TabGroupSnapshot { members: members.into_iter().map(|(_, _, id)| id).collect(), active });
+        }
+        cx.global_mut::<PlatformState>().set.set_tab_groups(&groups);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cx;
+    }
+}
+
+pub(crate) fn schedule_save(cx: &mut App) {
     if cx.try_global::<PlatformState>().is_none_or(|state| state.save_task.is_some()) {
         return;
     }
@@ -404,6 +669,7 @@ pub(crate) fn flush(cx: &mut App) {
     if !cx.has_global::<PlatformState>() {
         return;
     }
+    capture_tab_groups(cx);
     let state = cx.global_mut::<PlatformState>();
     state.save_task = None;
     if let Some(path) = path()
@@ -470,6 +736,72 @@ mod tests {
         assert_eq!(loaded, set);
         assert_eq!(loaded.to_restore()[1].bounds, Some(bounds(300.)));
         assert_eq!(load(&dir.path().join("missing.json")), WindowSet::default());
+    }
+
+    #[test]
+    fn tab_groups_round_trip_and_restore_in_tab_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut set = WindowSet::default();
+        set.ensure(MAIN_WINDOW);
+        let first = set.allocate();
+        let second = set.allocate();
+        let third = set.allocate();
+        assert_eq!((first.as_str(), second.as_str(), third.as_str()), ("window-1", "window-2", "window-3"));
+        set.set_tab_groups(&[
+            TabGroupSnapshot { members: vec![second.clone(), MAIN_WINDOW.into()], active: Some(MAIN_WINDOW.into()) },
+            TabGroupSnapshot { members: vec![first.clone(), third.clone()], active: Some(third.clone()) },
+        ]);
+        save(&path, &set).unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded, set);
+        let plan = loaded.restore_plan();
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["window-2", "main"]);
+        assert_eq!(plan[0].active_index, 1);
+        assert_eq!(plan[1].entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["window-1", "window-3"]);
+        assert_eq!(plan[1].active_index, 1);
+    }
+
+    #[test]
+    fn legacy_windows_json_without_tab_fields_deserializes_as_standalone() {
+        let set: WindowSet = serde_json::from_str(
+            r#"{
+                "windows": [
+                    { "id": "main" },
+                    { "id": "window-1" }
+                ],
+                "next": 1
+            }"#,
+        )
+        .unwrap();
+        assert!(set.windows.iter().all(|entry| entry.tab_group.is_none() && entry.tab_index.is_none() && !entry.active_tab));
+        let plan = set.restore_plan();
+        assert_eq!(plan.len(), 2);
+        assert!(plan.iter().all(|group| group.entries.len() == 1 && group.active_index == 0));
+        assert_eq!(plan[0].entries[0].id, "main");
+        assert_eq!(plan[1].entries[0].id, "window-1");
+    }
+
+    #[test]
+    fn closing_a_tab_compacts_remaining_group_and_dissolves_singleton() {
+        let mut set = WindowSet::default();
+        set.ensure(MAIN_WINDOW);
+        let second = set.allocate();
+        let third = set.allocate();
+        set.set_tab_groups(&[TabGroupSnapshot {
+            members: vec![MAIN_WINDOW.into(), second.clone(), third.clone()],
+            active: Some(third.clone()),
+        }]);
+        assert!(set.close(&second));
+        let main = set.windows.iter().find(|entry| entry.id == MAIN_WINDOW).unwrap();
+        let third_entry = set.windows.iter().find(|entry| entry.id == third).unwrap();
+        assert_eq!((main.tab_group, main.tab_index), (Some(1), Some(0)));
+        assert_eq!((third_entry.tab_group, third_entry.tab_index), (Some(1), Some(1)));
+        assert!(third_entry.active_tab);
+        assert!(set.close(&third));
+        let main = set.windows.iter().find(|entry| entry.id == MAIN_WINDOW).unwrap();
+        assert_eq!((main.tab_group, main.tab_index, main.active_tab), (None, None, false));
     }
 }
 

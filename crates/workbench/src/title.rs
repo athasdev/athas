@@ -19,6 +19,7 @@ impl Workbench {
         &self,
         sidebar_shown: bool,
         traffic_lights: bool,
+        show_new_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -132,6 +133,15 @@ impl Workbench {
                     }))
             }))
             .child(keep_press().flex().min_w_0().flex_shrink(1.).overflow_hidden().child(switcher))
+            .when(show_new_tab, |row| {
+                row.child(keep_press().flex_none().child(
+                    Button::icon("title-new-folder-tab", IconName::Plus)
+                        .size(ButtonSize::Medium)
+                        .variant(ui::ButtonVariant::Chrome)
+                        .tooltip(if platform == Platform::Mac { "Open Folder in New Tab" } else { "Open Folder" })
+                        .on_click(cx.listener(|this, _, _, cx| this.prompt_open_project_in_new_tab(cx))),
+                ))
+            })
             .child(
                 canvas(
                     move |bounds, _, _| leading_end.set(bounds_right(bounds)),
