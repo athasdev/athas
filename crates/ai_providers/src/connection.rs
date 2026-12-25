@@ -118,6 +118,13 @@ impl Connection {
         if model.is_empty() {
             return Err(ConnectError::NotConfigured(format!("Choose a {} model in Settings > AI.", provider.name)));
         }
+        if provider.id == catalog::LOCAL {
+            let engine = crate::local::running_engine().ok_or_else(|| {
+                ConnectError::NotConfigured("Athas's local engine is not running. Download a model in Integrations > Models, or pick it there again.".into())
+            })?;
+            let url = format!("{}/v1/chat/completions", engine.url);
+            return Ok(Self::with_credential(provider, model, url, Credential::ApiKey(engine.key)));
+        }
         let url = match provider.id {
             catalog::ATHAS => format!("{}{}", catalog::api_base(), provider.url),
             catalog::OLLAMA => format!("{}/v1/chat/completions", catalog::normalize_ollama_base_url(&settings.ollama_base_url)),

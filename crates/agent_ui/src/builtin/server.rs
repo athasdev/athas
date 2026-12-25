@@ -281,6 +281,7 @@ impl Agent {
                 catalog::ATHAS => true,
                 catalog::CUSTOM => !provider.custom_base_url.trim().is_empty(),
                 catalog::OLLAMA => false,
+                catalog::LOCAL => !ai_providers::local::downloaded_models().is_empty(),
                 // A proxy without a master key has no key to save.
                 catalog::LITELLM => secrets::api_key(self.secrets.as_ref(), candidate).is_some(),
                 _ => secrets::api_key(self.secrets.as_ref(), candidate).is_some(),
@@ -332,12 +333,13 @@ impl Agent {
             if !self.provider_usable(candidate, &provider) {
                 continue;
             }
-            let mut options: Vec<Value> = candidate
-                .models
-                .iter()
-                .map(|model| json!({ "value": format!("{}::{}", candidate.id, model.id), "name": model.name }))
-                .collect();
-            if selected && !provider.model_id.is_empty() && candidate.model(&provider.model_id).is_none() {
+            let mut options: Vec<Value> = if candidate.id == catalog::LOCAL {
+                // What is downloaded in Integrations > Models.
+                ai_providers::local::downloaded_models().into_iter().map(|(id, name)| json!({ "value": format!("{}::{id}", candidate.id), "name": name })).collect()
+            } else {
+                candidate.models.iter().map(|model| json!({ "value": format!("{}::{}", candidate.id, model.id), "name": model.name })).collect()
+            };
+            if selected && !provider.model_id.is_empty() && !options.iter().any(|option| option["value"] == current.as_str()) {
                 options.push(json!({ "value": current, "name": provider.model_id }));
             }
             if !options.is_empty() {
@@ -374,6 +376,10 @@ impl Agent {
             if let Some(info) = ai_providers::litellm::model_info(&provider.litellm_base_url, key.as_deref(), &connection.model).await {
                 connection = connection.with_meta(info.meta());
             }
+        }
+        // Athas's own engine runs a GGUF without an image projector: text only.
+        if connection.provider.id == ai_providers::catalog::LOCAL {
+            connection = connection.with_meta(ai_providers::ModelMeta { supports_images: Some(false), ..Default::default() });
         }
         let policy = ai_tools::context_policy(self.root.as_deref()).map_err(RpcError::internal)?;
         let accepts_images = connection.supports_images();

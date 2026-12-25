@@ -160,6 +160,11 @@ mod macos {
                         let _: () = msg_send![&*item, setEnabled: Bool::NO];
                         item
                     }
+                    MenuEntry::Meter(meter) => {
+                        let item = new_item(item_class, &format!("{}  {}", meter.label, meter.value), "")?;
+                        let _: () = msg_send![&*item, setEnabled: Bool::NO];
+                        item
+                    }
                     MenuEntry::Item(entry) => {
                         let shortcut = entry.shortcut.as_deref().and_then(key_equivalent);
                         let item = new_item(item_class, &entry.label, shortcut.as_ref().map_or("", |shortcut| shortcut.key.as_str()))?;

@@ -15,6 +15,7 @@ pub(crate) fn kind_icon(kind: ExtensionKind) -> IconName {
         ExtensionKind::Mcp => IconName::PlugsConnected,
         ExtensionKind::Skill => IconName::Lightbulb,
         ExtensionKind::Agent => IconName::TerminalWindow,
+        ExtensionKind::Model => IconName::Brain,
         ExtensionKind::Sandbox => IconName::Cube,
     }
 }
@@ -62,6 +63,9 @@ pub(crate) fn badge(label: &'static str, tone: Tone, _colors: &ThemeColors) -> i
 }
 
 pub(crate) fn version_label(entry: &CatalogEntry, status: &ExtensionStatus) -> String {
+    if entry.kind == ExtensionKind::Model {
+        return crate::local_models::family_label(entry);
+    }
     let mut label = entry.manifest.publisher.clone();
     let catalog = match entry.manifest.agents().next() {
         Some(agent) => agent.install_version(),
@@ -121,3 +125,52 @@ pub(crate) fn operation_label(operation: Operation) -> String {
 }
 
 pub(crate) use util::format::file_size as format_size;
+
+/// What a catalog card or row says it can do, or why it cannot: one control for every kind of
+/// integration, so Install, Installed, Update and Too large are the same shape in the same place.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CardAction {
+    Install,
+    Update,
+    Installed,
+    /// Installing, updating or removing, with what the label says.
+    Busy(String),
+    /// Present but needing a look: a failed install, a missing tool.
+    Attention(&'static str),
+    /// Cannot be installed here, and why in a word or two: Too large, Licence, Blocked.
+    Unavailable(&'static str),
+}
+
+/// The control for `action`: an outlined small button whose label, icon and tone say the state.
+/// `on_click` runs on Install and Update. The other states open the integration's page
+/// like a click on the card.
+pub(crate) fn card_action(
+    id: impl Into<gpui::SharedString>,
+    action: CardAction,
+    tooltip: Option<String>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    use ui::{Button, ButtonSize, ButtonTone, ButtonVariant};
+    let (label, icon, tone): (String, Option<IconName>, ButtonTone) = match &action {
+        CardAction::Install => ("Install".into(), Some(IconName::Download), ButtonTone::Default),
+        CardAction::Update => ("Update".into(), Some(IconName::Download), ButtonTone::Accent),
+        CardAction::Installed => ("Installed".into(), Some(IconName::Check), ButtonTone::Success),
+        CardAction::Busy(label) => (label.clone(), None, ButtonTone::Neutral),
+        CardAction::Attention(label) => ((*label).into(), Some(IconName::WarningCircle), ButtonTone::Warning),
+        CardAction::Unavailable(label) => ((*label).into(), Some(IconName::Xcircle), ButtonTone::Danger),
+    };
+    let id = id.into();
+    let mut button = Button::new(id.clone(), label).variant(ButtonVariant::Outline).size(ButtonSize::Small).tone(tone);
+    button = match (&action, icon) {
+        (CardAction::Busy(_), _) => button.leading(ui::Spinner::new(gpui::SharedString::from(format!("{id}-spinner"))).compact().into_any_element()).disabled(true),
+        (_, Some(icon)) => button.leading_icon(icon),
+        _ => button,
+    };
+    if let Some(tooltip) = tooltip {
+        button = button.tooltip(tooltip);
+    }
+    if !matches!(action, CardAction::Busy(_)) {
+        button = button.on_click(on_click);
+    }
+    button.into_any_element()
+}

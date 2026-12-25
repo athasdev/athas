@@ -80,12 +80,30 @@ pub(crate) fn render(
                     ),
             )
             .child(div().text_size(typography::text_base()).line_height(gpui::relative(1.5)).text_color(colors.muted_foreground).child(manifest.description.clone()))
-            .child(render_actions(entry, &status, colors, cx)),
+            .child(if kind == extensions::ExtensionKind::Model {
+                crate::local_models::render_actions(entry, colors, cx)
+            } else {
+                render_actions(entry, &status, colors, cx)
+            }),
     );
 
     let tool_statuses = extensions::get(cx).tool_statuses(&manifest.id);
     // `ExtensionDetailView`: Details first, then what it contributes.
-    let mut sections = vec![section("What’s included", render_contributions(entry, colors, cx), colors)];
+    let mut sections = if kind == extensions::ExtensionKind::Model {
+        vec![
+            section("Sizes", crate::local_models::render_sizes(entry, colors, cx), colors),
+            section_with_action("This Machine", crate::local_models::render_system(colors, cx), Some(
+                Button::new("models-recheck", "Check again")
+                    .leading_icon(IconName::ArrowClockwise)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Small)
+                    .on_click(|_: &ClickEvent, _, cx| extensions::local_models::refresh(cx))
+                    .into_any_element(),
+            ), colors),
+        ]
+    } else {
+        vec![section("What’s included", render_contributions(entry, colors, cx), colors)]
+    };
     if let Some(sandboxes) = render_running_sandboxes(view, entry, &status, colors, cx) {
         let provider = entry.manifest.sandbox_providers().next().map(|provider| provider.id.clone());
         let refresh = provider.map(|provider| {
@@ -132,7 +150,8 @@ pub(crate) fn render(
         .w_full()
         .when(!embedded, |this| this.max_w(px(800.)).mx_auto().px(metrics::space_2xl()).pt(metrics::space_xl()).pb(metrics::space::broad()))
         .child(header)
-        .children(status.error.clone().map(|error| render_error(&manifest.id, error, colors, cx)))
+        .children((kind == extensions::ExtensionKind::Model).then(|| crate::local_models::render_ollama_notice(colors, cx)).flatten())
+        .children(status.error.clone().filter(|_| kind != extensions::ExtensionKind::Model).map(|error| render_error(&manifest.id, error, colors, cx)))
         .children(
             tool_statuses
                 .as_ref()

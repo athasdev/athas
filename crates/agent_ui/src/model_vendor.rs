@@ -94,6 +94,7 @@ pub fn provider_icon(id: &str) -> IconName {
         "deepseek" => IconName::BrandDeepseek,
         "mistral" | "mistralai" => IconName::BrandMistral,
         "ollama" => IconName::BrandOllama,
+        "local" => IconName::Laptop,
         "openrouter" => IconName::BrandOpenrouter,
         "moonshot" | "moonshotai" | "kimi-cli" => IconName::BrandMoonshot,
         "qwen" | "alibaba" | "qwen-code" => IconName::BrandQwen,

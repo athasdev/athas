@@ -47,7 +47,9 @@ impl Global for GlobalRegistry {}
 /// then each installed agent, as (id, name).
 pub fn new_chat_agents(cx: &mut App) -> Vec<(String, String)> {
     let mut agents = Vec::new();
-    if crate::builtin::available_provider(cx).is_some() {
+    // Athas Agent on the local models is offered as Local, which the agent menu adds itself.
+    let on_local = cx.try_global::<settings::SettingsStore>().is_some_and(|_| crate::intelligence::task_provider(settings::get(cx), "agent").provider_id == ai_providers::catalog::LOCAL);
+    if !on_local && crate::builtin::available_provider(cx).is_some() {
         agents.push((crate::builtin::AGENT_ID.to_owned(), crate::builtin::NAME.to_owned()));
     }
     let registry = AgentRegistry::global(cx);

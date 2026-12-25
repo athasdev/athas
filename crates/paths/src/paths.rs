@@ -61,6 +61,12 @@ pub fn data_dir() -> Option<PathBuf> {
     system_data_dir().map(|dir| dir.join(APP_ID))
 }
 
+/// `<data dir>/<APP_ID>/local-models`: the built-in llama.cpp engine, the GGUF models it runs and
+/// `engine.json`, where the running engine says where it listens and with which key.
+pub fn local_models_dir() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("local-models"))
+}
+
 /// `<data dir>/com.code.athas`, the Tauri app's data, read on the first run.
 pub fn tauri_data_dir() -> Option<PathBuf> {
     system_data_dir().map(|dir| dir.join(TAURI_APP_ID))

@@ -260,7 +260,7 @@ pub struct SessionView {
     pub(crate) drawn_runs: RefCell<crate::selection::DrawnRuns>,
     /// Decoded thumbnails of the images sent with prompts, by their base64 data.
     pub(crate) thumbnails: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
-    pub(crate) usage_button: Option<Box<dyn Fn(&mut App) -> ui::Button>>,
+    pub(crate) usage_button: Option<Box<dyn Fn(&str, &mut App) -> ui::Button>>,
     pub(crate) open_menu: Option<OpenMenu>,
     /// The sandbox itself, made as soon as one is chosen. The session's, not the host's: it is
     /// started and filled before any agent exists, and handed to the host when one does.
@@ -1021,7 +1021,7 @@ impl SessionView {
         };
     }
 
-    pub fn set_usage_button(&mut self, render: impl Fn(&mut App) -> ui::Button + 'static) {
+    pub fn set_usage_button(&mut self, render: impl Fn(&str, &mut App) -> ui::Button + 'static) {
         self.usage_button = Some(Box::new(render));
     }
 
@@ -1396,12 +1396,36 @@ impl SessionView {
 
     pub(crate) fn agent_name(&self) -> String {
         if builtin::is_builtin(&self.info.agent) {
-            return builtin::NAME.to_string();
+            let local = self.transcript.config_options.iter().any(|option| option.id == "model" && option.current.starts_with("local::"));
+            return if local { "Local".to_string() } else { builtin::NAME.to_string() };
         }
         if crate::codex::is_codex(&self.info.agent) {
             return crate::codex::NAME.to_string();
         }
         acp::agents::display_name(&self.info.agent)
+    }
+
+    /// The downloaded model a built-in session runs, by its name and its family's mark ("Gemma
+    /// 3 1B" and Gemma's): what the chip and the session's tab show in place of the agent's.
+    /// Read from the model setting, which holds the pick before the agent has started too.
+    pub fn local_model_choice(&self) -> Option<(String, &'static str)> {
+        if !builtin::is_builtin(&self.info.agent) {
+            return None;
+        }
+        let current = &self.transcript.config_options.iter().find(|option| option.id == "model")?.current;
+        let id = current.strip_prefix("local::")?;
+        // Drawn every frame (the chip and every tab of the session), so the folder is read once
+        // per model rather than per frame.
+        thread_local!(static NAMES: std::cell::RefCell<std::collections::HashMap<String, Option<(String, &'static str)>>> = Default::default());
+        if let Some(found) = NAMES.with(|names| names.borrow().get(id).cloned()) {
+            return found;
+        }
+        let found = ai_providers::local::downloaded_models()
+            .into_iter()
+            .find(|(model, _)| model == id)
+            .map(|(_, name)| { let icon = extensions::local_models::brand_icon(&name, "").unwrap_or("icons/laptop.svg"); (name, icon) });
+        NAMES.with(|names| names.borrow_mut().insert(id.to_string(), found.clone()));
+        found
     }
 
     pub(crate) fn update_placeholder(&mut self, cx: &mut Context<Self>) {
@@ -1589,7 +1613,7 @@ impl SessionView {
         }
         if builtin::is_builtin(&self.info.agent) && cx.try_global::<settings::SettingsStore>().is_some() {
             let provider = builtin::session_provider(crate::intelligence::task_provider(settings::get(cx), "agent"), &self.transcript);
-            if provider.provider_id == "ollama" {
+            if provider.provider_id == "ollama" || provider.provider_id == ai_providers::catalog::LOCAL {
                 return false;
             }
         }

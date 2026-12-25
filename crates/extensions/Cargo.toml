@@ -32,6 +32,10 @@ sha2.workspace = true
 tar.workspace = true
 ureq = { workspace = true, features = ["rustls"] }
 tooling.workspace = true
+exec_path.workspace = true
+zip.workspace = true
+log.workspace = true
+sysinfo = { version = "0.31", default-features = false, features = ["system", "disk"] }
 
 tempfile.workspace = true
 

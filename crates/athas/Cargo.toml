@@ -11,6 +11,9 @@ winres = "0.1"
 [features]
 # `cargo build -p athas --features dev-bridge`: a development build `athas-cli dev …` can drive.
 dev-bridge = ["extensions/marketplace-preview", "platform/dev-bridge", "gpui_platform/test-support"]
+# `.notes/scripts/hot.sh`: views patch in place as their code changes (Dioxus Subsecond, through
+# `dx serve --hot-patch`). GPUI turns it on in debug builds only, so it never ships.
+hot-reload = ["gpui/hot-reload"]
 
 [dependencies]
 gpui.workspace = true

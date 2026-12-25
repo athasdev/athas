@@ -887,6 +887,7 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let draft_before = self.state.session_draft().is_some();
         let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
             Some(TabItem::File { path }) => Some(PathBuf::from(path)),
             _ => None,
@@ -915,8 +916,9 @@ impl Workbench {
         });
         // A window with no tabs has nothing to do with itself: the session ⌘N would have
         // started takes the place of the last tab to close, so closing everything lands on a
-        // new session rather than on an empty centre.
-        let emptied = front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
+        // new session rather than on an empty centre -- unless the tab that closed was that new
+        // session, which would only open again under the pointer.
+        let emptied = !draft_before && front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
         if emptied && self.state.session_draft().is_none() && self.onboarding.is_none() && self.tool_available(SidebarView::Agents, cx) {
             let project = self.state.active_project.clone();
             let weak = cx.weak_entity();
@@ -1672,13 +1674,6 @@ impl Workbench {
         // Cmd-W in a terminal closes that terminal (`terminal.close`), not the tab behind it.
         if self.focused_terminal(window, cx).is_some() {
             window.dispatch_action(Box::new(terminal_view::CloseTerminal), cx);
-            return;
-        }
-        if !self.state.bottom_focused && self.state.session_draft().is_some() {
-            if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.tabs.len().checked_sub(1)) {
-                self.update_state(cx, |state| state.activate_tab(index));
-                self.focus_front_tab(window, cx);
-            }
             return;
         }
         if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.active) {
@@ -3583,6 +3578,8 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
             // Toasts float over the editor and the chat: without a cursor of their own they
             // wear the I-beam of the text they cover.
             .cursor(gpui::CursorStyle::Arrow)
+            // A browser page under a toast would otherwise share its clicks.
+            .occlude()
             .on_hover(|hovered, window, cx| {
                 cx.set_global(notifications::ToastStackHover(*hovered));
                 window.refresh();

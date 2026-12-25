@@ -3607,6 +3607,687 @@
    "monochromeIcon": true
   },
   {
+   "path": "models/deepseek-r1",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.deepseek-r1",
+    "name": "deepseek-r1",
+    "displayName": "DeepSeek-R1",
+    "version": "1.0.0",
+    "description": "DeepSeek's reasoning models, distilled into sizes that run locally. They think step by step before answering. Runs on this machine.",
+    "publisher": "DeepSeek",
+    "categories": [
+     "AI"
+    ],
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-deepseek-r1"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "deepseek-r1:8b",
+       "name": "DeepSeek-R1 8B",
+       "parameters": "8B",
+       "quantization": "Q4_K_M",
+       "size": 5027785216,
+       "contextLength": 131072,
+       "capabilities": [
+        "thinking",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF",
+        "file": "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+        "sha256": "a86349a4180c4e6bb43f874c29c404fa2be3f90b15509bd6d86f697dba724ec1"
+       }
+      },
+      {
+       "id": "deepseek-r1:14b",
+       "name": "DeepSeek-R1 14B",
+       "parameters": "14B",
+       "quantization": "Q4_K_M",
+       "size": 8988110240,
+       "contextLength": 131072,
+       "capabilities": [
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF",
+        "file": "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf",
+        "sha256": "0b319bd0572f2730bfe11cc751defe82045fad5085b4e60591ac2cd2d9633181"
+       }
+      },
+      {
+       "id": "deepseek-r1:32b",
+       "name": "DeepSeek-R1 32B",
+       "parameters": "32B",
+       "quantization": "Q4_K_M",
+       "size": 19851335840,
+       "contextLength": 131072,
+       "capabilities": [
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "bartowski/DeepSeek-R1-Distill-Qwen-32B-GGUF",
+        "file": "DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf",
+        "sha256": "bed9b0f551f5b95bf9da5888a48f0f87c37ad6b72519c4cbd775f54ac0b9fc62"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.deepseek-r1.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/devstral",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.devstral",
+    "name": "devstral",
+    "displayName": "Devstral",
+    "version": "1.0.0",
+    "description": "Mistral's agentic coding model, trained to explore codebases, edit several files and call tools. Runs on this machine.",
+    "publisher": "Mistral AI",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-devstral"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "devstral:24b",
+       "name": "Devstral 24B",
+       "parameters": "24B",
+       "quantization": "Q4_K_M",
+       "size": 14333915904,
+       "contextLength": 131072,
+       "capabilities": [
+        "code",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "mistralai/Devstral-Small-2507_gguf",
+        "file": "Devstral-Small-2507-Q4_K_M.gguf",
+        "sha256": "1bcc2b1b7b7ea3168ba2dbe782432c464f2240598bd193930122c41b117c1796"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.devstral.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/gemma3",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.gemma3",
+    "name": "gemma3",
+    "displayName": "Gemma 3",
+    "version": "1.0.0",
+    "description": "Google's Gemma 3 models, built from Gemini research; the 4B and larger read images. Runs on this machine.",
+    "publisher": "Google",
+    "categories": [
+     "AI"
+    ],
+    "license": "Gemma Terms of Use",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-gemma3"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "gemma3:1b",
+       "name": "Gemma 3 1B",
+       "parameters": "1B",
+       "quantization": "Q4_K_M",
+       "size": 806058240,
+       "contextLength": 32768,
+       "capabilities": [],
+       "huggingFace": {
+        "repo": "ggml-org/gemma-3-1b-it-GGUF",
+        "file": "gemma-3-1b-it-Q4_K_M.gguf",
+        "sha256": "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135"
+       }
+      },
+      {
+       "id": "gemma3:4b",
+       "name": "Gemma 3 4B",
+       "parameters": "4B",
+       "quantization": "Q4_K_M",
+       "size": 2489757856,
+       "contextLength": 131072,
+       "capabilities": [
+        "vision"
+       ],
+       "huggingFace": {
+        "repo": "ggml-org/gemma-3-4b-it-GGUF",
+        "file": "gemma-3-4b-it-Q4_K_M.gguf",
+        "sha256": "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863"
+       }
+      },
+      {
+       "id": "gemma3:12b",
+       "name": "Gemma 3 12B",
+       "parameters": "12B",
+       "quantization": "Q4_K_M",
+       "size": 7300574976,
+       "contextLength": 131072,
+       "capabilities": [
+        "vision"
+       ],
+       "huggingFace": {
+        "repo": "ggml-org/gemma-3-12b-it-GGUF",
+        "file": "gemma-3-12b-it-Q4_K_M.gguf",
+        "sha256": "7bb69bff3f48a7b642355d64a90e481182a7794707b3133890646b1efa778ff5"
+       }
+      },
+      {
+       "id": "gemma3:27b",
+       "name": "Gemma 3 27B",
+       "parameters": "27B",
+       "quantization": "Q4_K_M",
+       "size": 16546404736,
+       "contextLength": 131072,
+       "capabilities": [
+        "vision"
+       ],
+       "huggingFace": {
+        "repo": "ggml-org/gemma-3-27b-it-GGUF",
+        "file": "gemma-3-27b-it-Q4_K_M.gguf",
+        "sha256": "edc9aff4d811a285b9157618130b08688b0768d94ee5355b02dc0cb713012e15"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.gemma3.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/gpt-oss",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.gpt-oss",
+    "name": "gpt-oss",
+    "displayName": "gpt-oss",
+    "version": "1.0.0",
+    "description": "OpenAI's open-weight reasoning models with tool use and adjustable reasoning effort. The 20B fits in 16 GB of memory. Runs on this machine.",
+    "publisher": "OpenAI",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-gpt-oss"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "gpt-oss:20b",
+       "name": "gpt-oss 20B",
+       "parameters": "21B (3.6B active)",
+       "quantization": "MXFP4",
+       "size": 12109566624,
+       "memory": 13500000000,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "ggml-org/gpt-oss-20b-GGUF",
+        "file": "gpt-oss-20b-MXFP4.gguf",
+        "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+       }
+      },
+      {
+       "id": "gpt-oss:120b",
+       "name": "gpt-oss 120B",
+       "parameters": "117B (5.1B active)",
+       "quantization": "MXFP4",
+       "size": 63387346208,
+       "memory": 70000000000,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "ggml-org/gpt-oss-120b-GGUF",
+        "file": "gpt-oss-120b-MXFP4.gguf",
+        "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.gpt-oss.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/llama",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.llama",
+    "name": "llama",
+    "displayName": "Llama",
+    "version": "1.0.0",
+    "description": "Meta's Llama models, from the small 3B to the 70B that rivals much larger ones. Runs on this machine.",
+    "publisher": "Meta",
+    "categories": [
+     "AI"
+    ],
+    "license": "Llama Community License",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-llama"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "llama3.2:3b",
+       "name": "Llama 3.2 3B",
+       "parameters": "3B",
+       "quantization": "Q4_K_M",
+       "size": 2019377696,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+        "sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff"
+       }
+      },
+      {
+       "id": "llama3.1:8b",
+       "name": "Llama 3.1 8B",
+       "parameters": "8B",
+       "quantization": "Q4_K_M",
+       "size": 4920739232,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+        "file": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+        "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+       }
+      },
+      {
+       "id": "llama3.3:70b",
+       "name": "Llama 3.3 70B",
+       "parameters": "70B",
+       "quantization": "Q4_K_M",
+       "size": 42520398816,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "bartowski/Llama-3.3-70B-Instruct-GGUF",
+        "file": "Llama-3.3-70B-Instruct-Q4_K_M.gguf",
+        "sha256": "32df3baccb556f9840059b2528b2dee4d3d516b24afdfb9d0c56ff5f63e3a664"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.llama.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/mistral-small",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.mistral-small",
+    "name": "mistral-small",
+    "displayName": "Mistral Small",
+    "version": "1.0.0",
+    "description": "Mistral Small 3.2: a 24B general model that reads images, follows instructions closely and calls tools. Runs on this machine.",
+    "publisher": "Mistral AI",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-mistral-small"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "mistral-small3.2:24b",
+       "name": "Mistral Small 3.2 24B",
+       "parameters": "24B",
+       "quantization": "Q4_K_M",
+       "size": 14333922848,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools",
+        "vision"
+       ],
+       "huggingFace": {
+        "repo": "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
+        "file": "Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf",
+        "sha256": "a3cc56310807ed0d145eaf9f018ccda9ae7ad8edb41ec870aa2454b0d4700b3c"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.mistral-small.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/phi4",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.phi4",
+    "name": "phi4",
+    "displayName": "Phi-4",
+    "version": "1.0.0",
+    "description": "Microsoft's small models trained on carefully picked data, strong at reasoning and maths for their size. Runs on this machine.",
+    "publisher": "Microsoft",
+    "categories": [
+     "AI"
+    ],
+    "license": "MIT",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-phi4"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "phi4-mini:3.8b",
+       "name": "Phi-4 mini 3.8B",
+       "parameters": "3.8B",
+       "quantization": "Q4_K_M",
+       "size": 2491874272,
+       "contextLength": 131072,
+       "capabilities": [
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "unsloth/Phi-4-mini-instruct-GGUF",
+        "file": "Phi-4-mini-instruct-Q4_K_M.gguf",
+        "sha256": "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+       }
+      },
+      {
+       "id": "phi4:14b",
+       "name": "Phi-4 14B",
+       "parameters": "14B",
+       "quantization": "Q4_K_M",
+       "size": 8890306112,
+       "contextLength": 16384,
+       "capabilities": [],
+       "huggingFace": {
+        "repo": "unsloth/phi-4-GGUF",
+        "file": "phi-4-Q4_K_M.gguf",
+        "sha256": "01e1f25b3e6931054c6c2227b06f4969828434eebc299e8e171f55dab6814485"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.phi4.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/qwen2-5-coder",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.qwen2-5-coder",
+    "name": "qwen2-5-coder",
+    "displayName": "Qwen2.5 Coder",
+    "version": "1.0.0",
+    "description": "Code-specialised Qwen models from 1.5B to 32B, good at completion, edits and explaining code. Runs on this machine.",
+    "publisher": "Qwen",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen2-5-coder"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "qwen2.5-coder:1.5b",
+       "name": "Qwen2.5 Coder 1.5B",
+       "parameters": "1.5B",
+       "quantization": "Q4_K_M",
+       "size": 1117320768,
+       "contextLength": 32768,
+       "capabilities": [
+        "code"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+        "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+        "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046"
+       }
+      },
+      {
+       "id": "qwen2.5-coder:7b",
+       "name": "Qwen2.5 Coder 7B",
+       "parameters": "7B",
+       "quantization": "Q4_K_M",
+       "size": 4683073536,
+       "contextLength": 32768,
+       "capabilities": [
+        "code",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+        "file": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+        "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c"
+       }
+      },
+      {
+       "id": "qwen2.5-coder:14b",
+       "name": "Qwen2.5 Coder 14B",
+       "parameters": "14B",
+       "quantization": "Q4_K_M",
+       "size": 8988110272,
+       "contextLength": 32768,
+       "capabilities": [
+        "code",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
+        "file": "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
+        "sha256": "c1e659736d89ac1065fb495330fb824d94001974a4bfa78e7270e43476a8d940"
+       }
+      },
+      {
+       "id": "qwen2.5-coder:32b",
+       "name": "Qwen2.5 Coder 32B",
+       "parameters": "32B",
+       "quantization": "Q4_K_M",
+       "size": 19851335872,
+       "contextLength": 32768,
+       "capabilities": [
+        "code",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF",
+        "file": "qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+        "sha256": "4d64b316b5e6319d9613e0d97935d9ebd631fc7e334da400d00085eca749d085"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.qwen2-5-coder.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/qwen3",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.qwen3",
+    "name": "qwen3",
+    "displayName": "Qwen3",
+    "version": "1.0.0",
+    "description": "General Qwen3 models that switch between quick answers and step-by-step thinking, with tool calling. Runs on this machine.",
+    "publisher": "Qwen",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen3"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "qwen3:4b",
+       "name": "Qwen3 4B",
+       "parameters": "4B",
+       "quantization": "Q4_K_M",
+       "size": 2497280256,
+       "contextLength": 40960,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen3-4B-GGUF",
+        "file": "Qwen3-4B-Q4_K_M.gguf",
+        "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+       }
+      },
+      {
+       "id": "qwen3:8b",
+       "name": "Qwen3 8B",
+       "parameters": "8B",
+       "quantization": "Q4_K_M",
+       "size": 5027783488,
+       "contextLength": 40960,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen3-8B-GGUF",
+        "file": "Qwen3-8B-Q4_K_M.gguf",
+        "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
+       }
+      },
+      {
+       "id": "qwen3:14b",
+       "name": "Qwen3 14B",
+       "parameters": "14B",
+       "quantization": "Q4_K_M",
+       "size": 9001752960,
+       "contextLength": 40960,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen3-14B-GGUF",
+        "file": "Qwen3-14B-Q4_K_M.gguf",
+        "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"
+       }
+      },
+      {
+       "id": "qwen3:32b",
+       "name": "Qwen3 32B",
+       "parameters": "32B",
+       "quantization": "Q4_K_M",
+       "size": 19762149024,
+       "contextLength": 40960,
+       "capabilities": [
+        "tools",
+        "thinking"
+       ],
+       "huggingFace": {
+        "repo": "Qwen/Qwen3-32B-GGUF",
+        "file": "Qwen3-32B-Q4_K_M.gguf",
+        "sha256": "efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.qwen3.svg",
+   "monochromeIcon": true
+  },
+  {
+   "path": "models/qwen3-coder",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.model.qwen3-coder",
+    "name": "qwen3-coder",
+    "displayName": "Qwen3 Coder",
+    "version": "1.0.0",
+    "description": "Qwen's agentic coding model: a 30B mixture of experts that reads like a large model and runs like a 3B one. Strong at tool calls and long repositories. Runs on this machine.",
+    "publisher": "Qwen",
+    "categories": [
+     "AI"
+    ],
+    "license": "Apache-2.0",
+    "repository": {
+     "type": "git",
+     "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-qwen3-coder"
+    },
+    "icon": "icon.svg",
+    "contributes": {
+     "localModels": [
+      {
+       "id": "qwen3-coder:30b",
+       "name": "Qwen3 Coder 30B",
+       "parameters": "30B (3B active)",
+       "quantization": "Q4_K_M",
+       "size": 18556689568,
+       "contextLength": 262144,
+       "capabilities": [
+        "code",
+        "tools"
+       ],
+       "huggingFace": {
+        "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+        "file": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+        "sha256": "fadc3e5f8d42bf7e894a785b05082e47daee4df26680389817e2093056f088ad"
+       }
+      }
+     ]
+    }
+   },
+   "icon": "extensions/icons/athas.model.qwen3-coder.svg",
+   "monochromeIcon": true
+  },
+  {
    "path": "night-owl-theme",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
