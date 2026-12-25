@@ -8,6 +8,7 @@ mod diagnostics;
 mod document_symbols;
 mod edit;
 mod manager;
+mod pyright;
 mod registry;
 mod rpc;
 mod server;
