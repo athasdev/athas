@@ -458,11 +458,11 @@ impl SessionView {
         };
         let content = match entry {
             Entry::User(message) => self.render_user_message(index, message, cx),
-            Entry::Agent(message) if run.is_none() => self.render_agent_message(index, &message.text, window, cx),
+            Entry::Agent(message) => self.render_agent_message(index, &message.text, window, cx),
             // A step that starts a subagent is drawn on its own, not behind a run's summary:
             // "Worked for 2s" is how another agent starting went unnoticed.
             Entry::ToolCall(call) if run.is_none() => self.render_tool_call(index, call, false, window, cx),
-            Entry::Agent(_) | Entry::Thought(_) | Entry::ToolCall(_) => {
+            Entry::Thought(_) | Entry::ToolCall(_) => {
                 match run {
                     // A group: its summary, and while open all its steps in one box that shows
                     // about eight rows and scrolls the rest. It follows the newest step while the
@@ -477,13 +477,6 @@ impl SessionView {
                             .flatten()
                             .filter_map(|step| match self.transcript.entries.get(step) {
                                 Some(Entry::ToolCall(call)) => Some(self.render_tool_call(step, call, false, window, cx)),
-                                Some(Entry::Agent(message)) => {
-                                    let blocks = self.markdown(step, crate::follow_ups::visible(&message.text));
-                                    let sel = self.selecting(cx);
-                                    Some(div().flex().flex_col().min_w_0().line_height(px(20.))
-                                        .children(render_blocks(&blocks, &SpanPath::entry(step).child(0), &sel, cx))
-                                        .into_any_element())
-                                }
                                 Some(Entry::Thought(thought)) => Some(self.render_thought(step, &thought.text, window, cx)),
                                 _ => None,
                             })

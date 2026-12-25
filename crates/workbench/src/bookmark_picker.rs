@@ -148,7 +148,7 @@ impl PickerDelegate for BookmarkPickerDelegate {
     }
 
     fn empty_message(&self) -> SharedString {
-        if self.all.is_empty() { "No bookmarks yet. Toggle one with Ctrl+Alt+K, or bookmark a file from the file tree.".into() } else { "No bookmarks match".into() }
+        if self.all.is_empty() { "No bookmarks yet. Toggle a bookmark in the editor or bookmark a file from the file tree.".into() } else { "No bookmarks match".into() }
     }
 }
 
