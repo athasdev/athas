@@ -62,11 +62,50 @@ pub fn is_local_provider(settings: &ProviderSettings) -> bool {
             let base = catalog::normalize_ollama_base_url(&settings.ollama_base_url);
             !is_ollama_cloud_url(&base) && is_local_endpoint_url(&base)
         }
+        catalog::LOCAL => true,
         catalog::CUSTOM => is_local_endpoint_url(&settings.custom_base_url),
         // A LiteLLM proxy forwards to the providers behind it, so even one on this machine may
         // send code out; it never counts as local.
         _ => false,
     }
+}
+
+/// Where Athas's own llama.cpp engine listens, and the key it takes, from the `engine.json` it
+/// writes while it runs.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct RunningEngine {
+    pub url: String,
+    pub key: String,
+}
+
+pub fn running_engine() -> Option<RunningEngine> {
+    let path = paths::local_models_dir()?.join("engine.json");
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The models downloaded for Athas's engine, as (model id, name): each `<id>.gguf` in its models
+/// folder, named by the `models.json` the downloads keep. Sorted by name.
+pub fn downloaded_models() -> Vec<(String, String)> {
+    let Some(dir) = paths::local_models_dir().map(|dir| dir.join("models")) else { return Vec::new() };
+    let names: std::collections::HashMap<String, String> = std::fs::read(dir.join("models.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|record| Some((record["id"].as_str()?.to_string(), record["name"].as_str()?.to_string())))
+        .collect();
+    let mut models: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_str()?.strip_suffix(".gguf")?.to_string();
+            let name = names.get(&id).cloned().unwrap_or_else(|| id.clone());
+            Some((id, name))
+        })
+        .collect();
+    models.sort_by_key(|(_, name)| name.to_lowercase());
+    models
 }
 
 #[cfg(test)]

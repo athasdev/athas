@@ -237,6 +237,27 @@
   "icon": "Megaphone"
  },
  {
+  "id": "bookmarks.next",
+  "title": "Next Bookmark",
+  "category": "Navigation",
+  "description": "Go to the next bookmark, in this file and then the next",
+  "icon": "Bookmark"
+ },
+ {
+  "id": "bookmarks.previous",
+  "title": "Previous Bookmark",
+  "category": "Navigation",
+  "description": "Go to the previous bookmark, in this file and then the one before",
+  "icon": "Bookmark"
+ },
+ {
+  "id": "bookmarks.show",
+  "title": "Show Bookmarks",
+  "category": "Navigation",
+  "description": "List every bookmark: lines, functions, classes and files",
+  "icon": "Bookmark"
+ },
+ {
   "id": "browser.back",
   "title": "Go Back",
   "category": "Browser",
@@ -359,6 +380,20 @@
   "category": "Agent",
   "description": "Start a new agent chat with the selected code attached",
   "icon": "Sparkle"
+ },
+ {
+  "id": "editor.bookmarkEnclosingSymbol",
+  "title": "Bookmark Function or Class",
+  "category": "Navigation",
+  "description": "Bookmark the function or class the caret is in, and follow it as the code moves",
+  "icon": "Bookmark"
+ },
+ {
+  "id": "editor.clearBookmarks",
+  "title": "Clear Bookmarks in File",
+  "category": "Navigation",
+  "description": "Remove this file's line and function bookmarks",
+  "icon": null
  },
  {
   "id": "editor.copy",
@@ -647,6 +682,13 @@
   "title": "Shrink Selection",
   "category": "Selection",
   "icon": null
+ },
+ {
+  "id": "editor.toggleBookmark",
+  "title": "Toggle Bookmark",
+  "category": "Navigation",
+  "description": "Bookmark the caret's line, or the function or class named on it",
+  "icon": "Bookmark"
  },
  {
   "id": "editor.toggleComment",

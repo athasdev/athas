@@ -42,12 +42,8 @@ pub struct PullRequest {
    #[specta(type = String)]
    #[serde(default, deserialize_with = "deserialize_string_or_default")]
    pub base_ref: String,
-   #[specta(type = i64)]
-   #[serde(default, deserialize_with = "deserialize_i64_or_default")]
-   pub additions: i64,
-   #[specta(type = i64)]
-   #[serde(default, deserialize_with = "deserialize_i64_or_default")]
-   pub deletions: i64,
+   pub additions: Option<i64>,
+   pub deletions: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]

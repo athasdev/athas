@@ -5,8 +5,10 @@
 #![recursion_limit = "256"]
 
 mod diagnostics;
+mod document_symbols;
 mod edit;
 mod manager;
+mod pyright;
 mod registry;
 mod rpc;
 mod server;
@@ -23,6 +25,7 @@ mod tests;
 use std::path::PathBuf;
 
 pub use diagnostics::{Counts, Diagnostic, DiagnosticsStore, Severity};
+pub use document_symbols::{Symbol, symbol_at_line, symbols_from_response};
 pub use edit::{FileOperation, apply_on_disk, operations as workspace_edit_operations};
 pub use lsp_types as lsp;
 pub use manager::{Document, Launcher, OpenError, ProcessLauncher, ServerKey, ServerManager};

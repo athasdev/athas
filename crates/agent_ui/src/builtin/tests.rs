@@ -72,7 +72,8 @@ fn run_with(project: &std::path::Path, server: &MockServer, prompt: &str, answer
         user_rules: String::new(),
         mcp_servers: Vec::new(),
         history: Vec::new(),
-        secrets: Arc::new(MemorySecrets::default()),
+        // run_agent requires a second available model even when the child uses test-model.
+        secrets: Arc::new(MemorySecrets::with(&[(&ai_providers::secrets::provider_key_account("anthropic"), "test-only")])),
         sleep: thread_sleep(),
         on_write: None,
         unsaved,

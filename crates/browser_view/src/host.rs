@@ -78,6 +78,8 @@ pub struct Host {
     pub painted_frame: Option<u64>,
     /// The page has keyboard focus inside the window.
     pub native_focused: bool,
+    /// The part of the window the slot showed the page in last.
+    pub painted_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub events: UnboundedSender<NativeEvent>,
 }
 
@@ -96,6 +98,7 @@ impl Host {
             applied: None,
             painted_frame: None,
             native_focused: false,
+            painted_bounds: None,
             events,
         }))
     }
@@ -112,6 +115,17 @@ impl Host {
                 let _ = self.events.unbounded_send(NativeEvent::Failed(error));
             }
         }
+    }
+
+    /// The page as GPUI composites it, on platforms where GPUI does.
+    pub fn composited(&self) -> Option<gpui::NativeView> {
+        self.native.as_ref().and_then(NativeWebView::composited)
+    }
+
+    /// Whether the composited page has keyboard focus.
+    pub fn composited_focused(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
+        use gpui::Focusable as _;
+        self.composited().is_some_and(|view| view.focus_handle(cx).is_focused(window))
     }
 
     pub fn is_shown(&self) -> bool {

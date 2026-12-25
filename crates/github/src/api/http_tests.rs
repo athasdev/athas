@@ -330,7 +330,8 @@ fn lists_pull_requests_by_filter() {
       (all[0].head_ref.as_str(), all[0].base_ref.as_str()),
       ("feature", "main")
    );
-   assert_eq!((all[0].additions, all[0].deletions), (10, 2));
+   assert_eq!((all[0].additions, all[0].deletions), (Some(10), Some(2)));
+   assert_eq!((all[2].additions, all[2].deletions), (None, None));
    assert_eq!(all[2].author.login, "unknown");
    assert_eq!(all[2].title, "");
 
@@ -819,6 +820,15 @@ fn creates_pull_requests_and_applies_labels_afterwards() {
       mock.request("PATCH", "/repos/octo/app/issues/12").json(),
       json!({ "labels": ["bug"], "assignees": ["octocat"] })
    );
+}
+
+#[test]
+fn loads_line_counts_without_reviews_or_commits() {
+   let mock = MockGitHub::start();
+   mock.json("GET", "/repos/octo/app/pulls/897", json!({"number":897,"additions":1759,"deletions":88}))
+      .json("GET", "/repos/octo/app/pulls/898", json!({"number":898}));
+   assert_eq!(github_get_pr_changes(REPO.into(), 897, token()).unwrap(), (1759, 88));
+   assert!(github_get_pr_changes(REPO.into(), 898, token()).is_err());
 }
 
 #[test]

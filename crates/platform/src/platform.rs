@@ -163,8 +163,8 @@ impl Primary {
     }
 
     /// Opens the windows open at the last quit, then starts handling requests, saving where
-    /// windows sit, and checking for updates. Returns false when no window could open.
-    pub fn start(self, cx: &mut App) -> bool {
+    /// windows sit, and checking for updates. Resolves to false when no window could open.
+    pub fn start(self, cx: &mut App) -> Task<bool> {
         let set = windows::path().map(|path| windows::load(&path)).unwrap_or_default();
         cx.set_global(PlatformState {
             windows: Vec::new(),
@@ -175,13 +175,21 @@ impl Primary {
             focus: None,
         });
         workbench::set_window_opener(cx, |request, cx| {
-            windows::open_new(request, cx);
+            windows::open_new(request, cx).detach();
         });
         workbench::set_detached_opener(cx, windows::open_detached);
         cx.observe_global::<gpui::SystemWindowTabController>(windows::schedule_save).detach();
-        if !windows::restore_all(cx) {
-            return false;
-        }
+        let restoring = windows::restore_all(cx);
+        cx.spawn(async move |cx| {
+            if !restoring.await {
+                return false;
+            }
+            cx.update(|cx| self.listen(cx));
+            true
+        })
+    }
+
+    fn listen(self, cx: &mut App) {
         cx.on_window_closed(|cx, window| {
             windows::closed(window, cx);
             dispatch::check_waits(cx);
@@ -214,7 +222,6 @@ impl Primary {
         #[cfg(feature = "dev-bridge")]
         dev_bridge::start(cx);
         updater::start_background_checks(cx);
-        true
     }
 }
 

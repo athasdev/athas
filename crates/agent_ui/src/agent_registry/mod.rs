@@ -14,6 +14,8 @@ pub mod binary;
 mod external;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod process;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod native;
 mod store;
 
 /// The web build installs no agents on this machine.
@@ -137,6 +139,10 @@ impl CatalogAgent {
         }
         if let Some(reason) = &self.unavailable {
             return Some(reason.clone());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if native::provider(&self.id).is_some() {
+            return manifest_platform().is_none().then(|| "No native build for this platform".into());
         }
         let Some(spec) = &self.install else { return Some("No installer for this platform".into()) };
         tools.missing_for(&spec.runtime).map(|missing| format!("{missing} to install"))
@@ -428,6 +434,9 @@ impl Installs {
     fn resolve_state(installs: Option<&Self>, agent: &CatalogAgent, search_path: &[PathBuf], latest: Option<&str>) -> InstallState {
         // Native agents can share an id with a retired adapter still on disk.
         if let Some(native) = extensions::catalog::NATIVE_AGENTS.iter().find(|native| native.id == agent.id) {
+            #[cfg(not(target_family = "wasm"))]
+            return native::state(installs, native, search_path);
+            #[cfg(target_family = "wasm")]
             return crate::acp::agents::find_on_path(native.binary, search_path)
                 .map_or(InstallState::NotInstalled, InstallState::External);
         }
@@ -662,6 +671,11 @@ impl Installs {
     }
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(provider) = native::provider(id) {
+            let _guard = self.lock(id)?;
+            return native::uninstall(self, provider).map_err(|error| format!("{error:#}"));
+        }
         if !is_valid_agent_id(id) {
             return Err(format!("{id:?} is not a valid agent id"));
         }

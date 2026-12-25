@@ -20,6 +20,7 @@ settings.workspace = true
 workbench_api.workspace = true
 lsp_client.workspace = true
 dap.workspace = true
+bookmarks.workspace = true
 keymap.workspace = true
 notifications.workspace = true
 extensions.workspace = true
@@ -34,8 +35,10 @@ unicode-segmentation.workspace = true
 tooling.workspace = true
 # Athas's checked writes: through symlinks, keeping a BOM and refusing read-only files.
 project.workspace = true
-# The same libgit2 build the git tools use: the gutter's change markers and inline blame.
+# The same libgit2 build the git tools use: the gutter's change markers.
 git2.workspace = true
+# Inline blame, cached per file and HEAD.
+version_control.workspace = true
 # Web images in the markdown preview.
 reqwest = { workspace = true, features = ["blocking"] }
 # Grammars are C; this tree-sitter does not build them for wasm32-unknown-unknown.

@@ -11,6 +11,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 pub enum Block {
     Heading { level: u8, text: Inline },
     Paragraph(Inline),
+    Image { src: String, alt: String },
     Code { language: Option<String>, code: String },
     List { start: Option<u64>, items: Vec<ListItem> },
     Quote(Vec<Block>),
@@ -192,10 +193,13 @@ pub fn parse(markdown: &str) -> Vec<Block> {
         }
     }
 
-    for event in Parser::new_ext(markdown, options) {
+    let mut events = Parser::new_ext(markdown, options);
+    let mut in_heading = false;
+    while let Some(event) = events.next() {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph | Tag::Heading { .. } => {
+                    in_heading = matches!(tag, Tag::Heading { .. });
                     flush_inline(&mut stack, &mut inline);
                     inline = Some(Inline::default());
                 }
@@ -222,6 +226,36 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 Tag::Emphasis => style.italic = true,
                 Tag::Strong => style.bold = true,
                 Tag::Strikethrough => style.strikethrough = true,
+                Tag::Image { dest_url, .. } => {
+                    let mut alt = String::new();
+                    let mut depth = 1;
+                    for part in events.by_ref() {
+                        match part {
+                            Event::Start(Tag::Image { .. }) => depth += 1,
+                            Event::End(TagEnd::Image) => {
+                                depth -= 1;
+                                if depth == 0 { break; }
+                            }
+                            Event::Text(text) | Event::Code(text) => alt.push_str(&text),
+                            Event::SoftBreak | Event::HardBreak => alt.push(' '),
+                            _ => {}
+                        }
+                    }
+                    // Agent output must not silently fetch arbitrary URLs or local files.
+                    let preview = ["https://raw.githubusercontent.com/", "https://user-images.githubusercontent.com/",
+                        "https://private-user-images.githubusercontent.com/", "https://github.com/user-attachments/assets/"]
+                        .iter().any(|prefix| dest_url.starts_with(*prefix));
+                    if preview && table.is_none() && !in_heading && style.link.is_none() {
+                        flush_inline(&mut stack, &mut inline);
+                        push_block(&mut stack, Block::Image { src: dest_url.to_string(), alt });
+                    } else {
+                        let mut label = style.clone();
+                        if label.link.is_none() && dest_url.starts_with("https://") {
+                            label.link = Some(dest_url.to_string());
+                        }
+                        inline.get_or_insert_with(Inline::default).push(if alt.is_empty() { "Image" } else { &alt }, &label);
+                    }
+                }
                 Tag::Link { dest_url, .. } => {
                     style.link = Some(dest_url.to_string());
                     link_start = Some(inline.as_ref().map_or(0, |inline| inline.text.len()));
@@ -231,6 +265,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
             Event::End(tag) => match tag {
                 TagEnd::Paragraph => flush_inline(&mut stack, &mut inline),
                 TagEnd::Heading(level) => {
+                    in_heading = false;
                     if let Some(text) = inline.take() {
                         push_block(&mut stack, Block::Heading { level: heading_level(level), text });
                     }
@@ -390,6 +425,22 @@ mod tests {
 
     fn paragraph(text: &str) -> Block {
         Block::Paragraph(Inline::plain(text))
+    }
+
+    #[test]
+    fn keeps_github_screenshots_between_paragraphs() {
+        let src = "https://raw.githubusercontent.com/owner/repo/main/sidebar.png";
+        let blocks = parse(&format!("Before\n\n![New **sidebar**]({src})\n\nAfter"));
+        assert_eq!(blocks, vec![paragraph("Before"), Block::Image { src: src.into(), alt: "New sidebar".into() }, paragraph("After")]);
+    }
+
+    #[test]
+    fn untrusted_images_do_not_trigger_fetches() {
+        assert_eq!(parse("![local](file:///tmp/test.png)"), vec![paragraph("local")]);
+        let url = "https://raw.githubusercontent.com.example.org/img.png";
+        let blocks = parse(&format!("![remote]({url})"));
+        let [Block::Paragraph(text)] = blocks.as_slice() else { panic!("{blocks:?}") };
+        assert_eq!(text.spans[0].style.link.as_deref(), Some(url));
     }
 
     #[test]

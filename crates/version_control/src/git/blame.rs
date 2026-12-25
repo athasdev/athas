@@ -1,4 +1,4 @@
-use crate::git::{GitBlame, GitBlameCommit, GitBlameHunk};
+use crate::git::{GitBlame, GitBlameCommit, GitBlameHunk, RepositoryHost};
 use git2::{BlameOptions, Commit, DiffOptions, Oid, Patch, Repository};
 use std::{
    collections::{HashMap, VecDeque},
@@ -22,6 +22,7 @@ struct CommitAuthor {
    name: String,
    email: String,
    time: i64,
+   offset_minutes: i32,
 }
 
 impl Default for CommitAuthor {
@@ -30,6 +31,7 @@ impl Default for CommitAuthor {
          name: "Unknown".to_string(),
          email: String::new(),
          time: 0,
+         offset_minutes: 0,
       }
    }
 }
@@ -45,11 +47,12 @@ fn parse_author_header(header: &[u8]) -> CommitAuthor {
 
    let name = header[..email_start].trim();
    let email = header[email_start + 1..email_end].trim();
-   let time = header[email_end + 1..]
-      .split_whitespace()
+   let mut when = header[email_end + 1..].split_whitespace();
+   let time = when
       .next()
       .and_then(|value| value.parse().ok())
       .unwrap_or(0);
+   let offset_minutes = when.next().and_then(parse_time_zone).unwrap_or(0);
 
    CommitAuthor {
       name: if name.is_empty() {
@@ -59,7 +62,14 @@ fn parse_author_header(header: &[u8]) -> CommitAuthor {
       },
       email: email.to_string(),
       time,
+      offset_minutes,
    }
+}
+
+/// `+0530` as minutes from UTC.
+fn parse_time_zone(zone: &str) -> Option<i32> {
+   let value: i32 = zone.parse().ok()?;
+   Some(value / 100 * 60 + value % 100)
 }
 
 fn get_commit_author(commit: &Commit<'_>) -> CommitAuthor {
@@ -217,6 +227,12 @@ fn committed_blame(
    repo: &Repository,
    file_path: &str,
 ) -> Result<(Arc<CommittedBlame>, Oid), String> {
+   // Callers on Windows write either separator; the cache and git take one.
+   let file_path = &if cfg!(windows) {
+      file_path.replace('\\', "/")
+   } else {
+      file_path.to_string()
+   };
    let blame_error =
       |e: git2::Error| format!("Failed to get blame for file '{}': {}", file_path, e);
    let head = repo
@@ -230,7 +246,7 @@ fn committed_blame(
       .id();
    let key = BlameCacheKey {
       repo_dir: repo.path().to_path_buf(),
-      file_path: file_path.to_string(),
+      file_path: file_path.clone(),
       head: head.id(),
       blob,
    };
@@ -340,23 +356,86 @@ fn prewarm_blame(cache: &BlameCache, root_path: &str, file_paths: &[String]) {
    }
 }
 
-fn load_committed_blame(
+/// A run of lines one commit last changed: the commit, the first line (from 1) and the length.
+type BlamedRun = (Oid, usize, usize);
+
+/// Blames with the git command line. libgit2 searches a commit for renames whenever the commit
+/// touched the file, which takes seconds for a commit that changes thousands of files.
+fn blame_with_git(repo: &Repository, file_path: &str, head: Oid) -> anyhow::Result<Vec<BlamedRun>> {
+   let root = repo.workdir().unwrap_or_else(|| repo.path());
+   // A textconv driver would number the lines of its own output, not of the committed text.
+   let output = RepositoryHost::detect(&root.to_string_lossy())
+      .git()
+      .args([
+         "blame",
+         "--porcelain",
+         "--no-textconv",
+         &head.to_string(),
+         "--",
+         file_path,
+      ])
+      .run("blame")?;
+   Ok(parse_porcelain_runs(&output.stdout))
+}
+
+/// The runs in `git blame --porcelain` output. Only the line that opens a run has four fields:
+/// `<commit> <original line> <final line> <lines in the run>`.
+fn parse_porcelain_runs(porcelain: &[u8]) -> Vec<BlamedRun> {
+   porcelain
+      .split(|byte| *byte == b'\n')
+      .filter(|line| !line.starts_with(b"\t"))
+      .filter_map(|line| {
+         let mut fields = std::str::from_utf8(line).ok()?.split(' ');
+         let hash = fields.next().filter(|hash| hash.len() == 40)?;
+         let commit = Oid::from_str(hash).ok()?;
+         let start = fields.nth(1)?.parse().ok()?;
+         let lines = fields.next()?.parse().ok()?;
+         Some((commit, start, lines))
+      })
+      .collect()
+}
+
+fn blame_with_libgit2(
    repo: &Repository,
    file_path: &str,
    head: Oid,
-) -> Result<CommittedBlame, String> {
+) -> Result<Vec<BlamedRun>, String> {
    let mut options = BlameOptions::new();
    options.newest_commit(head);
    let blame = repo
       .blame_file(Path::new(file_path), Some(&mut options))
       .map_err(|e| format!("Failed to get blame for file '{}': {}", file_path, e))?;
+   Ok(blame
+      .iter()
+      .map(|hunk| {
+         (
+            hunk.final_commit_id(),
+            hunk.final_start_line(),
+            hunk.lines_in_hunk(),
+         )
+      })
+      .collect())
+}
+
+fn load_committed_blame(
+   repo: &Repository,
+   file_path: &str,
+   head: Oid,
+) -> Result<CommittedBlame, String> {
+   // Git may be missing or refuse the repository, and local work does not otherwise need it.
+   let runs = match blame_with_git(repo, file_path, head) {
+      Ok(runs) => runs,
+      Err(error) => {
+         log::warn!("Blaming '{}' with libgit2: {:#}", file_path, error);
+         blame_with_libgit2(repo, file_path, head)?
+      }
+   };
 
    let mut commits = Vec::new();
    let mut commit_indexes = HashMap::new();
-   let mut hunks = Vec::with_capacity(blame.len());
+   let mut hunks = Vec::with_capacity(runs.len());
 
-   for hunk in blame.iter() {
-      let commit_id = hunk.final_commit_id();
+   for (commit_id, line_number, total_lines) in runs {
       let commit_index = if commit_id.is_zero() {
          None
       } else if let Some(index) = commit_indexes.get(&commit_id) {
@@ -371,6 +450,7 @@ fn load_committed_blame(
             author: author.name,
             email: author.email,
             time: author.time,
+            offset_minutes: author.offset_minutes,
             message: commit.message().unwrap_or("").to_string(),
          });
          commit_indexes.insert(commit_id, commits.len() - 1);
@@ -378,8 +458,8 @@ fn load_committed_blame(
       };
 
       hunks.push(GitBlameHunk {
-         line_number: hunk.final_start_line(),
-         total_lines: hunk.lines_in_hunk(),
+         line_number,
+         total_lines,
          commit_index,
       });
    }
@@ -874,6 +954,86 @@ mod tests {
       commit_file(&repo, "example.txt", "first\n", "Initial commit");
 
       assert!(git_blame_file(root(&temp_dir), "missing.txt", "first\n").is_err());
+   }
+
+   #[test]
+   fn git_and_libgit2_blame_the_same_lines() {
+      let (_temp_dir, repo) = init_repo();
+      let first = commit_file(&repo, "my file.txt", "a\nb\nc\nd\n", "First");
+      let second = commit_file(&repo, "my file.txt", "a\nB\nC\nd\n", "Second");
+
+      let runs = blame_with_git(&repo, "my file.txt", second).expect("git blame");
+      assert_eq!(runs, [(first, 1, 1), (second, 2, 2), (first, 4, 1)]);
+      assert_eq!(
+         blame_with_libgit2(&repo, "my file.txt", second).expect("libgit2 blame"),
+         runs
+      );
+   }
+
+   #[test]
+   fn blames_the_committed_text_despite_a_textconv_driver() {
+      let (temp_dir, repo) = init_repo();
+      commit_file(&repo, ".gitattributes", "*.txt diff=doubled\n", "Attributes");
+      let commit = commit_file(&repo, "example.txt", "first\nsecond\n", "Add file");
+      repo
+         .config()
+         .and_then(|mut config| config.set_str("diff.doubled.textconv", "sed p"))
+         .expect("set config");
+
+      let runs = blame_with_git(&repo, "example.txt", commit).expect("git blame");
+      assert_eq!(runs, [(commit, 1, 2)]);
+      let blame = git_blame_file(root(&temp_dir), "example.txt", "first\nsecond\n").expect("blame");
+      assert_eq!(hashes_by_line(&blame), vec![commit.to_string(); 2]);
+   }
+
+   #[test]
+   fn falls_back_to_libgit2_when_git_fails() {
+      let (temp_dir, repo) = init_repo();
+      let commit = commit_file(&repo, "example.txt", "first\n", "Initial commit");
+      repo
+         .config()
+         .and_then(|mut config| config.set_str("blame.ignoreRevsFile", "missing-revs"))
+         .expect("set config");
+      assert!(blame_with_git(&repo, "example.txt", commit).is_err());
+
+      let blame = git_blame_file(root(&temp_dir), "example.txt", "first\n").expect("blame");
+      assert_eq!(hashes_by_line(&blame), [commit.to_string()]);
+   }
+
+   #[test]
+   fn porcelain_runs_ignore_file_text_and_commit_fields() {
+      let hash = "3728d3ab5871672d0b59a169d19ca3983f416cb8";
+      let porcelain = format!(
+         "{hash} 1 1 2\nauthor Ada\nsummary {hash} 9 9 9\nprevious {hash} a.txt\nfilename a.txt\n\t{hash} 5 5 5\n{hash} 2 2\n\ttext\n"
+      );
+      let mut porcelain = porcelain.into_bytes();
+      porcelain.extend_from_slice(b"\t\xff\xfe\n");
+
+      assert_eq!(
+         parse_porcelain_runs(&porcelain),
+         [(Oid::from_str(hash).unwrap(), 1, 2)]
+      );
+   }
+
+   #[test]
+   fn author_time_zones_and_summaries() {
+      let offset = |zone: &str| {
+         parse_author_header(format!("Ada <a@b.c> 1700000000 {zone}").as_bytes()).offset_minutes
+      };
+      assert_eq!(
+         [offset("+0000"), offset("+0530"), offset("-0330"), offset("")],
+         [0, 330, -210, 0]
+      );
+
+      let commit = GitBlameCommit {
+         hash: String::new(),
+         author: String::new(),
+         email: String::new(),
+         time: 0,
+         offset_minutes: 0,
+         message: "\nA subject\nin two lines\n\nBody\n".to_string(),
+      };
+      assert_eq!(commit.summary(), "A subject in two lines");
    }
 
    #[test]

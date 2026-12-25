@@ -11,14 +11,14 @@
 //! ```
 
 #[cfg(not(target_family = "wasm"))]
-use std::{collections::HashMap, path::PathBuf};
+use std::path::PathBuf;
 use std::{path::Path, sync::Arc};
 
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
 use anyhow::Result;
 #[cfg(not(target_family = "wasm"))]
-use git2::{BlameOptions, Oid, Repository};
+use git2::Repository;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlameCommit {
@@ -97,57 +97,25 @@ fn line_count(content: &[u8]) -> u32 {
 #[cfg(not(target_family = "wasm"))]
 fn blame(repo: &Repository, path: &Path, content: &[u8]) -> Result<Vec<BlameLine>> {
     let total = line_count(content);
-    let mut out: Vec<BlameLine> = (1..=total).map(|line| BlameLine { line, commit: None, starts_hunk: false }).collect();
+    let mut out: Vec<BlameLine> = (1..=total).map(|line| BlameLine { line, commit: None, starts_hunk: line == 1 }).collect();
     // A file never committed (or a repository without commits) is all new lines.
-    let committed = match repo.blame_file(path, Some(BlameOptions::new().use_mailmap(true))) {
-        Ok(committed) => committed,
-        Err(_) if repo.head().ok().and_then(|head| head.peel_to_tree().ok()?.get_path(path).ok()).is_none() => {
-            if let Some(first) = out.first_mut() {
-                first.starts_hunk = true;
-            }
-            return Ok(out);
-        }
-        Err(error) => return Err(error).context("blaming the file"),
-    };
-    let blame = committed.blame_buffer(content).context("blaming the current text")?;
-    let mut commits: HashMap<Oid, Option<Arc<BlameCommit>>> = HashMap::new();
-    for hunk in blame.iter() {
-        let oid = hunk.final_commit_id();
-        let commit = if oid.is_zero() {
-            None
-        } else {
-            commits
-                .entry(oid)
-                .or_insert_with(|| {
-                    let commit = repo.find_commit(oid).ok()?;
-                    let author = commit.author();
-                    Some(Arc::new(BlameCommit {
-                        hash: oid.to_string(),
-                        author: String::from_utf8_lossy(author.name_bytes()).into_owned(),
-                        email: String::from_utf8_lossy(author.email_bytes()).into_owned(),
-                        time: author.when().seconds(),
-                        summary: commit.summary().unwrap_or_default().to_string(),
-                    }))
-                })
-                .clone()
-        };
-        let start = hunk.final_start_line();
-        for line in start..start + hunk.lines_in_hunk() {
-            if let Some(entry) = out.get_mut(line.wrapping_sub(1)) {
-                entry.commit = commit.clone();
-                entry.starts_hunk = line == start;
-            }
-        }
+    let committed = repo.head().ok().and_then(|head| head.peel_to_tree().ok()?.get_path(path).ok()).is_some();
+    if out.is_empty() || !committed {
+        return Ok(out);
     }
-    // Neighbouring hunks of the same commit read as one.
-    for index in 1..out.len() {
-        let same = out[index].commit.as_ref().map(|commit| &commit.hash) == out[index - 1].commit.as_ref().map(|commit| &commit.hash);
-        if same {
-            out[index].starts_hunk = false;
+    let root = repo.workdir().unwrap_or_else(|| repo.path());
+    let blame = version_control::git_blame_file(&root.to_string_lossy(), &path.to_string_lossy(), &String::from_utf8_lossy(content)).map_err(anyhow::Error::msg)?;
+    let commits: Vec<Arc<BlameCommit>> = blame
+        .commits
+        .into_iter()
+        .map(|commit| Arc::new(BlameCommit { summary: commit.summary(), hash: commit.hash, author: commit.author, email: commit.email, time: commit.time }))
+        .collect();
+    for hunk in &blame.hunks {
+        let commit = hunk.commit_index.map(|index| commits[index].clone());
+        for (offset, line) in out.iter_mut().skip(hunk.line_number - 1).take(hunk.total_lines).enumerate() {
+            line.commit = commit.clone();
+            line.starts_hunk = offset == 0;
         }
-    }
-    if let Some(first) = out.first_mut() {
-        first.starts_hunk = true;
     }
     Ok(out)
 }

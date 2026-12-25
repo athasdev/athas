@@ -1,5 +1,5 @@
 //! The buttons at the end of a file's breadcrumb bar (`breadcrumb.tsx` default actions and
-//! `editor-status-actions.tsx`): Markdown preview, find, the language mode, the language server
+//! `editor-status-actions.tsx`): Markdown preview, find, bookmarks, the language mode, the language server
 //! menu (restart or stop each server or all of them) and the editor preferences menu.
 
 use gpui::{App, Context, Entity, IntoElement, Render, Subscription, WeakEntity, Window, div, prelude::*};
@@ -246,6 +246,19 @@ impl Render for EditorStatusActions {
                     editor.update(cx, |editor, cx| editor.open_find(false, window, cx));
                 }
             }))
+            .child(
+                // Every bookmark in the open projects, in the command surface (`bookmarks.show`,
+                // which the workbench answers).
+                Button::icon("editor-bookmarks", IconName::Bookmark)
+                    .variant(ButtonVariant::Ghost)
+                    .tooltip("Show bookmarks")
+                    .shortcut(crate::context_menu::keys("⌘⌥⇧K", "Ctrl+Alt+Shift+K"))
+                    .on_click(|_, window, cx| {
+                        if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action("bookmarks.show")) {
+                            window.dispatch_action(action, cx);
+                        }
+                    }),
+            )
             .child(self.language.clone())
             .child(self.servers.clone())
             .child(self.preferences.clone())

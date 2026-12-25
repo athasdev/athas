@@ -40,6 +40,7 @@ extensions.workspace = true
 extensions_ui.workspace = true
 debugger_ui.workspace = true
 dap.workspace = true
+bookmarks.workspace = true
 lsp_client.workspace = true
 diagnostics_panel.workspace = true
 outline_panel.workspace = true

@@ -134,10 +134,26 @@ fn open_in_new_window(request: CliRequest, from_link: bool, cx: &mut App) -> Res
     let state = workbench(cx).map(|entity| entity.read(cx).state().recent_projects.clone()).unwrap_or_default();
     let mut request_state = workspace::WorkspaceState::default();
     request_state.recent_projects = state;
-    let opened = crate::windows::open_new(workbench::NewWindowRequest { state: request_state, as_tab: false, setup: None }, cx);
-    let handle = opened.context("Could not open a new Athas window")?;
-    pick_window(handle, cx);
-    open_request_from(request, from_link, true, cx)
+    let opening = crate::windows::open_new(workbench::NewWindowRequest { state: request_state, as_tab: false, setup: None }, cx);
+    // The window opens on a later turn of the run loop, so the rest of the request is carried out
+    // there and reports its own failure.
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let result = opened
+                .context("Could not open a new Athas window")
+                .and_then(|handle| {
+                    pick_window(handle, cx);
+                    open_request_from(request, from_link, true, cx)
+                });
+            if let Err(error) = result {
+                notifications::error(cx, error.to_string(), None);
+            }
+            bring_forward(cx);
+        });
+    })
+    .detach();
+    Ok(())
 }
 
 fn open_request_from(request: CliRequest, from_link: bool, reuse: bool, cx: &mut App) -> Result<()> {

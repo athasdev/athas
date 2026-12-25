@@ -180,6 +180,7 @@ pub fn execute(call: GitHubCall) -> Result<Value, String> {
         ClosePullRequest { path, number } => json(gh::github_close_pull_request(path, number, token)),
         DispatchWorkflow { path, workflow_id, reference } => json(gh::github_dispatch_workflow(path, workflow_id, reference, token)),
         CheckoutPr { path, number } => json(gh::github_checkout_pr(path, number, token)),
+        PrChanges { path, number } => json(gh::github_get_pr_changes(path, number, token)),
         PrDetails { path, number } => json(gh::github_get_pr_details(path, number, token)),
         PrDiff { path, number } => json(gh::github_get_pr_diff(path, number, token)),
         PrFiles { path, number } => json(gh::github_get_pr_files(path, number, token)),

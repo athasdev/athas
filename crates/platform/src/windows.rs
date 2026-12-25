@@ -226,7 +226,7 @@ fn options(bounds: WindowBounds, display: Option<gpui::DisplayId>) -> WindowOpti
         // client-side decorations. gpui otherwise asks for server-side ones, and a compositor
         // that draws them (KDE) put its own title bar above the app's.
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some(paths::BUNDLE_ID.into()),
+        app_id: Some(if cfg!(any(target_os = "macos", target_os = "windows")) { paths::BUNDLE_ID.into() } else { paths::linux_app_id() }),
         tabbing_identifier: Some(workbench::TABBING_IDENTIFIER.into()),
         ..Default::default()
     }
@@ -251,10 +251,11 @@ fn launch_options(mut options: WindowOptions) -> WindowOptions {
     options
 }
 
-/// Opens the windows open at the last quit; false when none could open.
-pub(crate) fn restore_all(cx: &mut App) -> bool {
+/// Opens the windows open at the last quit; resolves to false when none could open.
+pub(crate) fn restore_all(cx: &mut App) -> Task<bool> {
     let plan = cx.global::<PlatformState>().set.restore_plan();
     let legacy = window_state::path().and_then(|path| window_state::load(&path));
+    let mut opening = Vec::new();
     for (group_index, group) in plan.into_iter().enumerate() {
         let saved = group
             .entries
@@ -273,17 +274,13 @@ pub(crate) fn restore_all(cx: &mut App) -> bool {
             }
             bounds => bounds,
         };
-        let mut group_handles = Vec::new();
-        let mut prev_handle = None;
+        let mut tasks = Vec::new();
         for (entry_index, entry) in group.entries.into_iter().enumerate() {
             let id = entry.id.clone();
             let store = store(&id);
             let mut restored_options = launch_options(options(window_bounds, restored.display));
-            #[cfg(target_os = "macos")]
-            {
-                if group_index > 0 || entry_index > 0 {
-                    restored_options.tabbing_identifier = None;
-                }
+            if cfg!(target_os = "macos") && (group_index > 0 || entry_index > 0) {
+                restored_options.tabbing_identifier = None;
             }
             let opened = open(id.clone(), restored_options, cx, move |window, cx| {
                 let store = store.map(|store| store as Rc<dyn StateStore>);
@@ -293,66 +290,78 @@ pub(crate) fn restore_all(cx: &mut App) -> bool {
                     workbench
                 })
             });
-            let handle = match opened {
-                Ok(handle) => handle,
-                Err(error) => {
-                    eprintln!("athas: could not open the window {id}: {error:#}");
-                    continue;
+            tasks.push((id, opened));
+        }
+        opening.push((group_index, group.active_index, restore_fullscreen, tasks));
+    }
+    cx.spawn(async move |cx| {
+        for (group_index, active_index, fullscreen, tasks) in opening {
+            let mut handles = Vec::new();
+            for (index, (id, task)) in tasks.into_iter().enumerate() {
+                match task.await {
+                    Ok(handle) => handles.push((index, handle)),
+                    Err(error) => eprintln!("athas: could not open the window {id}: {error:#}"),
                 }
-            };
+            }
             #[cfg(target_os = "macos")]
-            {
-                if group_index > 0 || entry_index > 0 {
-                    with_window(handle, cx, |window| window.set_tabbing_identifier(Some(workbench::TABBING_IDENTIFIER.into())));
-                }
-                if prev_handle.is_none() && (group_index > 0 || entry_index > 0) {
-                    handle
-                        .update(cx, |_, window, cx| {
-                            if let Some(tabs) = window.tabbed_windows() {
-                                gpui::SystemWindowTabController::remove_tab(cx, handle.window_id());
-                                gpui::SystemWindowTabController::add_tab(cx, handle.window_id(), tabs);
-                            }
-                        })
-                        .ok();
-                }
-            }
-            if let Some(previous) = prev_handle {
-                add_as_tab(previous, handle, false, cx);
-            }
-            group_handles.push(handle);
-            prev_handle = Some(handle);
+            cx.update(|cx| restore_tabs(group_index, active_index, fullscreen, &handles, cx));
+            #[cfg(not(target_os = "macos"))]
+            let _ = (group_index, active_index, fullscreen, handles);
         }
-        if !group_handles.is_empty() {
-            let active = group_handles[group.active_index.min(group_handles.len() - 1)];
-            if group_handles.len() > 1 {
-                #[cfg(target_os = "macos")]
-                if let Some(view) = ns_view(active, cx) {
-                    native_tabs::select_tab(view);
+        cx.update(|cx| {
+            let restored = &cx.global::<PlatformState>().windows;
+            if cfg!(windows) {
+                for entry in restored {
+                    let handle = entry.handle;
+                    cx.spawn(async move |cx| {
+                        handle.update(cx, |_, window, _| window.activate_window()).ok();
+                    }).detach();
                 }
-                workbench::set_front_window(active.window_id(), cx);
-                workbench::set_toast_window(active.window_id(), cx);
-                with_window(active, cx, |window| window.activate_window());
             }
-            if restore_fullscreen {
-                with_window(active, cx, |window| {
-                    if !window.is_fullscreen() {
-                        window.toggle_fullscreen();
+            !restored.is_empty()
+        })
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn restore_tabs(group: usize, selected: usize, fullscreen: bool, handles: &[(usize, WindowHandle<Workbench>)], cx: &mut App) {
+    let Some(&(_, first)) = handles.first() else { return };
+    let mut previous = None;
+    for &(index, handle) in handles {
+        if group > 0 || index > 0 {
+            with_window(handle, cx, |window| window.set_tabbing_identifier(Some(workbench::TABBING_IDENTIFIER.into())));
+            if previous.is_none() {
+                handle.update(cx, |_, window, cx| {
+                    if let Some(tabs) = window.tabbed_windows() {
+                        gpui::SystemWindowTabController::remove_tab(cx, handle.window_id());
+                        gpui::SystemWindowTabController::add_tab(cx, handle.window_id(), tabs);
                     }
-                });
+                }).ok();
             }
         }
-    }
-    cx.refresh_windows();
-    let restored = &cx.global::<PlatformState>().windows;
-    if cfg!(windows) {
-        for entry in restored {
-            let handle = entry.handle;
-            cx.spawn(async move |cx| {
-                handle.update(cx, |_, window, _| window.activate_window()).ok();
-            }).detach();
+        if let Some(parent) = previous {
+            add_as_tab(parent, handle, false, cx);
         }
+        previous = Some(handle);
     }
-    !restored.is_empty()
+    let active = handles.iter().find(|(index, _)| *index == selected).map_or(first, |(_, handle)| *handle);
+    if handles.len() > 1 {
+        if let Some(view) = ns_view(active, cx) {
+            native_tabs::select_tab(view);
+        }
+        workbench::set_front_window(active.window_id(), cx);
+        workbench::set_toast_window(active.window_id(), cx);
+        with_window(active, cx, |window| window.activate_window());
+        cx.refresh_windows();
+        schedule_save(cx);
+    }
+    if fullscreen {
+        with_window(active, cx, |window| {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        });
+    }
 }
 
 /// Opens a new workbench window for the workbench's New Window, New Window Tab and Open in New
@@ -379,7 +388,7 @@ fn ns_view<V: 'static + gpui::Render>(handle: WindowHandle<V>, cx: &mut App) -> 
     .flatten()
 }
 
-pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<WindowHandle<Workbench>> {
+pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Task<Option<WindowHandle<Workbench>>> {
     let parent = crate::target_window(cx);
     let parent_fullscreen = parent.and_then(|parent| with_window(parent, cx, |window| window.is_fullscreen())).unwrap_or(false);
     let id = cx.global_mut::<PlatformState>().set.allocate();
@@ -390,7 +399,7 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
         store.remove();
     }
     let NewWindowRequest { state, as_tab, setup } = request;
-    let opened = open(id.clone(), options(bounds, None), cx, move |window, cx| {
+    let opening = open(id.clone(), options(bounds, None), cx, move |window, cx| {
         let store = store.map(|store| store as Rc<dyn StateStore>);
         cx.new(|cx| {
             let mut workbench = Workbench::with_state(state, store, window, cx);
@@ -402,50 +411,62 @@ pub(crate) fn open_new(request: NewWindowRequest, cx: &mut App) -> Option<Window
             workbench
         })
     });
-    let handle = match opened {
-        Ok(handle) => handle,
-        Err(error) => {
-            eprintln!("athas: could not open a new window: {error:#}");
-            let state = cx.global_mut::<PlatformState>();
-            state.set.windows.retain(|entry| entry.id != id);
-            schedule_save(cx);
-            return None;
-        }
-    };
-    if as_tab && let Some(parent) = parent {
-        add_as_tab(parent, handle, true, cx);
-        cx.refresh_windows();
-        schedule_save(cx);
-    }
-    // A new window follows a full-screen one into its own space instead of floating over it; a
-    // tab joins its window's space on its own.
-    with_window(handle, cx, |window| {
-        if parent_fullscreen && !window.is_fullscreen() {
-            window.toggle_fullscreen();
-        }
-    });
-    Some(handle)
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let handle = match opened {
+                Ok(handle) => handle,
+                Err(error) => {
+                    eprintln!("athas: could not open a new window: {error:#}");
+                    let state = cx.global_mut::<PlatformState>();
+                    state.set.windows.retain(|entry| entry.id != id);
+                    schedule_save(cx);
+                    return None;
+                }
+            };
+            if as_tab && let Some(parent) = parent {
+                add_as_tab(parent, handle, true, cx);
+                cx.refresh_windows();
+                schedule_save(cx);
+            }
+            // A new window follows a full-screen one into its own space instead of floating over
+            // it; a tab joins its window's space on its own.
+            with_window(handle, cx, |window| {
+                if parent_fullscreen && !window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            });
+            Some(handle)
+        })
+    })
 }
 
+/// Opens a workbench window and starts following it once it exists: `open_window` builds the
+/// window on a later turn of the run loop, not inside the caller's update.
 fn open(
     id: String,
     options: WindowOptions,
     cx: &mut App,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<Workbench>,
-) -> anyhow::Result<WindowHandle<Workbench>> {
-    let handle = cx.open_window(options, build)?;
-    let state = cx.global_mut::<PlatformState>();
-    state.set.ensure(&id);
-    state.windows.push(OpenWindow { handle, id: id.clone() });
-    schedule_save(cx);
-    crate::watch_window(handle, id, cx);
-    Ok(handle)
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<Workbench> + 'static,
+) -> Task<anyhow::Result<WindowHandle<Workbench>>> {
+    let opening = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let handle = opening.await?;
+        cx.update(|cx| {
+            let state = cx.global_mut::<PlatformState>();
+            state.set.ensure(&id);
+            state.windows.push(OpenWindow { handle, id: id.clone() });
+            schedule_save(cx);
+            crate::watch_window(handle, id, cx);
+        });
+        Ok(handle)
+    })
 }
 
 /// Opens a single-view window (`create_app_window` with `content` or `detached`): AppKit's own
 /// traffic lights over a 32px title bar, outside the workbench windows' tab group, and not
 /// restored after a restart.
-pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -> Task<Option<gpui::AnyWindowHandle>> {
     let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(NEW_WINDOW_SIZE.0), px(NEW_WINDOW_SIZE.1)), cx));
     let mut options = options(bounds, None);
     options.window_min_size = Some(size(px(400.), px(400.)));
@@ -456,13 +477,14 @@ pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -
         // sidebar leaves at the top.
         titlebar.traffic_light_position = content.overlays_title_bar().then(workbench::detached_traffic_lights);
     }
-    match cx.open_window(options, move |window, cx| cx.new(|cx| workbench::DetachedWindow::new(content, window, cx))) {
+    let opening = cx.open_window(options, move |window, cx| cx.new(|cx| workbench::DetachedWindow::new(content, window, cx)));
+    cx.spawn(async move |cx| match opening.await {
         Ok(handle) => Some(handle.into()),
         Err(error) => {
-            notifications::error(cx, "Could not open a new window", Some(error.to_string().into()));
+            cx.update(|cx| notifications::error(cx, "Could not open a new window", Some(error.to_string().into())));
             None
         }
-    }
+    })
 }
 
 /// Makes `tab` a tab of `parent`'s group, right after it (`add_window_tab`), unless macOS

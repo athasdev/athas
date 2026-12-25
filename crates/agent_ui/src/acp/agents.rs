@@ -211,6 +211,9 @@ pub fn resolve(agent: &str) -> Resolution {
         }
     }
     let id = catalog_id(agent);
+    if id == "antigravity-acp" {
+        return antigravity_command(crate::native_cli::Provider::Antigravity.resolve());
+    }
     if let Some(command) = crate::agent_registry::managed_command(id) {
         return Resolution::Found(command);
     }
@@ -237,6 +240,17 @@ pub fn resolve(agent: &str) -> Resolution {
     let args = known.map(|agent| launch_args(agent, crate::agent_registry::binary::manifest_platform())).unwrap_or_default();
     let env = known.map(|agent| agent.env_vars.clone().into_iter().collect()).unwrap_or_default();
     Resolution::Found(AgentCommand { program, args, env })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn antigravity_command(program: Option<PathBuf>) -> Resolution {
+    match program {
+        Some(program) => Resolution::Found(AgentCommand { program, args: vec!["acp".into()], env: Vec::new() }),
+        None => Resolution::NotInstalled {
+            name: display_name("antigravity-acp"),
+            hint: crate::native_cli::Provider::Antigravity.hint(),
+        },
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -388,6 +402,16 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn antigravity_uses_acp_for_interactive_permissions() {
+        let program = PathBuf::from("Agent Tools/agy");
+        let Resolution::Found(command) = antigravity_command(Some(program.clone())) else { panic!("missing agy") };
+        assert_eq!(command.program, program);
+        assert_eq!(command.args, ["acp"]);
+        assert!(matches!(antigravity_command(None), Resolution::NotInstalled { .. }));
+    }
 
     /// The search path is for places a GUI launch misses; a rooted Unix path is not one of them
     /// on Windows, where it would read against whichever drive happens to be current.

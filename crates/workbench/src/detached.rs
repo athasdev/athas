@@ -135,11 +135,11 @@ impl DetachedContent {
 
 /// Opens detached windows; the desktop app installs it.
 #[derive(Clone)]
-pub struct DetachedOpener(Rc<dyn Fn(DetachedContent, &mut App) -> Option<AnyWindowHandle>>);
+pub struct DetachedOpener(Rc<dyn Fn(DetachedContent, &mut App) -> gpui::Task<Option<AnyWindowHandle>>>);
 
 impl Global for DetachedOpener {}
 
-pub fn set_detached_opener(cx: &mut App, opener: impl Fn(DetachedContent, &mut App) -> Option<AnyWindowHandle> + 'static) {
+pub fn set_detached_opener(cx: &mut App, opener: impl Fn(DetachedContent, &mut App) -> gpui::Task<Option<AnyWindowHandle>> + 'static) {
     cx.set_global(DetachedOpener(Rc::new(opener)));
 }
 
@@ -182,10 +182,15 @@ pub fn open_detached(content: DetachedContent, cx: &mut App) -> bool {
         notifications::info(cx, "New windows need the desktop app");
         return false;
     };
-    let Some(handle) = (opener.0)(content, cx) else { return false };
-    if let Some(key) = key {
-        cx.default_global::<DetachedWindows>().0.insert(key, handle);
-    }
+    let opening = (opener.0)(content, cx);
+    cx.spawn(async move |cx| {
+        if let Some(handle) = opening.await
+            && let Some(key) = key
+        {
+            cx.update(|cx| cx.default_global::<DetachedWindows>().0.insert(key, handle));
+        }
+    })
+    .detach();
     true
 }
 

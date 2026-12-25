@@ -1,0 +1,39 @@
+{
+  "$schema": "https://athas.dev/schemas/extension.json",
+  "id": "athas.model.mistral-small",
+  "name": "mistral-small",
+  "displayName": "Mistral Small",
+  "version": "1.0.0",
+  "description": "Mistral Small 3.2: a 24B general model that reads images, follows instructions closely and calls tools. Runs on this machine.",
+  "publisher": "Mistral AI",
+  "categories": [
+    "AI"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/athasdev/athas/tree/master/extensions/official/model-mistral-small"
+  },
+  "icon": "icon.svg",
+  "contributes": {
+    "localModels": [
+      {
+        "id": "mistral-small3.2:24b",
+        "name": "Mistral Small 3.2 24B",
+        "parameters": "24B",
+        "quantization": "Q4_K_M",
+        "size": 14333922848,
+        "contextLength": 131072,
+        "capabilities": [
+          "tools",
+          "vision"
+        ],
+        "huggingFace": {
+          "repo": "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
+          "file": "Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf",
+          "sha256": "a3cc56310807ed0d145eaf9f018ccda9ae7ad8edb41ec870aa2454b0d4700b3c"
+        }
+      }
+    ]
+  }
+}

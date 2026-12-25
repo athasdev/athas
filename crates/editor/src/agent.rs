@@ -430,6 +430,7 @@ impl Editor {
             let keep = hunk.clone();
             let reject = hunk.clone();
             let lens = div()
+                .occlude()
                 .flex()
                 .items_center()
                 .gap(font_size * 0.85 * 0.75)

@@ -108,7 +108,7 @@ fn entry_name(host: &str, port: u16) -> String {
     if port == 22 { host.to_string() } else { format!("[{host}]:{port}") }
 }
 
-/// Whether `key` is trusted for `host:port` in `paths`. Unreadable or malformed stores, changed
+/// Whether `key` is trusted for `host:port` in `paths`. Unreadable stores, malformed matching entries, changed
 /// keys, revoked keys and certificate authorities are errors, never "unknown".
 fn check_key(session: &Session, paths: &[PathBuf], host: &str, port: u16, key: &[u8]) -> Result<bool> {
     validate_endpoint(host, port)?;
@@ -132,14 +132,15 @@ fn check_key(session: &Session, paths: &[PathBuf], host: &str, port: u16, key: &
             } else {
                 (None, first)
             };
-            let algorithm = fields.next().ok_or_else(|| anyhow!("Missing SSH host key algorithm."))?;
-            let encoded = fields.next().ok_or_else(|| anyhow!("Missing SSH host key."))?;
-            let saved_key = STANDARD.decode(encoded).map_err(|error| {
-                anyhow!("Cannot read SSH trusted hosts {} at line {}: {error}", path.display(), index + 1)
-            })?;
+            let entry_error = |reason: &str| {
+                anyhow!("Cannot read SSH trusted hosts {} at line {}: {reason}", path.display(), index + 1)
+            };
             let applies = if names.starts_with('|') {
+                // Probe only the hashed hostname. The stored key is checked below.
                 let mut hashed = session.known_hosts()?;
-                hashed.read_str(&format!("{names} ssh-rsa {encoded}"), KnownHostFileKind::OpenSSH)?;
+                hashed
+                    .read_str(&format!("{names} ssh-rsa {}", STANDARD.encode(key)), KnownHostFileKind::OpenSSH)
+                    .map_err(|error| entry_error(&error.to_string()))?;
                 match hashed.check_port(host, port, key) {
                     CheckResult::NotFound => false,
                     CheckResult::Match | CheckResult::Mismatch => true,
@@ -151,6 +152,9 @@ fn check_key(session: &Session, paths: &[PathBuf], host: &str, port: u16, key: &
             if !applies {
                 continue;
             }
+            let algorithm = fields.next().ok_or_else(|| entry_error("Missing SSH host key algorithm."))?;
+            let encoded = fields.next().ok_or_else(|| entry_error("Missing SSH host key."))?;
+            let saved_key = STANDARD.decode(encoded).map_err(|error| entry_error(&error.to_string()))?;
             match marker {
                 Some("@revoked") => {
                     if saved_key == key {
@@ -181,9 +185,7 @@ fn check_key(session: &Session, paths: &[PathBuf], host: &str, port: u16, key: &
             }
             known
                 .read_str(&format!("{} {algorithm} {encoded}", entry_name(host, port)), KnownHostFileKind::OpenSSH)
-                .map_err(|error| {
-                    anyhow!("Cannot read SSH trusted hosts {} at line {}: {error}", path.display(), index + 1)
-                })?;
+                .map_err(|error| entry_error(&error.to_string()))?;
         }
         match known.check_port(host, port, key) {
             CheckResult::Match => matched = true,
@@ -285,6 +287,23 @@ mod tests {
     }
 
     #[test]
+    fn malformed_entries_only_block_their_own_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new().unwrap();
+        let path = dir.path().join("known_hosts");
+        let paths = std::slice::from_ref(&path);
+        let hashed = "|1|YXRoYXMtZml4dHVyZS1zYWx0MTI=|6JeBbosw1UH063Hmky1WhuN7MsM=";
+        fs::write(&path, format!("old.host\n{hashed}\nbad.host ssh-rsa invalid!\nserver ssh-rsa Zmlyc3Qta2V5\n")).unwrap();
+        assert!(!check_key(&session, paths, "new.host", 22, b"first-key").unwrap());
+        assert!(check_key(&session, paths, "server", 22, b"first-key").unwrap());
+        assert!(check_key(&session, paths, "server", 22, b"changed").is_err());
+        for (host, port, line) in [("old.host", 22, 1), ("example.com", 2222, 2), ("bad.host", 22, 3)] {
+            let error = check_key(&session, paths, host, port, b"first-key").unwrap_err();
+            assert!(error.to_string().contains(&format!("known_hosts at line {line}")));
+        }
+    }
+
+    #[test]
     fn unreadable_or_malformed_stores_never_become_unknown_hosts() {
         let dir = tempfile::tempdir().unwrap();
         let session = Session::new().unwrap();
@@ -301,7 +320,9 @@ mod tests {
         let hashed = home.path().join("hashed");
         fs::write(&hashed, "|1|YXRoYXMtZml4dHVyZS1zYWx0MTI=|6JeBbosw1UH063Hmky1WhuN7MsM= ssh-rsa Zmlyc3Qta2V5\n").unwrap();
         let session = Session::new().unwrap();
-        assert!(check_key(&session, &[hashed], "example.com", 2222, b"first-key").unwrap());
+        assert!(check_key(&session, std::slice::from_ref(&hashed), "example.com", 2222, b"first-key").unwrap());
+        let changed = check_key(&session, &[hashed], "example.com", 2222, b"other-key").unwrap_err();
+        assert!(changed.to_string().contains("server key changed"));
         let multiple = known_file(home.path(), "multiple", "example.com", b"first-key");
         let extra = known_file(home.path(), "extra", "example.com", b"other-key");
         let content = format!("{}{}", fs::read_to_string(&multiple).unwrap(), fs::read_to_string(extra).unwrap());

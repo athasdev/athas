@@ -793,8 +793,8 @@ fn pr_from_rest(pr: RestPullRequest) -> PullRequest {
       url: pr.html_url.unwrap_or_default(),
       head_ref: pr.head.and_then(|head| head.ref_name).unwrap_or_default(),
       base_ref: pr.base.and_then(|base| base.ref_name).unwrap_or_default(),
-      additions: pr.additions.unwrap_or_default(),
-      deletions: pr.deletions.unwrap_or_default(),
+      additions: pr.additions,
+      deletions: pr.deletions,
    }
 }
 
@@ -1241,8 +1241,8 @@ fn issue_to_pr_placeholder(issue: RestIssue) -> PullRequest {
       url: issue.html_url.unwrap_or_default(),
       head_ref: String::new(),
       base_ref: String::new(),
-      additions: 0,
-      deletions: 0,
+      additions: None,
+      deletions: None,
    }
 }
 
@@ -1983,6 +1983,17 @@ fn git_branch_exists(repo_path: &Path, branch: &str) -> bool {
       .output()
       .map(|output| output.status.success())
       .unwrap_or(false)
+}
+
+pub fn github_get_pr_changes(
+   repo_path_value: String,
+   pr_number: i64,
+   github_token: Option<String>,
+) -> Result<(i64, i64), String> {
+   let slug = resolve_repo_slug(&repo_path_value)?;
+   let api = GitHubApi::new_authenticated(github_token)?;
+   let pr: RestPullRequest = api.get_json(&repo_path(&slug, &format!("pulls/{pr_number}")))?;
+   pr.additions.zip(pr.deletions).ok_or_else(|| "Missing pull request line counts".into())
 }
 
 pub fn github_get_pr_details(

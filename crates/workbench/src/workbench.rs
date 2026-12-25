@@ -20,6 +20,8 @@ mod extension_contributions;
 mod menu_model;
 mod menus;
 mod agent_commands;
+mod bookmark_commands;
+mod bookmark_picker;
 mod more_commands;
 mod navigation;
 mod dock;
@@ -276,6 +278,7 @@ pub fn init(cx: &mut App) {
         }
     });
     more_commands::register(cx);
+    bookmark_commands::register(cx);
     agent_commands::register(cx);
     git_commands::register(cx);
     // One account lookup for every avatar in the app: commits, the team, GitHub and the activity
@@ -887,6 +890,7 @@ impl Workbench {
     fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut WorkspaceState)) {
         self.capture_editor_views(cx);
         let front = self.state.focused_tabs().map(|tabs| (tabs.active, tabs.tabs.len()));
+        let draft_before = self.state.session_draft().is_some();
         let front_file = |state: &WorkspaceState| match state.focused_tabs().and_then(|tabs| tabs.active_item()) {
             Some(TabItem::File { path }) => Some(PathBuf::from(path)),
             _ => None,
@@ -915,8 +919,9 @@ impl Workbench {
         });
         // A window with no tabs has nothing to do with itself: the session ⌘N would have
         // started takes the place of the last tab to close, so closing everything lands on a
-        // new session rather than on an empty centre.
-        let emptied = front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
+        // new session rather than on an empty centre -- unless the tab that closed was that new
+        // session, which would only open again under the pointer.
+        let emptied = !draft_before && front.is_some_and(|(_, open)| open > 0) && self.state.focused_tabs().is_none_or(|tabs| tabs.tabs.is_empty());
         if emptied && self.state.session_draft().is_none() && self.onboarding.is_none() && self.tool_available(SidebarView::Agents, cx) {
             let project = self.state.active_project.clone();
             let weak = cx.weak_entity();
@@ -1063,10 +1068,12 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 FileTreeEvent::Moved { from, to } => {
+                    this.relocate_bookmarks(from, to, cx);
                     let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
                     this.update_state(cx, |state| state.relocate_paths(&from, &to));
                 }
                 FileTreeEvent::Deleted(paths) => {
+                    this.mark_bookmarks_missing(paths, cx);
                     this.update_state(cx, |state| {
                         for path in paths {
                             state.close_paths_under(&path.to_string_lossy());
@@ -1684,13 +1691,6 @@ impl Workbench {
         // Cmd-W in a terminal closes that terminal (`terminal.close`), not the tab behind it.
         if self.focused_terminal(window, cx).is_some() {
             window.dispatch_action(Box::new(terminal_view::CloseTerminal), cx);
-            return;
-        }
-        if !self.state.bottom_focused && self.state.session_draft().is_some() {
-            if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.tabs.len().checked_sub(1)) {
-                self.update_state(cx, |state| state.activate_tab(index));
-                self.focus_front_tab(window, cx);
-            }
             return;
         }
         if let Some(index) = self.state.focused_tabs().and_then(|tabs| tabs.active) {
@@ -3156,6 +3156,7 @@ impl Render for Workbench {
             .key_context(keymap::when::WORKBENCH_CONTEXT)
             .track_focus(&self.focus_handle)
             .map(|this| more_commands::handlers(this, cx))
+            .map(|this| bookmark_commands::handlers(this, cx))
             .map(|this| agent_commands::handlers(this, cx))
             .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), cx))
             .on_action(cx.listener(Self::toggle_sidebar))
@@ -3573,6 +3574,7 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
                     .right(inset)
                     .top(px(-10. * depth as f32))
                     .h(px(40.))
+                    .occlude()
                     .rounded(metrics::radius_xl())
                     .bg(theme.colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -3588,9 +3590,14 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
             .absolute()
             .bottom(px(24.))
             .right(px(24.))
+            // `ui::occluder` below only reports where the stack paints; this is what keeps a
+            // press on a toast from also landing on what it covers.
+            .occlude()
             // Toasts float over the editor and the chat: without a cursor of their own they
             // wear the I-beam of the text they cover.
             .cursor(gpui::CursorStyle::Arrow)
+            // A browser page under a toast would otherwise share its clicks.
+            .occlude()
             .on_hover(|hovered, window, cx| {
                 cx.set_global(notifications::ToastStackHover(*hovered));
                 window.refresh();

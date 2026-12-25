@@ -278,9 +278,22 @@ impl AiSettingsView {
         };
         let (mcp_query, mcp_search) = search("Search MCP servers", window, cx);
         let (skill_query, skill_search) = search("Search skills", window, cx);
+        let registry = crate::agent_registry::AgentRegistry::global(cx);
         let mut subscriptions = vec![
             mcp_search,
             skill_search,
+            cx.observe(&registry, |this, registry, cx| {
+                let registry = registry.read(cx);
+                if registry.agent(crate::codex::AGENT_ID).is_some() {
+                    let installed = registry.state(crate::codex::AGENT_ID).is_installed();
+                    if installed != this.codex_installed {
+                        this.codex_installed = installed;
+                        this.codex_connection = Default::default();
+                        this.read_codex_status(cx);
+                    }
+                }
+                cx.notify();
+            }),
             cx.observe_global::<ProviderKeyChanged>(|this, cx| {
                 let provider = cx.global::<ProviderKeyChanged>().0;
                 this.remote_models.remove(provider);
@@ -1673,7 +1686,7 @@ impl AiSettingsView {
         cx.spawn(async move |this, cx| {
             let status = cx.background_spawn(async move { crate::codex::probe::status() }).await;
             this.update(cx, |this, cx| {
-                if !this.codex_connection.status.initialized {
+                if this.codex_installed && !this.codex_connection.status.initialized {
                     this.codex_connection.status = status;
                     cx.notify();
                 }

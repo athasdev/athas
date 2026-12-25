@@ -274,7 +274,8 @@ impl SessionView {
         let view = cx.entity();
         let mut entries = Vec::new();
 
-        if crate::builtin::is_builtin(&self.info.agent) {
+        let local = self.transcript.config_options.iter().any(|option| option.id == "model" && option.current.starts_with("local::"));
+        if crate::builtin::is_builtin(&self.info.agent) && !local {
             let providers = self.provider_entries(cx);
             entries.push(MenuEntry::Item(MenuItem::new("Provider").submenu(providers)));
         }

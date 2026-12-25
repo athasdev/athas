@@ -511,7 +511,7 @@ fn boot(cx: &mut App, backend: Option<(PathBuf, Arc<Server>, Arc<Events>)>) {
     }
 
     let store: Rc<dyn StateStore> = Rc::new(BrowserStore);
-    let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
+    let opening = cx.open_window(WindowOptions::default(), move |window, cx| {
         if cloud_page {
             window.on_next_frame(|window, cx| resume_cloud_workspace(window, cx));
         }
@@ -523,14 +523,19 @@ fn boot(cx: &mut App, backend: Option<(PathBuf, Arc<Server>, Arc<Events>)>) {
             workbench
         })
     });
-    if let Err(error) = opened {
-        log(&format!("athas: could not open the workbench: {error:#}"));
-        return;
-    }
-    cx.activate(true);
-    if cloud_page {
-        install_web_chrome(cx);
-    }
+    cx.spawn(async move |cx| {
+        if let Err(error) = opening.await {
+            log(&format!("athas: could not open the workbench: {error:#}"));
+            return;
+        }
+        cx.update(|cx| {
+            cx.activate(true);
+            if cloud_page {
+                install_web_chrome(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 // Cloud workspaces: the page is served by the website at athas.dev/app without a workspace

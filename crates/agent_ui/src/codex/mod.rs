@@ -22,7 +22,7 @@ pub const AGENT_ID: &str = "codex";
 pub const NAME: &str = "Codex";
 pub const BINARY: &str = "codex";
 pub const ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
-pub const INSTALL_HINT: &str = "npm install -g @openai/codex";
+pub const INSTALL_HINT: &str = "Install Codex from Integrations, then choose Sign in.";
 
 pub const OPEN_PULL_REQUEST_TOOL: &str = "athas_open_pull_request";
 pub const OPEN_ISSUE_TOOL: &str = "athas_open_issue";
@@ -131,7 +131,7 @@ pub const APPROVAL_OPTIONS: &[(&str, &str)] = &[("on-request", "Ask when needed"
 /// The `codex` program on the search path.
 #[cfg(not(target_family = "wasm"))]
 pub fn resolve() -> Option<PathBuf> {
-    crate::acp::agents::find_on_path(BINARY, &crate::acp::agents::search_path())
+    crate::agent_registry::native::resolve(BINARY)
 }
 
 pub fn is_installed() -> bool {

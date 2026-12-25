@@ -29,8 +29,8 @@ use crate::{
     syntax::SyntaxKind,
 };
 
-/// The gutter, left to right: breakpoints (and diagnostics), line numbers, git changes in the gap
-/// after them, then folds next to the text, as VS Code lays it out.
+/// The gutter, left to right: bookmarks on its edge, breakpoints (and diagnostics), line numbers,
+/// git changes in the gap after them, then folds next to the text, as VS Code lays it out.
 fn breakpoint_lane() -> Pixels { px(16.) }
 fn fold_lane() -> Pixels { px(16.) }
 fn number_pad_left() -> Pixels { px(4.) }
@@ -1103,6 +1103,8 @@ impl Editor {
         let breakpoints = self.breakpoints.read(cx);
         let execution_line = breakpoints.execution_position().filter(|position| position.path == self.path).map(|position| position.row as usize);
         let file_breakpoints: Vec<dap::Breakpoint> = breakpoints.breakpoints_for(&self.path).to_vec();
+        // Bookmarked lines, and whether each is stale (its function renamed or deleted).
+        let bookmarked: Vec<(usize, bool)> = self.bookmarks.read(cx).bookmarks_for(&self.path).iter().filter_map(|bookmark| Some((bookmark.row()? as usize, bookmark.stale))).collect();
         if let Some(line) = execution_line {
             for row in rows.iter().zip(&plans).filter(|(_, plan)| plan.line == line).map(|(row, _)| row) {
                 underlays.push(fill(full_row(row.top), colors.warning.opacity(0.16)));
@@ -1398,6 +1400,11 @@ impl Editor {
                     let origin = point(lane_center - dot / 2., middle - dot / 2.);
                     gutter_marks.push(fill(Bounds::new(origin, size(dot, dot)), severity_color(severity, &theme)).corner_radii(dot / 2.));
                 }
+            }
+            if let Some((_, stale)) = bookmarked.iter().find(|(line, _)| *line == plan.line) {
+                // A bar on the gutter's edge, beside whatever the breakpoint lane shows.
+                let color = if *stale { colors.subtle_foreground } else { colors.primary };
+                gutter_marks.push(fill(Bounds::new(point(gutter_bounds.left(), row.top), size(ui::metrics::space::tight(), line_height)), color));
             }
             if execution_line == Some(plan.line) {
                 let icon = px(12.);
