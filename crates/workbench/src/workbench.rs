@@ -1426,9 +1426,9 @@ impl Workbench {
     fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         self.update_state(cx, |state| {
-            let shown = state.layout.bottom_pane_visible && state.layout.bottom_tab == workspace::BottomTab::Terminal;
-            state.layout.bottom_pane_visible = !shown;
-            state.layout.bottom_tab = workspace::BottomTab::Terminal;
+            let (visible, tab) = crate::activity_bar::terminal_toggle(state.layout.bottom_pane_visible, state.layout.bottom_tab);
+            state.layout.bottom_pane_visible = visible;
+            state.layout.bottom_tab = tab;
         });
         if self.state.layout.bottom_pane_visible {
             // A pane that opens takes the keyboard; the panel passes it to the terminal in front.
