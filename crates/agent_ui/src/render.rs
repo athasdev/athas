@@ -3816,6 +3816,44 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
         }
         Block::Code { language, code } => {
             let copy = code.clone();
+            let body = div()
+                .id(SharedString::from(format!("code-{path}")))
+                .flex()
+                .overflow_x_scroll()
+                .px(px(10.))
+                .pb(px(8.))
+                .font_family(typography::MONO_FONT)
+                .text_size(typography::text_sm())
+                .line_height(px(19.))
+                .whitespace_nowrap()
+                .child({
+                    let spans = code_line_spans(language.as_deref(), code);
+                    let theme = cx.theme().clone();
+                    let lines: Vec<AnyElement> = code
+                        .split('\n')
+                        .enumerate()
+                        .map(|(row, line)| {
+                            let line_path = path.child(row);
+                            let drawn = crate::inline_edit::code_line_text(line);
+                            let highlights = sel.highlights(&line_path, &drawn, crate::inline_edit::code_line_highlights(line, spans.get(row).map(Vec::as_slice).unwrap_or_default(), &theme));
+                            let text = StyledText::new(drawn).with_highlights(highlights);
+                            let layout = text.layout().clone();
+                            crate::selection::draggable(div().min_h(px(19.)), line_path, layout, cx).child(text).into_any_element()
+                        })
+                        .collect();
+                    div().flex().flex_col().flex_none().min_w_full().children(lines)
+                })
+                .into_any_element();
+            // Retain pending/completed Mermaid results in the element, so global cache pressure
+            // cannot restart visible diagrams. The header still copies the original source.
+            let body = if language.as_deref().is_some_and(|language| language.eq_ignore_ascii_case("mermaid")) {
+                markdown::mermaid::diagram(SharedString::from(format!("mermaid-{path}")), code, body, |source, _| {
+                    div().flex().min_w_0().max_w_full().justify_center().px(px(10.)).pb(px(8.)).child(gpui::img(source).max_w_full().max_h(px(420.))).into_any_element()
+                })
+                .into_any_element()
+            } else {
+                body
+            };
             div()
                 .w_full()
                 .min_w_0()
@@ -3844,35 +3882,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                             ),
                         ),
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("code-{path}")))
-                        .flex()
-                        .overflow_x_scroll()
-                        .px(px(10.))
-                        .pb(px(8.))
-                        .font_family(typography::MONO_FONT)
-                        .text_size(typography::text_sm())
-                        .line_height(px(19.))
-                        .whitespace_nowrap()
-                        .child({
-                            let spans = code_line_spans(language.as_deref(), code);
-                            let theme = cx.theme().clone();
-                            let lines: Vec<AnyElement> = code
-                                .split('\n')
-                                .enumerate()
-                                .map(|(row, line)| {
-                                    let line_path = path.child(row);
-                                    let drawn = crate::inline_edit::code_line_text(line);
-                                    let highlights = sel.highlights(&line_path, &drawn, crate::inline_edit::code_line_highlights(line, spans.get(row).map(Vec::as_slice).unwrap_or_default(), &theme));
-                                    let text = StyledText::new(drawn).with_highlights(highlights);
-                                    let layout = text.layout().clone();
-                                    crate::selection::draggable(div().min_h(px(19.)), line_path, layout, cx).child(text).into_any_element()
-                                })
-                                .collect();
-                            div().flex().flex_col().flex_none().min_w_full().children(lines)
-                        }),
-                )
+                .child(body)
                 .into_any_element()
         }
         Block::List { start, items } => div()
