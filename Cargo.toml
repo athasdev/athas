@@ -39,6 +39,7 @@ image = { version = "0.25", default-features = false }
 js-sys = "0.3"
 libc = "0.2"
 log = "0.4"
+mermaid-svg = "0.8"
 objc2 = "0.6"
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }

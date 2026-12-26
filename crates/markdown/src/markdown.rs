@@ -7,6 +7,7 @@
 //! images, links, editing) passed in as `Handlers`.
 
 pub mod field;
+pub mod mermaid;
 mod parse;
 mod render;
 pub mod rich;
