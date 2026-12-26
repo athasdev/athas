@@ -219,6 +219,12 @@ impl Composer {
         self.disabled
     }
 
+    /// Whether a run of the draft is selected: the transcript's copy checks this to know the
+    /// composer would claim Cmd-C.
+    pub fn has_selection(&self) -> bool {
+        !self.selected_range.is_empty()
+    }
+
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         cx.notify();
@@ -249,6 +255,13 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
+    }
+
+    /// Collapses any selection to the cursor, leaving the text as it is: a selection taken in
+    /// the transcript owns Copy, and a draft selection left here would claim the keystroke.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        self.move_to(cursor, cx);
     }
 
     fn cursor_offset(&self) -> usize {
