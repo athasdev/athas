@@ -281,6 +281,9 @@ pub struct Settings {
     pub sidebar_width: f64,
     #[serde(rename = "sidebarHoverStyle")]
     pub sidebar_hover_style: String,
+    /// The side of the window the sidebar and its activity rail stand on: `left` or `right`.
+    #[serde(rename = "sidebarPosition")]
+    pub sidebar_position: String,
     #[serde(rename = "showGitHubPullRequests")]
     pub show_github_pull_requests: bool,
     #[serde(rename = "showGitHubIssues")]
@@ -530,6 +533,7 @@ impl Default for Settings {
             litellm_base_url: "http://localhost:4000".into(),
             sidebar_width: 220.0,
             sidebar_hover_style: "fill".into(),
+            sidebar_position: "left".into(),
             show_github_pull_requests: true,
             show_github_issues: true,
             show_github_actions: true,
@@ -997,6 +1001,12 @@ pub fn get(cx: &App) -> &Settings {
 /// it falls back to the default rather than panicking on a missing global.
 pub fn sidebar_fills_on_hover(cx: &App) -> bool {
     cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.sidebar_hover_style == "fill")
+}
+
+/// Whether the sidebar, its activity rail and the secondary column stand on the window's right,
+/// mirrored, rather than on its left. Falls back to the left without a store, as above.
+pub fn sidebar_on_right(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>().is_some_and(|store| store.effective.sidebar_position == "right")
 }
 
 /// `editorCursorStyle` and `editorCursorBlinking` for the caret `ui` draws, read the same

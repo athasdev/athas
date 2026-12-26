@@ -15,10 +15,12 @@ use crate::{Drag, Workbench};
 
 /// A tool that floats over the centre in a narrow window: the sidebar, or the secondary column. It lies
 /// inside the shell, flush with its edges, so the title row and its sidebar toggle stay above it
-/// and take their own clicks (#817), and a press on the backdrop behind it puts it away.
+/// and take their own clicks (#817), and a press on the backdrop behind it puts it away. It comes
+/// in from the side the sidebar stands on (`right`).
 pub(crate) fn narrow_overlay(
     id: &'static str,
     width: Pixels,
+    right: bool,
     dismiss: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     content: impl IntoElement,
     cx: &App,
@@ -32,11 +34,11 @@ pub(crate) fn narrow_overlay(
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left_0()
+                .when(right, |this| this.right_0().border_l_1())
+                .when(!right, |this| this.left_0().border_r_1())
                 .w(width)
                 .rounded(metrics::island_radius())
                 .bg(gpui::Hsla { a: 1., ..cx.theme().colors.surface })
-                .border_r_1()
                 .border_color(cx.theme().colors.border)
                 .shadow(cx.theme().shadows.popover.clone())
                 .occlude()
@@ -219,7 +221,9 @@ pub(crate) const SESSION_PAGE: usize = 25;
 pub(crate) const RENAME_FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Workbench {
-    /// The sidebar as a column beside the centre, with its resize edge.
+    /// The sidebar as a column beside the centre, with its resize edge. On the right the column
+    /// is mirrored: the edge comes first, and the panel is pinned to the window's edge, so it
+    /// still slides out from under the centre.
     pub(crate) fn render_sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Opening and closing slides the column out from under the centre: the pane keeps its
         // full width throughout and the column clips it, so nothing inside reflows as it moves.
@@ -235,6 +239,7 @@ impl Workbench {
             .w(shown)
             .overflow_hidden()
             .flex_row()
+            .when(settings::sidebar_on_right(cx), |this| this.flex_row_reverse())
             .child(
                 div().flex().flex_col().flex_none().w(width - metrics::workbench_gap()).h_full().child(
                     ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
@@ -301,7 +306,7 @@ impl Workbench {
             this.sidebar_overlay_open = false;
             cx.notify();
         });
-        Some(narrow_overlay("sidebar-backdrop", px(self.state.layout.sidebar_width), dismiss, content, cx))
+        Some(narrow_overlay("sidebar-backdrop", px(self.state.layout.sidebar_width), settings::sidebar_on_right(cx), dismiss, content, cx))
     }
 
     /// The view the activity bar picked: the agents, or a project tool.

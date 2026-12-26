@@ -1946,6 +1946,7 @@ impl Workbench {
             div()
                 .flex()
                 .flex_row()
+                .when(settings::sidebar_on_right(cx), |this| this.flex_row_reverse())
                 .flex_none()
                 .h_full()
                 .w(px(self.state.layout.secondary_width.clamp(SECONDARY_MIN_WIDTH, SECONDARY_MAX_WIDTH)))
@@ -1991,7 +1992,7 @@ impl Workbench {
         }
         let panel = self.render_secondary_panel(cx)?;
         let dismiss = cx.listener(|this: &mut Self, _, window, cx| this.close_secondary(window, cx));
-        Some(crate::sidebar::narrow_overlay("secondary-backdrop", px(SECONDARY_WIDTH), dismiss, panel, cx))
+        Some(crate::sidebar::narrow_overlay("secondary-backdrop", px(SECONDARY_WIDTH), settings::sidebar_on_right(cx), dismiss, panel, cx))
     }
 
     /// "Editor: 110%" at the top right for a moment after a zoom level changes.
@@ -2952,17 +2953,19 @@ impl Workbench {
             return;
         }
         let viewport = window.viewport_size();
+        // On the right a column grows as its edge moves left.
+        let direction = if settings::sidebar_on_right(cx) { -1. } else { 1. };
         match drag {
             Drag::Sidebar { start_x, start_width } => {
                 let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control()).max(200.);
-                let width = (start_width + f32::from(event.position.x - start_x))
+                let width = (start_width + direction * f32::from(event.position.x - start_x))
                     .clamp(f32::from(metrics::sidebar_min_width()), max);
                 self.state.layout.sidebar_width = width;
             }
             Drag::Secondary { start_x, start_width } => {
                 let sidebar = if self.state.layout.sidebar_visible { self.state.layout.sidebar_width } else { 0. };
                 let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control() - px(sidebar)).max(SECONDARY_MIN_WIDTH);
-                let width = (start_width + f32::from(event.position.x - start_x)).clamp(SECONDARY_MIN_WIDTH, max.min(SECONDARY_MAX_WIDTH));
+                let width = (start_width + direction * f32::from(event.position.x - start_x)).clamp(SECONDARY_MIN_WIDTH, max.min(SECONDARY_MAX_WIDTH));
                 self.state.layout.secondary_width = width;
             }
             Drag::Split { split, horizontal, start, start_ratio } => {
@@ -2996,6 +2999,9 @@ impl Workbench {
         self.sidebar_motion.frame(sidebar_open, window);
         self.bottom_motion.frame(self.state.layout.bottom_pane_visible && !self.centre_maximized, window);
         let sidebar_column = sidebar_open || self.sidebar_motion.visible();
+        // The sidebar's side: on the right the rail, the sidebar and the secondary column are
+        // mirrored, each row reversed rather than built a second time.
+        let right = settings::sidebar_on_right(cx);
         let window_tabs = self.window_tabs(window, cx);
         // With window tabs, the traffic lights sit in the tab row above the workbench.
         let traffic_lights = self.platform.has_traffic_lights() && !window.is_fullscreen() && window_tabs.is_empty();
@@ -3027,6 +3033,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .when(right, |this| this.flex_row_reverse())
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
             .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
             .child(centre_card)
@@ -3039,7 +3046,8 @@ impl Workbench {
                 shell.child(
                     div()
                         .absolute()
-                        .left(metrics::workbench_gap() * -0.5)
+                        .when(right, |this| this.right(metrics::workbench_gap() * -0.5))
+                        .when(!right, |this| this.left(metrics::workbench_gap() * -0.5))
                         .top_0()
                         .bottom_0()
                         .w(gpui::px(1.))
@@ -3064,6 +3072,7 @@ impl Workbench {
             .px(metrics::workbench_gap())
             .pb(metrics::workbench_gap())
             .gap(metrics::workbench_gap())
+            .when(right, |this| this.flex_row_reverse())
             .when(!pane_fullscreen, |this| this.child(self.render_activity_bar(window, cx)))
             .child(shell);
 

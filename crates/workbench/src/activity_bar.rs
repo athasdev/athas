@@ -54,7 +54,7 @@ impl Workbench {
                 .filled_when_active()
                 .active(active)
                 .tooltip(tooltip)
-                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_side(rail_tooltip_side(cx))
                 .tooltip_quick()
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowProblems), cx))
                 .into_any_element(),
@@ -62,12 +62,17 @@ impl Workbench {
     }
 }
 
+/// The rail's tooltips open towards the centre, whichever side the rail stands on.
+fn rail_tooltip_side(cx: &gpui::App) -> ui::TooltipSide {
+    if settings::sidebar_on_right(cx) { ui::TooltipSide::Left } else { ui::TooltipSide::Right }
+}
+
 fn rail_icon() -> ui::IconSize {
     ui::IconSize::Custom(ui::scale::px(18.))
 }
 
 impl Workbench {
-    /// The column down the left edge that picks what the sidebar shows: the agents, then every
+    /// The column down the sidebar's edge of the window that picks what the sidebar shows: the agents, then every
     /// project tool. Workbench status and the account (which also holds Help) sit at its foot.
     pub(crate) fn render_activity_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window);
@@ -104,7 +109,7 @@ impl Workbench {
                 .filled_when_active()
                 .active(active_view == Some(view))
                 .tooltip(view.title())
-                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_side(rail_tooltip_side(cx))
                 .tooltip_quick()
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_sidebar_view(view, window, cx)))
         };
@@ -153,7 +158,7 @@ impl Workbench {
                                 Some(workspace::TabItem::Resource { kind, .. }) if kind == "extensions"
                             ))
                             .tooltip("Integrations")
-                            .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_side(rail_tooltip_side(cx))
                             .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowExtensions), cx)),
                     )
@@ -169,7 +174,7 @@ impl Workbench {
                             .filled_when_active()
                             .active(self.account_menu.is_some() || self.web_account_menu_open())
                             .tooltip("Account")
-                            .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_side(rail_tooltip_side(cx))
                             .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleAccountMenu), cx)),
                     ),
