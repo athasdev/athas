@@ -38,6 +38,8 @@ workbench_api.workspace = true
 file_tree.workspace = true
 # Syntax colours of the inline edit's preview lines.
 editor.workspace = true
+# Mermaid diagrams in a reply's ```mermaid fence, drawn by the shared markdown renderer.
+markdown.workspace = true
 # A step's one-file change opens in the Source Control diff tab (`tool_diff.rs`).
 terminal_view.workspace = true
 browser_view.workspace = true
