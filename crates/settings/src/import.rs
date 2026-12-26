@@ -402,6 +402,9 @@ pub fn vscode_settings(json: &Value, themes: ThemeLookup) -> Vec<ImportedSetting
     {
         out.push("maxOpenTabs", limit, "workbench.editor.limit.value");
     }
+    if let Some(side @ ("left" | "right")) = string("workbench.sideBar.location") {
+        out.push("sidebarPosition", side, "workbench.sideBar.location");
+    }
     if let Some(level) = string("telemetry.telemetryLevel") {
         out.push("telemetry", level != "off", "telemetry.telemetryLevel");
     }
@@ -786,6 +789,7 @@ mod tests {
         "files.trimTrailingWhitespace": true,
         "workbench.colorTheme": "Tokyo Night",
         "workbench.preferredLightColorTheme": "Default Light Modern",
+        "workbench.sideBar.location": "right",
         "terminal.integrated.fontSize": 13,
         "terminal.integrated.cursorStyle": "line",
         "search.exclude": { "**/dist": true, "**/keep": false },
@@ -816,6 +820,7 @@ mod tests {
         assert_eq!(value_of(&imported, "autoSave"), json!(true));
         assert_eq!(value_of(&imported, "theme"), json!("tokyo-night"));
         assert_eq!(value_of(&imported, "autoThemeLight"), json!("athas-light"));
+        assert_eq!(value_of(&imported, "sidebarPosition"), json!("right"));
         assert_eq!(value_of(&imported, "terminalCursorStyle"), json!("bar"));
         assert_eq!(value_of(&imported, "searchExcludePatterns"), json!(["**/dist"]));
         assert_eq!(value_of(&imported, "gitAutoFetchInterval"), json!(5.0));
