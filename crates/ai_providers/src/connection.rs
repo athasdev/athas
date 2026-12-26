@@ -235,6 +235,9 @@ impl Connection {
                     headers.push(("http-referer".into(), "https://athas.dev".into()));
                     headers.push(("x-title".into(), "Athas".into()));
                 }
+                if self.provider.id == catalog::TRUSTEDROUTER {
+                    headers.push(("x-title".into(), "Athas".into()));
+                }
                 headers
             }
         }
@@ -247,7 +250,7 @@ impl Connection {
                 let id = self.provider.id;
                 let dialect = openai::Dialect {
                     max_completion_tokens: matches!(id, "openai" | catalog::ATHAS),
-                    include_usage: matches!(id, catalog::ATHAS | "openai" | "openrouter" | catalog::OLLAMA | catalog::LITELLM),
+                    include_usage: matches!(id, catalog::ATHAS | "openai" | "openrouter" | catalog::TRUSTEDROUTER | catalog::OLLAMA | catalog::LITELLM),
                     openrouter_cost: id == "openrouter",
                 };
                 openai::body(&self.model, request, dialect)
@@ -373,7 +376,9 @@ impl Connection {
             format!("{}/api/ai/chat", catalog::api_base())
         } else {
             let base = self.url.trim_end_matches("/chat/completions").trim_end_matches("/messages");
-            format!("{base}/models")
+            // TrustedRouter lists embedding, image and audio models too unless asked for text.
+            let query = if self.provider.id == catalog::TRUSTEDROUTER { "?output_modalities=text" } else { "" };
+            format!("{base}/models{query}")
         };
         let request = HttpRequest { url, headers: self.headers(), body: None };
         let (_, value) = http::json(request).await.map_err(|error| self.explain(error))?;
@@ -614,6 +619,39 @@ mod tests {
             .collect();
         assert_ne!(keys[0], keys[1]);
         assert!(format!("{athas:?}").contains("athas") && !format!("{athas:?}").contains("tok\""));
+    }
+
+    #[test]
+    fn resolves_trustedrouter_and_lists_its_text_models() {
+        let secrets = MemorySecrets::with(&[("ai_token_trustedrouter", "sk-t"), ("ai_token_deepseek", "sk-d")]);
+        let trusted = Connection::resolve(&settings("trustedrouter", "anthropic/claude-sonnet-5.5"), &secrets).unwrap();
+        assert_eq!(trusted.url, "https://api.trustedrouter.com/v1/chat/completions");
+        let headers = trusted.headers();
+        assert!(headers.iter().any(|(name, value)| name == "authorization" && value == "Bearer sk-t"));
+        assert!(headers.iter().any(|(name, value)| name == "x-title" && value == "Athas"));
+        let body = trusted.body(&Request::default());
+        assert_eq!(body["model"], "anthropic/claude-sonnet-5.5");
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        assert!(body.get("usage").is_none(), "asking for the cost is OpenRouter's own extension");
+        let deepseek = Connection::resolve(&settings("deepseek", "deepseek-v4-flash"), &secrets).unwrap();
+        assert!(!deepseek.headers().iter().any(|(name, _)| name == "x-title"));
+
+        let server = crate::test_support::MockServer::start();
+        server.push(crate::test_support::MockResponse::json(
+            200,
+            serde_json::json!({ "data": [
+                { "id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5", "context_length": 1_000_000, "architecture": { "output_modalities": ["text"] } },
+                { "id": "deepseek/deepseek-v4-flash", "name": "DeepSeek V4 Flash", "context_length": 1_048_576, "architecture": { "output_modalities": ["text"] } }
+            ] }),
+        ));
+        let provider = catalog::provider("trustedrouter").unwrap();
+        let connection = Connection::new(provider, "", format!("{}/v1/chat/completions", server.url), Some("sk-t".into()));
+        let models = futures::executor::block_on(connection.list_models()).unwrap();
+        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4-flash"]);
+        assert_eq!(models[0].context_window, 1_000_000);
+        let request = &server.requests()[0];
+        assert_eq!(request.path, "/v1/models?output_modalities=text");
+        assert_eq!(request.header("x-title"), Some("Athas"));
     }
 
     #[test]

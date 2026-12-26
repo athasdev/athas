@@ -1,7 +1,7 @@
 //! Model providers for Athas's built-in agent and inline completion: Anthropic's Messages API and
 //! OpenAI-compatible chat completions (OpenAI, OpenRouter, Ollama, Mistral, xAI, DeepSeek, Qwen,
-//! Gemini's OpenAI endpoint, Vercel's gateway, a LiteLLM proxy, a custom endpoint and Athas's hosted
-//! models),
+//! Gemini's OpenAI endpoint, TrustedRouter, Vercel's gateway, a LiteLLM proxy, a custom endpoint and
+//! Athas's hosted models),
 //! streamed, with tool calls, keys from the OS keychain, and the agent loop that drives them.
 //!
 //! Ported from Athas's `features/ai/services/providers`, `features/ai/intelligence` and

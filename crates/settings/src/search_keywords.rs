@@ -168,6 +168,7 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Toggle Terminal", &["keyboard", "shortcut", "terminal", "toggle"]),
     ("Token Source", &["github", "token", "auth", "credential", "source", "gh", "cli", "organization"]),
     ("Trim Trailing Whitespace", &["trim", "trailing", "whitespace", "spaces", "save"]),
+    ("TrustedRouter API key", &["ai", "api", "key", "byok", "provider", "trustedrouter"]),
     ("UI Font Family", &["font", "ui", "typography", "family"]),
     ("UI Font Size", &["font", "size", "ui", "icon", "scale", "typography"]),
     ("Update Channel", &["update", "updates", "channel", "beta", "stable", "prerelease", "early access"]),

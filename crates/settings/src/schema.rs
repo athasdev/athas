@@ -193,6 +193,7 @@ pub static SETTING_DEFS: &[SettingDef] = &[
     SettingDef { tab: "ai", section: Some("API keys"), label: "Mistral AI API key", description: Some("Use Mistral AI models with your own API key"), key: None, kind: SettingKind::View },
     SettingDef { tab: "ai", section: Some("API keys"), label: "Qwen API key", description: Some("Use Qwen models with your own API key"), key: None, kind: SettingKind::View },
     SettingDef { tab: "ai", section: Some("API keys"), label: "OpenRouter API key", description: Some("Use OpenRouter models with your own API key"), key: None, kind: SettingKind::View },
+    SettingDef { tab: "ai", section: Some("API keys"), label: "TrustedRouter API key", description: Some("Use TrustedRouter models with your own API key"), key: None, kind: SettingKind::View },
     SettingDef { tab: "ai", section: Some("API keys"), label: "Vercel AI Gateway API key", description: Some("Use Vercel AI Gateway models with your own API key"), key: None, kind: SettingKind::View },
     SettingDef { tab: "ai", section: Some("Ollama"), label: "Ollama", description: Some("Local server and model discovery"), key: None, kind: SettingKind::View },
     SettingDef { tab: "ai", section: Some("Codex"), label: "Codex", description: Some("Account, model, reasoning, sandbox and approvals"), key: None, kind: SettingKind::View },

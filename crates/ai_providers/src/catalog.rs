@@ -3,8 +3,8 @@
 //! Ported from Athas's `features/ai/types/providers.types.ts` and
 //! `services/providers/ai-provider-registry.ts`. Every provider speaks one of two wire formats:
 //! Anthropic's Messages API, or OpenAI's chat completions (which covers OpenAI, OpenRouter, xAI,
-//! Mistral, DeepSeek, Qwen, Gemini's OpenAI endpoint, Vercel's gateway, Ollama, a LiteLLM proxy, a
-//! custom endpoint and Athas's own hosted models).
+//! Mistral, DeepSeek, Qwen, Gemini's OpenAI endpoint, TrustedRouter, Vercel's gateway, Ollama, a
+//! LiteLLM proxy, a custom endpoint and Athas's own hosted models).
 
 /// The site Athas's account and hosted models live on; `ATHAS_API_BASE` points elsewhere.
 pub const DEFAULT_API_BASE: &str = "https://athas.dev";
@@ -62,6 +62,7 @@ pub const ATHAS: &str = "athas";
 pub const CUSTOM: &str = "custom";
 pub const OLLAMA: &str = "ollama";
 pub const LITELLM: &str = "litellm";
+pub const TRUSTEDROUTER: &str = "trustedrouter";
 /// Models Athas downloaded and runs with its own llama.cpp engine.
 pub const LOCAL: &str = "local";
 
@@ -205,6 +206,16 @@ pub const PROVIDERS: &[Provider] = &[
         requires_api_key: true,
         key_env: &["OPENROUTER_API_KEY"],
         key_url: Some("https://openrouter.ai/keys"),
+        models: &[],
+    },
+    Provider {
+        id: TRUSTEDROUTER,
+        name: "TrustedRouter",
+        format: WireFormat::OpenAi,
+        url: "https://api.trustedrouter.com/v1/chat/completions",
+        requires_api_key: true,
+        key_env: &["TRUSTEDROUTER_API_KEY"],
+        key_url: Some("https://trustedrouter.com/console/api-keys"),
         models: &[],
     },
     Provider {
