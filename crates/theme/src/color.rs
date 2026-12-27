@@ -6,6 +6,11 @@ pub fn parse_color(value: &str) -> Option<Rgba> {
     let value = value.trim();
     if let Some(hex) = value.strip_prefix('#') {
         let expand = |s: &str| -> Option<Vec<f32>> {
+            // Hex digits are ASCII; anything else would put the two-byte windows below
+            // inside a character (`#fé000`).
+            if !s.is_ascii() {
+                return None;
+            }
             let digits: Vec<u8> = match s.len() {
                 3 | 4 => s.chars().map(|c| c.to_digit(16).map(|d| (d * 17) as u8)).collect::<Option<_>>()?,
                 6 | 8 => (0..s.len())
@@ -107,6 +112,12 @@ pub fn readable_on(base: Rgba, a: Rgba, b: Rgba) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_ascii_hex_is_not_a_colour() {
+        assert!(parse_color("#fé000").is_none());
+        assert!(parse_color("#ş1234567").is_none());
+    }
 
     #[test]
     fn parses_hex_and_rgba() {

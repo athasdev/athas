@@ -4,6 +4,8 @@ use std::cell::RefCell;
 pub trait StateStore {
     fn load(&self) -> Option<String>;
     fn save(&self, json: &str) -> anyhow::Result<()>;
+    /// Keeps a state this build could not read somewhere the next save will not overwrite.
+    fn set_aside(&self, _json: &str) {}
 }
 
 /// Keeps the state in memory only: tests, previews and the web build until it has storage.
@@ -80,6 +82,12 @@ impl StateStore for FileStore {
         std::fs::write(&temporary, json)?;
         std::fs::rename(&temporary, &self.path)?;
         Ok(())
+    }
+
+    fn set_aside(&self, json: &str) {
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis());
+        let name = self.path.file_name().map_or_else(|| "workspace.json".into(), |name| name.to_string_lossy().into_owned());
+        std::fs::write(self.path.with_file_name(format!("{name}.unreadable-{millis}")), json).ok();
     }
 }
 

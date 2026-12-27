@@ -619,6 +619,11 @@ impl Workbench {
                 Ok(state) => Some(state),
                 Err(error) => {
                     eprintln!("workspace: could not restore state: {error:#}");
+                    // The first change saves over the file: keep what could not be read (an older
+                    // or newer build's state, a hand edit) instead of losing every project in it.
+                    if let Some(store) = &store {
+                        store.set_aside(&json);
+                    }
                     None
                 }
             })
@@ -3157,7 +3162,7 @@ impl Render for Workbench {
             .map(|this| more_commands::handlers(this, cx))
             .map(|this| bookmark_commands::handlers(this, cx))
             .map(|this| agent_commands::handlers(this, cx))
-            .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), cx))
+            .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), window.is_window_active(), cx))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::new_session))

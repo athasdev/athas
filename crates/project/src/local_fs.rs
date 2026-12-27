@@ -150,10 +150,10 @@ fn display_link_target(
 /// Renames `source` to a `target` that must not exist yet. A case-only rename (`readme.md` to
 /// `README.md`) is allowed on case-insensitive disks, where the target "exists" as the source.
 pub fn rename_path(source: &Path, target: &Path) -> Result<(), String> {
-   if !source.exists() {
+   if !entry_exists(source) {
       return Err("Source path does not exist".to_string());
    }
-   if target.exists() && !is_case_only_rename_of_same_entry(source, target) {
+   if entry_exists(target) && !is_case_only_rename_of_same_entry(source, target) {
       return Err("Target path already exists".to_string());
    }
 
@@ -193,10 +193,10 @@ fn is_same_entry(left: &Path, right: &Path) -> bool {
 /// Moves a file or directory to a new, not yet existing path in an existing directory, copying
 /// and deleting when a rename cannot cross filesystems.
 pub fn move_path(source: &Path, target: &Path) -> Result<(), String> {
-   if !source.exists() {
+   if !entry_exists(source) {
       return Err("Source path does not exist".to_string());
    }
-   if target.exists() {
+   if entry_exists(target) {
       return Err("Target path already exists".to_string());
    }
    if let Some(parent) = target.parent()
@@ -214,7 +214,18 @@ pub fn move_path(source: &Path, target: &Path) -> Result<(), String> {
    }
 }
 
+/// Whether something is at `path`, a link included: `exists` follows a link, so a broken one
+/// read as missing and a rename onto it replaced it without a word.
+fn entry_exists(path: &Path) -> bool {
+   fs::symlink_metadata(path).is_ok()
+}
+
 fn move_by_copy(source: &Path, target: &Path, rename_err: &std::io::Error) -> Result<(), String> {
+   // A link moves as a link: `is_file` and `is_dir` follow it, which copied what it points at.
+   if fs::symlink_metadata(source).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+      copy_symlink(source, target)?;
+      return fs::remove_file(source).map_err(|del_err| format!("Link copied but failed to delete source: {}", del_err));
+   }
    if source.is_file() {
       fs::copy(source, target).map_err(|copy_err| {
          format!(

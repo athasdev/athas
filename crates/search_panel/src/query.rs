@@ -37,7 +37,22 @@ pub fn grep_pattern(query: &str, options: SearchOptions) -> GrepPattern {
 }
 
 fn parser_safe(pattern: &str) -> String {
-    let mut out = pattern.replace(' ', r"\x20").replace('\t', r"\t");
+    // A space or tab the pattern escaped (`foo\ bar`, valid in a regex) loses its backslash:
+    // kept, it would escape the backslash of `\x20` and search for a literal one.
+    let mut out = String::with_capacity(pattern.len());
+    let mut backslashes = 0;
+    for ch in pattern.chars() {
+        if matches!(ch, ' ' | '\t') {
+            if backslashes % 2 == 1 {
+                out.pop();
+            }
+            out.push_str(if ch == ' ' { r"\x20" } else { r"\t" });
+            backslashes = 0;
+            continue;
+        }
+        backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
+        out.push(ch);
+    }
     for lead in ['!', '/'] {
         if out.starts_with(lead) {
             out = format!("[{lead}]{}", &out[1..]);
@@ -158,6 +173,13 @@ pub fn summary(matches: usize, files: usize, more: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escaped_spaces_stay_spaces() {
+        assert_eq!(parser_safe(r"foo\ bar"), r"foo\x20bar");
+        assert_eq!(parser_safe(r"foo\\ bar"), r"foo\\\x20bar");
+        assert_eq!(parser_safe("foo bar"), r"foo\x20bar");
+    }
 
     fn options(case_sensitive: bool, whole_word: bool, use_regex: bool) -> SearchOptions {
         SearchOptions { case_sensitive, whole_word, use_regex }

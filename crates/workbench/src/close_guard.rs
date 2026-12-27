@@ -229,6 +229,9 @@ impl Workbench {
             }
             return;
         }
+        // A tab close whose dialog another modal replaced is over: left set, it would take this
+        // close's answer and run the old tab change instead of closing the window.
+        self.pending_tab_close = None;
         if self.close_guard.prompt.take().is_some() {
             // The last question was put away without an answer.
             self.reset_close_guard();

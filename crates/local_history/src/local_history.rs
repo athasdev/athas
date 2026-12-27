@@ -31,6 +31,9 @@ const MAX_ENTRIES_PER_FILE: usize = 50;
 /// Autosaves record at most this often, so typing does not fill the history.
 const AUTO_SAVE_MIN_INTERVAL_MS: u64 = 30_000;
 
+/// Serialises every change to an `entries.json`.
+static ENTRIES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LocalHistoryEntry {
     pub id: String,
@@ -90,9 +93,13 @@ impl LocalHistory {
         Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
     }
 
+    /// Through a temporary file, so a crash mid-write never leaves an unreadable list that
+    /// would stop every later snapshot of the file.
     fn write_entries(dir: &Path, entries: &[LocalHistoryEntry]) -> Result<()> {
         fs::create_dir_all(dir)?;
-        fs::write(dir.join("entries.json"), serde_json::to_string_pretty(entries)?)?;
+        let temporary = dir.join("entries.json.tmp");
+        fs::write(&temporary, serde_json::to_string_pretty(entries)?)?;
+        fs::rename(&temporary, dir.join("entries.json"))?;
         Ok(())
     }
 
@@ -104,6 +111,9 @@ impl LocalHistory {
         let content = fs::read(file).context("reading the file")?;
         let content_hash = sha256_hex(&content);
         let dir = self.file_dir(file);
+        // Saves run on pool threads: two at once read the same list and the second write drops
+        // the first one's entry. One read-modify-write at a time.
+        let _lock = ENTRIES_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut entries = Self::read_entries(&dir)?;
         let now = now_ms();
         if let Some(latest) = entries.first() {
@@ -171,6 +181,7 @@ impl LocalHistory {
 
     pub fn rename(&self, file: &Path, id: &str, label: Option<&str>) -> Result<()> {
         let dir = self.file_dir(file);
+        let _lock = ENTRIES_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut entries = Self::read_entries(&dir)?;
         let entry = entries.iter_mut().find(|entry| entry.id == id).context("Local history entry not found")?;
         entry.label = label.map(str::trim).filter(|label| !label.is_empty()).map(str::to_string);
@@ -179,6 +190,7 @@ impl LocalHistory {
 
     pub fn delete(&self, file: &Path, id: &str) -> Result<()> {
         let dir = self.file_dir(file);
+        let _lock = ENTRIES_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut entries = Self::read_entries(&dir)?;
         let before = entries.len();
         entries.retain(|entry| entry.id != id);
