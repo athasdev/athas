@@ -1,5 +1,6 @@
 use ui::scale::px;
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div};
+use ui::prelude::FluentBuilder as _;
 use ui::{Avatar, Button, ButtonSize, IconName, metrics};
 use workspace::SidebarView;
 
@@ -34,7 +35,53 @@ pub(crate) fn diagnostics_activity_status(enabled: bool, errors: usize, warnings
     Some((tone, format!("{total} diagnostic{}: {}", if total == 1 { "" } else { "s" }, details.join(", "))))
 }
 
+/// Whether the Terminal control is drawn: before the settings store exists (early boot) it
+/// shows, otherwise the Terminal feature flag decides. The store is read lazily (`is_none_or`)
+/// so a missing store cannot panic on `settings::get`.
+pub(crate) fn terminal_control_shown(cx: &gpui::App) -> bool {
+    cx.try_global::<settings::SettingsStore>().is_none_or(|_| settings::get(cx).core_features.terminal)
+}
+
+/// Whether the Terminal control fills: the bottom pane is up and Terminal is the tab in front.
+pub(crate) fn terminal_control_active(bottom_pane_visible: bool, bottom_tab: workspace::BottomTab) -> bool {
+    bottom_pane_visible && bottom_tab == workspace::BottomTab::Terminal
+}
+
+/// The layout a Terminal toggle lands on: hidden only when the terminal was already the pane
+/// in front; either way Terminal becomes the bottom tab, so a toggle from another tab opens it.
+pub(crate) fn terminal_toggle(bottom_pane_visible: bool, bottom_tab: workspace::BottomTab) -> (bool, workspace::BottomTab) {
+    (!terminal_control_active(bottom_pane_visible, bottom_tab), workspace::BottomTab::Terminal)
+}
+
 impl Workbench {
+    /// The Terminal control: toggles the bottom pane's terminal, filled while it is the pane in
+    /// front. The menu and Cmd-J already toggled it; nothing on the chrome said where it was.
+    fn render_terminal_control(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !terminal_control_shown(cx) {
+            return None;
+        }
+        let active = terminal_control_active(self.state.layout.bottom_pane_visible, self.state.layout.bottom_tab);
+        let shortcut = ["workbench.toggleTerminal", "view.toggleTerminal", "workbench.toggleTerminalAlt"].iter().find_map(|command| {
+            cx.try_global::<keymap::ActiveKeymap>()
+                .and_then(|active| keymap::shortcuts_by_command(&active.bindings).get(*command).map(|key| keymap::display_key(key)))
+        });
+        Some(
+            Button::icon("activity-terminal", IconName::TerminalWindow)
+                .size(ButtonSize::Large)
+                .solid_icon()
+                .variant(ui::ButtonVariant::Chrome)
+                .quiet_hover()
+                .filled_when_active()
+                .active(active)
+                .tooltip("Toggle Terminal")
+                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_quick()
+                .when_some(shortcut, |button, key| button.shortcut(key))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ToggleTerminal), cx))
+                .into_any_element(),
+        )
+    }
+
     /// `DiagnosticsActivityControl`: opens Problems, highlighted while it is the tab in front.
     fn render_diagnostics_control(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let counts = cx.try_global::<lsp_client::DiagnosticsStore>().map(|store| store.counts_within(&self.diagnostics_roots())).unwrap_or_default();
@@ -140,6 +187,7 @@ impl Workbench {
                     .gap(metrics::chrome_gap_tight())
                     .pt(metrics::chrome_gap_tight())
                     .pb(metrics::workbench_gap())
+                    .children(self.render_terminal_control(cx))
                     .children(self.render_diagnostics_control(cx))
                     .child(
                         Button::icon("integrations", IconName::Extensions)
@@ -179,6 +227,47 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
+    use workspace::BottomTab;
+
+    #[gpui::test]
+    fn terminal_control_shows_before_the_settings_store_exists(cx: &mut gpui::TestAppContext) {
+        // No settings store yet (early boot): the control shows rather than panicking or vanishing.
+        cx.update(|cx| assert!(super::terminal_control_shown(cx)));
+    }
+
+    #[gpui::test]
+    fn terminal_control_follows_the_feature_flag(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut on = settings::Settings::default();
+            on.core_features.terminal = true;
+            settings::init(cx, on, None);
+            assert!(super::terminal_control_shown(cx));
+            let mut off = settings::Settings::default();
+            off.core_features.terminal = false;
+            settings::init(cx, off, None);
+            assert!(!super::terminal_control_shown(cx));
+        });
+    }
+
+    #[test]
+    fn terminal_control_fills_only_with_the_terminal_in_front() {
+        assert!(super::terminal_control_active(true, BottomTab::Terminal));
+        assert!(!super::terminal_control_active(true, BottomTab::Buffers));
+        assert!(!super::terminal_control_active(true, BottomTab::Debugger));
+        assert!(!super::terminal_control_active(false, BottomTab::Terminal));
+    }
+
+    #[test]
+    fn terminal_toggle_opens_closes_and_switches_from_another_tab() {
+        // Closed -> open.
+        assert_eq!(super::terminal_toggle(false, BottomTab::Buffers), (true, BottomTab::Terminal));
+        // Open with the terminal in front -> closed.
+        assert_eq!(super::terminal_toggle(true, BottomTab::Terminal), (false, BottomTab::Terminal));
+        // Open on another tab -> stays open, switches to the terminal.
+        assert_eq!(super::terminal_toggle(true, BottomTab::Buffers), (true, BottomTab::Terminal));
+        assert_eq!(super::terminal_toggle(true, BottomTab::Debugger), (true, BottomTab::Terminal));
+    }
+
     #[test]
     fn diagnostics_status_reads_like_the_original() {
         assert_eq!(super::diagnostics_activity_status(true, 0, 0, 0), None);
