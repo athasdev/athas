@@ -154,7 +154,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang cmake pkg-config libssl-dev libfontconfig-dev \
             libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libvulkan-dev libzstd-dev libasound2-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xdg-utils file
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xdg-utils file zsync
 
       - name: Compile Athas and CLI
         shell: bash
@@ -233,6 +233,10 @@ jobs:
             Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Remove-Item -Recurse -Force certificate
 
+      - name: Prepare AppImage update metadata
+        if: matrix.os == 'linux'
+        run: python3 scripts/release/appimage.py
+
       - name: Bundle (Windows, Linux)
         if: matrix.os != 'macos'
         shell: bash
@@ -250,7 +254,7 @@ jobs:
             extra="$(jq -nc --arg v "$VERSION" --arg msi "$MSI_VERSION" --arg cli "$cli" \
               '{version: $v, bundle: {resources: {($cli): "athas-cli.exe"}, windows: {wix: {version: $msi}}}}')"
           else
-            bundles="deb,rpm,appimage"
+            bundles="deb,rpm"
             # athas-cli goes next to /usr/bin/athas, where the "Install the athas command" button
             # looks for it. Not in the AppImage: it runs from a mount that goes away when Athas
             # quits, so a command linked into it would break.
@@ -265,6 +269,13 @@ jobs:
           if [ -n "${{ matrix.target }}" ]; then args+=(--target "${{ matrix.target }}"); fi
           cd packaging/tauri
           bunx @tauri-apps/cli@2 "${args[@]}"
+          if [ "${{ matrix.os }}" = linux ]; then
+            # Tauri uses the deb desktop template for AppImage too. Keep these fields out of deb/rpm.
+            config="$(jq -nc --arg v "$VERSION" --arg desktop "$APPIMAGE_DESKTOP" \
+              '{version: $v, bundle: {linux: {deb: {desktopTemplate: $desktop}}}}')"
+            LDAI_UPDATE_INFORMATION="$APPIMAGE_UPDATE" LDAI_VERSION="$VERSION" \
+              bunx @tauri-apps/cli@2 bundle --bundles appimage --config "$config"
+          fi
 
       - name: Collect packages (Windows, Linux)
         if: matrix.os != 'macos'
@@ -277,6 +288,15 @@ jobs:
           find "$bundle" -type f \( -name '*-setup.exe' -o -name '*-setup.exe.sig' -o -name '*.msi' -o -name '*.msi.sig' \
             -o -name '*.deb' -o -name '*.deb.sig' -o -name '*.rpm' -o -name '*.rpm.sig' -o -name '*.AppImage' -o -name '*.AppImage.sig' \) \
             -exec cp {} release-dist/ \;
+          if [ "${{ matrix.os }}" = linux ]; then
+            (
+              cd release-dist
+              readelf --wide --string-dump=.upd_info "$APPIMAGE_NAME" | grep -F -- "$APPIMAGE_UPDATE"
+              # Use a relative URL beside the published control file, never a runner path.
+              zsyncmake -u "$APPIMAGE_NAME" -o "$APPIMAGE_NAME.zsync" "$APPIMAGE_NAME"
+              test -s "$APPIMAGE_NAME.zsync"
+            )
+          fi
           ls -la release-dist
 
       - name: Portable tarball (Linux)

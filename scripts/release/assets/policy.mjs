@@ -38,6 +38,9 @@ export function requiredAssets(version) {
   // RPM versions cannot contain "-", so a prerelease may be written with "~" instead.
   const rpmVersion = escapedVersion.replace("-", "[-~]");
   const appPrefix = "Athas";
+  // Releases through v0.21.3 shipped without delta updates.
+  const [major, minor, patch] = version.split("-")[0].split(".").map(Number);
+  const deltaUpdates = major > 0 || minor > 21 || (minor === 21 && patch > 3);
   return [
     {
       id: "macos-arm64-dmg",
@@ -85,6 +88,11 @@ export function requiredAssets(version) {
       signature: true,
       checksum: true,
     },
+    ...(deltaUpdates ? ["amd64", "aarch64"] : []).map((arch) => ({
+      id: `linux-${arch}-appimage-zsync`,
+      pattern: new RegExp(`^${appPrefix}_${escapedVersion}_${arch}\\.AppImage\\.zsync$`),
+      checksum: true,
+    })),
     {
       id: "linux-x64-deb",
       pattern: new RegExp(`^${appPrefix}_${escapedVersion}_amd64\\.deb$`),

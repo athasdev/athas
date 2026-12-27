@@ -76,6 +76,15 @@ Source: `tauri-plugin-updater` 2.14.1 (what `athas/src-tauri/Cargo.lock` pins), 
 | Linux packages | deb/rpm name `athas`, `/usr/bin/athas`, desktop template, AppImage `Athas_<v>_amd64.AppImage` | same bundler and template | `packaging/tauri`, `packaging/linux` |
 | Asset names | `Athas_<v>_aarch64.dmg`, `Athas_aarch64.app.tar.gz(.sig)`, `Athas_<v>_x64-setup.exe(.sig)`, `Athas_<v>_x64_en-US.msi(.sig)`, `Athas_<v>_amd64.AppImage/.deb(.sig)`, `Athas-<v>-1.x86_64.rpm(.sig)`, `Athas_<v>_linux-x86_64.tar.gz(.sig)` (+ arm64) | same (`release-assets.mjs` checks them and builds `latest.json`) | workflow |
 
+### AppImage delta updates
+
+For releases after v0.21.3 the Linux job generates an AppImage desktop entry from
+the release version and native architecture. The embedded update information
+selects the latest stable GitHub release for that architecture. The job verifies
+the `.upd_info` section and generates `.AppImage.zsync` files beside the final
+`amd64` and `aarch64` images. Both files must appear in `SHA256SUMS.txt`.
+Athas's own updater still uses the signed AppImage URLs in `latest.json`.
+
 ## Development builds stay separate
 
 `crates/paths` decides the identity at compile time:
