@@ -6,9 +6,9 @@ use std::sync::Arc;
 use extensions::IconTheme;
 use ui::scale::px;
 use gpui::{AnyElement, App, Context, SharedString, Window, div, img, prelude::*,};
-use palette::{FuzzyMatch, Picker, PickerDelegate, fuzzy_match};
+use palette::{FuzzyMatch, PaletteRow, Picker, PickerDelegate, fuzzy_match};
 use theme::ActiveTheme;
-use ui::{IconName, metrics, typography};
+use ui::{IconName, IconSize};
 
 /// A folder and files every theme draws in its row.
 const PREVIEW: &[(&str, bool)] = &[("src", true), ("main.rs", false), ("index.ts", false), ("package.json", false)];
@@ -21,6 +21,10 @@ pub struct IconThemePickerDelegate {
     original: String,
     matches: Vec<(usize, FuzzyMatch)>,
     selected: usize,
+    /// The query has just changed: the selection going back to the top previews nothing, so
+    /// the file tree does not swap icons on every keystroke.
+    query_changed: bool,
+    query: String,
 }
 
 impl IconThemePickerDelegate {
@@ -33,7 +37,7 @@ impl IconThemePickerDelegate {
             installs.insert(themes.len(), extension);
             themes.push(theme);
         }
-        Self { themes, installs, original: settings::get(cx).icon_theme.clone(), matches: Vec::new(), selected: 0 }
+        Self { themes, installs, original: settings::get(cx).icon_theme.clone(), matches: Vec::new(), selected: 0, query_changed: false, query: String::new() }
     }
 
     fn preview(&self, cx: &mut App) {
@@ -50,7 +54,7 @@ impl IconThemePickerDelegate {
 
 impl PickerDelegate for IconThemePickerDelegate {
     fn placeholder(&self) -> SharedString {
-        "Select icon theme...".into()
+        "Search icon themes...".into()
     }
 
     fn match_count(&self) -> usize {
@@ -62,11 +66,15 @@ impl PickerDelegate for IconThemePickerDelegate {
     }
 
     fn set_selected_index(&mut self, index: usize, cx: &mut Context<Picker<Self>>) {
+        if std::mem::take(&mut self.query_changed) {
+            return;
+        }
         self.selected = index;
         self.preview(cx);
     }
 
     fn update_matches(&mut self, query: &str, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        let shown = self.matches.get(self.selected).map(|(index, _)| *index);
         self.matches = self
             .themes
             .iter()
@@ -74,11 +82,16 @@ impl PickerDelegate for IconThemePickerDelegate {
             .filter_map(|(index, theme)| fuzzy_match(query, &theme.name).map(|matched| (index, matched)))
             .collect();
         if query.trim().is_empty() {
-            self.selected = self.matches.iter().position(|(index, _)| self.themes[*index].id == self.original).unwrap_or(0);
+            // Stay on the theme the tree shows: the one in use when the picker opens.
+            let shown = shown.or_else(|| self.themes.iter().position(|theme| theme.id == self.original));
+            self.selected = self.matches.iter().position(|(index, _)| Some(*index) == shown).unwrap_or(0);
         } else {
             self.matches.sort_by(|a, b| b.1.score.cmp(&a.1.score));
             self.selected = 0;
         }
+        // The picker's first search, with the field still empty, changes nothing to skip.
+        self.query_changed = self.query != query;
+        self.query = query.to_owned();
     }
 
     fn section_label(&self, index: usize) -> Option<SharedString> {
@@ -96,72 +109,32 @@ impl PickerDelegate for IconThemePickerDelegate {
     }
 
     fn render_match(&self, index: usize, selected: bool, _: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement {
-        let (theme_index, _) = &self.matches[index];
+        let (theme_index, matched) = &self.matches[index];
         let theme = &self.themes[*theme_index];
         let colors = &cx.theme().colors;
         let dark = cx.theme().appearance.is_dark();
-        let (text, subtle) = if selected {
-            (colors.primary_foreground, colors.primary_foreground.opacity(0.8))
-        } else {
-            (colors.foreground, colors.subtle_foreground)
-        };
-        div()
+        let subtle = if selected { colors.primary_foreground } else { colors.muted_foreground };
+        // A row like every palette row: the theme's folder icon where a command has its icon,
+        // the name, then the theme's own file icons on the right where a shortcut would be.
+        let folder = theme.icon("src", true, false, dark).map(|source| img(source).size(px(14.)).into_any_element());
+        let leading = folder.unwrap_or_else(|| ui::Icon::new(IconName::Files).size(IconSize::Small).color(subtle).into_any_element());
+        let files: Vec<_> = PREVIEW
+            .iter()
+            .filter(|(_, is_dir)| !is_dir)
+            .filter_map(|(name, _)| Some(img(theme.icon(name, false, false, dark)?).size(px(14.))))
+            .collect();
+        let mut row = PaletteRow::new(theme.name.clone()).leading(leading).highlights(matched.positions.clone()).selected(selected);
+        let accessory = div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .w_full()
-            .min_h(px(40.))
-            .mb(px(2.))
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(metrics::radius_md())
-            .text_size(typography::text_sm())
-            .when(selected, |this| this.bg(colors.primary))
-            .child({
-                let icons: Vec<_> = PREVIEW.iter().filter_map(|(name, is_dir)| Some(img(theme.icon(name, *is_dir, false, dark)?).size(px(16.)))).collect();
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(4.))
-                    .p(px(4.))
-                    .rounded(metrics::radius())
-                    .bg(colors.background)
-                    // The catalog carries an icon theme's names but not its icons -- those come
-                    // with the download -- so a theme that is not installed shows the one glyph
-                    // rather than an empty tile the width of four.
-                    .when(icons.is_empty(), |this| this.w(px(84.)).child(ui::Icon::new(IconName::Files).size(ui::IconSize::Small).color(subtle)))
-                    .children(icons)
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_color(text).child(theme.name.clone()))
-                    .children(theme.description.clone().map(|description| {
-                        div().truncate().text_size(typography::text_caption()).text_color(subtle).child(description)
-                    })),
-            )
+            .gap(px(6.))
+            .children(files)
             // Not here yet: picking it fetches it first.
-            .when(self.installs.contains_key(theme_index), |this| {
-                this.child(ui::Icon::new(IconName::Download).size(ui::IconSize::Small).color(subtle))
-            })
-            .when(theme.id == self.original, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded_full()
-                        .bg(if selected { colors.primary_foreground.opacity(0.2) } else { colors.accent })
-                        .text_size(typography::text_caption())
-                        .text_color(subtle)
-                        .child("Current"),
-                )
-            })
-            .into_any_element()
+            .when(self.installs.contains_key(theme_index), |this| this.child(ui::Icon::new(IconName::Download).size(IconSize::Small).color(subtle)))
+            // The theme in use is ticked, as a menu ticks its checked item.
+            .when(theme.id == self.original, |this| this.child(ui::Icon::new(IconName::Check).size(IconSize::Small).color(subtle)));
+        row = row.accessory(accessory);
+        row.into_any_element()
     }
 
     fn confirm(&mut self, index: usize, _: &mut Window, cx: &mut Context<Picker<Self>>) -> bool {
@@ -187,7 +160,4 @@ impl PickerDelegate for IconThemePickerDelegate {
         extensions::preview_icon_theme(None, cx);
     }
 
-    fn leading_icon(&self) -> IconName {
-        IconName::Files
-    }
 }

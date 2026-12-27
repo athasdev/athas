@@ -3,7 +3,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 use ui::scale::px;
 use gpui::{AnyElement, App, Context, PathPromptOptions, SharedString, Window, div, prelude::*,};
 use theme::{ActiveTheme, GlobalTheme, Theme};
-use ui::{Button, ButtonSize, ButtonVariant, IconName, metrics};
+use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize};
 
 use crate::{FuzzyMatch, Picker, PickerDelegate, PaletteRow, fuzzy_match};
 
@@ -13,6 +13,13 @@ pub struct ThemePickerDelegate {
     original: Arc<Theme>,
     matches: Vec<(usize, FuzzyMatch)>,
     selected: usize,
+    /// The filter tab: every theme, the light ones or the dark ones.
+    tab: Tab,
+    /// The query has just changed. The selection going back to the top then is not a pick, so
+    /// it previews nothing: previewing the top match on every keystroke re-themed the whole
+    /// window as you typed.
+    query_changed: bool,
+    query: String,
     on_pick: Rc<dyn Fn(&Arc<Theme>, &mut Window, &mut App)>,
     /// Imports a theme file and returns the theme it picked.
     on_import: Option<Rc<dyn Fn(PathBuf, &mut App) -> Option<Arc<Theme>>>>,
@@ -20,26 +27,28 @@ pub struct ThemePickerDelegate {
     on_back: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
-/// Up to four of a theme's colours side by side (`getThemePreviewColors`).
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    All,
+    Light,
+    Dark,
+}
+
+const TABS: [(Tab, &str); 3] = [(Tab::All, "All"), (Tab::Light, "Light"), (Tab::Dark, "Dark")];
+
+/// A theme as a dot the size of a row's icon: its background, with its accent beside it.
 pub fn theme_preview(theme: &Theme) -> impl IntoElement + use<> {
     let colors = &theme.colors;
-    let syntax = |name: &str| colors.syntax.get(name).copied();
-    let swatches: Vec<gpui::Hsla> =
-        [Some(theme.own_primary()), syntax("keyword"), syntax("string"), Some(colors.surface), Some(colors.foreground), Some(colors.background)]
-            .into_iter()
-            .flatten()
-            .take(4)
-            .collect();
     div()
         .flex()
         .flex_none()
-        .size(px(24.))
-        .rounded(metrics::radius_md())
+        .size(px(14.))
+        .rounded_full()
         .overflow_hidden()
         .border_1()
-        .border_color(colors.border)
-        .bg(colors.background)
-        .children(swatches.into_iter().map(|color| div().h_full().flex_1().min_w_0().bg(color)))
+        .border_color(colors.border_strong)
+        .child(div().h_full().flex_1().bg(colors.background))
+        .child(div().h_full().flex_1().bg(theme.own_primary()))
 }
 
 impl ThemePickerDelegate {
@@ -53,6 +62,9 @@ impl ThemePickerDelegate {
             original: cx.theme().clone(),
             matches: Vec::new(),
             selected: 0,
+            tab: Tab::All,
+            query_changed: false,
+            query: String::new(),
             on_pick: Rc::new(on_pick),
             on_import: None,
             on_open_settings: None,
@@ -78,6 +90,11 @@ impl ThemePickerDelegate {
         self
     }
 
+    /// The theme the selection is on, before the matches change under it.
+    fn selected_theme(&self) -> Option<usize> {
+        self.matches.get(self.selected).map(|(index, _)| *index)
+    }
+
     fn preview(&self, cx: &mut App) {
         if let Some((index, _)) = self.matches.get(self.selected) {
             theme::activate(self.themes[*index].clone(), cx);
@@ -100,29 +117,77 @@ impl PickerDelegate for ThemePickerDelegate {
     }
 
     fn set_selected_index(&mut self, index: usize, cx: &mut Context<Picker<Self>>) {
+        if std::mem::take(&mut self.query_changed) {
+            // The picker asks for the top row after every search; the selection the search
+            // chose stands, and the window keeps the theme it is showing.
+            return;
+        }
         self.selected = index;
         self.preview(cx);
     }
 
     fn update_matches(&mut self, query: &str, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        let tab = self.tab;
+        let shown = self.selected_theme().unwrap_or_else(|| self.themes.iter().position(|theme| theme.id == self.original.id).unwrap_or(0));
         self.matches = self
             .themes
             .iter()
             .enumerate()
+            .filter(|(_, theme)| match tab {
+                Tab::All => true,
+                Tab::Light => !theme.appearance.is_dark(),
+                Tab::Dark => theme.appearance.is_dark(),
+            })
             .filter_map(|(index, theme)| {
                 fuzzy_match(query, &theme.name).map(|matched| (index, matched))
             })
             .collect();
         if query.trim().is_empty() {
-            // Start on the theme in use.
-            self.selected = self.matches.iter().position(|(index, _)| self.themes[*index].id == self.original.id).unwrap_or(0);
+            // Light themes, then dark, each in the order they are listed.
+            self.matches.sort_by_key(|(index, _)| self.themes[*index].appearance.is_dark());
         } else {
             self.matches.sort_by(|a, b| b.1.score.cmp(&a.1.score));
-            self.selected = 0;
+        }
+        // With no query the selection stays on the theme the window shows (the one in use when
+        // the picker opens); with one it is on the best match, so Return picks what you typed.
+        self.selected = if query.trim().is_empty() {
+            self.matches.iter().position(|(index, _)| *index == shown).unwrap_or(0)
+        } else {
+            0
+        };
+        // The picker's first search, with the field still empty, changes nothing to skip.
+        self.query_changed = self.query != query;
+        self.query = query.to_owned();
+    }
+
+    fn section_label(&self, index: usize) -> Option<SharedString> {
+        if self.tab != Tab::All || self.matches.iter().any(|(_, matched)| !matched.positions.is_empty()) {
+            return None;
+        }
+        let dark = |ix: usize| self.matches.get(ix).map(|(theme, _)| self.themes[*theme].appearance.is_dark());
+        let here = dark(index)?;
+        (index == 0 || dark(index - 1) != Some(here)).then(|| if here { "Dark".into() } else { "Light".into() })
+    }
+
+    fn tabs(&self) -> Vec<(SharedString, bool)> {
+        TABS.iter().map(|(tab, label)| (SharedString::from(*label), *tab == self.tab)).collect()
+    }
+
+    fn tab_icon(&self, index: usize) -> Option<IconName> {
+        match TABS.get(index)?.0 {
+            Tab::All => None,
+            Tab::Light => Some(IconName::Sun),
+            Tab::Dark => Some(IconName::Moon),
         }
     }
 
-    fn render_match(&self, index: usize, selected: bool, _: &mut Window, _: &mut Context<Picker<Self>>) -> AnyElement {
+    fn select_tab(&mut self, index: usize, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        if let Some((tab, _)) = TABS.get(index) {
+            self.tab = *tab;
+        }
+    }
+
+    fn render_match(&self, index: usize, selected: bool, _: &mut Window, cx: &mut Context<Picker<Self>>) -> AnyElement {
         let (theme_index, matched) = &self.matches[index];
         let theme = &self.themes[*theme_index];
         // The name and its swatch, nothing else. A theme was described by a line of copy ("Light
@@ -133,7 +198,9 @@ impl PickerDelegate for ThemePickerDelegate {
             .highlights(matched.positions.clone())
             .selected(selected);
         if theme.id == self.original.id {
-            row = row.badge("Current");
+            // The theme in use is ticked, as a menu ticks its checked item.
+            let color = if selected { cx.theme().colors.primary_foreground } else { cx.theme().colors.muted_foreground };
+            row = row.accessory(Icon::new(IconName::Check).size(IconSize::Small).color(color));
         }
         row.into_any_element()
     }
@@ -150,10 +217,6 @@ impl PickerDelegate for ThemePickerDelegate {
     fn dismissed(&mut self, _: &mut Window, cx: &mut Context<Picker<Self>>) {
         cx.set_global(GlobalTheme(self.original.clone()));
         cx.refresh_windows();
-    }
-
-    fn leading_icon(&self) -> IconName {
-        IconName::Palette
     }
 
     fn shows_return_hint(&self) -> bool {
@@ -220,3 +283,4 @@ impl PickerDelegate for ThemePickerDelegate {
         actions
     }
 }
+
