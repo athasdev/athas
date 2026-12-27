@@ -20,7 +20,7 @@ web-time.workspace = true
 # Right-click menus drawn by AppKit.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString", "objc2-core-foundation"] }
+objc2-foundation = { workspace = true, features = ["std", "NSGeometry", "NSString", "objc2-core-foundation"] }
 raw-window-handle.workspace = true
 
 [dev-dependencies]
@@ -30,8 +30,8 @@ image = { workspace = true, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2.workspace = true
-objc2-app-kit = "0.3"
-objc2-foundation = "0.3"
+objc2-app-kit = { workspace = true, features = ["default"] }
+objc2-foundation = { workspace = true, features = ["default"] }
 
 [lints]
 workspace = true

@@ -72,8 +72,8 @@ tempfile.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSResponder", "NSView"], optional = true }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSHTTPCookie", "NSProcessInfo", "NSString", "NSUUID"], optional = true }
+objc2-app-kit = { workspace = true, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSResponder", "NSView"], optional = true }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSHTTPCookie", "NSProcessInfo", "NSString", "NSUUID"], optional = true }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKHTTPCookieStore", "WKSnapshotConfiguration", "WKWebView", "WKWebsiteDataStore"], optional = true }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"], optional = true }
 security-framework = "3"

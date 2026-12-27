@@ -29,7 +29,7 @@ trash = "5.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 # NSFileManager reports where a trashed item landed, which `trash` does not; Undo needs it.
 objc2.workspace = true
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL", "objc2-core-foundation"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL", "objc2-core-foundation"] }
 raw-window-handle.workspace = true
 
 [dev-dependencies]

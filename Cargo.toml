@@ -40,6 +40,8 @@ js-sys = "0.3"
 libc = "0.2"
 log = "0.4"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
 portable-pty = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
