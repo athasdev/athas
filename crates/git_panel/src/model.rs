@@ -219,8 +219,8 @@ pub fn totals<'a>(files: impl IntoIterator<Item = &'a ChangeFile>) -> (usize, us
 pub fn stash_title(message: &str) -> String {
     let mut text = message.trim();
     for prefix in ["WIP on ", "On ", "index on "] {
-        if text.len() >= prefix.len()
-            && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+        // `get`, not a slice: a message starting `çalışma` has no char boundary at byte 7.
+        if text.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
             && let Some((_, rest)) = text.split_once(": ")
         {
             text = rest.trim_start();
@@ -387,6 +387,14 @@ pub fn diff_is_empty(files: &[git_diff::model::FileDiff]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stash_titles_starting_with_non_ascii_text() {
+        assert_eq!(stash_title("çalışma"), "çalışma");
+        assert_eq!(stash_title("🔥 fix"), "🔥 fix");
+        assert_eq!(stash_title("Stash çalışma.rs"), "Stash çalışma.rs");
+        assert_eq!(stash_title("On main: çalışma"), "çalışma");
+    }
 
     #[test]
     fn empty_diffs_open_the_file() {

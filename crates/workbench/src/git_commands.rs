@@ -41,7 +41,7 @@ impl Workbench {
 
 /// The commands' handlers on the workbench root. Also keeps the workflow run watcher on the
 /// project in front (`githubActionNotifications`).
-pub(crate) fn handlers(root: Stateful<Div>, project: Option<&Path>, cx: &mut Context<Workbench>) -> Stateful<Div> {
+pub(crate) fn handlers(root: Stateful<Div>, project: Option<&Path>, front: bool, cx: &mut Context<Workbench>) -> Stateful<Div> {
     let git = |command: GitCommand| move |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| this.run_git_command(command, window, cx);
     let stage_all = git(GitCommand::StageAll);
     let unstage_all = git(GitCommand::UnstageAll);
@@ -60,14 +60,18 @@ pub(crate) fn handlers(root: Stateful<Div>, project: Option<&Path>, cx: &mut Con
         .on_action(cx.listener(move |this, _: &git_panel::Fetch, window, cx| fetch(this, window, cx)))
         .on_action(cx.listener(move |this, _: &git_panel::DiscardAll, window, cx| discard_all(this, window, cx)))
         .on_action(cx.listener(move |this, _: &git_panel::Refresh, window, cx| refresh(this, window, cx)));
-    github_handlers(root, project, cx)
+    github_handlers(root, project, front, cx)
 }
 
 /// The GitHub panel's handlers.
-fn github_handlers(root: Stateful<Div>, project: Option<&Path>, cx: &mut Context<Workbench>) -> Stateful<Div> {
+/// `front`: this window is the active one. The inbox follows one project for the whole app, so
+/// only the window in front moves it; two windows redrawing each restarted it on every frame.
+fn github_handlers(root: Stateful<Div>, project: Option<&Path>, front: bool, cx: &mut Context<Workbench>) -> Stateful<Div> {
     let github_on = cx.try_global::<settings::SettingsStore>().is_none_or(|_| settings::get(cx).core_features.github);
     github_panel::watch_actions(project.filter(|_| github_on), cx);
-    github_panel::watch_notifications(project, cx);
+    if front {
+        github_panel::watch_notifications(project, cx);
+    }
     let github = |command: GitHubCommand| move |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| this.run_github_command(command, window, cx);
     let new_release = github(GitHubCommand::NewRelease);
     let refresh_github = github(GitHubCommand::Refresh);

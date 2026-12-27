@@ -224,7 +224,8 @@ fn _git_discard_paths(repo_path: String, file_paths: Vec<String>) -> Result<()> 
       .context("Failed to get HEAD tree")?;
 
    let mut checkout_opts = git2::build::CheckoutBuilder::new();
-   checkout_opts.force().update_index(true);
+   // A path, not a pattern: `notes[1].md` must not also revert `notes1.md`.
+   checkout_opts.force().update_index(true).disable_pathspec_match(true);
    for file_path in &file_paths {
       checkout_opts.path(file_path);
    }
@@ -246,6 +247,7 @@ pub fn git_discard_all_changes(repo_path: String) -> Result<(), String> {
 fn discard_file_changes_with_cli(host: &RepositoryHost, file_path: &str) -> Result<()> {
    let checkout = host
       .git()
+      .env("GIT_LITERAL_PATHSPECS", "1")
       .args(["checkout", "-q", "HEAD", "--", file_path])
       .output()?;
    if checkout.status.success() {
