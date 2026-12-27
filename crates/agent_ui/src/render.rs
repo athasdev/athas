@@ -235,8 +235,7 @@ impl Render for SessionView {
                     if ui::occlusion::over_overlay(event.position, window, cx) {
                         return;
                     }
-                    this.end_text_selection();
-                    this.open_quote_card(event.position, cx);
+                    this.finish_text_selection(event.position, window, cx);
                 }),
             )
             .on_action(cx.listener(SessionView::copy_text_selection))
