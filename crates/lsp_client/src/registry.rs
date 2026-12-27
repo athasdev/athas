@@ -120,7 +120,8 @@ impl SearchPaths {
                 athas_data_dirs.extend(others);
             }
         }
-        athas_data_dirs.retain(|dir| dir.join("tools").is_dir());
+        // The first tool can be installed after the launcher has been created.
+        athas_data_dirs.retain(|dir| dir.ends_with(paths::APP_ID) || dir.join("tools").is_dir());
         Self { path_dirs, athas_data_dirs }
     }
 
@@ -186,6 +187,8 @@ pub fn resolve(entry: &ServerEntry, paths: &SearchPaths) -> Option<Launch> {
     }
     for data in &paths.athas_data_dirs {
         let tools = data.join("tools");
+        let binary = || find_binary(&tools.join("binary").join(&entry.command), &entry.command, 3)
+            .or_else(|| Some(tools.join("bin").join(&entry.command)).filter(|path| is_executable(path)));
         let found = match entry.runtime.as_str() {
             "bun" | "node" => {
                 let folder = if entry.runtime == "bun" { "bun" } else { "npm" };
@@ -205,14 +208,17 @@ pub fn resolve(entry: &ServerEntry, paths: &SearchPaths) -> Option<Launch> {
                 Some(tools.join("python").join(package).join("bin").join(&entry.command)).filter(|path| is_executable(path))
             }
             "go" => Some(tools.join("go/bin").join(&entry.command)).filter(|path| is_executable(path)),
-            "cargo" => Some(tools.join("cargo/bin").join(&entry.command)).filter(|path| is_executable(path)),
+            "rust" | "cargo" => {
+                let bin = tools.join("cargo/bin").join(&entry.command);
+                let bin = if cfg!(windows) { bin.with_extension("exe") } else { bin };
+                Some(bin).filter(|path| is_executable(path)).or_else(binary)
+            }
             "ruby" | "r" => {
                 let package = entry.package.clone().unwrap_or_else(|| entry.command.clone());
                 let package_dir = tools.join(&entry.runtime).join(package);
                 ["bin", "gem-bin"].iter().map(|bin| package_dir.join(bin).join(&entry.command)).find(|path| is_executable(path))
             }
-            _ => find_binary(&tools.join("binary").join(&entry.command), &entry.command, 3)
-                .or_else(|| Some(tools.join("bin").join(&entry.command)).filter(|path| is_executable(path))),
+            _ => binary(),
         };
         if let Some(program) = found {
             return Some(plain(program));
@@ -406,6 +412,11 @@ mod tests {
 
         executable(&data.join("tools/go/bin/gopls"));
         assert_eq!(resolve(&entry("go", "gopls", Some("golang.org/x/tools/gopls")), &paths).unwrap().program, data.join("tools/go/bin/gopls"));
+
+        let taplo = server("taplo").unwrap();
+        assert!(resolve(taplo, &paths).is_none());
+        executable(&data.join("tools/cargo/bin/taplo"));
+        assert_eq!(resolve(taplo, &paths).unwrap().program, data.join("tools/cargo/bin/taplo"));
 
         // A package's bin script runs with node.
         let package = data.join("tools/bun/pyright/node_modules/pyright");

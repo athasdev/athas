@@ -31,11 +31,15 @@ fn changed(watch: &Rc<RefCell<Watch>>, cx: &mut App) {
     let extensions = extensions::get(cx);
     let generation = extensions.tools_generation();
     let mut messages = Vec::new();
+    let mut started = Vec::new();
     let mut watch = watch.borrow_mut();
     for (id, statuses) in extensions.tracked_tools() {
         let previous = watch.seen.get(id);
         if previous == Some(statuses) {
             continue;
+        }
+        if statuses.is_installing() && !previous.is_some_and(ToolStatuses::is_installing) {
+            started.push(id.to_string());
         }
         let name = extensions.entry(id).map_or_else(|| id.to_string(), |entry| entry.manifest.display_name.clone());
         if let Some(message) = message_for(&name, previous, statuses) {
@@ -46,6 +50,9 @@ fn changed(watch: &Rc<RefCell<Watch>>, cx: &mut App) {
     let installed = watch.generation != generation;
     watch.generation = generation;
     drop(watch);
+    for id in started {
+        crate::install_prompt::clear_prompt(&id, cx);
+    }
     if installed && let Some(store) = lsp_client::LspStore::try_global(cx) {
         store.update(cx, |store, cx| store.retry_unavailable(cx));
     }

@@ -168,6 +168,7 @@ pub(crate) enum HighlightKind {
 pub(crate) struct LspState {
     pub document: Option<Arc<Document>>,
     pub status: Option<LspStatus>,
+    pub install_notice: Option<Subscription>,
     pub project_root: Option<PathBuf>,
     pub diagnostics: Vec<DiagnosticSpan>,
     diagnostics_generation: Option<u64>,
@@ -224,6 +225,39 @@ struct ReportedServers(HashSet<String>);
 impl Global for ReportedServers {}
 
 impl Editor {
+    pub(crate) fn server_install_button(&self, server: &str, cx: &App) -> Option<ui::Button> {
+        let extensions = cx.try_global::<extensions::Extensions>()?;
+        extensions.tool_data_dir()?;
+        let id = extensions.extension_for_server(server).or_else(|| {
+            let (id, _) = extensions.extension_needing_install(&self.path)?;
+            let tool = extensions.catalog().get(&id)?.manifest.capabilities.lsp.as_ref()?;
+            (tool.name == server).then_some(id)
+        })?;
+        let status = extensions.status(&id, settings::get(cx), cx);
+        if status.blocked || status.unavailable.is_some() || status.operation == Some(extensions::Operation::Uninstalling) {
+            return None;
+        }
+        let tools = extensions.tool_statuses(&id)?;
+        let busy = status.operation.is_some() || tools.is_installing();
+        let label = match tools.lsp {
+            Some(extensions::ToolState::Installing(fraction)) if fraction > 0. => format!("Installing {:.0}%", fraction * 100.),
+            _ if busy => "Installing…".to_string(),
+            _ => "Install".to_string(),
+        };
+        Some(ui::Button::new("editor-install-server", label)
+            .size(ui::ButtonSize::XSmall)
+            .variant(ui::ButtonVariant::Accent)
+            .disabled(busy)
+            .tooltip(format!("Install {server} and related language tools"))
+            .on_click(move |_, _, cx| {
+                if status.installed {
+                    extensions::install_tools(&id, cx).detach();
+                } else {
+                    extensions::install(&id, cx).detach();
+                }
+            }))
+    }
+
     /// The project the file belongs to, so its language server starts at the project root.
     pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.lsp.project_root == root {
@@ -333,7 +367,7 @@ impl Editor {
             Err(OpenError::Unsupported) => self.lsp.status = Some(LspStatus::Unsupported),
             Err(OpenError::NotInstalled { server }) => {
                 if cx.default_global::<ReportedServers>().0.insert(server.clone()) {
-                    self.notice = Some(format!("Language server not installed: {server}. Install it from Athas's extensions or put it on PATH."));
+                    self.lsp.install_notice = Some(cx.observe_global::<extensions::Extensions>(|_, cx| cx.notify()));
                 }
                 self.lsp.status = Some(LspStatus::NotInstalled(server));
             }
@@ -343,6 +377,9 @@ impl Editor {
                 }
                 self.lsp.status = Some(LspStatus::Failed(message));
             }
+        }
+        if !matches!(self.lsp.status, Some(LspStatus::NotInstalled(_))) {
+            self.lsp.install_notice = None;
         }
         cx.notify();
     }
@@ -358,7 +395,9 @@ impl Editor {
     fn store_event(&mut self, event: &LspStoreEvent, cx: &mut Context<Self>) {
         let ours = |server: &usize| self.server().is_some_and(|ours| ours.id() == *server);
         match event {
-            LspStoreEvent::EditDocument { path, edits } if *path == self.path => self.apply_lsp_edits(edits, cx),
+            // Views of a file share its text, so one of them applies the edit: every view applying
+            // it would apply it again to the already edited text (a rename in a split).
+            LspStoreEvent::EditDocument { path, edits } if *path == self.path && self.checks_disk(cx) => self.apply_lsp_edits(edits, cx),
             LspStoreEvent::ServerReady(server) if ours(server) => {
                 let name = self.server().map(|server| server.name().to_string()).unwrap_or_default();
                 self.lsp.status = Some(LspStatus::Ready(name));

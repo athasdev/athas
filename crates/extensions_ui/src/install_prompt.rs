@@ -19,6 +19,14 @@ fn toast_id(extension_id: &str) -> SharedString {
     format!("extension-install-{extension_id}").into()
 }
 
+pub(crate) fn clear_prompt(id: &str, cx: &mut App) {
+    let toast = toast_id(id);
+    // Only the unanswered prompt has a dismiss handler. Keep progress and result toasts.
+    if cx.try_global::<notifications::Notifications>().and_then(|store| store.get(&toast)).is_some_and(|item| item.on_dismiss.is_some()) {
+        notifications::remove(cx, &toast);
+    }
+}
+
 /// Offers to install the language extension `path` needs, once per extension and session.
 pub fn prompt_for_path(path: &Path, cx: &mut App) {
     let Some((id, name)) = cx.try_global::<Extensions>().and_then(|extensions| extensions.extension_needing_install(path)) else {
