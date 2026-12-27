@@ -232,7 +232,12 @@ impl LanguageServer {
         let (tx, rx) = oneshot::channel();
         let sent = serde_json::to_value(params).map_err(anyhow::Error::from).and_then(|params| {
             shared.pending.lock().insert(id, tx);
-            shared.send(Outgoing::Text(rpc::request(id, R::METHOD, &params)))
+            let sent = shared.send(Outgoing::Text(rpc::request(id, R::METHOD, &params)));
+            // A server that has gone never answers: its entry would wait forever.
+            if sent.is_err() {
+                shared.pending.lock().remove(&id);
+            }
+            sent
         });
         let guard = CancelOnDrop { shared: shared.clone(), id, armed: sent.is_ok() };
         async move {

@@ -300,6 +300,8 @@ impl OutlinePanel {
                 move |_, cx| {
                     weak.update(cx, |panel, cx| {
                         panel.kinds = KindFilter::ALL.into_iter().collect();
+                        // Folds are paths into the filtered tree; another filter renumbers it.
+                        panel.collapsed.clear();
                         panel.invalidate_rows();
                         cx.notify();
                     })
@@ -312,6 +314,7 @@ impl OutlinePanel {
             let weak = weak.clone();
             MenuEntry::from(MenuItem::new(kind.label()).icon(kind.icon()).checked(self.kinds.contains(&kind)).on_select(move |_, cx| {
                 weak.update(cx, |panel, cx| {
+                    panel.collapsed.clear();
                     panel.invalidate_rows();
                     if !panel.kinds.remove(&kind) {
                         panel.kinds.insert(kind);
@@ -485,7 +488,8 @@ impl Render for OutlinePanel {
         let count = self.rows(cx).len();
         let keyboard_row = self.selected.filter(|_| self.focus_handle.is_focused(window));
         let caret_line = self.editor.as_ref().map(|editor| editor.read(cx).cursor_position().0.saturating_sub(1) as u32);
-        let active = caret_line.and_then(|line| symbol_at_line(&self.symbols, line));
+        // Row paths index the tree the kind filter left, so the caret's symbol is found in it.
+        let active = caret_line.and_then(|line| symbol_at_line(&filter_kinds(&self.symbols, &self.kinds), line));
         if active != self.last_active {
             if let Some(path) = &active {
                 self.reveal = self.rows.iter().position(|row| &row.path == path).or(self.reveal);

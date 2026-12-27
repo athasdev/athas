@@ -211,7 +211,9 @@ impl DiagnosticsPanel {
         panel.multibuffer.set_navigator_mode(navigator_mode(panel.preferences.file_navigator_view_mode));
         // `selectDiagnosticFile`: picking a file opens its first problem in every layout.
         panel.multibuffer.set_on_select(|this: &mut Self, key, _, cx| {
-            let first = this.file_groups.iter().find(|group| group.label == key.as_ref()).and_then(|group| group.items.first().copied());
+            // Grouped by file, the sections are the groups themselves; `file_groups` is empty.
+            let files = if this.preferences.group_by == GroupBy::File { &this.groups } else { &this.file_groups };
+            let first = files.iter().find(|group| group.label == key.as_ref()).and_then(|group| group.items.first().copied());
             if let Some(problem) = first.and_then(|index| this.problems.get(index)).cloned() {
                 this.open_problem(&problem, cx);
             }
@@ -359,7 +361,14 @@ impl DiagnosticsPanel {
                 })
                 .collect(),
         };
+        // `reset` drops the scroll position, and this runs on every publish from a server: keep
+        // the row in view, as the multibuffer does.
+        let top = self.flat_list.logical_scroll_top();
         self.flat_list.reset(self.flat.len());
+        if let Some(last) = self.flat.len().checked_sub(1) {
+            let offset_in_item = if top.item_ix > last { gpui::px(0.) } else { top.offset_in_item };
+            self.flat_list.scroll_to(gpui::ListOffset { item_ix: top.item_ix.min(last), offset_in_item });
+        }
     }
 
     /// The problems in the order their rows show, as (problem, section, row in section) for the
