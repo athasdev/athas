@@ -70,13 +70,16 @@ static GIT_BRANCH_LIST: LazyLock<Regex> = LazyLock::new(|| regex(r"^(-a|-r|-v|-v
 
 /// Flags that make one program write, run something, or read past the workspace's ignore rules:
 /// `sed -i` edits in place, `tree -o` and `file -C` write files, `rg --hostname-bin` runs a
-/// program, and a recursive `grep` reads ignored secrets such as `.env`.
+/// program (and `rg -uu` reads ignored files), and a recursive `grep` reads ignored secrets such as `.env`.
 fn unsafe_program_flags(program: &str) -> Option<&'static Regex> {
     static SED: LazyLock<Regex> = LazyLock::new(|| regex(r"^(-[a-zA-Z]*i|--in-place)"));
     static PERL: LazyLock<Regex> = LazyLock::new(|| regex(r"^-[a-zA-Z]*i"));
     static TREE: LazyLock<Regex> = LazyLock::new(|| regex(r"^(-[a-zA-Z]*o|--output)"));
     static FILE: LazyLock<Regex> = LazyLock::new(|| regex(r"^(-[a-zA-Z]*C|--compile)"));
-    static RG: LazyLock<Regex> = LazyLock::new(|| regex(r"^--hostname-bin"));
+    // `-u`/`-uu`, `--no-ignore`, `--hidden` and `-.` read ignored files (`.env`), `-L` follows
+    // links out of the workspace, and `--pre` and `-z` run other programs.
+    static RG: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^(-[a-zA-Z.]*[u.Lz]|--no-ignore|--hidden|--follow|--unrestricted|--pre|--search-zip|--hostname-bin)"));
     static GREP: LazyLock<Regex> = LazyLock::new(|| regex(r"^(-[a-zA-Z]*[rR]|--recursive|--dereference-recursive)"));
     match program {
         "sed" => Some(&SED),
@@ -253,7 +256,7 @@ mod tests {
 
     #[test]
     fn read_only_commands_inside_the_workspace_run_unasked() {
-        for command in ["ls src", "git status", "git log --oneline", "rg needle src", "git branch --show-current", "cat 'my file.txt'"] {
+        for command in ["ls src", "git status", "git log --oneline", "rg needle src", "rg -n -i needle src", "git branch --show-current", "cat 'my file.txt'"] {
             assert!(is_builtin_safe_command(command), "{command}");
         }
         for command in [
@@ -276,6 +279,11 @@ mod tests {
             "cat 'unbalanced",
             "git -c core.pager=x log",
             "cat id_rsa",
+            "rg -uu API_KEY",
+            "rg --hidden token",
+            "rg --no-ignore-vcs token",
+            "rg -L token",
+            "rg --pre cat token",
         ] {
             assert!(!is_builtin_safe_command(command), "{command}");
         }

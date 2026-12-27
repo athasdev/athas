@@ -226,7 +226,14 @@ impl Parser {
                     serde_json::from_str(&arguments).map_err(|_| ProviderError::new(format!("The model sent unreadable input for {name}")))?
                 };
                 // Some local servers leave ids out; the conversation still needs one per call.
-                let id = if id.is_empty() { format!("call_{index}") } else { id };
+                // Unique for the whole run, not per response: every step's first call was `call_0`,
+                // and the transcript folded later steps' calls into the first one's row.
+                let id = if id.is_empty() {
+                    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    format!("call_{}_{index}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                } else {
+                    id
+                };
                 Ok(Event::ToolCall(ToolCall { id, name, input }))
             })
             .collect()

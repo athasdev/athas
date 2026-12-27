@@ -205,6 +205,9 @@ pub struct SessionView {
     pub(crate) transcript: Transcript,
     pub(crate) list: ListState,
     pub(crate) agent: AgentState,
+    /// The turn running is a slash command, sent without the forked history: the history waits
+    /// for the next prompt instead of being spent on it.
+    turn_skipped_seed: bool,
     generation: u64,
     startup: Option<futures::future::AbortHandle>,
     agent_revision: u64,
@@ -749,6 +752,7 @@ impl SessionView {
             transcript,
             list,
             agent: AgentState::Stopped,
+            turn_skipped_seed: false,
             generation: 0,
             startup: None,
             agent_revision: 0,
@@ -1707,7 +1711,11 @@ impl SessionView {
             return;
         }
         if let Some(index) = edit { self.take_edited_turn(index, cx); }
-        let seed = (self.transcript.seed_history && !builtin::is_builtin(&self.info.agent))
+        // A slash command has to be the prompt's first token, so the history is not put in front
+        // of it (the context preamble and memory are skipped the same way below).
+        let slash_command = text.trim_start().starts_with('/');
+        self.turn_skipped_seed = slash_command && self.transcript.seed_history;
+        let seed = (self.transcript.seed_history && !slash_command && !builtin::is_builtin(&self.info.agent))
             .then(|| crate::history::summary(&self.transcript, 32000));
         let first = self.transcript.first_prompt().is_none();
         let shown: Vec<PathBuf> = attachments
@@ -2183,7 +2191,9 @@ impl SessionView {
         }
         self.set_status(status, cx);
         if ended_normally && status != SessionStatus::Failed {
-            self.transcript.seed_history = false;
+            if !std::mem::take(&mut self.turn_skipped_seed) {
+                self.transcript.seed_history = false;
+            }
             if let Some(index) = self.transcript.entries.iter().rposition(|e| matches!(e, Entry::Agent(_)))
                 && index >= start
                 && let Entry::Agent(message) = &mut self.transcript.entries[index]
