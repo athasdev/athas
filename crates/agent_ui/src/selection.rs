@@ -544,4 +544,53 @@ mod tests {
         cx.simulate_keystrokes(copy);
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
     }
+
+    /// A finished reply ending in two suggestions: the chips, a copy button beside each, and
+    /// "Do them all" after them.
+    fn follow_up_session(cx: &mut gpui::TestAppContext) -> (gpui::Entity<SessionView>, &mut gpui::VisualTestContext) {
+        let info = crate::SessionInfo { id: "follow-up-actions".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let (session, cx) = cx.add_window_view(|window, cx| SessionView::new(info, window, cx));
+        session.update_in(cx, |session, _, cx| {
+            session.transcript.entries.push(crate::thread::Entry::Agent(crate::thread::AgentMessage {
+                text: "Done.\n\n[FOLLOW_UP_ACTIONS]\n[{\"label\":\"Add observability\",\"prompt\":\"Add observability to the service.\"},{\"label\":\"Plan dashboards\",\"prompt\":\"Plan the dashboards.\"}]\n[/FOLLOW_UP_ACTIONS]".into(),
+                ..Default::default()
+            }));
+            session.entries_added(0, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (session, cx)
+    }
+
+    // `debug_bounds` only records selectors under `debug_assertions` (GPUI's `debug_selector` is
+    // a no-op elsewhere), so the pointer-click copy regression runs in debug builds only; the
+    // queued-send regression below and `follow_ups`' prompt-order test cover both profiles.
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn each_suggestion_copies_its_prompt_and_do_them_all_is_offered(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let (_session, cx) = follow_up_session(cx);
+        for (chip, prompt) in [("follow-up-copy-0", "Add observability to the service."), ("follow-up-copy-1", "Plan the dashboards.")] {
+            let bounds = cx.debug_bounds(chip).unwrap_or_else(|| panic!("{chip} should be drawn beside its suggestion"));
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some(prompt.to_string()));
+        }
+        assert!(cx.debug_bounds("follow-up-all").is_some(), "suggestions should offer Do them all");
+    }
+
+    #[gpui::test]
+    fn do_them_all_sends_every_prompt_as_one_message(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let (session, cx) = follow_up_session(cx);
+        let actions = crate::follow_ups::extract("Done.\n\n[FOLLOW_UP_ACTIONS]\n[{\"label\":\"Add observability\",\"prompt\":\"Add observability to the service.\"},{\"label\":\"Plan dashboards\",\"prompt\":\"Plan the dashboards.\"}]\n[/FOLLOW_UP_ACTIONS]").1;
+        // A turn in flight queues sends instead of starting an agent: the combined message can
+        // be read without a backend, the same path a click takes while the agent is busy.
+        session.update_in(cx, |session, _, cx| {
+            session.turn = Some(cx.spawn(async |_, _| {}));
+            session.send_all_follow_ups(&actions, cx);
+        });
+        let queue = cx.read(|cx| session.read(cx).queue.clone());
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "Add observability to the service.\n\nPlan the dashboards.");
+    }
 }

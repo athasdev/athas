@@ -46,6 +46,12 @@ pub fn instruction() -> String {
     )
 }
 
+/// The one message "Do them all" sends: every action's prompt, in chip order, each its own
+/// paragraph so the agent reads them as separate tasks.
+pub fn combined_prompt(actions: &[FollowUp]) -> String {
+    actions.iter().map(|action| action.prompt.as_str()).collect::<Vec<_>>().join("\n\n")
+}
+
 /// The user's own words in a prompt Athas sent (`stripAcpContextPreamble`): the context before
 /// them always ends with [`instruction`] and a blank line, so everything up to there goes. Text
 /// without that preamble comes back unchanged.
@@ -176,6 +182,17 @@ mod tests {
         }
         let quoted = format!("I read {PREAMBLE_LAST_RULE} yesterday");
         assert_eq!(strip_context_preamble(&quoted), quoted);
+    }
+
+    #[test]
+    fn do_them_all_sends_every_prompt_in_chip_order() {
+        let actions = vec![
+            FollowUp { label: "Add observability".into(), prompt: "Add observability to the service.".into(), icon: "ArrowRight" },
+            FollowUp { label: "Plan dashboards".into(), prompt: "Plan the dashboards.".into(), icon: "FileText" },
+        ];
+        assert_eq!(combined_prompt(&actions), "Add observability to the service.\n\nPlan the dashboards.");
+        assert_eq!(combined_prompt(&actions[..1]), "Add observability to the service.");
+        assert_eq!(combined_prompt(&[]), "");
     }
 
     #[test]
