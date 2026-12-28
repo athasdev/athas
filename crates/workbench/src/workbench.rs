@@ -1072,11 +1072,7 @@ impl Workbench {
                     let path = path.to_string_lossy().into_owned();
                     this.update_state(cx, |state| state.open_file(&path));
                 }
-                FileTreeEvent::Moved { from, to } => {
-                    this.relocate_bookmarks(from, to, cx);
-                    let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
-                    this.update_state(cx, |state| state.relocate_paths(&from, &to));
-                }
+                FileTreeEvent::Moved { from, to } => this.files_moved(from, to, cx),
                 FileTreeEvent::Deleted(paths) => {
                     this.mark_bookmarks_missing(paths, cx);
                     this.update_state(cx, |state| {

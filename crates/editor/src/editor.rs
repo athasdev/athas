@@ -1946,6 +1946,26 @@ impl Editor {
         self._tasks.push(task);
     }
 
+    /// The file was renamed or moved: the view follows it, with its unsaved edits, undo history
+    /// and carets. The file is not written.
+    pub fn file_moved(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.path == path {
+            return;
+        }
+        let old = std::mem::replace(&mut self.path, path.clone());
+        let document = self.text_document.clone();
+        text_document::TextDocument::register(path, Some(&old), &document, cx);
+        self.refresh_language(cx);
+        if !self.is_markdown() && !self.always_rendered {
+            // No longer a document to render, and nothing would switch back to its text.
+            self.preview = None;
+        }
+        self.attach_lsp(cx);
+        self.refresh_git(cx);
+        self.refresh_agent_hunks(cx);
+        cx.notify();
+    }
+
     pub(crate) fn select_larger_syntax_node(&mut self, _: &SelectLargerSyntaxNode, _: &mut Window, cx: &mut Context<Self>) {
         if !self.expand_selection_with_lsp(cx) {
             self.expand_selection_by_syntax(cx);

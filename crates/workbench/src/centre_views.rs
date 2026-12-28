@@ -264,6 +264,40 @@ impl Workbench {
         }
     }
 
+    /// The file tree renamed or moved a file or a folder: the open files in it keep their editors,
+    /// with the unsaved edits and undo history, under their new paths.
+    pub(crate) fn files_moved(&mut self, from: &std::path::Path, to: &std::path::Path, cx: &mut Context<Self>) {
+        self.relocate_bookmarks(from, to, cx);
+        let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
+        let moved: Vec<(String, String, String)> = self
+            .centre_views
+            .iter()
+            // A file still being read has nothing to keep and is read again from its new path.
+            .filter(|(_, view)| view.editor.as_ref().is_some_and(|editor| editor.read(cx).view_state().is_some()))
+            .filter_map(|(key, _)| {
+                let (group, path) = key.split_once(":file:")?;
+                let path = workspace::relocate_path(path, &from, &to)?;
+                Some((key.clone(), format!("{group}:{}", tab_key(&TabItem::File { path: path.clone() })), path))
+            })
+            .collect();
+        // All taken out before any goes back, so no view lands on a key another is leaving.
+        let views: Vec<_> = moved
+            .into_iter()
+            .filter_map(|(old, new, path)| Some((self.centre_views.remove(&old)?, self.dirty_tabs.remove(&old), new, path)))
+            .collect();
+        for (view, dirty, key, path) in views {
+            if let Some(editor) = &view.editor {
+                editor.update(cx, |editor, cx| editor.file_moved(PathBuf::from(path), cx));
+                self.set_editor_disk_events(editor, cx);
+            }
+            if dirty {
+                self.dirty_tabs.insert(key.clone());
+            }
+            self.centre_views.insert(key, view);
+        }
+        self.update_state(cx, |state| state.relocate_paths(&from, &to));
+    }
+
     pub(crate) fn sync_centre_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open: std::collections::HashSet<String> =
             self.state.all_group_tabs().map(|(group, item)| view_key(group, item)).collect();
@@ -560,7 +594,9 @@ impl Workbench {
                                 this.dirty_tabs.remove(&key);
                                 this.mirror_to_copies(&editor, true, cx);
                                 this.publish_projects(cx);
-                                this.record_local_history(&saved_path, cx);
+                                // Its path now: the file may have been renamed since it was opened.
+                                let path = editor.read(cx).path().to_path_buf();
+                                this.record_local_history(&path, cx);
                             }
                             EditorEvent::PathChanged { old, new } => {
                                 this.dirty_tabs.remove(&key);
@@ -585,7 +621,7 @@ impl Workbench {
                                             }
                                         }),
                                         None => {
-                                            let path = saved_path.to_string_lossy().to_string();
+                                            let path = editor.read(cx).path().to_string_lossy().to_string();
                                             this.update_state(cx, |state| state.close_file(&path));
                                         }
                                     }
@@ -939,5 +975,90 @@ mod release_tests {
         assert!(!panes.holds_tools());
         assert_eq!(panes.active, SessionPane::Terminal);
         assert_eq!(panes.server.as_deref(), Some("http://localhost:5173"));
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use crate::Workbench;
+
+    #[gpui::test]
+    async fn open_files_keep_their_edits_when_their_folder_is_renamed(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            settings::init(cx, settings::Settings::default(), None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+        });
+        let root = std::env::temp_dir().join(format!("athas-folder-rename-{}", std::process::id()));
+        let (src, lib) = (root.join("src"), root.join("lib"));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&src).unwrap();
+        let (workbench, cx) = cx.add_window_view(|window, cx| Workbench::with_state(Default::default(), None, window, cx));
+        workbench.update(cx, |workbench, cx| {
+            workbench.update_state(cx, |state| {
+                state.open_project(&root.to_string_lossy());
+            })
+        });
+        // Two files, each in its own pane, each with an unsaved edit.
+        let mut editors = Vec::new();
+        for name in ["a.txt", "b.txt"] {
+            let path = src.join(name);
+            std::fs::write(&path, "saved").unwrap();
+            workbench.update_in(cx, |workbench, window, cx| {
+                workbench.update_state(cx, |state| {
+                    if name == "b.txt" {
+                        state.split_pane(workspace::SplitAxis::Horizontal);
+                    }
+                    state.open_file(&path.to_string_lossy());
+                });
+                workbench.sync_centre_views(window, cx);
+            });
+            let editor = workbench.read_with(cx, |workbench, _| workbench.active_editor()).expect("the file's editor");
+            for _ in 0..200 {
+                cx.run_until_parked();
+                if editor.read_with(cx, |editor, _| editor.view_state().is_some()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            editor.update(cx, |editor, cx| editor.replace_text(&format!("edited {name}"), cx));
+            cx.run_until_parked();
+            editors.push((name, editor.downgrade()));
+        }
+
+        std::fs::rename(&src, &lib).unwrap();
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.files_moved(&src, &lib, cx);
+            workbench.sync_centre_views(window, cx);
+        });
+        cx.run_until_parked();
+
+        for (name, editor) in editors {
+            let editor = editor.upgrade().expect("the editor outlives the rename");
+            let path = lib.join(name);
+            editor.read_with(cx, |editor, _| {
+                assert_eq!(editor.path(), path);
+                assert_eq!(editor.text(), format!("edited {name}"));
+                assert!(editor.is_dirty());
+            });
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved", "a rename does not save");
+
+            editor.update_in(cx, |editor, window, cx| window.focus(&gpui::Focusable::focus_handle(editor, cx), cx));
+            cx.dispatch_action(editor::Undo);
+            assert_eq!(editor.read_with(cx, |editor, _| editor.text()), "saved");
+            cx.dispatch_action(editor::Redo);
+
+            editor.update(cx, |editor, cx| editor.save_if_dirty(cx));
+            for _ in 0..200 {
+                cx.run_until_parked();
+                if !editor.read_with(cx, |editor, _| editor.is_dirty()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("edited {name}"));
+        }
+        assert!(!src.exists(), "nothing is written back to the old folder");
+        std::fs::remove_dir_all(&root).ok();
     }
 }
