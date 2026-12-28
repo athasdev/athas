@@ -74,7 +74,7 @@ impl Workbench {
                 .filled_when_active()
                 .active(active)
                 .tooltip("Toggle Terminal")
-                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_side(rail_tooltip_side(cx))
                 .tooltip_quick()
                 .when_some(shortcut, |button, key| button.shortcut(key))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ToggleTerminal), cx))
@@ -101,7 +101,7 @@ impl Workbench {
                 .filled_when_active()
                 .active(active)
                 .tooltip(tooltip)
-                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_side(rail_tooltip_side(cx))
                 .tooltip_quick()
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowProblems), cx))
                 .into_any_element(),
@@ -109,12 +109,28 @@ impl Workbench {
     }
 }
 
+/// The rail's tooltips open towards the centre, whichever side the rail stands on.
+pub(crate) fn rail_tooltip_side(cx: &gpui::App) -> ui::TooltipSide {
+    if settings::sidebar_on_right(cx) { ui::TooltipSide::Left } else { ui::TooltipSide::Right }
+}
+
+pub(crate) fn account_menu_anchor(window: &Window, cx: &gpui::App) -> (gpui::Point<gpui::Pixels>, gpui::Anchor) {
+    let viewport = window.viewport_size();
+    let inset = metrics::workbench_gap() + metrics::rail_control() + metrics::space::snug();
+    let (x, anchor) = if settings::sidebar_on_right(cx) {
+        (viewport.width - inset, gpui::Anchor::BottomRight)
+    } else {
+        (inset, gpui::Anchor::BottomLeft)
+    };
+    (gpui::point(x, viewport.height - metrics::space::section()), anchor)
+}
+
 fn rail_icon() -> ui::IconSize {
     ui::IconSize::Custom(ui::scale::px(18.))
 }
 
 impl Workbench {
-    /// The column down the left edge that picks what the sidebar shows: the agents, then every
+    /// The column down the sidebar's edge of the window that picks what the sidebar shows: the agents, then every
     /// project tool. Workbench status and the account (which also holds Help) sit at its foot.
     pub(crate) fn render_activity_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::is_narrow(window);
@@ -151,7 +167,7 @@ impl Workbench {
                 .filled_when_active()
                 .active(active_view == Some(view))
                 .tooltip(view.title())
-                .tooltip_side(ui::TooltipSide::Right)
+                .tooltip_side(rail_tooltip_side(cx))
                 .tooltip_quick()
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_sidebar_view(view, window, cx)))
         };
@@ -201,7 +217,7 @@ impl Workbench {
                                 Some(workspace::TabItem::Resource { kind, .. }) if kind == "extensions"
                             ))
                             .tooltip("Integrations")
-                            .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_side(rail_tooltip_side(cx))
                             .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowExtensions), cx)),
                     )
@@ -217,7 +233,7 @@ impl Workbench {
                             .filled_when_active()
                             .active(self.account_menu.is_some() || self.web_account_menu_open())
                             .tooltip("Account")
-                            .tooltip_side(ui::TooltipSide::Right)
+                            .tooltip_side(rail_tooltip_side(cx))
                             .tooltip_quick()
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleAccountMenu), cx)),
                     ),
@@ -228,6 +244,25 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use workspace::BottomTab;
+
+    #[gpui::test]
+    fn rail_tooltips_and_account_menu_follow_the_sidebar(cx: &mut gpui::TestAppContext) {
+        cx.add_empty_window().update(|window, cx| {
+            settings::init(cx, settings::Settings::default(), None);
+            let (left, anchor) = super::account_menu_anchor(window, cx);
+            assert_eq!(anchor, gpui::Anchor::BottomLeft);
+            assert_eq!(super::rail_tooltip_side(cx), ui::TooltipSide::Right);
+
+            let mut settings = settings::Settings::default();
+            settings.sidebar_position = "right".into();
+            settings::init(cx, settings, None);
+            let (right, anchor) = super::account_menu_anchor(window, cx);
+            assert_eq!(anchor, gpui::Anchor::BottomRight);
+            assert_eq!(super::rail_tooltip_side(cx), ui::TooltipSide::Left);
+            assert_eq!(right.x, window.viewport_size().width - left.x);
+            assert_eq!(right.y, left.y);
+        });
+    }
 
     #[gpui::test]
     fn terminal_control_shows_before_the_settings_store_exists(cx: &mut gpui::TestAppContext) {

@@ -29,7 +29,7 @@ pub const SYNCABLE_KEYS: &[&str] = &[
     "openFoldersInNewWindow", "aiProviderId", "aiModelId", "aiCustomBaseUrl", "aiCustomModelId",
     "aiCompletion", "aiAutocompleteProvider", "aiAutocompleteModelId", "aiAutocompleteCustomBaseUrl",
     "aiAutocompleteCustomModelId", "aiDefaultSessionMode", "aiSkills", "v0DesignSystems", "activeV0DesignSystemId",
-    "ollamaBaseUrl", "litellmBaseUrl", "sidebarWidth", "showGitHubPullRequests", "showGitHubIssues", "showGitHubActions", "showGitHubReleases",
+    "ollamaBaseUrl", "litellmBaseUrl", "sidebarWidth", "sidebarPosition", "showGitHubPullRequests", "showGitHubIssues", "showGitHubActions", "showGitHubReleases",
     "showGitHubDeployments", "githubActionNotifications", "keybindingPreset", "vimMode", "vimRelativeLineNumbers",
     "defaultLanguage", "autoDetectLanguage", "formatOnSave", "trimTrailingWhitespaceOnSave", "insertFinalNewlineOnSave",
     "formatter", "lintOnSave", "autoCompletion", "parameterHints", "externalEditor", "customEditorCommand", "coreFeatures",

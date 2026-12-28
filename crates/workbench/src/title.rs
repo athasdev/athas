@@ -36,8 +36,10 @@ impl Workbench {
         let platform = self.platform;
         let switcher_open = self.menu_is_open(PROJECT_SWITCHER_MENU);
         let muted = cx.theme().colors.subtle_foreground;
+        let right = settings::sidebar_on_right(cx);
         // Over the sidebar, the row ends where the sidebar does; a long project name truncates.
-        let max_width = if sidebar_shown && !narrow {
+        // A sidebar on the right is not under the row, which then sits over the centre.
+        let max_width = if sidebar_shown && !narrow && !right {
             metrics::workbench_gap() + metrics::rail_control() + px(self.state.layout.sidebar_width)
         } else {
             window.viewport_size().width * 0.5
@@ -103,7 +105,7 @@ impl Workbench {
             .gap(if platform == Platform::Mac { metrics::chrome_gap_tight() } else { metrics::chrome_gap() })
             .children(self.render_window_menu_button(cx).map(|button| keep_press().child(button)))
             .child(keep_press().child(
-                Button::icon("toggle-sidebar", IconName::Sidebar)
+                Button::icon("toggle-sidebar", if right { IconName::SidebarTrailing } else { IconName::Sidebar })
                     .size(ButtonSize::Medium)
                     .variant(ui::ButtonVariant::Chrome)
                     .filled_when_active()
