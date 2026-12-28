@@ -204,6 +204,15 @@ impl Primary {
             }
             window_state::flush(cx);
             windows::flush(cx);
+            // Each workbench saves a moment after a change; a quit inside that moment (logout,
+            // the app-level Quit) would lose it.
+            for window in cx.windows() {
+                if let Some(workbench) = window.downcast::<Workbench>()
+                    && let Ok(workbench) = workbench.read(cx)
+                {
+                    workbench.save();
+                }
+            }
             async {}
         })
         .detach();

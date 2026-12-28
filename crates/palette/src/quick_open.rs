@@ -470,7 +470,8 @@ fn wait_for_scan(index: &FffSearch, roots: &[&Path], stale: &dyn Fn() -> bool) -
         if stale() {
             return false;
         }
-        if index.wait_for_scan(roots.iter().copied(), Duration::from_millis(100)).is_ok() {
+        // `Ok(false)` is the wait timing out with the scan still running, not the index ready.
+        if matches!(index.wait_for_scan(roots.iter().copied(), Duration::from_millis(100)), Ok(true)) {
             return true;
         }
     }
@@ -728,6 +729,10 @@ impl QuickOpenDelegate {
                 pattern = format!("[{lead}]{}", &pattern[1..]);
             }
         }
+        // A trailing `/` (`https://`, `src/`) would make the token a folder filter.
+        if pattern.ends_with('/') && !pattern.ends_with("\\/") {
+            pattern = format!("{}[/]", &pattern[..pattern.len() - 1]);
+        }
         let options = FffGrepOptions {
             pattern,
             mode: GrepMode::Regex,
@@ -909,6 +914,8 @@ impl PickerDelegate for QuickOpenDelegate {
                         .update_in(cx, |picker, window, cx| {
                             picker.delegate.searching = None;
                             picker.delegate.matches = found.into_iter().map(Match::Text).collect();
+                            // The list it replaces may have been longer: keep the selection on a row.
+                            picker.delegate.selected = picker.delegate.selected.min(picker.delegate.matches.len().saturating_sub(1));
                             cx.notify();
                             Self::confirm_if_pending(picker, window, cx);
                         })
@@ -989,6 +996,8 @@ impl PickerDelegate for QuickOpenDelegate {
                         .update_in(cx, |picker, window, cx| {
                             picker.delegate.searching = None;
                             picker.delegate.matches = hits.into_iter().map(Match::File).collect();
+                            // The list it replaces may have been longer: keep the selection on a row.
+                            picker.delegate.selected = picker.delegate.selected.min(picker.delegate.matches.len().saturating_sub(1));
                             cx.notify();
                             Self::confirm_if_pending(picker, window, cx);
                         })

@@ -665,6 +665,16 @@ impl Codex {
                     let mut state = lock(&self.state);
                     let output = state.outputs.entry(id.to_string()).or_default();
                     output.push_str(delta);
+                    // Only the tail is ever shown: keep a little more than that, so a command
+                    // printing megabytes is not copied and counted whole on every delta.
+                    let keep = SHOWN_OUTPUT_CHARS * 8;
+                    if output.len() > keep * 2 {
+                        let mut start = output.len() - keep;
+                        while !output.is_char_boundary(start) {
+                            start += 1;
+                        }
+                        output.drain(..start);
+                    }
                     output.clone()
                 };
                 self.notify(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "content": [output_content(&output)] }));

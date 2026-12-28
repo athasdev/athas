@@ -1899,7 +1899,7 @@ impl Editor {
                         break 'lines;
                     }
                     if row >= first_row {
-                        rows.push((row, start + segment.start, text[segment.start..segment.end.min(segment.start + 400)].to_string()));
+                        rows.push((row, start + segment.start, text[segment.start..text.floor_char_boundary(segment.end.min(segment.start + 400)).max(segment.start)].to_string()));
                     }
                     row += 1;
                 }

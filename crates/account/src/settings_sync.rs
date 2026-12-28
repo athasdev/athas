@@ -138,7 +138,10 @@ pub fn apply_snapshot(current: &settings::Settings, snapshot: &Snapshot) -> Resu
     let imported = settings::import::parse_settings_import(&text).map_err(|_| "Could not apply cloud settings.".to_string())?;
     let mut next = current.clone();
     for key in SYNCABLE_KEYS {
+        // A key the import could not read was left at its default there; copying it would
+        // reset this device's value.
         if snapshot.settings.contains_key(*key)
+            && !imported.skipped.iter().any(|skipped| skipped == key)
             && let Some(value) = imported.settings.get(key)
         {
             next.set(key, value).ok();

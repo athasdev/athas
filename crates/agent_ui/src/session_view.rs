@@ -205,6 +205,9 @@ pub struct SessionView {
     pub(crate) transcript: Transcript,
     pub(crate) list: ListState,
     pub(crate) agent: AgentState,
+    /// The turn running is a slash command, sent without the forked history: the history waits
+    /// for the next prompt instead of being spent on it.
+    turn_skipped_seed: bool,
     generation: u64,
     startup: Option<futures::future::AbortHandle>,
     agent_revision: u64,
@@ -749,6 +752,7 @@ impl SessionView {
             transcript,
             list,
             agent: AgentState::Stopped,
+            turn_skipped_seed: false,
             generation: 0,
             startup: None,
             agent_revision: 0,
@@ -1707,7 +1711,11 @@ impl SessionView {
             return;
         }
         if let Some(index) = edit { self.take_edited_turn(index, cx); }
-        let seed = (self.transcript.seed_history && !builtin::is_builtin(&self.info.agent))
+        // A slash command has to be the prompt's first token, so the history is not put in front
+        // of it (the context preamble and memory are skipped the same way below).
+        let slash_command = text.trim_start().starts_with('/');
+        self.turn_skipped_seed = slash_command && self.transcript.seed_history;
+        let seed = (self.transcript.seed_history && !slash_command && !builtin::is_builtin(&self.info.agent))
             .then(|| crate::history::summary(&self.transcript, 32000));
         let first = self.transcript.first_prompt().is_none();
         let shown: Vec<PathBuf> = attachments
@@ -2183,7 +2191,9 @@ impl SessionView {
         }
         self.set_status(status, cx);
         if ended_normally && status != SessionStatus::Failed {
-            self.transcript.seed_history = false;
+            if !std::mem::take(&mut self.turn_skipped_seed) {
+                self.transcript.seed_history = false;
+            }
             if let Some(index) = self.transcript.entries.iter().rposition(|e| matches!(e, Entry::Agent(_)))
                 && index >= start
                 && let Entry::Agent(message) = &mut self.transcript.entries[index]
@@ -3887,7 +3897,17 @@ impl SessionView {
 
     /// Starts, extends (with Shift) or drags the transcript's selection to `offset`, a byte of
     /// the run drawn at `path`. A second click takes the word there and a third the whole run.
-    pub(crate) fn select_text(&mut self, path: SpanPath, offset: usize, phase: SelectPhase, cx: &mut Context<Self>) {
+    pub(crate) fn select_text(&mut self, path: SpanPath, offset: usize, phase: SelectPhase, window: &mut Window, cx: &mut Context<Self>) {
+        // Pressing the transcript takes the keyboard for the chat, as pressing the composer
+        // does: with the focus left in the editor or the tree, Cmd-C ran the focused surface's
+        // copy and the selection here could not be copied at all.
+        if matches!(phase, SelectPhase::Start { .. }) {
+            // A draft selection left in the composer would claim Cmd-C before the session's
+            // copy hears it: the transcript's selection owns the keystroke now.
+            self.composer.update(cx, |composer, cx| composer.clear_selection(cx));
+            let focus = self.composer.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         let point = TextPoint { span: path.clone(), offset };
         match phase {
             SelectPhase::Start { clicks, extend } => {
@@ -4157,6 +4177,21 @@ impl SessionView {
     pub(crate) fn end_text_selection(&mut self) {
         if let Some(selection) = &mut self.text_selection {
             selection.selecting = false;
+        }
+    }
+
+    /// The pointer lets go of a selection: the drag ends, the quote card rises where it was,
+    /// and the chat takes the keyboard back once the redraw and the card settle, so Cmd-C
+    /// still reaches the session's copy.
+    pub(crate) fn finish_text_selection(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_text_selection();
+        self.open_quote_card(position, cx);
+        if self.text_selection.as_ref().is_some_and(|selection| !selection.is_empty()) {
+            let composer = self.composer.clone();
+            let window_handle = window.window_handle();
+            cx.defer(move |cx| {
+                window_handle.update(cx, |_, window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx))).ok();
+            });
         }
     }
 

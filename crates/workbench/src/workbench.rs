@@ -619,6 +619,11 @@ impl Workbench {
                 Ok(state) => Some(state),
                 Err(error) => {
                     eprintln!("workspace: could not restore state: {error:#}");
+                    // The first change saves over the file: keep what could not be read (an older
+                    // or newer build's state, a hand edit) instead of losing every project in it.
+                    if let Some(store) = &store {
+                        store.set_aside(&json);
+                    }
                     None
                 }
             })
@@ -1426,9 +1431,9 @@ impl Workbench {
     fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         self.update_state(cx, |state| {
-            let shown = state.layout.bottom_pane_visible && state.layout.bottom_tab == workspace::BottomTab::Terminal;
-            state.layout.bottom_pane_visible = !shown;
-            state.layout.bottom_tab = workspace::BottomTab::Terminal;
+            let (visible, tab) = crate::activity_bar::terminal_toggle(state.layout.bottom_pane_visible, state.layout.bottom_tab);
+            state.layout.bottom_pane_visible = visible;
+            state.layout.bottom_tab = tab;
         });
         if self.state.layout.bottom_pane_visible {
             // A pane that opens takes the keyboard; the panel passes it to the terminal in front.
@@ -3166,7 +3171,7 @@ impl Render for Workbench {
             .map(|this| more_commands::handlers(this, cx))
             .map(|this| bookmark_commands::handlers(this, cx))
             .map(|this| agent_commands::handlers(this, cx))
-            .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), cx))
+            .map(|this| git_commands::handlers(this, self.state.active_project().map(|project| std::path::Path::new(&project.path)), window.is_window_active(), cx))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::new_session))
@@ -3358,10 +3363,11 @@ impl Render for Workbench {
             .children(workspace)
             .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {
+                let (position, anchor) = crate::activity_bar::account_menu_anchor(window, cx);
                 gpui::deferred(
                     gpui::anchored()
-                        .position(gpui::point(metrics::workbench_gap() + metrics::rail_control() + px(4.), window.viewport_size().height - px(12.)))
-                        .anchor(Anchor::BottomLeft)
+                        .position(position)
+                        .anchor(anchor)
                         .snap_to_window_with_margin(px(8.))
                         .child(menu.clone()),
                 )

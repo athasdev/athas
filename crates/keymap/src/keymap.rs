@@ -621,6 +621,13 @@ pub fn save_user_bindings(path: &Path, bindings: &[Keybinding]) -> anyhow::Resul
         std::fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(bindings)?;
+    // The bindings written are the ones that parsed. A file that is not JSON, or has entries
+    // Athas cannot bind (and comments), would lose them: keep it beside the new one first.
+    if let Ok(existing) = std::fs::read_to_string(path)
+        && !matches!(parse_user_bindings(&existing), Ok((_, issues)) if issues.is_empty() && !existing.contains("//"))
+    {
+        std::fs::write(path.with_extension("json.backup"), &existing)?;
+    }
     let temporary = path.with_extension("json.tmp");
     std::fs::write(&temporary, &json)?;
     std::fs::rename(&temporary, path)?;

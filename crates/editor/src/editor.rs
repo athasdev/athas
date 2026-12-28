@@ -2241,10 +2241,22 @@ impl Editor {
 
     fn render_notice(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let colors = &cx.theme().colors;
+        let mut install = None;
         let message = if self.text_document.read(cx).changed_on_disk {
             "This file changed on disk. Your unsaved edits are kept.".to_string()
+        } else if let Some(message) = &self.notice {
+            message.clone()
+        } else if let Some(LspStatus::NotInstalled(server)) = &self.lsp.status
+            && self.lsp.install_notice.is_some()
+        {
+            install = self.server_install_button(server, cx);
+            if install.is_some() {
+                format!("Language server not installed: {server}.")
+            } else {
+                format!("Language server not installed: {server}. Install it from Athas's extensions or put it on PATH.")
+            }
         } else {
-            self.notice.clone()?
+            return None;
         };
         // The banner is one line high: a message with line breaks (a server's output) would
         // draw its lines over each other. Show the first line, and keep the whole thing for the
@@ -2264,7 +2276,8 @@ impl Editor {
                 .bg(colors.warning_soft)
                 .text_size(typography::text_sm())
                 .text_color(colors.foreground)
-                .child(div().flex_1().truncate().child(message))
+                .child(div().flex_1().min_w_0().truncate().child(message))
+                .children(install)
                 .when(self.text_document.read(cx).changed_on_disk, |this| {
                     this.child(Button::new("editor-reload", "Reload").size(ButtonSize::XSmall).on_click({
                         let entity = entity.clone();
@@ -2279,6 +2292,9 @@ impl Editor {
                 )
                 .child(Button::icon("editor-dismiss", IconName::X).size(ButtonSize::XSmall).on_click(move |_, _, cx| {
                     entity.update(cx, |editor, cx| {
+                        if !editor.text_document.read(cx).changed_on_disk && editor.notice.is_none() {
+                            editor.lsp.install_notice = None;
+                        }
                         editor.text_document.update(cx, |text, cx| {
                             text.changed_on_disk = false;
                             cx.notify();

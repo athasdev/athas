@@ -42,15 +42,16 @@ pub struct CommandRow {
     pub run: Option<CommandRun>,
     /// Buttons at the row's end, for what it can do without opening it.
     pub actions: Vec<CommandAction>,
-    /// The haystack, folded once when the row is made: the search runs over every row on every
-    /// keystroke.
+    /// The haystack, joined once when the row is made: the search runs over every row on every
+    /// keystroke. Not lowercased: `fuzzy_match` folds case itself, and lowercasing changes the
+    /// byte length of `İ`, so the label's highlight offsets would land on the wrong letters.
     haystack: String,
 }
 
 impl CommandRow {
     pub fn new(label: impl Into<SharedString>) -> Self {
         let label = label.into();
-        let haystack = label.to_lowercase();
+        let haystack = label.to_string();
         Self {
             label,
             description: None,
@@ -77,11 +78,11 @@ impl CommandRow {
     }
 
     fn refold(mut self) -> Self {
-        let mut haystack = self.label.to_lowercase();
+        let mut haystack = self.label.to_string();
         for extra in [self.description.as_ref(), self.trailing.as_ref(), Some(&self.keywords)].into_iter().flatten() {
             if !extra.is_empty() {
                 haystack.push(' ');
-                haystack.push_str(&extra.to_lowercase());
+                haystack.push_str(extra);
             }
         }
         self.haystack = haystack;

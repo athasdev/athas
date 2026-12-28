@@ -698,7 +698,7 @@ fn apply_whole_file(repo: &Repository, file: &FileDiff, action: HunkAction) -> R
                 bail!("An untracked file has no committed version to go back to");
             }
             let mut checkout = git2::build::CheckoutBuilder::new();
-            checkout.path(path).force();
+            checkout.path(path).force().disable_pathspec_match(true);
             repo.checkout_index(None, Some(&mut checkout))?;
         }
     }

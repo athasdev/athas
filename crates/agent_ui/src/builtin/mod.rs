@@ -192,6 +192,9 @@ pub fn history_from_entries(entries: &[Entry]) -> Vec<Message> {
             if let Some(ai_providers::Part::Text { text: existing }) = last.content.iter_mut().find(|part| matches!(part, ai_providers::Part::Text { .. })) {
                 existing.push_str("\n\n");
                 existing.push_str(text);
+            } else if !text.trim().is_empty() {
+                // An image-only message has no text part to add to; the text was dropped.
+                last.content.insert(0, ai_providers::Part::Text { text: text.to_string() });
             }
         }
         _ => history.push(if user { Message::user(text) } else { Message::assistant(text) }),
@@ -218,7 +221,11 @@ pub fn history_from_entries(entries: &[Entry]) -> Vec<Message> {
                     last.content.extend(message.images.iter().map(|image| ai_providers::Part::Image { media_type: image.media_type.clone(), data: image.data.clone() }));
                 }
             }
-            Entry::Agent(message) if !message.text.trim().is_empty() => push(&mut history, false, crate::follow_ups::visible(&message.text)),
+            // What is sent is the visible text: a reply that was only a follow-up block would be an
+            // empty text part, which the Anthropic API rejects on every later request.
+            Entry::Agent(message) if !crate::follow_ups::visible(&message.text).trim().is_empty() => {
+                push(&mut history, false, crate::follow_ups::visible(&message.text))
+            }
             Entry::ToolCall(call) => calls.push(call),
             _ => {}
         }

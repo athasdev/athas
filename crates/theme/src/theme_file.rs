@@ -306,8 +306,25 @@ pub fn load_custom_themes(path: &Path) -> Vec<ThemeData> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let Ok(Value::Object(store)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
     let Some(themes) = store.get("themes").filter(|themes| !themes.is_null()) else { return Vec::new() };
-    let file = serde_json::json!({ "name": "Custom themes", "themes": themes });
-    parse_theme_file(&file).map(|file| file.themes).unwrap_or_default()
+    // Each theme on its own: one that no longer validates (a key added since, a hand edit) must
+    // not take the others with it, since the next import or removal writes the list back.
+    let Some(themes) = themes.as_array() else { return Vec::new() };
+    let mut kept = Vec::new();
+    for theme in themes {
+        let file = serde_json::json!({ "name": "Custom themes", "themes": [theme] });
+        match parse_theme_file(&file) {
+            Ok(file) => kept.extend(file.themes),
+            Err(_) => {}
+        }
+    }
+    if kept.len() < themes.len() {
+        // What was dropped stays on disk next to the file, before a write replaces it.
+        let backup = path.with_extension("json.backup");
+        if !backup.exists() {
+            std::fs::write(&backup, &text).ok();
+        }
+    }
+    kept
 }
 
 pub fn save_custom_themes(path: &Path, themes: &[ThemeData]) -> std::io::Result<()> {

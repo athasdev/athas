@@ -1036,11 +1036,21 @@ impl GitPanel {
         self.notice_epoch += 1;
         let id = SharedString::from(format!("git-panel-{}-{}", cx.entity_id(), self.notice_epoch));
         let sticky = action.is_some();
+        // The action belongs to the repository the toast was about: its paths are relative to that
+        // root, so after a switch it would discard or stash in another repository.
+        let root = self.repository().map(|repo| repo.root().to_path_buf());
         let action = action.map(|action| {
             let (this, id) = (cx.weak_entity(), id.clone());
             notifications::NotificationAction::new(action.label(), move |_, cx| {
                 notifications::dismiss_toast(cx, &id);
-                this.update(cx, |panel, cx| panel.run_notice_action(action.clone(), cx)).ok();
+                this.update(cx, |panel, cx| {
+                    if panel.repository().map(|repo| repo.root().to_path_buf()) != root {
+                        panel.report("The repository changed: open it again to retry", Tone::Warning, None, cx);
+                        return;
+                    }
+                    panel.run_notice_action(action.clone(), cx)
+                })
+                .ok();
             })
         });
         notifications::notify_with(

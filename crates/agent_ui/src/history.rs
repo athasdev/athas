@@ -61,8 +61,13 @@ pub fn list(dir: &Path) -> Vec<SavedSession> {
 /// A saved session as context for another: what was asked and answered, and the files it
 /// changed, cut to `limit` characters.
 pub fn summary(transcript: &Transcript, limit: usize) -> String {
-    let mut out = format!("# {}\n", transcript_title(transcript));
-    for entry in &transcript.entries {
+    let title = format!("# {}\n", transcript_title(transcript));
+    // From the newest back: what a fork or an edit continues from is the end of the session, so
+    // the end is what fits, and the cut is said where the older turns were.
+    let mut lines = Vec::new();
+    let mut length = title.len();
+    let mut cut = false;
+    for entry in transcript.entries.iter().rev() {
         let line = match entry {
             Entry::User(message) => format!("\n**User:** {}\n", message.text.trim()),
             Entry::Agent(message) => format!("\n**Agent:** {}\n", crate::follow_ups::visible(&message.text).trim()),
@@ -72,12 +77,18 @@ pub fn summary(transcript: &Transcript, limit: usize) -> String {
             }
             _ => continue,
         };
-        if out.len() + line.len() > limit {
-            out.push_str("\n… (earlier session cut to fit)\n");
+        if length + line.len() > limit {
+            cut = true;
             break;
         }
-        out.push_str(&line);
+        length += line.len();
+        lines.push(line);
     }
+    let mut out = title;
+    if cut {
+        out.push_str("\n… (earlier turns cut to fit)\n");
+    }
+    out.extend(lines.into_iter().rev());
     out
 }
 

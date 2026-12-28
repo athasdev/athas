@@ -51,14 +51,17 @@ impl Project {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SessionStatus {
-    #[default]
-    Idle,
     Running,
     NeedsInput,
     ReviewReady,
     PrOpen,
     Merged,
     Failed,
+    /// Also what an unknown value (another build's) reads as, rather than the whole state
+    /// failing to load; `serde(other)` has to be on the last variant.
+    #[default]
+    #[serde(other)]
+    Idle,
 }
 
 /// The title a session starts with, until the agent or its first prompt names it.
@@ -152,13 +155,16 @@ impl Session {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SidebarView {
-    #[default]
-    Agents,
     Files,
     Git,
     #[serde(rename = "github-prs")]
     GitHub,
     Settings,
+    /// Also what an unknown value (another build's) reads as, rather than the whole state
+    /// failing to load; `serde(other)` has to be on the last variant.
+    #[default]
+    #[serde(other)]
+    Agents,
 }
 
 impl SidebarView {
@@ -759,10 +765,13 @@ impl ProjectUi {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BottomTab {
-    #[default]
-    Terminal,
     Debugger,
     Buffers,
+    /// Also what an unknown value (another build's) reads as, rather than the whole state
+    /// failing to load; `serde(other)` has to be on the last variant.
+    #[default]
+    #[serde(other)]
+    Terminal,
 }
 
 impl Default for Layout {
@@ -1921,10 +1930,20 @@ impl WorkspaceState {
 
     /// Drops a tab on another tab: it lands in front of it, in that tab's group.
     pub fn drop_tab_before(&mut self, from_group: u64, index: usize, to_group: u64, before: usize) {
+        let target_len = |this: &Self| {
+            let centre = this.focus.as_ref().and_then(|owner| this.tab_sets.get(&this.set_key(owner)));
+            this.bottom.group(to_group).or_else(|| centre.and_then(|panes| panes.group(to_group))).map(|group| group.tabs.tabs.len())
+        };
+        let len_before = target_len(self);
         if self.move_tab_across(from_group, index, to_group) {
+            // `before` counts the target's tabs as they were. A tab the move added sits in front
+            // of it now and shifts every tab after it by one, which `move_before` then takes
+            // back off: count it in.
+            let added = target_len(self) > len_before;
             if let Some(tabs) = self.focused_panes_mut().map(Panes::active_set_mut)
                 && let Some(index) = tabs.active
             {
+                let before = if added && index < before { before + 1 } else { before };
                 tabs.move_before(index, before);
             }
             return;
@@ -1999,12 +2018,8 @@ impl WorkspaceState {
     /// Closes a tab in front. Closing a session's own tab leaves the session for its project.
     pub fn close_tab(&mut self, index: usize) {
         if self.bottom_focused {
-            let set = self.bottom.active_set_mut();
-            if let Some(item) = set.tabs.get(index).cloned()
-                && let Some(owner) = self.focus.clone()
-            {
-                self.closed_tabs.push((owner, item));
-            }
+            // Not recorded for Reopen Closed Tab: that reopens in the centre owner's panes, which
+            // put a bottom tab in the centre, and this list had no cap here.
             self.bottom.active_set_mut().close(index);
             self.bottom.prune_empty();
             if self.bottom.is_empty() {

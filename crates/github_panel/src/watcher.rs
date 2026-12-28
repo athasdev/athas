@@ -101,7 +101,11 @@ pub(crate) fn describe(change: &RunChange, now: DateTime<Utc>) -> (String, Strin
 }
 
 fn enabled(cx: &App) -> bool {
-    cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).github_action_notifications)
+    cx.try_global::<settings::SettingsStore>().is_some_and(|_| {
+        // GitHub turned off takes its notifications with it, so the watchers stop polling.
+        let settings = settings::get(cx);
+        settings.github_action_notifications && settings.core_features.github
+    })
 }
 
 #[derive(Default)]

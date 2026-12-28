@@ -258,7 +258,7 @@ pub fn paths_equal(left: &str, right: &str) -> bool {
     let (left, right) = (normalize_root(left), normalize_root(right));
     let insensitive = |path: &str| {
         let path = path.replace('\\', "/");
-        path.starts_with("//") || (path.len() > 2 && path.as_bytes()[0].is_ascii_alphabetic() && &path[1..3] == ":/")
+        path.starts_with("//") || (path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1..3) == Some(b":/"))
     };
     if insensitive(&left) || insensitive(&right) {
         return left.replace('\\', "/").to_lowercase() == right.replace('\\', "/").to_lowercase();

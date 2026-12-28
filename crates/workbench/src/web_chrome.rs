@@ -92,8 +92,8 @@ impl Workbench {
             return;
         }
         let entries = (chrome.account_menu)(cx);
-        let position = gpui::point(ui::metrics::workbench_gap() + ui::metrics::rail_control() + px(4.), window.viewport_size().height - px(12.));
-        self.open_menu = Some(OpenMenu::sized(ACCOUNT_MENU_KEY, entries, MenuSize::Wide, position, gpui::Anchor::BottomLeft, window, cx, |this, _| this.open_menu = None));
+        let (position, anchor) = crate::activity_bar::account_menu_anchor(window, cx);
+        self.open_menu = Some(OpenMenu::sized(ACCOUNT_MENU_KEY, entries, MenuSize::Wide, position, anchor, window, cx, |this, _| this.open_menu = None));
         cx.notify();
     }
 

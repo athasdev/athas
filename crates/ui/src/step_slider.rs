@@ -182,6 +182,11 @@ impl RenderOnce for StepSlider {
                     _ => return,
                 };
                 cx.stop_propagation();
+                // No steps (an agent offering only "auto"): nothing to move to, and the clamp
+                // below would be `clamp(0, -1)`, which panics.
+                if steps_for_keys.is_empty() {
+                    return;
+                }
                 let from = match steps_for_keys.iter().position(|step| step.value == value) {
                     Some(index) if !is_auto => index as isize,
                     _ if delta > 0 => -1,
