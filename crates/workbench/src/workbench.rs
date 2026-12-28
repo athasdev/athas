@@ -2533,11 +2533,31 @@ impl Workbench {
         });
     }
 
+    /// Files are saved at once. Untitled documents then ask for a path one after another, oldest
+    /// first, until one is cancelled.
     fn save_all(&mut self, _: &SaveAll, _: &mut Window, cx: &mut Context<Self>) {
         let editors: Vec<_> = self.centre_views.values().filter_map(|view| view.editor.clone()).collect();
+        let mut untitled = std::collections::BTreeMap::new();
         for editor in editors {
-            editor.update(cx, |editor, cx| editor.save_if_dirty(cx));
+            let read = editor.read(cx);
+            if !read.is_untitled() {
+                editor.update(cx, |editor, cx| editor.save_if_dirty(cx));
+            } else if read.is_dirty() {
+                // By path: a document open in two splits asks once.
+                untitled.insert(read.path().to_path_buf(), editor);
+            }
         }
+        if untitled.is_empty() {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            for editor in untitled.into_values() {
+                if !editor.update(cx, |editor, cx| editor.ask_where_to_save(cx)).await {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn has_modal(&self) -> bool {
@@ -3661,5 +3681,57 @@ mod tests {
         // offering `...md` in the save panel.
         assert_eq!(export_file_name(".."), "conversation.md");
         assert_eq!(export_file_name("../../etc/passwd"), "etc-passwd.md");
+    }
+
+    #[gpui::test]
+    async fn save_all_asks_where_untitled_documents_go(cx: &mut gpui::TestAppContext) {
+        use super::{SaveAll, Workbench};
+
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            settings::init(cx, settings::Settings::default(), None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+        });
+        let dir = std::env::temp_dir().join(format!("athas-save-all-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workbench, cx) = cx.add_window_view(|window, cx| Workbench::with_state(Default::default(), None, window, cx));
+        workbench.update(cx, |workbench, cx| {
+            workbench.update_state(cx, |state| {
+                state.open_project(&dir.to_string_lossy());
+            })
+        });
+        let mut open = |text: &str| {
+            let path = editor::new_untitled_path().to_string_lossy().into_owned();
+            workbench.update_in(cx, |workbench, window, cx| {
+                workbench.update_state(cx, |state| state.open_file(&path));
+                workbench.sync_centre_views(window, cx);
+            });
+            cx.run_until_parked();
+            let editor = workbench.read_with(cx, |workbench, _| workbench.active_editor()).expect("the document's editor");
+            editor.update(cx, |editor, cx| editor.replace_text(text, cx));
+            editor
+        };
+        let (first, second) = (open("first"), open("second"));
+
+        workbench.update_in(cx, |workbench, window, cx| workbench.save_all(&SaveAll, window, cx));
+        cx.run_until_parked();
+        assert!(first.read_with(cx, |editor, _| editor.is_dirty()), "nothing is saved before a path is chosen");
+
+        let saved = dir.join("first.md");
+        cx.simulate_new_path_selection(|_| Some(saved.clone()));
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if saved.exists() && cx.did_prompt_for_new_path() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "first");
+
+        // Cancelled: the document stays unsaved, so closing it still asks.
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        assert!(second.read_with(cx, |editor, _| editor.is_dirty() && editor.is_untitled()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1874,17 +1874,35 @@ impl Editor {
         self._tasks.push(task);
     }
 
-    /// Saves when there are unsaved changes (Save All).
+    /// Saves when there are unsaved changes. An untitled document asks where to go, as Save does:
+    /// written to its own path it would only be kept in memory, and marked saved.
     pub fn save_if_dirty(&mut self, cx: &mut Context<Self>) {
-        if self.last_dirty && !self.format_then_save(cx) {
+        if !self.last_dirty {
+            return;
+        }
+        if self.is_untitled() {
+            let task = self.ask_where_to_save(cx);
+            self._tasks.push(cx.spawn(async move |_, _| {
+                task.await;
+            }));
+        } else if !self.format_then_save(cx) {
             self.save_now(cx);
         }
     }
 
     fn save_as(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
+        let task = self.ask_where_to_save(cx);
+        self._tasks.push(cx.spawn(async move |_, _| {
+            task.await;
+        }));
+    }
+
+    /// Asks for a path and writes the buffer there. Answers whether a path was chosen, once the
+    /// dialog is closed.
+    pub fn ask_where_to_save(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         let untitled = self.is_untitled();
         if self.status != Status::Ready || self.text_document.read(cx).saving || !(self.fs.is_local() || untitled) {
-            return;
+            return Task::ready(false);
         }
         let directory = if untitled {
             self.lsp.project_root.clone().or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_default()
@@ -1893,11 +1911,10 @@ impl Editor {
         };
         let name = if untitled { Some("Untitled Document.md".to_string()) } else { self.path.file_name().and_then(|name| name.to_str()).map(str::to_string) };
         let prompt = cx.prompt_for_new_path(&directory, name.as_deref());
-        let task = cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = prompt.await else { return };
-            this.update(cx, |editor, cx| editor.save_to(path, cx)).ok();
-        });
-        self._tasks.push(task);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else { return false };
+            this.update(cx, |editor, cx| editor.save_to(path, cx)).is_ok()
+        })
     }
 
     /// Writes the buffer to `path` and edits that file from then on.
