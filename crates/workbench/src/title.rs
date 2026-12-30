@@ -157,7 +157,7 @@ impl Workbench {
 
         let store = account::AccountStore::global(cx)?;
         let state = store.read(cx).state();
-        if crate::web_chrome::web_chrome(cx).is_some() || self.sign_in_dismissed || !matches!(state.session, Session::SignedOut) {
+        if self.sign_in_dismissed || !matches!(state.session, Session::SignedOut) {
             return None;
         }
         let label = match state.sign_in {

@@ -47,7 +47,6 @@ outline_panel.workspace = true
 account.workspace = true
 collaboration.workspace = true
 git_diff.workspace = true
-# On the web its calls go to the workspace server (`athas_web` installs the relay).
 github_panel.workspace = true
 # Native pages on the desktop, frames over the canvas on the web.
 browser_view.workspace = true

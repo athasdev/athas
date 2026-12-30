@@ -1,6 +1,6 @@
 # Athas: working rules
 
-Athas is a native Rust app built on GPUI (desktop + wasm). Work happens on the `gpui` branch;
+Athas is a native Rust app built on GPUI for desktop. Work happens on the `gpui` branch;
 `main` still holds the old React/TypeScript/Tauri app, kept for reference.
 
 - `crates/`: the app, every crate of it, in one workspace with one `Cargo.lock`.
@@ -48,8 +48,6 @@ Run the slower checks once per batch, not after every edit:
 - A look at the change when it is visual: `athas-cli dev screenshot` of the running window (see
   the dev bridge below), or a headless snapshot (`cargo run -p ai_snapshot -- out.png dark session
   1280 820`, or `athas_snapshot`) for a state with fixture data. Look at the PNG.
-- The wasm check (`cargo check --target wasm32-unknown-unknown -p athas_web`) only before
-  handing off a larger change.
 
 Batch the user's feedback: do every item of a message before the watcher's rebuild settles, so
 the user sees one new window rather than one per edit.

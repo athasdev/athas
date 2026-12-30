@@ -70,7 +70,6 @@ agent_ui = { path = "crates/agent_ui" }
 ai_mcp = { path = "crates/ai_mcp" }
 ai_providers = { path = "crates/ai_providers" }
 ai_tools = { path = "crates/ai_tools" }
-athas_server = { path = "crates/athas_server" }
 bookmarks = { path = "crates/bookmarks" }
 browser = { path = "crates/browser" }
 browser_view = { path = "crates/browser_view" }
@@ -197,7 +196,6 @@ debug = false
 strip = "debuginfo"
 incremental = false
 
-# The web build (`scripts/build-web.sh --release`): small over fast.
 [profile.web-release]
 inherits = "release"
 codegen-units = 16

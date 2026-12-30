@@ -44,11 +44,9 @@ real folder and `ATHAS_SNAPSHOT_THEME=tokyo-night` picks a theme.
 1. The workspace builds: `cargo check --workspace --all-targets`
 2. Tests pass for the crates you changed: `cargo test -p <crate> --lib`
 3. Code is formatted: `cargo fmt`
-4. The web build still compiles when you change shared UI:
-   `cargo check --target wasm32-unknown-unknown -p athas_web`
-5. Rebase on main: `git rebase origin/main`
-6. Squash commits into logical units
-7. Read and agree to the
+4. Rebase on main: `git rebase origin/main`
+5. Squash commits into logical units
+6. Read and agree to the
    [Contributor License and Feedback Agreement](CONTRIBUTOR_LICENSE_AND_FEEDBACK_AGREEMENT.md)
    by checking the box in the pull request
 

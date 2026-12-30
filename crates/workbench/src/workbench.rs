@@ -38,7 +38,6 @@ mod project_picker;
 mod remote_projects;
 mod sidebar;
 mod title;
-mod web_chrome;
 mod window_menu;
 mod windows;
 
@@ -55,7 +54,6 @@ pub use project_picker::ProjectPickerStep;
 pub fn workbench_traffic_lights() -> gpui::Point<gpui::Pixels> {
     ui::metrics::workbench_traffic_lights()
 }
-pub use web_chrome::{BranchList, OpenGithubRepository, RepositoryEntry, RepositoryGate, WebChrome, set_web_chrome};
 pub use windows::{
     MergeAllWindows, MoveTabToNewWindow, NewWindow, NewWindowRequest, NewWindowTab, ShowAllWindowTabs,
     ShowNextWindowTab, ShowPreviousWindowTab, TABBING_IDENTIFIER, WindowLabel, WindowSetup, WindowTab,
@@ -2414,10 +2412,6 @@ impl Workbench {
 
     /// The account menu, floating from the avatar at the foot of the activity bar.
     fn toggle_account_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(chrome) = web_chrome::web_chrome(cx) {
-            self.toggle_web_account_menu(&chrome, window, cx);
-            return;
-        }
         if self.account_menu.take().is_some() {
             cx.notify();
             return;

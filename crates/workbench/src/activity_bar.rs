@@ -74,10 +74,7 @@ impl Workbench {
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
         let active_view = (shown && self.shown_extension_view(cx).is_none()).then_some(self.state.layout.sidebar_view);
         // Signed out shows a plain user icon; the avatar needs a name to take its initial from.
-        let signed_in_name = match crate::web_chrome::web_chrome(cx) {
-            Some(chrome) => (chrome.account_name)(cx),
-            None => account::AccountStore::global(cx).filter(|store| store.read(cx).is_signed_in()).map(|_| account::avatar_name(cx)),
-        };
+        let signed_in_name = account::AccountStore::global(cx).filter(|store| store.read(cx).is_signed_in()).map(|_| account::avatar_name(cx));
         let signed_out = signed_in_name.is_none();
         let account_avatar = match signed_in_name {
             Some(name) => Avatar::new(&name).size(px(18.)).image(ui::avatar::account(cx).and_then(|me| me.picture())).into_any_element(),
@@ -167,7 +164,7 @@ impl Workbench {
                             .variant(ui::ButtonVariant::Chrome)
                             .quiet_hover()
                             .filled_when_active()
-                            .active(self.account_menu.is_some() || self.web_account_menu_open())
+                            .active(self.account_menu.is_some())
                             .tooltip("Account")
                             .tooltip_side(ui::TooltipSide::Right)
                             .tooltip_quick()
