@@ -1,0 +1,18 @@
+[package]
+name = "resource_manager"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/resource_manager.rs"
+
+[dependencies]
+gpui.workspace = true
+theme.workspace = true
+ui.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
+
+[lints]
+workspace = true

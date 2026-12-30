@@ -60,6 +60,8 @@ previews.workspace = true
 dirs = "6"
 # New Project clones with the same git command the old app ran.
 version_control.workspace = true
+# The process tree under Athas, opened from Quick Open.
+resource_manager.workspace = true
 
 # On the web the Docker view runs on the workspace server (`relay`).
 [target.'cfg(target_family = "wasm")'.dependencies]

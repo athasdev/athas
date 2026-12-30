@@ -49,6 +49,7 @@ regex = "1.10"
 ropey = { version = "1.6", default-features = false }
 sha2 = "0.10"
 specta = "=2.0.0-rc.25"
+sysinfo = { version = "0.31", default-features = false }
 tar = "0.4"
 tempfile = "3.20.0"
 tungstenite = "0.27"
@@ -107,6 +108,7 @@ platform = { path = "crates/platform" }
 previews = { path = "crates/previews" }
 project = { path = "crates/project" }
 remote = { path = "crates/remote" }
+resource_manager = { path = "crates/resource_manager" }
 run_actions = { path = "crates/run_actions" }
 runtime = { path = "crates/runtime" }
 sandbox = { path = "crates/sandbox" }

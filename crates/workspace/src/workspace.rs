@@ -2445,6 +2445,21 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_tool_again_brings_its_tab_forward_from_a_session() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/work/app");
+        let session = state.new_session(Some(project.clone()), "athas");
+        state.open_session(&session);
+        state.open_resource("resources", "athas", "Resource Manager");
+        state.open_session(&session);
+        assert!(matches!(state.focus, Some(Owner::Session(_))));
+        state.open_resource("resources", "athas", "Resource Manager");
+        let panes = state.tab_sets.get(&Owner::Project(project).key()).unwrap();
+        let set = panes.active_set();
+        assert!(matches!(set.active.and_then(|i| set.tabs.get(i)), Some(TabItem::Resource { kind, .. }) if kind == "resources"));
+    }
+
+    #[test]
     fn terminal_tabs_start_again_the_same_way() {
         let mut state = WorkspaceState::default();
         let id = state.open_project("/work/app");

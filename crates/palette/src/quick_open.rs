@@ -98,6 +98,54 @@ pub enum QuickOpenItem {
     Commit { repo: PathBuf, hash: String, message: String },
     PullRequest { number: i64, title: String },
     Issue { number: i64, title: String },
+    /// One of Athas's own tools that only Quick Open reaches, such as the Resource Manager.
+    Tool(QuickOpenTool),
+}
+
+/// The tools Quick Open lists when the query names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickOpenTool {
+    ResourceManager,
+}
+
+impl QuickOpenTool {
+    const ALL: [QuickOpenTool; 1] = [QuickOpenTool::ResourceManager];
+
+    fn title(self) -> &'static str {
+        match self {
+            QuickOpenTool::ResourceManager => "Resource Manager",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            QuickOpenTool::ResourceManager => "CPU and memory of Athas and the processes it started",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            QuickOpenTool::ResourceManager => IconName::Activity,
+        }
+    }
+
+    /// The words that find it; a query matches when it starts one of them (or a run of them),
+    /// so "res", "task man" and "memory" find it and a two-letter file query does not.
+    fn keywords(self) -> &'static [&'static str] {
+        match self {
+            QuickOpenTool::ResourceManager => &["resource manager", "resources", "task manager", "activity monitor", "memory", "cpu", "processes", "performance"],
+        }
+    }
+
+    fn matches(self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.chars().count() >= 3 && self.keywords().iter().any(|keyword| keyword.starts_with(&query) || keyword.split(' ').any(|word| word.starts_with(&query)))
+    }
+}
+
+/// The tools a query names, listed before the files.
+fn tool_matches(query: &str) -> Vec<Match> {
+    QuickOpenTool::ALL.into_iter().filter(|tool| tool.matches(query)).map(Match::Tool).collect()
 }
 
 /// Loads a section's data the first time it is shown.
@@ -381,6 +429,7 @@ enum Match {
     NewAgent(usize, FuzzyMatch),
     Git(GitRow),
     GitHub(GitHubRow),
+    Tool(QuickOpenTool),
 }
 
 /// `useSymbolSearch`: with no query, by kind (classes first) then line; else by fuzzy score.
@@ -835,14 +884,14 @@ impl PickerDelegate for QuickOpenDelegate {
 
     fn footer(&self, _: &mut Window, cx: &mut Context<Picker<Self>>) -> Option<AnyElement> {
         let subtle = cx.theme().colors.subtle_foreground;
-        let hint = |key: &'static str, label: &'static str| div().flex().flex_none().items_center().gap(px(4.)).child(Kbd::new(key)).child(label);
+        let hint = |key: &'static str, label: &'static str| div().flex().flex_none().items_center().gap(ui::metrics::space_sm()).child(Kbd::new(key)).child(label);
         let prefixes = Section::ALL.iter().filter_map(|section| section.prefixes().first().map(|prefix| hint(prefix, section.label())));
         Some(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(12.))
+                .gap(ui::metrics::space_lg())
                 .text_size(typography::text_caption())
                 .text_color(subtle)
                 .child(hint("Tab", "Switch section"))
@@ -963,7 +1012,10 @@ impl PickerDelegate for QuickOpenDelegate {
                 self.matches = tabs.into_iter().map(|(index, matched)| Match::Tab(index, matched)).collect();
             }
             Section::Files => {
+                // Athas's own tools come first when the query names one; they need no folder.
+                let tools = tool_matches(&query);
                 if self.roots.is_empty() {
+                    self.matches = tools;
                     return;
                 }
                 let (index, roots) = (self.index.clone(), self.roots.clone());
@@ -984,7 +1036,8 @@ impl PickerDelegate for QuickOpenDelegate {
                     return;
                 }
                 // The last results stay while the new ones are searched for.
-                self.matches = previous.into_iter().filter(|found| matches!(found, Match::File(_))).collect();
+                self.matches = tools.into_iter().chain(previous.into_iter().filter(|found| matches!(found, Match::File(_)))).collect();
+                let tools_query = query.clone();
                 let recent = self.recent.clone();
                 let search = cx.background_spawn(async move {
                     let hits = Self::search_files(&index, &roots, &query, &stale);
@@ -995,7 +1048,7 @@ impl PickerDelegate for QuickOpenDelegate {
                     picker
                         .update_in(cx, |picker, window, cx| {
                             picker.delegate.searching = None;
-                            picker.delegate.matches = hits.into_iter().map(Match::File).collect();
+                            picker.delegate.matches = tool_matches(&tools_query).into_iter().chain(hits.into_iter().map(Match::File)).collect();
                             // The list it replaces may have been longer: keep the selection on a row.
                             picker.delegate.selected = picker.delegate.selected.min(picker.delegate.matches.len().saturating_sub(1));
                             cx.notify();
@@ -1023,6 +1076,8 @@ impl PickerDelegate for QuickOpenDelegate {
                 Some(Match::GitHub(previous)) if previous.group() == row.group() => None,
                 _ => Some(row.group().into()),
             },
+            (None, Match::Tool(_)) => Some("Athas".into()),
+            (Some(Match::Tool(_)), Match::File(_)) => Some("Files".into()),
             _ => None,
         }
     }
@@ -1089,6 +1144,7 @@ impl PickerDelegate for QuickOpenDelegate {
                     }
                 }
             }
+            Match::Tool(tool) => PaletteRow::new(tool.title()).icon(tool.icon()).description(tool.description()).inline().selected(selected).into_any_element(),
             Match::GitHub(row) => {
                 let Some(QuickOpenGitHub::Loaded { pull_requests, issues }) = self.github.loaded() else { return gpui::Empty.into_any_element() };
                 let colors = cx.theme().colors.clone();
@@ -1273,6 +1329,7 @@ impl PickerDelegate for QuickOpenDelegate {
                     }
                 }
             }
+            Some(Match::Tool(tool)) => QuickOpenItem::Tool(*tool),
             Some(Match::GitHub(row)) => {
                 let Some(QuickOpenGitHub::Loaded { pull_requests, issues }) = self.github.loaded() else { return false };
                 match row {

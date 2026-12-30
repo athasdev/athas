@@ -35,7 +35,7 @@ tooling.workspace = true
 exec_path.workspace = true
 zip.workspace = true
 log.workspace = true
-sysinfo = { version = "0.31", default-features = false, features = ["system", "disk"] }
+sysinfo = { workspace = true, features = ["system", "disk"] }
 
 tempfile.workspace = true
 

@@ -7884,6 +7884,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "resource_manager"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "sysinfo",
+ "theme",
+ "ui",
+]
+
+[[package]]
 name = "resvg"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11718,6 +11728,7 @@ dependencies = [
  "paths",
  "previews",
  "remote",
+ "resource_manager",
  "run_actions",
  "search_panel",
  "serde_json",

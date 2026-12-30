@@ -705,6 +705,11 @@ impl Workbench {
                     });
                     CentreView { focus: Some(search.focus_handle(cx)), view: search.into(), _subscription: Some(subscription), editor: None, session: None }
                 }
+                #[cfg(not(target_family = "wasm"))]
+                kind if kind == resource_manager::KIND => {
+                    let view = cx.new(|cx| resource_manager::ResourceManager::new(window, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
                 "problems" => {
                     let view = self.ensure_diagnostics(window, cx)?;
                     CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }

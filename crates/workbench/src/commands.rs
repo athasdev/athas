@@ -273,6 +273,13 @@ impl Workbench {
                 }
                 QuickOpenItem::PullRequest { number, title } => this.update_state(cx, |state| state.open_resource("github-pr", &number.to_string(), &title)),
                 QuickOpenItem::Issue { number, title } => this.update_state(cx, |state| state.open_resource("github-issue", &number.to_string(), &title)),
+                // Quick Open is the only way to it: no command, no key, no menu.
+                #[cfg(not(target_family = "wasm"))]
+                QuickOpenItem::Tool(palette::QuickOpenTool::ResourceManager) => {
+                    this.update_state(cx, |state| state.open_resource(resource_manager::KIND, "athas", resource_manager::TITLE))
+                }
+                #[cfg(target_family = "wasm")]
+                QuickOpenItem::Tool(_) => {}
             })
             .ok();
         })
