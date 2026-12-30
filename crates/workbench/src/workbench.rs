@@ -483,6 +483,13 @@ pub struct Workbench {
     sidebar_overlay_open: bool,
     /// Where the floating title controls end, so a header under them makes room.
     title_leading_end: Rc<Cell<Pixels>>,
+    /// The centre card's left and right edges in the last frame, where the title bar's tab
+    /// strip starts and ends.
+    centre_edges: Rc<Cell<(Pixels, Pixels)>>,
+    /// Set while this frame draws the single editor group's tabs in the title bar.
+    tabs_in_title: Cell<bool>,
+    /// The tabs and actions `render_group` built for the title bar this frame.
+    title_strip: std::cell::RefCell<Option<(gpui::AnyElement, gpui::AnyElement)>>,
     /// Where the title row's update control ends, so its menu hangs from that edge.
     title_trailing_end: Rc<Cell<Pixels>>,
     centre_maximized: bool,
@@ -808,6 +815,9 @@ impl Workbench {
             should_move_window: false,
             sidebar_overlay_open: false,
             title_leading_end: Rc::new(Cell::new(px(0.))),
+            centre_edges: Rc::new(Cell::new((px(0.), px(0.)))),
+            tabs_in_title: Cell::new(false),
+            title_strip: Default::default(),
             title_trailing_end: Rc::new(Cell::new(px(0.))),
             centre_maximized: false,
             sidebar_motion: ui::Transition::new(sidebar_visible),
@@ -3018,6 +3028,41 @@ impl Workbench {
         // The window chrome frames the workbench: a title strip the whole way across, then the
         // activity bar beside the shell. The window controls live in the strip, so no pane has to
         // keep a row clear for them.
+        // The chrome panels (the sidebar) sit on the window plane beside
+        // the rail, with no surface of their own: the rail, the sidebar and the title strip read
+        // as one page. Only the centre is a panel, and its border is what divides the two.
+        //
+        // With one editor group, its tabs stand in the title bar over the centre card, as a
+        // browser's stand over the page: the card loses its top edge and the strip draws the line
+        // the tab in front opens into. The card is built first so the strip can be had from it.
+        let bottom_full_screen = self.bottom_full_screen && self.state.layout.bottom_pane_visible;
+        let tabs_in_title = !bottom_full_screen && self.state.centre_panes().is_some_and(|panes| panes.groups.len() == 1);
+        self.tabs_in_title.set(tabs_in_title);
+        *self.title_strip.borrow_mut() = None;
+        let border = gpui::px(settings::get(cx).shell_border_width as f32);
+        let edges = self.centre_edges.clone();
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                // The card's outer edges: the measure lies inside its border.
+                let measured = (bounds.left() - border, bounds.right() + border);
+                if edges.get() != measured {
+                    edges.set(measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let centre = self.render_centre(window, cx).into_any_element();
+        let centre_card = ui::shell(cx, border).relative().child(centre).child(measure);
+        self.tabs_in_title.set(false);
+        let title_strip = self.title_strip.borrow_mut().take();
+
+        let leading = self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx);
+        // The controls stand in the band a title-bar tab fills -- from its top down to the card's
+        // line, which the tab's foot covers -- so they centre with the tabs and the window buttons.
+        let band = |row: gpui::Div| row.h(metrics::chrome_tab()).flex().items_center().gap(metrics::chrome_gap());
         let title_row = div()
             .id("title-row")
             .relative()
@@ -3025,13 +3070,48 @@ impl Workbench {
             .w_full()
             .flex_none()
             .flex()
-            .items_center()
+            .items_start()
+            .pt(metrics::title_row_top() + border)
             .pr(metrics::workbench_gap())
-            .child(self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx))
-            .child(div().flex_1().min_w_0())
-            .children(self.render_title_trailing(cx))
-            .children(self.render_title_sign_in(cx))
-            .children(self.render_window_controls(window, cx));
+            .child(leading);
+        // The strip is laid over the title row and the card's top edge, after both, so the tab in
+        // front paints over the card's line and opens into it. It starts past the card's rounded
+        // corner, so the curve at the first tab's foot never meets the corner's.
+        let (title_row, title_strip) = match title_strip {
+            Some((tabs, actions)) => {
+                let (left, _) = self.centre_edges.get();
+                let start = (left + metrics::island_radius()).max(self.title_leading_end.get());
+                let height = metrics::pane_header();
+                let strip = div()
+                    .absolute()
+                    .top_0()
+                    .left(start)
+                    .right_0()
+                    .h(height + border)
+                    .pr(metrics::workbench_gap())
+                    .flex()
+                    .items_start()
+                    .gap(metrics::chrome_gap())
+                    .child(div().flex().flex_1().min_w_0().h_full().child(tabs))
+                    .child(
+                        band(div().mt(metrics::title_row_top() + border))
+                            .child(actions)
+                            .children(self.render_title_trailing(cx))
+                            .children(self.render_title_sign_in(cx))
+                            .children(self.render_window_controls(window, cx)),
+                    );
+                (title_row, Some(strip))
+            }
+            None => (
+                title_row.child(div().flex_1().min_w_0()).child(
+                    band(div())
+                        .children(self.render_title_trailing(cx))
+                        .children(self.render_title_sign_in(cx))
+                        .children(self.render_window_controls(window, cx)),
+                ),
+                None,
+            ),
+        };
         let title_row = self.drag_region(title_row, cx);
         // The sidebar is a panel of its own beside the centre, keeping the chrome's fill; the
         // secondary column still sits on the window plane.
@@ -3091,22 +3171,20 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .children(window_tab_row)
-            .child(title_row)
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(title_row)
+                    .child(body)
+                    .children(title_strip),
+            )
     }
 
     fn render_settings_drawer(&self, amount: f32, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let inset = if self.platform.has_traffic_lights() && !window.is_fullscreen() {
-            metrics::traffic_lights_inset()
-        } else {
-            metrics::space_lg()
-        };
-        let back = ui::Button::new("settings-back", "Back to workspace")
-            .leading_icon(ui::IconName::ArrowLeft)
-            .variant(ui::ButtonVariant::Chrome)
-            .size(ui::ButtonSize::Medium)
-            .tooltip("Close Settings")
-            .on_click(cx.listener(|this, _, window, cx| this.dismiss_settings(window, cx)));
         let title = div()
             .id("settings-title")
             .absolute()
@@ -3115,7 +3193,8 @@ impl Workbench {
             .h(metrics::pane_header())
             .flex()
             .items_center()
-            .pl(inset)
+            // Level with the window buttons, on the title row's centre line.
+            .pt(metrics::title_row_top())
             .pr(metrics::workbench_gap())
             .child(div().flex_1())
             .children(self.render_window_controls(window, cx));

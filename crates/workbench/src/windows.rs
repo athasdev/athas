@@ -6,7 +6,6 @@
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
-use ui::scale::px;
 use gpui::{
     AnyWindowHandle, App, Context, Global, MouseButton, SharedString, SystemWindowTabController, Window, WindowId,
     actions, div, prelude::*,
@@ -34,9 +33,9 @@ actions!(
 /// Groups workbench windows into one set of native tabs; detached windows would leave it unset.
 pub const TABBING_IDENTIFIER: &str = "dev.athas.workspace";
 
-/// The window tab strip's height: the title strip's, with the tabs centred in it. The window
-/// buttons are centred on that same height (`metrics::workbench_traffic_lights`), so a tab and
-/// the buttons beside it share a centre line at every zoom.
+/// The window tab strip's height: the title strip's. Its tabs centre on the title row's centre
+/// line (`metrics::title_axis`), as the window buttons do, so a tab and the buttons beside it
+/// share a centre line at every zoom.
 pub fn window_tabs_height() -> gpui::Pixels { metrics::pane_header() }
 
 pub type WindowSetup = Box<dyn FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>)>;
@@ -447,7 +446,8 @@ impl Workbench {
         let keep_press = || crate::over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let items: Vec<gpui::AnyElement> = tabs
             .into_iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(index, tab)| {
                 let id = tab.window;
                 let icon = tab.project_path.as_deref().map(|path| {
                     crate::project_icon::project_glyph(Some(path), tab.custom_icon.as_deref(), ui::IconSize::XSmall.pixels(), muted)
@@ -502,6 +502,8 @@ impl Workbench {
             .items_center()
             .gap(metrics::chrome_gap())
             .h(window_tabs_height())
+            // Level with the window buttons, on the title row's centre line.
+            .pt(metrics::title_row_top())
             .pl(inset)
             .pr(metrics::workbench_gap())
             .w_full()
@@ -514,7 +516,7 @@ impl Workbench {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .overflow_x_scroll()
                     .track_scroll(&self.window_tab_scroll)
                     .children(items),

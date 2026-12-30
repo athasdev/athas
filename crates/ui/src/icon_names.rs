@@ -416,6 +416,7 @@ impl IconName {
             IconName::Play => Some("icons/play_filled.svg"),
             IconName::Question => Some("icons/question_filled.svg"),
             IconName::Sidebar => Some("icons/sidebar_filled.svg"),
+            IconName::SidebarRight => Some("icons/sidebar_right_filled.svg"),
             IconName::TerminalWindow => Some("icons/terminal_window_filled.svg"),
             IconName::User => Some("icons/user_filled.svg"),
             _ => None,

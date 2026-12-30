@@ -93,10 +93,11 @@ impl Workbench {
 
         let row = div()
             .id("title-leading")
-            // Fills the title row, so its controls centre with the window controls.
-            .h_full()
+            // The band a title-bar tab fills, so its controls centre with the tabs and the
+            // window buttons.
+            .h(metrics::chrome_tab())
             .pl(inset)
-            .pr(px(4.))
+            .pr(metrics::space_sm())
             .max_w(max_width)
             .flex()
             .items_center()
@@ -203,7 +204,7 @@ impl Workbench {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("title-sign-in", label)
-                    .size(ButtonSize::Small)
+                    .size(ButtonSize::Medium)
                     .leading(leading)
                     .disabled(matches!(state.sign_in, SignInFlow::Starting))
                     .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx))),
@@ -258,7 +259,7 @@ impl Workbench {
             let verb = if status.download_only { "Download" } else { "Install" };
             return Some(
                 Button::new("app-update", "Update available")
-                    .size(ButtonSize::Small)
+                    .size(ButtonSize::Medium)
                     .leading_icon(IconName::Download)
                     .variant(ui::ButtonVariant::Accent)
                     .tooltip(tooltip)
@@ -309,6 +310,8 @@ impl Workbench {
             let hover = if area == WindowControlArea::Close { colors.destructive } else { colors.accent };
             div()
                 .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(label)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -335,7 +338,7 @@ impl Workbench {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(control("window-minimize", IconName::Minus, WindowControlArea::Min, "Minimize", shortcut(&["window.minimize.alt", "window.minimize"])))
                 .child(control("window-maximize", max_icon, WindowControlArea::Max, max_label, shortcut(&["window.maximize"])))
                 .child(control("window-close", IconName::X, WindowControlArea::Close, "Close", shortcut(&["workbench.closeWindow"]))),

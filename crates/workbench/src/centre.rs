@@ -302,6 +302,9 @@ impl Workbench {
         let tabs = group.tabs.clone();
         let platform = self.platform;
         let split = layout.panes.groups.len() > 1;
+        // The single editor group's tabs stand in the title bar, as a browser's do; a split keeps
+        // a strip on each group, and the groups moved into the bottom pane keep theirs.
+        let in_title = self.tabs_in_title.get() && !split && layout.leading != u64::MAX;
         // While the sidebar is hidden, the title controls float over the top-left header.
         let leading_space = px(0.);
         let trailing = group_id == layout.trailing;
@@ -372,7 +375,11 @@ impl Workbench {
                 let source = cx.weak_entity();
                 let dragged = DraggedTab { owner, item: item.clone(), group: group_id, index, url };
                 let warning = cx.theme().colors.warning;
+                // A rule between two tabs that are both behind, as a browser draws them.
+                let next_active = tabs.active == Some(index + 1) && !welcome_active;
                 let tab = Tab::new(gpui::ElementId::Name(format!("tab-{group_id}-{index}").into()), label)
+                    .chrome(in_title)
+                    .separator(in_title && !next_active && index + 1 < tabs.tabs.len())
                     .detail(tab_details[index].clone().map(SharedString::from))
                     .when_some(leading, |tab, leading| leading.apply(tab, cx))
                     .when(attention, |tab| tab.indicator(div().flex_none().size(px(8.)).rounded_full().bg(warning)))
@@ -495,6 +502,7 @@ impl Workbench {
                 // As for the other tabs: the header's window drag must not take the press.
                 div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
                 Tab::new(gpui::ElementId::Name(format!("tab-welcome-{group_id}").into()), title)
+                    .chrome(in_title)
                     .when(show_icons, |tab| tab.icon(IconName::File))
                     .active(welcome_active)
                     .show_close(close_button_shown(&close_visibility, welcome_active, false))
@@ -546,6 +554,10 @@ impl Workbench {
                 .and_then(|view| view.session.as_ref())
                 .is_some_and(|session| !session.read(cx).is_new_session())
         });
+        // In the title bar the actions are title controls, the same size and look as the sidebar
+        // toggle and search at the other end; in a pane's own header they are its small buttons.
+        let action_size = if in_title { ButtonSize::Medium } else { ButtonSize::Small };
+        let action_variant = if in_title { ui::ButtonVariant::Chrome } else { ui::ButtonVariant::Ghost };
         let actions = crate::over_drag_region(pane_actions().id(gpui::ElementId::Name(format!("centre-actions-{group_id}").into())))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when_some(vim_editor, |this, editor| this.child(editor::VimModeIndicator::new(editor)))
@@ -558,7 +570,9 @@ impl Workbench {
                 });
                 this.child(
                     Button::icon(gpui::ElementId::Name(format!("session-side-{}", id.0).into()), IconName::SidebarRight)
-                        .size(ButtonSize::Small)
+                        .size(action_size)
+                        .variant(action_variant)
+                        .filled_when_active()
                         .tooltip(if side_shown { "Hide session details" } else { "Show session details" })
                         .when_some(side_shortcut, |button, shortcut| button.shortcut(shortcut))
                         .active(side_shown)
@@ -568,7 +582,8 @@ impl Workbench {
             .when(split, |this| {
                 this.child(
                     Button::icon(gpui::ElementId::Name(format!("close-split-{group_id}").into()), IconName::Sidebar)
-                        .size(ButtonSize::Small)
+                        .size(action_size)
+                        .variant(action_variant)
                         .tooltip("Close split")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_state(cx, |state| {
@@ -581,7 +596,8 @@ impl Workbench {
             .when(trailing, |this| {
                 this.child(
                     Button::icon("centre-new-session", IconName::Plus)
-                        .size(ButtonSize::Small)
+                        .size(action_size)
+                        .variant(action_variant)
                         .tooltip("New Session")
                         .shortcut(platform.shortcut("⌘N", "Ctrl+N"))
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewSession), cx)),
@@ -592,7 +608,8 @@ impl Workbench {
             .when(trailing || more_session.is_some(), |this| {
                 this.child(
                     Button::icon(gpui::ElementId::Name(format!("centre-more-{group_id}").into()), IconName::Dots)
-                        .size(ButtonSize::Small)
+                        .size(action_size)
+                        .variant(action_variant)
                         .tooltip("More actions")
                         .active(self.open_menu.as_ref().is_some_and(|menu| menu.key.as_ref() == SESSION_MORE_MENU))
                         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -601,34 +618,10 @@ impl Workbench {
                 )
             });
 
-        let header = pane_header(cx)
-            .id(gpui::ElementId::Name(format!("centre-header-{group_id}").into()))
-            .child(div().w(leading_space).h_full().flex_none())
-            .child({
+        let strip = {
                 // The strip's edges fade while more tabs are hidden beyond them (`TabStrip`'s
                 // `scroll-fade-x scroll-fade-6`).
-                let offset = scroll.offset().x;
-                let max = scroll.max_offset().x;
-                let background = cx.theme().colors.background;
-                let fade = |left: bool| {
-                    let (from, to) = if left { (background, background.opacity(0.)) } else { (background.opacity(0.), background) };
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(24.))
-                        .when(left, |this| this.left_0())
-                        .when(!left, |this| this.right_0())
-                        .bg(gpui::linear_gradient(90., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.)))
-                };
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .items_center()
-                    .child(
+                ui::faded_scroll_x(
                         // The strip itself lies above the drag region on Windows, so the wheel
                         // still scrolls it while a tab takes its own press.
                         crate::over_drag_region(div()
@@ -636,20 +629,33 @@ impl Workbench {
                             .flex()
                             .flex_1()
                             .min_w_0()
-                            .items_center()
-                            .gap(metrics::chrome_gap())
+                            // Title-bar tabs stand on the line at the row's foot and touch.
+                            .when(in_title, |this| this.h_full().items_end().px(metrics::chrome_tab_radius()))
+                            .when(!in_title, |this| this.items_center().gap(metrics::chrome_gap()))
                             .overflow_x_scroll()
                             .when(!settings::get(cx).horizontal_tab_scroll, |this| this.restrict_scroll_to_axis())
                             .track_scroll(&scroll)
                             .children(tab_elements)),
+                        &scroll,
+                        ui::plane_color(strip_plane, cx),
                     )
+                    .flex_1()
+                    .h_full()
+                    .when(!in_title, |this| this.items_center())
                     .child(ui::drag_scroll(&scroll, true))
-                    .when(offset < px(-1.), |this| this.child(fade(true)))
-                    .when(max > px(0.) && -offset < max - px(1.), |this| this.child(fade(false)))
-            })
-            .child(actions)
-            .child(div().w(trailing_space).flex_none());
-        let header = self.drag_region(header, cx);
+        };
+        let header = if in_title {
+            *self.title_strip.borrow_mut() = Some((strip.into_any_element(), actions.into_any_element()));
+            None
+        } else {
+            let header = pane_header(cx)
+                .id(gpui::ElementId::Name(format!("centre-header-{group_id}").into()))
+                .child(div().w(leading_space).h_full().flex_none())
+                .child(strip)
+                .child(actions)
+                .child(div().w(trailing_space).flex_none());
+            Some(self.drag_region(header, cx))
+        };
 
         let session_body = !welcome_active && (matches!(tabs.active_item(), Some(TabItem::Session { .. })) || (tabs.active_item().is_none() && draft.is_some()));
         let session_target = match tabs.active_item() {
@@ -698,7 +704,7 @@ impl Workbench {
                         .flex()
                         .items_center()
                         .min_w_0()
-                        .pr(px(6.))
+                        .pr(metrics::space())
                         .child(
                             div()
                                 .flex()
@@ -834,7 +840,7 @@ impl Workbench {
                     }
                 }),
             )
-            .child(header)
+            .children(header)
             .child(
                 div()
                     .relative()
@@ -1147,6 +1153,7 @@ impl Workbench {
                 if kind == "extensions" && title == "Extensions" { "Integrations".to_string() } else { title.clone() },
                 match kind.as_str() {
                     "search" => IconName::Search,
+                    "resources" => IconName::Activity,
                     "docker" => IconName::Package,
                     "extensions" => IconName::Extensions,
                     "debugger" => IconName::Bug,
@@ -1258,7 +1265,7 @@ impl Workbench {
             .flex()
             .flex_1()
             .justify_center()
-            .pt(px(12.))
+            .pt(metrics::space_lg())
             .child(self.no_tabs_state(cx))
             .into_any_element()
     }
