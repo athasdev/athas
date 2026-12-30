@@ -1459,9 +1459,9 @@ impl Workbench {
     fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         self.update_state(cx, |state| {
-            let shown = state.layout.bottom_pane_visible && state.layout.bottom_tab == workspace::BottomTab::Terminal;
-            state.layout.bottom_pane_visible = !shown;
-            state.layout.bottom_tab = workspace::BottomTab::Terminal;
+            let (visible, tab) = crate::activity_bar::terminal_toggle(state.layout.bottom_pane_visible, state.layout.bottom_tab);
+            state.layout.bottom_pane_visible = visible;
+            state.layout.bottom_tab = tab;
         });
         if self.state.layout.bottom_pane_visible {
             // A pane that opens takes the keyboard; the panel passes it to the terminal in front.
@@ -2899,10 +2899,12 @@ impl Workbench {
             return;
         }
         let viewport = window.viewport_size();
+        // On the right a column grows as its edge moves left.
+        let direction = if settings::sidebar_on_right(cx) { -1. } else { 1. };
         match drag {
             Drag::Sidebar { start_x, start_width } => {
                 let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control()).max(200.);
-                let width = (start_width + f32::from(event.position.x - start_x))
+                let width = (start_width + direction * f32::from(event.position.x - start_x))
                     .clamp(f32::from(metrics::sidebar_min_width()), max);
                 self.state.layout.sidebar_width = width;
             }
@@ -2937,6 +2939,9 @@ impl Workbench {
         self.sidebar_motion.frame(sidebar_open, window);
         self.bottom_motion.frame(self.state.layout.bottom_pane_visible && !self.centre_maximized, window);
         let sidebar_column = sidebar_open || self.sidebar_motion.visible();
+        // The sidebar's side: on the right the rail, the sidebar and the secondary column are
+        // mirrored, each row reversed rather than built a second time.
+        let right = settings::sidebar_on_right(cx);
         let window_tabs = self.window_tabs(window, cx);
         // With window tabs, the traffic lights sit in the tab row above the workbench.
         let traffic_lights = self.platform.has_traffic_lights() && !window.is_fullscreen() && window_tabs.is_empty();
@@ -3036,6 +3041,7 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .when(right, |this| this.flex_row_reverse())
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
             .child(centre_card)
             .when(!pane_fullscreen && (sidebar_column || (narrow && self.sidebar_overlay_open)), |shell| {
@@ -3047,7 +3053,8 @@ impl Workbench {
                 shell.child(
                     div()
                         .absolute()
-                        .left(metrics::workbench_gap() * -0.5)
+                        .when(right, |this| this.right(metrics::workbench_gap() * -0.5))
+                        .when(!right, |this| this.left(metrics::workbench_gap() * -0.5))
                         .top_0()
                         .bottom_0()
                         .w(gpui::px(1.))
@@ -3071,6 +3078,7 @@ impl Workbench {
             .px(metrics::workbench_gap())
             .pb(metrics::workbench_gap())
             .gap(metrics::workbench_gap())
+            .when(right, |this| this.flex_row_reverse())
             .when(!pane_fullscreen, |this| this.child(self.render_activity_bar(window, cx)))
             .child(shell);
 
@@ -3352,10 +3360,11 @@ impl Render for Workbench {
             .children(workspace)
             .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {
+                let (position, anchor) = crate::activity_bar::account_menu_anchor(window, cx);
                 gpui::deferred(
                     gpui::anchored()
-                        .position(gpui::point(metrics::workbench_gap() + metrics::rail_control() + px(4.), window.viewport_size().height - px(12.)))
-                        .anchor(Anchor::BottomLeft)
+                        .position(position)
+                        .anchor(anchor)
                         .snap_to_window_with_margin(px(8.))
                         .child(menu.clone()),
                 )
