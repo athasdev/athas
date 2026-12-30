@@ -3008,7 +3008,8 @@ impl Workbench {
                     .top_0()
                     .left(start)
                     .right_0()
-                    .h(height + border)
+                    // A pixel past the card's inner edge so the tab's foot curve flares in uncut.
+                    .h(height + border + gpui::px(1.))
                     .pr(metrics::workbench_gap())
                     .flex()
                     .items_start()

@@ -16,6 +16,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 # Linux needs wayland and x11 turned on, or GPUI only builds its headless backend and the
 # window never draws (#795).
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.16" }
 http_client = { package = "gpui-pre-http-client", version = "=0.3.16" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

@@ -634,8 +634,9 @@ impl Workbench {
                             .flex()
                             .flex_1()
                             .min_w_0()
-                            // Title-bar tabs stand on the line at the row's foot and touch.
-                            .when(in_title, |this| this.h_full().items_end().px(metrics::chrome_tab_radius()))
+                            // Title-bar tabs stand on the line at the row's foot and touch. The bottom
+                            // padding lets the foot curve flare past the clip without moving the tab.
+                            .when(in_title, |this| this.h_full().self_start().items_end().px(metrics::chrome_tab_radius()).pb(gpui::px(1.)))
                             .when(!in_title, |this| this.items_center().gap(metrics::chrome_gap()))
                             .overflow_x_scroll()
                             .when(!settings::get(cx).horizontal_tab_scroll, |this| this.restrict_scroll_to_axis())
