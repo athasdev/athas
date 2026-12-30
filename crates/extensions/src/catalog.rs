@@ -385,7 +385,6 @@ mod tests {
         assert_eq!(count(ExtensionKind::Mcp), 21);
         assert!(count(ExtensionKind::Agent) >= 25);
         assert!(count(ExtensionKind::Skill) >= 30);
-        assert_eq!(count(ExtensionKind::IconTheme), 2);
         assert_eq!(count(ExtensionKind::Theme), 7);
         assert_eq!(count(ExtensionKind::Integration), 2);
         assert_eq!(count(ExtensionKind::Sandbox), 4);
@@ -456,10 +455,8 @@ mod tests {
             let mut source = serde_json::to_value(&source).expect("the manifest serialises");
             for side in [&mut bundled, &mut source] {
                 let object = side.as_object_mut().expect("an object");
-                // The generator adds where the package comes from, and drops the icon themes'
-                // tables: those arrive with the installed package.
+                // The generator adds where the package comes from.
                 object.remove("installation");
-                object.remove("icons");
             }
             assert_eq!(bundled, source, "{} is stale in the bundled catalog", entry.manifest.id);
             seen += 1;
