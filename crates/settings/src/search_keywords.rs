@@ -90,6 +90,7 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("Inlay Hints", &["inlay", "hints", "types", "parameters", "lsp"]),
     ("Insert Final Newline", &["final", "newline", "end of file", "eof", "save"]),
     ("Integration Allowlist", &["enterprise", "integrations", "extensions", "ids", "allowlist", "approved"]),
+    ("Interface Style", &["window", "transparency", "transparent", "translucent", "glass", "liquid", "blur", "vibrancy", "classic"]),
     ("Italic Comments", &["comments", "italic", "font", "style", "syntax", "code"]),
     ("Large File Threshold", &["large", "file", "size", "threshold", "performance", "highlighting", "lsp"]),
     ("Letter Spacing", &["terminal", "letter", "spacing", "characters"]),

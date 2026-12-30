@@ -953,6 +953,35 @@ impl Workbench {
                 .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
                 .into_any_element();
         }
+        let (icon, color) = match session.status {
+            SessionStatus::Idle | SessionStatus::Running => (agent_ui::model_vendor::provider_icon(&session.agent), colors.subtle_foreground),
+            SessionStatus::NeedsInput => (IconName::WarningCircle, colors.warning),
+            SessionStatus::ReviewReady => (IconName::CheckCircle, colors.success),
+            SessionStatus::PrOpen => (IconName::GitPullRequest, colors.success),
+            SessionStatus::Merged => (IconName::GitMerge, colors.merged),
+            SessionStatus::Failed => (IconName::Xcircle, colors.destructive),
+        };
+        let icon = Icon::new(icon).size(IconSize::XSmall).color(color);
+        let leading = if session.unread && !active {
+            let offset = -metrics::space() / 2.;
+            div()
+                .relative()
+                .child(icon)
+                .child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("session-unread-{}", session.id.0).into()))
+                        .absolute()
+                        .right(offset)
+                        .bottom(offset)
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colors.window)
+                        .child(ui::StatusDot::unread()),
+                )
+                .into_any_element()
+        } else {
+            icon.into_any_element()
+        };
         let id = session.id.clone();
         let menu_id = session.id.clone();
         let more_id = session.id.clone();

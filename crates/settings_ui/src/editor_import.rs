@@ -127,6 +127,7 @@ fn label_for(key: &str) -> String {
             "autoThemeLight" => "Light Theme".into(),
             "autoThemeDark" => "Dark Theme".into(),
             "syncSystemTheme" => "Follow System Appearance".into(),
+            "windowTransparency" => "Interface Style".into(),
             other => other.to_string(),
         })
 }

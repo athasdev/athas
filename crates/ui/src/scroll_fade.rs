@@ -123,7 +123,8 @@ pub fn plane_color(plane: crate::Plane, cx: &gpui::App) -> Hsla {
     let colors = &theme::ActiveTheme::theme(cx).colors;
     match plane {
         crate::Plane::Content => colors.background,
-        crate::Plane::Page => colors.surface,
+        // The window plane: the same as the surface, or the glass tint of it with glass on.
+        crate::Plane::Page => colors.window,
         crate::Plane::Overlay => colors.overlay,
     }
 }

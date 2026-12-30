@@ -331,6 +331,7 @@ pub fn reload_keymap(cx: &mut App) {
 /// Applies the theme the settings ask for: the light or dark one of the system's appearance
 /// while syncing with the system, otherwise the chosen theme.
 pub fn apply_theme(appearance: Appearance, cx: &mut App) {
+    sync_glass(cx);
     let settings = settings::get(cx);
     let id = if settings.sync_system_theme {
         match appearance {
@@ -345,6 +346,37 @@ pub fn apply_theme(appearance: Appearance, cx: &mut App) {
     let target = theme::registry(cx).get(&id).map_or(appearance, |theme| theme.appearance);
     // Includes the themes installed extensions contribute.
     extensions::init_theme(cx, Some(&id), target, accent);
+}
+
+/// Glass as the settings and the system ask for it: the Interface Style setting, unless the
+/// system asks to reduce transparency, on macOS. True when it changed.
+///
+/// Windows has the material too, but its acrylic is what brought older integrated graphics
+/// down every launch after the first (#854), so it stays opaque there.
+pub fn sync_glass(cx: &mut App) -> bool {
+    let requested = cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).window_transparency);
+    let on = requested && cfg!(target_os = "macos") && !theme::accessibility(cx).reduce_transparency;
+    theme::set_glass(cx, on)
+}
+
+/// The window's material: the desktop blurred through it with glass on, else opaque.
+pub fn background_appearance(cx: &App) -> gpui::WindowBackgroundAppearance {
+    if theme::glass(cx) { gpui::WindowBackgroundAppearance::Blurred } else { gpui::WindowBackgroundAppearance::Opaque }
+}
+
+/// Gives every open window the material glass asks for, after glass turned on or off.
+fn sync_window_materials(cx: &mut App) {
+    cx.defer(|cx| {
+        let appearance = background_appearance(cx);
+        for handle in cx.windows() {
+            if let Some(workbench) = handle.downcast::<Workbench>() {
+                workbench.update(cx, |_, window, _| window.set_background_appearance(appearance)).ok();
+            } else if let Some(detached) = handle.downcast::<crate::detached::DetachedWindow>() {
+                detached.update(cx, |this, window, cx| window.set_background_appearance(this.background(cx))).ok();
+            }
+        }
+        cx.refresh_windows();
+    });
 }
 
 pub fn apply_ui_settings(cx: &mut App) {
@@ -652,11 +684,17 @@ impl Workbench {
         // Another window of the tab group may have changed while this one was behind it.
         windows::set_front_window(window.window_handle().window_id(), cx);
         windows::set_toast_window(window.window_handle().window_id(), cx);
+        window.set_background_appearance(background_appearance(cx));
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 if theme::refresh_accessibility(cx) {
                     let appearance = if this.follow_system_appearance { appearance_of(window.appearance()) } else { cx.theme().appearance };
+                    let glass_before = theme::glass(cx);
                     apply_theme(appearance, cx);
+                    // Reduce transparency turned on or off in System Settings.
+                    if theme::glass(cx) != glass_before {
+                        sync_window_materials(cx);
+                    }
                     cx.refresh_windows();
                 }
                 windows::set_front_window(window.window_handle().window_id(), cx);
@@ -729,7 +767,11 @@ impl Workbench {
                 cx.theme().appearance
             };
             let before = cx.theme().id.clone();
+            let glass_before = theme::glass(cx);
             apply_theme(appearance, cx);
+            if theme::glass(cx) != glass_before {
+                sync_window_materials(cx);
+            }
             apply_ui_settings(cx);
             if !this.tool_available(this.state.layout.sidebar_view, cx) {
                 this.state.layout.sidebar_view = SidebarView::Files;
@@ -3340,11 +3382,13 @@ impl Render for Workbench {
                 }
             })
             .overflow_hidden()
-            .bg(theme.colors.surface)
+            .bg(theme.colors.window)
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(theme.colors.foreground)
             .when(dragging, |this| this.cursor_col_resize())
+            // First, so it lies under everything: the light along the glass.
+            .children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx))
             .children(workspace)
             .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {

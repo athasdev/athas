@@ -26,7 +26,7 @@ pub const SYNCABLE_KEYS: &[&str] = &[
     "terminalAltClickMovesCursor", "terminalMacOptionIsMeta", "terminalRightClickSelectsWord", "terminalCopyOnSelect",
     "terminalBell", "terminalConfirmCloseRunning", "terminalGpuAcceleration", "uiFontFamily", "uiFontSize", "showTabIcons",
     "tabCloseButtonVisibility", "theme", "iconTheme", "syncSystemTheme", "autoThemeLight", "autoThemeDark", "compactMenuBar",
-    "openFoldersInNewWindow", "aiProviderId", "aiModelId", "aiCustomBaseUrl", "aiCustomModelId",
+    "windowTransparency", "openFoldersInNewWindow", "aiProviderId", "aiModelId", "aiCustomBaseUrl", "aiCustomModelId",
     "aiCompletion", "aiAutocompleteProvider", "aiAutocompleteModelId", "aiAutocompleteCustomBaseUrl",
     "aiAutocompleteCustomModelId", "aiDefaultSessionMode", "aiSkills", "v0DesignSystems", "activeV0DesignSystemId",
     "ollamaBaseUrl", "litellmBaseUrl", "sidebarWidth", "showGitHubPullRequests", "showGitHubIssues", "showGitHubActions", "showGitHubReleases",

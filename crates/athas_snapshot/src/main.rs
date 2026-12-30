@@ -634,6 +634,7 @@ fn snapshot_accessibility() -> theme::SystemAccessibility {
     let options = std::env::var("ATHAS_SNAPSHOT_ACCESSIBILITY").unwrap_or_default();
     let has = |name: &str| options.split(',').any(|option| option.trim() == name);
     theme::SystemAccessibility {
+        reduce_transparency: has("reduce-transparency"),
         increase_contrast: has("increase-contrast"),
         differentiate_without_color: has("differentiate-without-color"),
         reduce_motion: has("reduce-motion"),
