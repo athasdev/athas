@@ -416,6 +416,7 @@ static LANGUAGES: LazyLock<Vec<Arc<LanguageConfig>>> = LazyLock::new(|| {
         language("PHP", &["php", "phtml", "phar", "php3", "php4", "php5", "php7", "php8", "phps"], &[], slash, c_block, None),
         language("Zig", &["zig", "zon"], &[], slash, None, None),
         language("D", &["d", "di"], &[], slash, c_block, grammar!(tree_sitter_d::LANGUAGE, &[include_str!("queries/d_highlights.scm"), include_str!("queries/d.scm")])),
+        language("Blood", &["blood"], &[], slash, None, None),
         language("Solidity", &["sol"], &[], slash, c_block, None),
         language("Protocol Buffers", &["proto"], &[], slash, c_block, None),
         language("Groovy", &["groovy", "gradle"], &["Jenkinsfile"], slash, c_block, None),
