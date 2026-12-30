@@ -807,7 +807,6 @@ impl Workbench {
                             this.update_state(cx, |state| state.open_resource("extensions", &id, &title));
                         }
                         extensions_ui::ExtensionsViewEvent::SelectTheme => this.select_theme(&crate::SelectTheme, window, cx),
-                        extensions_ui::ExtensionsViewEvent::SelectIconTheme => this.select_icon_theme(&crate::SelectIconTheme, window, cx),
                         #[allow(unreachable_patterns)]
                         _ => {}
                     });

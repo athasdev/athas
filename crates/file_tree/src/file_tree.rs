@@ -236,7 +236,6 @@ pub enum FileTreeEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileTreeSettings {
     pub view: ViewOptions,
-    pub show_icons: bool,
     pub show_folder_arrows: bool,
     pub show_indent_guides: bool,
     pub indent_size: f32,
@@ -251,7 +250,6 @@ impl Default for FileTreeSettings {
     fn default() -> Self {
         Self {
             view: ViewOptions::default(),
-            show_icons: true,
             show_folder_arrows: false,
             show_indent_guides: true,
             indent_size: 16.,
@@ -275,7 +273,6 @@ impl FileTreeSettings {
                 hide_root: settings.hide_root_folder_in_file_tree,
                 hidden_patterns: HiddenPatterns::new(root, &settings.hidden_file_patterns, &settings.hidden_directory_patterns),
             },
-            show_icons: settings.show_file_icons_in_file_tree,
             show_folder_arrows: settings.show_folder_arrows_in_file_tree,
             show_indent_guides: settings.show_indent_guides_in_file_tree,
             indent_size: settings.file_tree_indent_size.clamp(8., 32.) as f32,
@@ -296,7 +293,6 @@ impl FileTreeSettings {
         settings.show_gitignored_files_in_file_tree = self.view.show_ignored;
         settings.compact_folders_in_file_tree = self.view.compact_folders;
         settings.hide_root_folder_in_file_tree = self.view.hide_root;
-        settings.show_file_icons_in_file_tree = self.show_icons;
         settings.show_folder_arrows_in_file_tree = self.show_folder_arrows;
         settings.show_indent_guides_in_file_tree = self.show_indent_guides;
         settings.file_tree_indent_size = self.indent_size as f64;
@@ -1530,7 +1526,6 @@ impl FileTree {
             toggle("Hidden Files", settings.view.show_hidden, |s| s.view.show_hidden ^= true),
             toggle("Gitignored Files", settings.view.show_ignored, |s| s.view.show_ignored ^= true),
             MenuEntry::Label("Appearance".into()),
-            toggle("File Icons", settings.show_icons, |s| s.show_icons ^= true),
             toggle("Folder Arrows", settings.show_folder_arrows, |s| s.show_folder_arrows ^= true),
             toggle("Indent Guides", settings.show_indent_guides, |s| s.show_indent_guides ^= true),
             toggle("Compact Folders", settings.view.compact_folders, |s| s.view.compact_folders ^= true),
@@ -2239,14 +2234,14 @@ impl FileTree {
                 .children(chevron.map(|chevron| Icon::new(chevron).size(IconSize::XSmall).color(colors.subtle_foreground)))
         });
 
-        let icon = settings.show_icons.then(|| {
+        let icon = {
             let name = if editing.is_some() {
                 if row.is_dir { "folder" } else { "file" }
             } else {
                 row.label.rsplit('/').next().unwrap_or_default()
             };
             let expanded = row.expanded && editing.is_none();
-            // The icon theme in Settings decides; the bundled Pierre icons stand in.
+            // Without the extensions global (tests, snapshots) the built-in table stands in.
             let source = extensions::icon_for(name, row.is_dir, expanded, cx)
                 .unwrap_or_else(|| icons::icon_path(name, row.is_dir, expanded, theme.appearance.is_dark()).into());
             div()
@@ -2265,7 +2260,7 @@ impl FileTree {
                             .text_color(colors.primary),
                     )
                 })
-        });
+        };
 
         let label: AnyElement = match editing {
             Some(edit) => div()
@@ -2321,7 +2316,7 @@ impl FileTree {
             .when(row.ignored, |this| this.opacity(0.5))
             .when(cut, |this| this.italic().opacity(0.4))
             .children(arrow)
-            .children(icon)
+            .child(icon)
             .child(label)
             .when(bookmarked, |this| this.child(Icon::new(IconName::Bookmark).size(IconSize::XSmall).color(colors.primary)))
             .children(directory_size);

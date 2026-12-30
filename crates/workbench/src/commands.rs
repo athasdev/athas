@@ -456,12 +456,6 @@ impl Workbench {
         }
     }
 
-    pub fn select_icon_theme(&mut self, _: &SelectIconTheme, window: &mut Window, cx: &mut Context<Self>) {
-        let delegate = extensions_ui::IconThemePickerDelegate::new(cx);
-        let picker = cx.new(|cx| Picker::new(delegate, window, cx));
-        self.open_modal(picker, window, cx);
-    }
-
     pub fn select_theme(&mut self, _: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {
         let themes = theme::registry(cx).themes().to_vec();
         let workbench = cx.weak_entity();

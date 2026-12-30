@@ -77,30 +77,6 @@ fn field_placeholder(key: &str) -> Option<&'static str> {
     })
 }
 
-/// The icon themes on offer, as (id, name): the ones installed, then the ones the catalog has
-/// that are not. Icon themes are chosen here and nowhere else, so the list has to hold both.
-fn installed_icon_themes(cx: &App) -> Vec<(String, String)> {
-    if cx.try_global::<extensions::Extensions>().is_none() {
-        return Vec::new();
-    }
-    let extensions = extensions::get(cx);
-    let mut themes: Vec<(String, String)> = extensions.icon_themes().iter().map(|theme| (theme.id.clone(), theme.name.clone())).collect();
-    themes.extend(extensions.catalog_icon_themes(settings::get(cx), cx).into_iter().map(|(_, theme)| (theme.id.clone(), theme.name.clone())));
-    themes
-}
-
-/// For an icon theme that is not installed yet, the extension to fetch when it is picked.
-fn icon_theme_installs(cx: &App) -> std::collections::HashMap<String, String> {
-    if cx.try_global::<extensions::Extensions>().is_none() {
-        return Default::default();
-    }
-    extensions::get(cx)
-        .catalog_icon_themes(settings::get(cx), cx)
-        .into_iter()
-        .map(|(extension, theme)| (theme.id.clone(), extension))
-        .collect()
-}
-
 fn searchable_select_width() -> Pixels { px(224.) }
 
 pub(crate) fn select_button<V: MenuOwner>(
@@ -1236,13 +1212,6 @@ impl SettingsView {
                     .on_change(move |checked, _, cx| Self::set_switch(key, checked != inverted, cx))
                     .into_any_element()
             }
-            SettingKind::Select(_) if key == "iconTheme" && !installed_icon_themes(cx).is_empty() => {
-                // A searchable select with an input trigger, as Shell (`appearance-settings.tsx`).
-                let (options, on_select) = self.select_options(def, cx);
-                let label = options.iter().find(|(checked, ..)| *checked).map(|(_, label, _)| label.clone()).unwrap_or_else(|| value_text(&value));
-                let button = select_button(("setting-select", index), label, format!("setting-select:{key}"), options, on_select, !enabled, true, cx);
-                div().when(!self.stacked, |this| this.w(searchable_select_width())).when(self.stacked, |this| this.w_full()).child(button).into_any_element()
-            }
             SettingKind::Select(options) => {
                 let current = value_text(&value);
                 let label = options
@@ -1343,8 +1312,6 @@ impl SettingsView {
         let key = def.key.unwrap_or_default();
         let current = value_text(&settings::saved(cx).get(key));
         let options: Vec<(String, String)> = match def.kind {
-            // Icon themes come from the installed extensions, by their own names (`iconThemeRegistry`).
-            SettingKind::Select(_) if key == "iconTheme" && !installed_icon_themes(cx).is_empty() => installed_icon_themes(cx),
             SettingKind::Select(options) => options.iter().map(|(value, label)| (value.to_string(), option_label(key, value, label))).collect(),
             SettingKind::Shell => std::iter::once((String::new(), "System Default".to_string()))
                 .chain(self.shells.iter().map(|shell| (shell.id.clone(), shell.name.clone())))
@@ -1365,22 +1332,9 @@ impl SettingsView {
         // A shell or profile that is gone (uninstalled, deleted) reads as the default.
         let selected = if matches!(def.kind, SettingKind::Select(_)) || options.iter().any(|(id, _)| *id == current) { current } else { String::new() };
         let options = options.into_iter().map(|(value, label)| (value == selected, label, value)).collect();
-        // An icon theme that is not installed yet is fetched first, and set once it is in.
-        let installs = if key == "iconTheme" { icon_theme_installs(cx) } else { Default::default() };
         (
             options,
-            Rc::new(move |value: String, cx: &mut App| {
-                let Some(extension) = installs.get(&value).cloned() else {
-                    return Self::set(key, Value::String(value), cx);
-                };
-                let task = extensions::install(&extension, cx);
-                cx.spawn(async move |cx| {
-                    if task.await.is_ok() {
-                        cx.update(|cx| Self::set(key, Value::String(value), cx));
-                    }
-                })
-                .detach();
-            }),
+            Rc::new(move |value: String, cx: &mut App| Self::set(key, Value::String(value), cx)),
         )
     }
 
@@ -1446,7 +1400,7 @@ impl SettingsView {
             SettingKind::Toggle | SettingKind::InvertedToggle | SettingKind::Number { .. } | SettingKind::Time => false,
             SettingKind::Action => def.tab == "git" || window.viewport_size().width < px(460.)
                 || (def.label == "Version" && workbench_api::update_status(cx).available.is_some()),
-            SettingKind::Select(options) => def.key == Some("iconTheme") || options.iter().any(|(_, label)| label.len() > 20),
+            SettingKind::Select(options) => options.iter().any(|(_, label)| label.len() > 20),
             _ => true,
         };
         let control_bounds = self.control_bounds.clone();

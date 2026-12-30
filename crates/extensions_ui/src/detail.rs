@@ -7,18 +7,14 @@ use extensions::{
 };
 use ui::scale::px;
 use ui::OpenOutbound;
-use gpui::{AnyElement, ClickEvent, Context, Hsla, SharedString, div, img, prelude::*,};
+use gpui::{AnyElement, ClickEvent, Context, Hsla, SharedString, div, prelude::*,};
 use theme::{ActiveTheme, ThemeColors};
 use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, Switch, WithScrollbar, metrics, pane_header, typography};
 
 use crate::{
-    ExtensionsView, ExtensionsViewEvent,
+    ExtensionsView,
     widgets::{extension_icon, format_size, operation_label, progress_bar, status_badge},
 };
-
-/// Files the icon theme preview shows.
-const ICON_PREVIEW: &[(&str, bool)] =
-    &[("src", true), ("main.rs", false), ("index.ts", false), ("package.json", false), ("README.md", false), ("Dockerfile", false)];
 
 pub(crate) fn render(
     view: &mut ExtensionsView,
@@ -95,7 +91,7 @@ pub(crate) fn render(
             section("This Machine", crate::local_models::render_system(colors, cx), colors),
         ]
     } else {
-        vec![section("What’s included", render_contributions(entry, colors, cx), colors)]
+        vec![section("What’s included", render_contributions(entry, colors), colors)]
     };
     if let Some(sandboxes) = render_running_sandboxes(view, entry, &status, colors, cx) {
         // Re-listed on its own (`ExtensionsView::follow_selected`), so no Refresh.
@@ -308,27 +304,6 @@ fn render_actions(
                     .size(ButtonSize::Small)
                     .disabled(in_use)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.use_theme(&theme_id, cx)))
-                    .into_any_element(),
-            );
-        }
-        if let Some(icon_theme) = manifest.icon_themes().next() {
-            let active = extensions::active_icon_theme_id(cx);
-            let in_use = manifest.icon_themes().any(|theme| theme.id == active);
-            let icon_theme_id = icon_theme.id.clone();
-            let several = manifest.icon_themes().count() > 1;
-            actions.push(
-                Button::new("extension-use-icons", if in_use { "Icons in Use" } else { "Use Icons" })
-                    .leading_icon(IconName::Files)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Small)
-                    .disabled(in_use && !several)
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        if several {
-                            cx.emit(ExtensionsViewEvent::SelectIconTheme);
-                        } else {
-                            extensions::set_icon_theme(&icon_theme_id, cx);
-                        }
-                    }))
                     .into_any_element(),
             );
         }
@@ -992,7 +967,7 @@ fn swatch(color: Option<&String>) -> Option<AnyElement> {
     Some(div().size(px(14.)).rounded_full().bg(color).border_1().border_color(gpui::black().opacity(0.15)).into_any_element())
 }
 
-fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Context<ExtensionsView>) -> AnyElement {
+fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors) -> AnyElement {
     let manifest = &entry.manifest;
     let mut items = Vec::new();
 
@@ -1015,26 +990,6 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
             .child(div().pl(metrics::space_sm()).child(theme.name.clone()));
         let appearance = if theme.appearance == "light" { "Light" } else { "Dark" };
         items.push(item("Colour theme", swatches, Some(theme.description.clone().map_or(appearance.into(), |description| format!("{appearance} · {description}").into())), colors));
-    }
-    let dark = cx.theme().appearance.is_dark();
-    for contribution in manifest.icon_themes() {
-        let loaded = extensions::get(cx).icon_theme(&contribution.id).cloned();
-        let value = div().flex().flex_col().gap(metrics::space()).child(contribution.name.clone()).children(loaded.map(|theme| {
-            div().flex().items_center().gap(metrics::space_lg()).children(ICON_PREVIEW.iter().filter_map(|(name, is_dir)| {
-                let source = theme.icon(name, *is_dir, false, dark)?;
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(metrics::space_sm())
-                        .text_size(typography::text_caption())
-                        .text_color(colors.muted_foreground)
-                        .child(img(source).size(px(16.)))
-                        .child(name.to_string()),
-                )
-            }))
-        }));
-        items.push(item("Icon theme", value, contribution.description.clone().map(Into::into), colors));
     }
     for server in manifest.mcp_servers() {
         let (transport, target) = match &server.config {

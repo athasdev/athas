@@ -204,8 +204,6 @@ pub struct Settings {
     /// Turns off transitions and animations even when the OS does not ask for reduced motion.
     #[serde(rename = "theme")]
     pub theme: String,
-    #[serde(rename = "iconTheme")]
-    pub icon_theme: String,
     #[serde(rename = "syncSystemTheme")]
     pub sync_system_theme: bool,
     #[serde(rename = "autoThemeLight")]
@@ -346,7 +344,7 @@ pub struct Settings {
     pub enterprise_allowed_extension_ids: Vec<String>,
     #[serde(rename = "lastSettingsTab")]
     pub last_settings_tab: String,
-    /// One of: all, core, language, theme, icon-theme, snippet, ai, integration, skill, agent.
+    /// One of: all, core, language, theme, snippet, ai, integration, skill, agent.
     #[serde(rename = "extensionsActiveTab")]
     pub extensions_active_tab: String,
     #[serde(rename = "maxOpenTabs")]
@@ -363,8 +361,6 @@ pub struct Settings {
     pub hide_root_folder_in_file_tree: bool,
     #[serde(rename = "autoRevealActiveFileInFileTree")]
     pub auto_reveal_active_file_in_file_tree: bool,
-    #[serde(rename = "showFileIconsInFileTree")]
-    pub show_file_icons_in_file_tree: bool,
     #[serde(rename = "showFolderArrowsInFileTree")]
     pub show_folder_arrows_in_file_tree: bool,
     #[serde(rename = "showIndentGuidesInFileTree")]
@@ -504,7 +500,6 @@ impl Default for Settings {
             show_tab_icons: true,
             tab_close_button_visibility: "active".into(),
             theme: "athas-dark".into(),
-            icon_theme: "pierre-icons-complete".into(),
             sync_system_theme: true,
             auto_theme_light: "athas-light".into(),
             auto_theme_dark: "athas-dark".into(),
@@ -575,7 +570,6 @@ impl Default for Settings {
             compact_folders_in_file_tree: false,
             hide_root_folder_in_file_tree: false,
             auto_reveal_active_file_in_file_tree: true,
-            show_file_icons_in_file_tree: true,
             show_folder_arrows_in_file_tree: false,
             show_indent_guides_in_file_tree: true,
             confirmbefore_file_delete: true,

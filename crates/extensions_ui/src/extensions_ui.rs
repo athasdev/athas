@@ -1,11 +1,10 @@
 //! The extension manager (`src/extensions/ui/components/extensions-view.tsx`): the catalog
 //! by category with search, each extension's page, install, update, uninstall, enable and
-//! disable with progress and errors; and the icon theme picker.
+//! disable with progress and errors.
 
 mod detail;
 mod extension_dialog;
 mod extension_view;
-mod icon_theme_picker;
 mod install_prompt;
 mod local_models;
 #[cfg(not(target_family = "wasm"))]
@@ -31,7 +30,6 @@ use ui::{
 
 pub use extension_dialog::ExtensionDialog;
 pub use extension_view::{ExtensionView, Surface as ExtensionViewSurface};
-pub use icon_theme_picker::IconThemePickerDelegate;
 pub use install_prompt::prompt_for_path as prompt_install_for_path;
 use widgets::{extension_icon, operation_label};
 
@@ -61,8 +59,6 @@ pub enum ExtensionsViewEvent {
     TitleChanged(SharedString),
     /// Open the colour theme picker, after a theme extension was installed.
     SelectTheme,
-    /// Open the icon theme picker.
-    SelectIconTheme,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -361,7 +357,7 @@ impl ExtensionsView {
         cx.notify();
     }
 
-    /// Shows one category of the catalog (`language`, `theme`, `icon-theme`, … or `all`).
+    /// Shows one category of the catalog (`language`, `theme`, … or `all`).
     pub fn show_category(&mut self, category: &str, cx: &mut Context<Self>) {
         self.back(cx);
         self.search.update(cx, |input, cx| input.set_text("", cx));
@@ -1259,15 +1255,16 @@ fn client_for(provider: &str, key: &str) -> Option<Box<dyn sandbox::Provider>> {
     }
 }
 
-/// What the Integrations page may list: everything in the catalog but the themes, colour and
-/// icon. A theme is picked by looking at it -- in Settings > Appearance, where each is drawn in
-/// its own colours or its own icons and installs when it is chosen. Listed here as well it was a
-/// second, worse way to the same thing: a row of text for something nobody picks by its name.
+/// What the Integrations page may list: everything in the catalog but the themes. A colour
+/// theme is picked by looking at it -- in Settings > Appearance, where each is drawn in its own
+/// colours and installs when it is chosen. Listed here as well it was a second, worse way to the
+/// same thing: a row of text for something nobody picks by its name. Icon themes are still in the
+/// published catalog, but Athas draws its own file icons and does not offer them.
 fn catalog_entries(cx: &App) -> Vec<CatalogEntry> {
     extensions::get(cx).entries().into_iter().filter(|entry| !is_theme(entry.kind)).collect()
 }
 
-/// The kinds Settings picks and the catalog therefore does not list.
+/// The kinds the Integrations page does not list.
 fn is_theme(kind: ExtensionKind) -> bool {
     matches!(kind, ExtensionKind::Theme | ExtensionKind::IconTheme)
 }

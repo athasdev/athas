@@ -118,7 +118,6 @@ actions!(
         SplitRight,
         SplitDown,
         ShowExtensions,
-        SelectIconTheme,
         ShowDebugger,
         DebugStart,
         DebugStop,
@@ -209,7 +208,6 @@ const COMMANDS: fn(&mut App) = |cx| {
     keymap::register(cx, "file.saveAll", SaveAll);
     keymap::register(cx, "view.showIntegrations", ShowExtensions);
     keymap::register(cx, "ai.openCustomize", ShowExtensions);
-    keymap::register(cx, "preferences.iconTheme", SelectIconTheme);
     keymap::register(cx, "workbench.splitEditorRight", SplitRight);
     keymap::register(cx, "workbench.splitEditorDown", SplitDown);
     keymap::register(cx, "workbench.nextTab", NextTab);
@@ -3301,7 +3299,6 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowExtensions, _, cx| {
                 this.update_state(cx, |state| state.open_resource("extensions", "", "Integrations"))
             }))
-            .on_action(cx.listener(Self::select_icon_theme))
             .on_action(cx.listener(|this, _: &SplitRight, _, cx| {
                 this.update_state(cx, |state| {
                     state.split_pane(workspace::SplitAxis::Horizontal);

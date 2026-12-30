@@ -559,7 +559,6 @@ pub fn zed_settings(json: &Value, themes: ThemeLookup) -> Vec<ImportedSetting> {
         (&["project_panel", "auto_reveal_entries"][..], "autoRevealActiveFileInFileTree"),
         (&["project_panel", "auto_fold_dirs"][..], "compactFoldersInFileTree"),
         (&["project_panel", "git_status"][..], "showGitStatusInFileTree"),
-        (&["project_panel", "file_icons"][..], "showFileIconsInFileTree"),
         (&["tabs", "file_icons"][..], "showTabIcons"),
         (&["terminal", "copy_on_select"][..], "terminalCopyOnSelect"),
         (&["terminal", "option_as_meta"][..], "terminalMacOptionIsMeta"),
