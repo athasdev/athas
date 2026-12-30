@@ -2,7 +2,6 @@
 
 use std::ops::Range;
 
-use ui::scale::px;
 use gpui::{AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,};
 use theme::ThemeColors;
 use ui::{EmptyState, IconName, typography};
@@ -24,7 +23,7 @@ pub fn diff_numbers(additions: usize, deletions: usize, colors: &ThemeColors) ->
         div()
             .flex()
             .flex_none()
-            .gap(px(6.))
+            .gap(ui::metrics::space())
             .font_family(typography::MONO_FONT)
             .text_size(typography::text_caption())
             .when(additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
@@ -33,18 +32,10 @@ pub fn diff_numbers(additions: usize, deletions: usize, colors: &ThemeColors) ->
     })
 }
 
-/// The status as a small tinted pill: "Modified", "Added"…
+/// The status as a small tinted pill: "Modified", "Added"… The app's `Badge`, in the status's
+/// own colour.
 pub fn status_badge(status: FileStatus, colors: &ThemeColors) -> impl IntoElement {
-    let tone = status_color(status, colors);
-    div()
-        .flex_none()
-        .px(px(6.))
-        .rounded_full()
-        .bg(tone.opacity(0.14))
-        .text_color(tone)
-        .text_size(typography::text_caption())
-        .font_weight(typography::MEDIUM)
-        .child(status.label())
+    ui::Badge::new(status.label()).label_color(status_color(status, colors))
 }
 
 /// A centred message filling the view: loading, failed, nothing to show.
@@ -56,7 +47,7 @@ pub fn fill_message(title: impl Into<SharedString>, message: Option<SharedString
     if let Some(action) = action {
         state = state.action(action);
     }
-    div().flex().flex_1().size_full().items_center().justify_center().p(px(24.)).child(state).into_any_element()
+    div().flex().flex_1().size_full().items_center().justify_center().p(ui::metrics::space_2xl()).child(state).into_any_element()
 }
 
 /// The text as drawn: tabs as four spaces and no carriage return, with byte ranges moved along.

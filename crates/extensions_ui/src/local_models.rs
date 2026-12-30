@@ -144,7 +144,7 @@ pub(crate) fn render_ollama_notice(colors: &ThemeColors, cx: &mut Context<Extens
         Ollama::Running { .. } | Ollama::Unknown => return None,
         Ollama::Missing => (
             "Ollama is not installed",
-            "Athas runs local models through Ollama. Install it, then check again.".into(),
+            "Athas runs local models through Ollama. Install it and this page picks it up.".into(),
             Some(Button::new("ollama-install", "Get Ollama").leading_icon(IconName::OpenExternal).variant(ButtonVariant::Accent).size(ButtonSize::Small)
                 .on_click(|_: &ClickEvent, _, cx| cx.open_outbound(OLLAMA_DOWNLOAD)).into_any_element()),
         ),
@@ -161,11 +161,10 @@ pub(crate) fn render_ollama_notice(colors: &ThemeColors, cx: &mut Context<Extens
             None,
         ),
     };
+    // No Check Again: the page asks again on its own while Ollama is missing or stopped
+    // (`ExtensionsView::follow_selected`).
     let error = models.errors.get("ollama").cloned();
-    let check = Button::new("ollama-check", "Check again").variant(ButtonVariant::Ghost).size(ButtonSize::Small)
-        .disabled(models.checking)
-        .on_click(|_: &ClickEvent, _, cx| local_models::refresh(cx));
-    Some(notice(title, error.map_or(body, |error| error.to_string()), action, Some(check.into_any_element()), colors))
+    Some(notice(title, error.map_or(body, |error| error.to_string()), action, None, colors))
 }
 
 fn notice(title: &str, body: String, action: Option<AnyElement>, secondary: Option<AnyElement>, colors: &ThemeColors) -> AnyElement {
@@ -184,7 +183,7 @@ fn notice(title: &str, body: String, action: Option<AnyElement>, secondary: Opti
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .text_size(typography::text_sm())
                 .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(title.to_string()))
                 .child(div().text_color(colors.muted_foreground).child(body)),
@@ -293,7 +292,7 @@ pub(crate) fn model_row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(
                     div()
                         .flex()
@@ -424,4 +423,12 @@ pub(crate) fn matches_filter(entry: &CatalogEntry, filter: crate::ModelFilter, c
         crate::ModelFilter::Vision => capable("vision") || name_matches(filter, &manifest.display_name),
         crate::ModelFilter::Reasoning => capable("thinking") || name_matches(filter, &manifest.display_name),
     }
+}
+
+/// Whether the Ollama notice is up (not installed, or installed and not answering) and no check
+/// is under way, so the page keeps asking until it comes up.
+pub(crate) fn ollama_is_down(cx: &App) -> bool {
+    LocalModels::get(cx).is_some_and(|models| {
+        models.backend != Backend::BuiltIn && !models.checking && matches!(models.ollama, Ollama::Missing | Ollama::Stopped { .. })
+    })
 }

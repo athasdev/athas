@@ -178,18 +178,28 @@ async fn relevant_changes(changes: Vec<RunChange>, user: Option<String>, path: S
                 .filter(|change| {
                     started_by(&change.run, &user)
                         || change.run.pull_request_numbers.iter().any(|number| {
-                            *pull_requests.entry(*number).or_insert_with(|| {
-                                crate::gh::github_get_pr_details(path.clone(), *number, Some(token.clone())).is_ok_and(|pr| {
-                                    pr.author.login.eq_ignore_ascii_case(&user)
-                                        || pr.assignees.iter().any(|person| person.login.eq_ignore_ascii_case(&user))
-                                        || pr.review_requests.iter().any(|person| person.login.eq_ignore_ascii_case(&user))
-                                })
-                            })
+                            *pull_requests.entry(*number).or_insert_with(|| involves(&path, *number, &user, &token))
                         })
                 })
                 .collect()
         })
         .await
+}
+
+/// Whether `user` wrote, is assigned to or is asked to review pull request `number`. One read on
+/// the desktop; the web relay has only the full details.
+#[cfg(not(target_family = "wasm"))]
+fn involves(path: &str, number: i64, user: &str, token: &str) -> bool {
+    crate::gh::github_pr_involves_user(path.to_string(), number, user, Some(token.to_string())).unwrap_or(false)
+}
+
+#[cfg(target_family = "wasm")]
+fn involves(path: &str, number: i64, user: &str, token: &str) -> bool {
+    crate::gh::github_get_pr_details(path.to_string(), number, Some(token.to_string())).is_ok_and(|pr| {
+        pr.author.login.eq_ignore_ascii_case(user)
+            || pr.assignees.iter().any(|person| person.login.eq_ignore_ascii_case(user))
+            || pr.review_requests.iter().any(|person| person.login.eq_ignore_ascii_case(user))
+    })
 }
 
 fn report(changes: &[RunChange], cx: &mut App) {

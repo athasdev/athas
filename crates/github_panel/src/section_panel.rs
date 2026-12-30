@@ -8,16 +8,17 @@
 use chrono::Utc;
 use gpui::{AnyElement, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled, div};
 use theme::ActiveTheme;
-use ui::scale::px;
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, SidebarListItem};
 
+use crate::gh::{IssueListItem, PullRequest};
+use crate::model::{IssueFilter, PrFilter};
 use crate::{GitHubPanel, Section, delivery_view, model};
 
 /// What the secondary column needs to draw one of these lists.
 pub struct SectionBody {
-    /// The buttons beside the title.
+    /// The buttons beside the page's search: the section's create button.
     pub actions: Vec<AnyElement>,
-    /// The row that narrows the list, when it has one.
+    /// The chips that narrow the list by state.
     pub filters: Option<AnyElement>,
     pub rows: Vec<AnyElement>,
     /// What shows in place of the rows when there are none.
@@ -25,22 +26,89 @@ pub struct SectionBody {
 }
 
 impl GitHubPanel {
-    pub fn section_body(&mut self, section: Section, cx: &mut Context<Self>) -> SectionBody {
-        match section {
-            Section::Actions => self.runs_body(cx),
-            Section::Deployments => self.deployments_body(cx),
-            _ => self.releases_body(cx),
+    /// One list, narrowed to the rows that contain `query`.
+    pub fn section_body(&mut self, section: Section, query: &str, cx: &mut Context<Self>) -> SectionBody {
+        let query = query.trim();
+        let mut body = match section {
+            Section::PullRequests => self.pulls_body(query, cx),
+            Section::Issues => self.issues_body(query, cx),
+            Section::Actions => self.runs_body(query, cx),
+            Section::Deployments => self.deployments_body(query, cx),
+            Section::Releases => self.releases_body(query, cx),
+        };
+        if !query.is_empty() && body.rows.is_empty() && self.section_count(section) > 0 {
+            body.empty = EmptyState::new(format!("No matching {}", section.noun())).icon(IconName::Search).message("Try another search or filter.");
         }
+        if self.repository().is_some() {
+            body.actions = self.create_button(section, cx).into_iter().collect();
+        }
+        body
     }
 
-    /// Refresh, which is the only thing either list does to itself.
-    fn refresh_action(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
-        Button::icon("github-section-refresh", IconName::ArrowClockwise)
-            .size(ButtonSize::XSmall)
-            .variant(ButtonVariant::Ghost)
-            .tooltip("Refresh")
-            .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.load_section(section, cx)))
-            .into_any_element()
+    /// The section's create button, which opens its form in the centre.
+    fn create_button(&self, section: Section, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (label, kind, id) = match section {
+            Section::PullRequests => ("New pull request", "github-new", "pull-request"),
+            Section::Issues => ("New issue", "github-new", "issue"),
+            Section::Actions => ("Run workflow", "github-new", "action"),
+            Section::Releases => ("New release", "github-release", "new"),
+            Section::Deployments => return None,
+        };
+        Some(
+            Button::new(SharedString::from(format!("github-page-create-{}", section.id())), label)
+                .leading_icon(IconName::Plus)
+                .size(ButtonSize::Small)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(crate::GitHubEvent::OpenResource { kind: kind.into(), id: id.into(), title: label.into() })))
+                .into_any_element(),
+        )
+    }
+
+    /// "Load more" under a paged list (releases, deployments) that has more to give.
+    fn more_row(&self, section: Section, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (list_loading, exhausted, len) = match section {
+            Section::Releases => (self.releases.loading, self.releases_exhausted, self.releases.len()),
+            Section::Deployments => (self.deployments.loading, self.deployments_exhausted, self.deployments.len()),
+            _ => return None,
+        };
+        if exhausted || len == 0 || len % crate::RELEASE_PAGE != 0 {
+            return None;
+        }
+        Some(
+            SidebarListItem::new(SharedString::from(format!("github-page-more-{}", section.id())), if list_loading { "Loading…" } else { "Load more" })
+                .in_content()
+                .leading(Icon::new(IconName::ArrowDown).size(IconSize::XSmall).color(cx.theme().colors.subtle_foreground))
+                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.load_more(section, cx)))
+                .into_any_element(),
+        )
+    }
+
+    fn pulls_body(&mut self, query: &str, cx: &mut Context<Self>) -> SectionBody {
+        let colors = cx.theme().colors.clone();
+        let current = self.pr_filter;
+        let filters = self.section_filters(PrFilter::ALL.into_iter().map(|filter| (filter.label(), filter == current)).collect(), cx, |panel, index, cx| {
+            if let Some(filter) = PrFilter::ALL.get(index).copied() {
+                panel.set_pr_filter(filter, cx);
+            }
+        });
+        let items = self.pulls.items.clone().unwrap_or_default();
+        let matching: Vec<&PullRequest> = items.iter().filter(|pr| model::pr_matches(pr, query)).collect();
+        let rows = matching.into_iter().map(|pr| self.pr_row(pr, true, &colors, cx)).collect();
+        SectionBody { actions: Vec::new(), filters: Some(filters), rows, empty: self.empty_state("pull requests", IconName::GitPullRequest, &self.pulls) }
+    }
+
+    fn issues_body(&mut self, query: &str, cx: &mut Context<Self>) -> SectionBody {
+        let colors = cx.theme().colors.clone();
+        let current = self.issue_filter;
+        let filters = self.section_filters(IssueFilter::ALL.into_iter().map(|filter| (filter.label(), filter == current)).collect(), cx, |panel, index, cx| {
+            if let Some(filter) = IssueFilter::ALL.get(index).copied() {
+                panel.set_issue_filter(filter, cx);
+            }
+        });
+        let items = self.issues.items.clone().unwrap_or_default();
+        let matching: Vec<&IssueListItem> = items.iter().filter(|issue| model::issue_matches(issue, query)).collect();
+        let rows = matching.into_iter().map(|issue| self.issue_row(issue, true, &colors, cx)).collect();
+        SectionBody { actions: Vec::new(), filters: Some(filters), rows, empty: self.empty_state("issues", IconName::ChatBubbleText, &self.issues) }
     }
 
     /// Why a list is empty, in the words the reader needs: not a repository, not signed in, still
@@ -63,20 +131,18 @@ impl GitHubPanel {
         }
     }
 
-    /// The row of filters over a list, as the Command surface had them.
+    /// The chips that narrow a list by state.
     fn section_filters(&self, labels: Vec<(&'static str, bool)>, cx: &mut Context<Self>, set: fn(&mut GitHubPanel, usize, &mut Context<GitHubPanel>)) -> AnyElement {
         let colors = cx.theme().colors.clone();
         div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .py(px(4.))
+            .gap(ui::metrics::space_xs())
             .text_color(colors.subtle_foreground)
             .children(labels.into_iter().enumerate().map(|(index, (label, current))| {
                 Button::new(SharedString::from(format!("github-filter-{label}")), label)
-                    .size(ButtonSize::XSmall)
+                    .size(ButtonSize::Small)
                     .variant(ButtonVariant::Ghost)
                     .active(current)
                     .filled_when_active()
@@ -86,10 +152,9 @@ impl GitHubPanel {
             .into_any_element()
     }
 
-    /// The workflow runs, newest first. The list the Actions row opens: the same rows the
-    /// sidebar folded open before, with the run's state for a leading icon and the branch and
-    /// run number under its title.
-    fn runs_body(&mut self, cx: &mut Context<Self>) -> SectionBody {
+    /// The workflow runs, newest first, with the run's state for a leading icon and its branch
+    /// beside its title.
+    fn runs_body(&mut self, query: &str, cx: &mut Context<Self>) -> SectionBody {
         let now = Utc::now();
         let colors = cx.theme().colors.clone();
         let current = self.run_filter;
@@ -103,7 +168,7 @@ impl GitHubPanel {
             },
         );
         let runs = self.runs.items.clone().unwrap_or_default();
-        let mut matching: Vec<_> = runs.iter().filter(|run| current.matches(run) && model::run_matches(run, "")).collect();
+        let mut matching: Vec<_> = runs.iter().filter(|run| current.matches(run) && model::run_matches(run, query)).collect();
         matching.sort_by_key(|run| std::cmp::Reverse(run.created_at.as_deref().or(run.updated_at.as_deref()).and_then(model::parse_time)));
         let rows = matching
             .into_iter()
@@ -121,6 +186,7 @@ impl GitHubPanel {
                     crate::widgets::run_status_icon(&state, IconSize::XSmall, &colors)
                 };
                 SidebarListItem::new(SharedString::from(format!("github-run-{id}")), title)
+                    .in_content()
                     .leading(leading)
                     .detail(if branch.is_empty() { state.label.to_string() } else { format!("{branch} · {}", state.label) })
                     .trailing(if when.is_empty() { String::new() } else { model::sidebar_time(&when, now) })
@@ -129,14 +195,14 @@ impl GitHubPanel {
             })
             .collect();
         SectionBody {
-            actions: vec![self.refresh_action(Section::Actions, cx)],
+            actions: Vec::new(),
             filters: Some(filters),
             rows,
             empty: self.empty_state("workflow runs", IconName::Bolt, &self.runs),
         }
     }
 
-    fn releases_body(&mut self, cx: &mut Context<Self>) -> SectionBody {
+    fn releases_body(&mut self, query: &str, cx: &mut Context<Self>) -> SectionBody {
         let now = Utc::now();
         let colors = cx.theme().colors.clone();
         let current = self.release_filter;
@@ -150,15 +216,16 @@ impl GitHubPanel {
             },
         );
         let releases = self.releases.items.clone().unwrap_or_default();
-        let rows = releases
+        let mut rows: Vec<AnyElement> = releases
             .iter()
-            .filter(|release| model::release_matches(release, current, ""))
+            .filter(|release| model::release_matches(release, current, query))
             .map(|release| {
                 let (id, title) = (release.id, delivery_view::release_title(release));
                 let (label, _) = delivery_view::release_status(release);
                 let when = release.published_at.clone().unwrap_or_else(|| release.created_at.clone());
                 let open = title.clone();
                 SidebarListItem::new(SharedString::from(format!("github-release-{id}")), title)
+                    .in_content()
                     .leading(
                         Icon::new(if release.draft { IconName::PencilLine } else { IconName::Tag })
                             .size(IconSize::XSmall)
@@ -172,15 +239,16 @@ impl GitHubPanel {
                     .into_any_element()
             })
             .collect();
+        rows.extend(self.more_row(Section::Releases, cx));
         SectionBody {
-            actions: vec![self.refresh_action(Section::Releases, cx)],
+            actions: Vec::new(),
             filters: Some(filters),
             rows,
             empty: self.empty_state("releases", IconName::Tag, &self.releases),
         }
     }
 
-    fn deployments_body(&mut self, cx: &mut Context<Self>) -> SectionBody {
+    fn deployments_body(&mut self, query: &str, cx: &mut Context<Self>) -> SectionBody {
         let now = Utc::now();
         let colors = cx.theme().colors.clone();
         let current = self.deployment_filter;
@@ -194,11 +262,11 @@ impl GitHubPanel {
             },
         );
         let deployments = self.deployments.items.clone().unwrap_or_default();
-        let rows = deployments
+        let mut rows: Vec<AnyElement> = deployments
             .iter()
             .filter(|deployment| {
                 let (_, _, state) = delivery_view::deployment_state(deployment);
-                model::deployment_matches(deployment, current, state, "")
+                model::deployment_matches(deployment, current, state, query)
             })
             .map(|deployment| {
                 let (label, _, _) = delivery_view::deployment_state(deployment);
@@ -206,6 +274,7 @@ impl GitHubPanel {
                 let title = deployment.git_ref.clone();
                 let open = format!("{} · {}", deployment.environment, deployment.git_ref);
                 SidebarListItem::new(SharedString::from(format!("github-deployment-{id}")), title)
+                    .in_content()
                     .leading(Icon::new(IconName::Rocket).size(IconSize::XSmall).color(colors.subtle_foreground))
                     .detail(format!("{} · {label}", deployment.environment))
                     .trailing(model::sidebar_time(&deployment.created_at, now))
@@ -215,8 +284,9 @@ impl GitHubPanel {
                     .into_any_element()
             })
             .collect();
+        rows.extend(self.more_row(Section::Deployments, cx));
         SectionBody {
-            actions: vec![self.refresh_action(Section::Deployments, cx)],
+            actions: Vec::new(),
             filters: Some(filters),
             rows,
             empty: self.empty_state("deployments", IconName::Rocket, &self.deployments),

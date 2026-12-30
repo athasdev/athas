@@ -179,12 +179,15 @@ impl DeliveryView {
         let deployment = id.and_then(|id| store::get::<Deployment>(&deployment_key(&path, id), cx)).filter(|_| kind == DeliveryKind::Deployment);
         let asset_filter = cx.new(|cx| TextInput::new(window, cx).placeholder("Filter assets").appearance(InputAppearance::Search).leading_icon(IconName::Search));
         let subscriptions = vec![cx.subscribe(&asset_filter, |_, _, _: &TextInputEvent, cx| cx.notify())];
-        let poll = (kind == DeliveryKind::Deployment).then(|| {
+        // The page keeps itself current in place of a Refresh button: a deployment every 30
+        // seconds, a release every minute, and neither while it is being edited or changed.
+        let every = if kind == DeliveryKind::Deployment { DEPLOYMENT_POLL } else { store::PAGE_REFRESH };
+        let poll = Some({
             cx.spawn_in(window, async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(DEPLOYMENT_POLL).await;
+                    cx.background_executor().timer(every).await;
                     let polled = this.update_in(cx, |this, window, cx| {
-                        if window.is_window_active() {
+                        if window.is_window_active() && this.form.is_none() && this.pending.is_none() && this.open_menu.is_none() {
                             this.load(cx);
                         }
                     });
@@ -564,14 +567,6 @@ impl DeliveryView {
             }
         }
         actions.push(
-            Button::icon("delivery-refresh", IconName::ArrowClockwise)
-                .size(ButtonSize::Small)
-                .tooltip(if self.loading { "Refreshing…" } else { "Refresh" })
-                .disabled(self.loading || busy)
-                .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
-                .into_any_element(),
-        );
-        actions.push(
             Button::icon("delivery-more", IconName::Dots)
                 .size(ButtonSize::Small)
                 .tooltip("More actions")
@@ -652,7 +647,7 @@ impl DeliveryView {
                 .flex_col()
                 .flex_1()
                 .min_w(px(240.))
-                .gap(px(6.))
+                .gap(metrics::space())
                 .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(label))
                 .child(input.clone())
                 .children(description.map(|text| div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(text)))
@@ -662,19 +657,19 @@ impl DeliveryView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(24.))
+                .gap(metrics::space_2xl())
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(16.))
-                        .child(div().flex().flex_wrap().gap(px(16.)).child(field("Tag", &form.tag, None)).child(field("Target branch or commit", &form.target, Some("Used when the tag does not already exist."))))
+                        .gap(metrics::space_xl())
+                        .child(div().flex().flex_wrap().gap(metrics::space_xl()).child(field("Tag", &form.tag, None)).child(field("Target branch or commit", &form.target, Some("Used when the tag does not already exist."))))
                         .child(field("Release title", &form.name, None))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap(metrics::space_md())
                                 .text_size(typography::text_sm())
                                 .child(Switch::new("release-prerelease", form.prerelease).disabled(busy).on_change({
                                     let this = cx.entity().downgrade();
@@ -696,7 +691,7 @@ impl DeliveryView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .child(
                             div().flex().items_center().justify_between().child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Release notes")).child(
                                 Button::new("release-generate", if form.busy == Some("generate") { "Generating…" } else { "Generate Notes" })
@@ -712,7 +707,7 @@ impl DeliveryView {
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .when(editing, |this| {
                             this.child(Button::new("release-cancel", "Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Small).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.cancel_editing(cx))))
                         })
@@ -739,9 +734,9 @@ impl DeliveryView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .px(px(10.))
-                .py(px(8.))
+                .py(metrics::space_md())
                 .rounded(metrics::radius_md())
                 .border_1()
                 .border_color(colors.divider)
@@ -789,7 +784,7 @@ impl DeliveryView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .when(release.assets.len() > 5, |this| this.child(div().w(px(240.)).child(self.asset_filter.clone())))
             .when(!release.immutable, |this| {
                 this.child(Button::new("asset-upload", "Upload Assets").leading_icon(IconName::Upload).size(ButtonSize::Small).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.upload_assets(cx))))
@@ -798,11 +793,11 @@ impl DeliveryView {
         let sources = div()
             .flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .children(safe_url(release.zipball_url.as_deref()).map(|url| Button::new("asset-zip", "Source ZIP").leading_icon(IconName::Download).variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| cx.open_url(&url))))
             .children(safe_url(release.tarball_url.as_deref()).map(|url| Button::new("asset-tar", "Source tar.gz").leading_icon(IconName::Download).variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(move |_, _, cx| cx.open_url(&url))));
         let empty = assets.is_empty().then(|| {
-            div().px(px(10.)).py(px(8.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(if release.assets.is_empty() { "No uploaded assets." } else { "No matching assets." })
+            div().px(px(10.)).py(metrics::space_md()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(if release.assets.is_empty() { "No uploaded assets." } else { "No matching assets." })
         });
         section(
             format!("Assets ({})", release.assets.len()),
@@ -810,7 +805,7 @@ impl DeliveryView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .child(toolbar)
                 .children(self.action_error.clone().filter(|_| self.confirmation.is_none()).map(|error| div().text_size(typography::text_sm()).text_color(colors.destructive).child(error)))
                 .children(rows)
@@ -832,7 +827,7 @@ impl DeliveryView {
         let mut sidebar = div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(metrics::space_2xl())
             .w(px(240.))
             .flex_none()
             .child(section("Target", None, div().font_family(typography::MONO_FONT).text_color(colors.foreground).child(release.target_commitish.clone()), colors))
@@ -857,9 +852,9 @@ impl DeliveryView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .px(px(10.))
-                .py(px(8.))
+                .py(metrics::space_md())
                 .rounded(metrics::radius_md())
                 .border_1()
                 .border_color(colors.divider)
@@ -870,8 +865,8 @@ impl DeliveryView {
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(2.))
-                        .child(div().flex().items_center().gap(px(6.)).text_size(typography::text_sm()).child(badge(label, tone, colors)).when(index == 0, |this| this.child("Latest")))
+                        .gap(metrics::space_xs())
+                        .child(div().flex().items_center().gap(metrics::space()).text_size(typography::text_sm()).child(badge(label, tone, colors)).when(index == 0, |this| this.child("Latest")))
                         .child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(status.description.clone().filter(|text| !text.is_empty()).unwrap_or_else(|| "No status description".into())))
                         .child(
                             div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(format!(
@@ -888,13 +883,13 @@ impl DeliveryView {
         let history = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .children(rows)
             .when(deployment.statuses.is_empty(), |this| {
                 this.child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Waiting for the deployment provider to report a status. This view refreshes automatically."))
             });
         let main = div().flex().flex_col().gap(px(32.)).flex_1().min_w_0().child(section(format!("Status history ({})", deployment.statuses.len()), None, history, colors));
-        let mut sidebar = div().flex().flex_col().gap(px(24.)).w(px(240.)).flex_none();
+        let mut sidebar = div().flex().flex_col().gap(metrics::space_2xl()).w(px(240.)).flex_none();
         if let Some(environment) = latest.and_then(|status| status.environment.clone()).filter(|environment| *environment != deployment.environment) {
             sidebar = sidebar.child(section("Environment", None, div().text_color(colors.foreground).child(environment), colors));
         }
@@ -972,10 +967,10 @@ impl Render for DeliveryView {
         };
         let stale = self.error.clone().filter(|_| release.is_some() || deployment.is_some());
         container
-            .child(div().flex_none().pt(px(20.)).pb(px(12.)).border_b_1().border_color(colors.divider).child(rail(summary)))
-            .children(stale.map(|error| rail(div().pt(px(8.)).text_size(typography::text_sm()).text_color(colors.destructive).child(format!("Could not refresh. Showing previously loaded data. {error}")))))
-            .children(self.action_error.clone().filter(|_| self.form.is_none() && release.is_none()).map(|error| rail(div().pt(px(8.)).text_size(typography::text_sm()).text_color(colors.destructive).child(error))))
-            .child(div().id("delivery-content").flex_1().min_h_0().overflow_y_scroll().pt(px(24.)).pb(px(32.)).child(rail(content)).scrollbar(_window, cx))
+            .child(div().flex_none().pt(px(20.)).pb(metrics::space_lg()).border_b_1().border_color(colors.divider).child(rail(summary)))
+            .children(stale.map(|error| rail(div().pt(metrics::space_md()).text_size(typography::text_sm()).text_color(colors.destructive).child(format!("Could not refresh. Showing previously loaded data. {error}")))))
+            .children(self.action_error.clone().filter(|_| self.form.is_none() && release.is_none()).map(|error| rail(div().pt(metrics::space_md()).text_size(typography::text_sm()).text_color(colors.destructive).child(error))))
+            .child(div().id("delivery-content").flex_1().min_h_0().overflow_y_scroll().pt(metrics::space_2xl()).pb(px(32.)).child(rail(content)).scrollbar(_window, cx))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .children(self.confirmation.as_ref().map(|confirmation| confirmation.render(cx)))
             .into_any_element()

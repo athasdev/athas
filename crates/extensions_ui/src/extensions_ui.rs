@@ -34,6 +34,9 @@ pub use icon_theme_picker::IconThemePickerDelegate;
 pub use install_prompt::prompt_for_path as prompt_install_for_path;
 use widgets::{extension_icon, operation_label};
 
+/// How often an open integration page re-lists its running sandboxes while the window is in front.
+const SANDBOX_POLL: std::time::Duration = std::time::Duration::from_secs(30);
+
 actions!(extensions_ui, [Back, FocusSearch]);
 
 /// Binds the view's keys; call once at start-up.
@@ -252,6 +255,28 @@ impl ExtensionsView {
             }),
             cx.observe_global::<settings::SettingsStore>(|_, cx| cx.notify()),
         ];
+        // No Refresh or Check Again buttons on an integration's page: coming back to the window
+        // checks its tools, machine and sandboxes again, and running sandboxes are re-listed every
+        // 30 seconds while the page is in front.
+        subscriptions.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() {
+                this.follow_selected(true, cx);
+            }
+        }));
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SANDBOX_POLL).await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.follow_selected(false, cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         extensions::local_models::refresh(cx);
         if matches!(extensions::get(cx).catalog_source(), CatalogSource::Empty | CatalogSource::Cached) {
             extensions::refresh_catalog(cx).detach();
@@ -611,6 +636,31 @@ impl ExtensionsView {
         self.checking_key
     }
 
+    /// Reads the open integration's live state again: its sandboxes always, and with `everything`
+    /// its tools and (for a model) this machine too.
+    fn follow_selected(&mut self, everything: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else { return };
+        let Some(entry) = extensions::get(cx).entry(&id) else { return };
+        let providers: Vec<String> = entry.manifest.sandbox_providers().map(|provider| provider.id.clone()).collect();
+        let is_model = entry.kind == ExtensionKind::Model;
+        let native_agent = entry.native_agent().is_some();
+        for provider in providers {
+            self.refresh_sandboxes(&provider, cx);
+        }
+        // Every poll while Ollama is missing or stopped, so installing or starting it shows up.
+        let ollama_down = !cfg!(target_family = "wasm") && is_model && local_models::ollama_is_down(cx);
+        if is_model && (everything || ollama_down) {
+            extensions::local_models::refresh(cx);
+        }
+        if everything {
+            extensions::refresh_tool_status(&id, cx).detach();
+            // A native agent's CLI may have been installed in a terminal meanwhile.
+            if native_agent && let Some(refresh) = cx.try_global::<extensions::AgentHost>().map(|host| host.refresh.clone()) {
+                refresh(cx);
+            }
+        }
+    }
+
     pub(crate) fn refresh_sandboxes(&mut self, provider: &str, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
         SandboxInventory::refresh(provider, true, cx);
@@ -947,10 +997,10 @@ impl ExtensionsView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .mb(px(12.))
+                .gap(metrics::space_md())
+                .mb(metrics::space_lg())
                 .px(px(10.))
-                .py(px(6.))
+                .py(metrics::space())
                 .rounded(metrics::radius_md())
                 .bg(colors.warning_soft)
                 .text_size(typography::text_sm())

@@ -167,15 +167,7 @@ pub enum GitSection {
 }
 
 impl GitSection {
-    /// The footer row that opens it, so the row reads as pressed while it is open.
-    pub fn row_id(self) -> &'static str {
-        match self {
-            GitSection::History => "git-history",
-            GitSection::Stashes => "git-stashes",
-            GitSection::Remotes => "git-remotes",
-            GitSection::Tags => "git-tags",
-        }
-    }
+    pub const ALL: [GitSection; 4] = [GitSection::History, GitSection::Stashes, GitSection::Remotes, GitSection::Tags];
 
     /// The name under `hiddenGitSidebarItems`, and the one a snapshot asks for.
     pub fn key(self) -> &'static str {
@@ -586,7 +578,6 @@ impl GitPanel {
             open_commit_totals: None,
             reloading: false,
             queued_reload: None,
-            open_section: None,
             filter_open: false,
             history_filter_open: false,
             collapsed_folders: HashSet::new(),
@@ -616,8 +607,8 @@ impl GitPanel {
             branch_name_input,
             draft_first,
             draft_second,
-            repositories: Vec::new(),
             history_filter_input,
+            repositories: Vec::new(),
             width: Default::default(),
             _subscriptions: subscriptions,
             _poll: poll,
@@ -762,10 +753,11 @@ impl GitPanel {
         &self.root
     }
 
-    /// Opens one of the footer's lists by name, for headless snapshots. Other names are ignored.
+    /// Opens the Source Control page on one of its lists by name, for headless snapshots.
+    /// Other names are ignored.
     pub fn open_tab(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(section) = GitSection::from_key(name) else { return };
-        self.open_section(Some(section), cx);
+        self.open_page(section, cx);
     }
 
     /// The tool's buttons at the end of the sidebar's top row.
@@ -2295,7 +2287,7 @@ impl GitPanel {
         self.history_filter_open || !self.history_filter_input.read(cx).text().trim().is_empty()
     }
 
-    /// The History panel's search button, the twin of the Changes filter.
+    /// The History tab's search button, the twin of the Changes filter.
     pub(crate) fn toggle_history_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history_filter_open = !self.history_filter_is_open(cx);
         match self.history_filter_open {
@@ -2564,8 +2556,8 @@ impl GitPanel {
                 .disabled(busy)
                 .into(),
             MenuEntry::Separator,
-            // The three that used to be rows under the file list. They open beside the sidebar,
-            // as History does.
+            // The three that used to be rows under the file list. Each opens the Source Control
+            // page on its tab.
             self.section_item(GitSection::Remotes, ui::IconName::Globe, cx),
             self.section_item(GitSection::Tags, ui::IconName::Tag, cx),
             self.section_item(GitSection::Stashes, ui::IconName::Stack, cx),
@@ -2576,7 +2568,7 @@ impl GitPanel {
     fn section_item(&self, section: GitSection, icon: ui::IconName, cx: &Context<Self>) -> MenuEntry {
         self.item(section.title(), cx, move |this, _, cx| {
             this.open_menu = None;
-            this.open_section(Some(section), cx);
+            this.open_page(section, cx);
         })
         .icon(icon)
         .into()

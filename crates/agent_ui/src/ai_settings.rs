@@ -121,6 +121,10 @@ pub struct AiSettingsView {
     ollama_url: Entity<TextInput>,
     litellm_url: Entity<TextInput>,
     ollama: ModelList,
+    /// A quiet re-read of Ollama's models while the last list stays on screen.
+    ollama_refresh: Option<Task<()>>,
+    /// A quiet reconnection to Codex when the page opens already connected.
+    codex_refresh: Option<Task<()>>,
     /// The models each provider's `/models` lists, fetched when its model picker first shows.
     remote_models: HashMap<String, ModelList>,
     /// Whether model pickers ask providers for their lists; off for headless renders and tests.
@@ -402,13 +406,21 @@ impl AiSettingsView {
             codex_skills_task: None,
             confirm: None,
             clear_history: None,
+            ollama_refresh: None,
+            codex_refresh: None,
             _subscriptions: subscriptions,
         };
         this.load_keys(cx);
         this.read_codex_status(cx);
-        if current.ai_provider_id == catalog::OLLAMA || current.ai_autocomplete_provider == catalog::OLLAMA {
-            this.discover_ollama(cx);
-        }
+        this.refresh_codex_quietly(cx);
+        // Ollama's models are asked for when the page opens and again whenever the window comes
+        // back to the front (after `ollama pull`, say), so there is no Find Models button.
+        this.discover_ollama(cx);
+        this._subscriptions.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() {
+                this.rediscover_ollama(cx);
+            }
+        }));
         this
     }
 
@@ -611,6 +623,22 @@ impl AiSettingsView {
     }
 
     /// Asks the Ollama server which models it has pulled.
+    /// Asks Ollama again in place of a Find Models button: a list already shown stays on screen
+    /// until the new answer lands, so this shows nothing while the server says the same.
+    fn rediscover_ollama(&mut self, cx: &mut Context<Self>) {
+        let shown = match &self.ollama {
+            ModelList::Loading { .. } => return,
+            ModelList::Loaded(models) => Some(models.clone()),
+            _ => None,
+        };
+        self.discover_ollama(cx);
+        if let Some(models) = shown
+            && let ModelList::Loading { _task } = std::mem::replace(&mut self.ollama, ModelList::Loaded(models))
+        {
+            self.ollama_refresh = Some(_task);
+        }
+    }
+
     pub fn discover_ollama(&mut self, cx: &mut Context<Self>) {
         let base = settings(cx).ollama_base_url;
         let store = self.secrets.clone();
@@ -1269,7 +1297,7 @@ impl AiSettingsView {
 
     fn ollama_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status: SharedString = match &self.ollama {
-            ModelList::Idle => "Find the models this server has pulled".into(),
+            ModelList::Idle => "Asking Ollama…".into(),
             ModelList::Loading { .. } => "Asking Ollama…".into(),
             ModelList::Loaded(models) if models.is_empty() => "No models yet. Pull one with `ollama pull qwen3:8b`.".into(),
             ModelList::Loaded(models) => {
@@ -1289,13 +1317,7 @@ impl AiSettingsView {
         };
         vec![
             row("Server address", address_hint, div().w(px(280.)).child(self.ollama_url.clone()), true, cx),
-            row(
-                "Models",
-                Some(status),
-                Button::new("ollama-refresh", "Find models").variant(ButtonVariant::Default).size(ButtonSize::Small).leading_icon(IconName::ArrowClockwise).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.discover_ollama(cx))),
-                false,
-                cx,
-            ),
+            row("Models", Some(status), div(), false, cx),
         ]
     }
 
@@ -1360,7 +1382,7 @@ impl AiSettingsView {
                 .flex_col()
                 .gap(metrics::space_md())
                 .py(px(10.))
-                .px(px(12.))
+                .px(metrics::space_lg())
                 .child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider))
                 .child(
                     div()
@@ -1379,7 +1401,7 @@ impl AiSettingsView {
                             cx.listener(|this, _: &ClickEvent, _, cx| this.save_rules(cx)),
                         )),
                 )
-                .child(div().min_h(px(72.)).p(px(8.)).rounded(metrics::radius_lg()).border_1().border_color(colors.border).bg(colors.field).child(self.rules.clone()))
+                .child(div().min_h(px(72.)).p(metrics::space_md()).rounded(metrics::radius_lg()).border_1().border_color(colors.border).bg(colors.field).child(self.rules.clone()))
                 .into_any_element(),
         ]
     }
@@ -1667,7 +1689,7 @@ impl AiSettingsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(px(16.))
+                    .p(metrics::space_xl())
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close_mcp_editor(cx)))
                     .child(dialog),
             ),
@@ -1700,7 +1722,30 @@ impl AiSettingsView {
         workbench_api::projects(cx).active.map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."))
     }
 
-    /// Connect / Refresh (`CodexSettings connect`): starts the app-server, reads the account,
+    /// In place of a Refresh button: a page that opens on a remembered Codex connection reads the
+    /// account and models again behind it, with no spinner.
+    fn refresh_codex_quietly(&mut self, cx: &mut Context<Self>) {
+        if !self.codex_connection.status.initialized || self.codex_busy.is_some() {
+            return;
+        }
+        let cwd = Self::codex_cwd(cx);
+        let executor = cx.background_executor().clone();
+        self.codex_refresh = Some(cx.spawn(async move |this, cx| {
+            let connection = cx.background_spawn(crate::codex::probe::connect(cwd, executor)).await;
+            this.update(cx, |this, cx| {
+                this.codex_refresh = None;
+                // A failed re-read leaves the connection that was shown.
+                if this.codex_busy.is_none() && connection.status.initialized {
+                    crate::codex::probe::remember(&connection);
+                    this.codex_connection = connection;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Connect (`CodexSettings connect`): starts the app-server, reads the account,
     /// the models and how many threads, skills and MCP servers Codex has.
     fn connect_codex(&mut self, cx: &mut Context<Self>) {
         let cwd = Self::codex_cwd(cx);
@@ -1823,9 +1868,12 @@ impl AiSettingsView {
         let description = if installed { status.description().into() } else { "Install Codex to connect your account.".into() };
         let badge = ui::Badge::new(status.badge()).tone(if status.initialized { ui::Tone::Success } else { ui::Tone::Neutral });
         let connect = if busy {
-            div().px(px(8.)).child(ui::Spinner::new("codex-connecting").label("Connecting").compact()).into_any_element()
+            div().px(metrics::space_md()).child(ui::Spinner::new("codex-connecting").label("Connecting").compact()).into_any_element()
+        } else if status.initialized {
+            // Connected, the page re-reads Codex each time it opens (`refresh_codex_quietly`).
+            div().into_any_element()
         } else {
-            Button::new("codex-connect", if status.initialized { "Refresh" } else { "Connect" })
+            Button::new("codex-connect", "Connect")
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Small)
                 .disabled(!installed)
@@ -2374,7 +2422,7 @@ fn row_with_label(label: impl IntoElement, description: Option<SharedString>, co
         .gap(metrics::space_2xl())
         .min_h(px(44.))
         .py(px(10.))
-        .px(px(12.))
+        .px(metrics::space_lg())
         .when(!first, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
         .child(
             div()
@@ -2472,8 +2520,8 @@ impl AiSettingsView {
                         .flex()
                         .items_center()
                         .gap(metrics::space())
-                        .px(px(12.))
-                        .py(px(8.))
+                        .px(metrics::space_lg())
+                        .py(metrics::space_md())
                         .rounded(metrics::radius_lg())
                         .bg(colors.destructive_soft)
                         .text_size(typography::text_sm())

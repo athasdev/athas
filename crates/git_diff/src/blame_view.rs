@@ -30,6 +30,8 @@ enum State {
 
 pub struct BlameView {
     root: PathBuf,
+    /// The repository's status generation and HEAD when blame was last read.
+    repository_state: Option<(u64, Option<String>)>,
     /// Relative to `root`.
     path: String,
     focus_handle: FocusHandle,
@@ -48,7 +50,7 @@ pub struct BlameView {
     widest_line: usize,
     viewport: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// Blame follows the file: it is read again whenever the window comes to the front.
-    _subscription: gpui::Subscription,
+    _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl EventEmitter<()> for BlameView {}
@@ -61,11 +63,23 @@ impl Focusable for BlameView {
 
 impl BlameView {
     pub fn new(root: PathBuf, path: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.load(cx);
-            }
-        });
+        // No Reload button: blame is read again when the window comes back to the front and
+        // whenever the repository's status or HEAD moves (a commit, a checkout, an edit saved).
+        let subscriptions = vec![
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.load(cx);
+                }
+            }),
+            cx.observe_global::<workbench_api::Repositories>(|this: &mut Self, cx| {
+                let state = workbench_api::repository_state(cx, &this.root).map(|(_, state)| (state.generation, state.head));
+                if state != this.repository_state {
+                    this.repository_state = state;
+                    this.load(cx);
+                }
+            }),
+        ];
+        let repository_state = workbench_api::repository_state(cx, &root).map(|(_, state)| (state.generation, state.head));
         let mut view = Self {
             root,
             path,
@@ -79,7 +93,8 @@ impl BlameView {
             syntax: Default::default(),
             runs: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(800.)),
-            _subscription: subscription,
+            repository_state,
+            _subscriptions: subscriptions,
         };
         view.load(cx);
         view
@@ -146,10 +161,10 @@ impl BlameView {
                     .id(("blame-commit", index))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(ui::metrics::space())
                     .w_full()
                     .min_w_0()
-                    .px(px(8.))
+                    .px(ui::metrics::space_md())
                     .rounded(ui::metrics::radius_md())
                     .hover(move |style| style.bg(hover))
                     .child(Avatar::new(&commit.author).size(px(14.)).image(crate::avatar::author_avatar(&commit.email, cx)))
@@ -160,7 +175,7 @@ impl BlameView {
                     .on_click(move |_, _, cx| crate::open_commit(cx, Some(&root), &hash, None))
                     .into_any_element()
             }
-            (None, true) => div().px(px(8.)).text_color(colors.subtle_foreground).child("Not committed yet").into_any_element(),
+            (None, true) => div().px(ui::metrics::space_md()).text_color(colors.subtle_foreground).child("Not committed yet").into_any_element(),
             _ => div().into_any_element(),
         };
         let theme = cx.theme();
@@ -195,7 +210,7 @@ impl BlameView {
                     .id(("blame-line", index))
                     .flex_none()
                     .w(px(48.))
-                    .pr(px(8.))
+                    .pr(ui::metrics::space_md())
                     .text_right()
                     .font_family(typography::MONO_FONT)
                     .text_color(colors.subtle_foreground)
@@ -277,21 +292,13 @@ impl Render for BlameView {
                     None => (self.path.clone(), String::new()),
                 };
                 let header = ui::pane_header(cx)
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .border_b_1()
                     .border_color(colors.divider)
                     .text_size(typography::text_sm())
                     .child(div().flex_none().font_weight(typography::MEDIUM).text_color(colors.foreground).child(name))
                     .when(!dir.is_empty(), |this| this.child(div().min_w_0().truncate().child(dir)))
-                    .child(div().flex_none().child(format!("{} · {}", plural(self.lines.len(), "line"), plural(commits.len(), "commit"))))
-                    .child(
-                        ui::pane_actions().child(
-                            Button::icon("blame-reload", IconName::ArrowClockwise)
-                                .size(ButtonSize::Small)
-                                .tooltip("Reload")
-                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-                        ),
-                    );
+                    .child(div().flex_none().child(format!("{} · {}", plural(self.lines.len(), "line"), plural(commits.len(), "commit"))));
                 let now = git::now();
                 self.viewport.set(self.list.viewport_bounds().size.width);
                 container.child(header).child(

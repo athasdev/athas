@@ -516,6 +516,7 @@ impl DebuggerView {
                     }
                 }
                 SessionEvent::Output => this.console_scroll.scroll_to_bottom(),
+                SessionEvent::ConsoleEvaluated => this.evaluate_watches(cx),
                 SessionEvent::StatusChanged | SessionEvent::Ended => {
                     if this.status(cx) != Some(SessionStatus::Stopped) {
                         for watch in &mut this.watches {

@@ -12,7 +12,7 @@ use theme::{ActiveTheme, ThemeColors};
 use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize, Plane, metrics, typography};
 
 use crate::{
-    DraftKind, GitPanel, GitSection, PanelTab, RepoState, Section,
+    DraftKind, GitPanel, PanelTab, RepoState, Section,
     model::{self, ChangeFile, can_discard, filter_files, plural, short_hash, status_letter},
     repository::{FileStatus, RemoteOp},
 };
@@ -67,7 +67,7 @@ fn diff_numbers(additions: usize, deletions: usize, colors: &ThemeColors) -> Opt
         div()
             .flex()
             .flex_none()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .font_family(typography::MONO_FONT)
             .text_size(typography::text_caption())
             .when(additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
@@ -161,10 +161,10 @@ impl Row {
             item = item.text_tooltip(text);
         }
         if !self.meta.is_empty() {
-            item = item.trailing(div().flex().items_center().gap(px(6.)).text_size(typography::text_caption()).children(self.meta));
+            item = item.trailing(div().flex().items_center().gap(metrics::space()).text_size(typography::text_caption()).children(self.meta));
         }
         if !self.actions.is_empty() {
-            item = item.hover_trailing(div().flex().items_center().gap(px(2.)).children(self.actions));
+            item = item.hover_trailing(div().flex().items_center().gap(metrics::space_xs()).children(self.actions));
         }
         if let Some(menu) = self.context {
             item = item.on_secondary_mouse_down(move |event, window, cx| {
@@ -253,10 +253,25 @@ impl GitPanel {
                             .child(self.render_changes(colors, window, cx)),
                     ),
                 PanelTab::History => {
-                    let body = self.section_body(GitSection::History, cx);
-                    let actions = div().flex().flex_none().items_center().gap(px(2.)).children(body.actions).into_any_element();
-                    this.child(self.render_tab_strip(Some(actions), cx))
-                        .children(body.filters)
+                    let query = self.history_filter_input.read(cx).text().trim().to_lowercase();
+                    let body = self.history_body(&query, false, cx);
+                    let open = self.history_filter_is_open(cx);
+                    let search = Button::icon("git-history-filter", IconName::Filter)
+                        .size(ButtonSize::XSmall)
+                        .active(open)
+                        .tooltip(if open { "Hide search" } else { "Search commits" })
+                        .on_click(cx.listener(|panel, _, window, cx| panel.toggle_history_filter(window, cx)));
+                    let filter = open.then(|| {
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(px(28.))
+                            .px(metrics::sidebar_inset() + px(6.))
+                            .child(self.history_filter_input.clone())
+                    });
+                    this.child(self.render_tab_strip(Some(search.into_any_element()), cx))
+                        .children(filter)
                         .child(self.render_history(body.rows, body.empty, cx))
                 }
             })
@@ -280,10 +295,10 @@ impl GitPanel {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .h(bar_height())
-            .pl(px(8.))
-            .pr(px(8.))
+            .pl(metrics::space_md())
+            .pr(metrics::space_md())
             .child(tabs)
             .child(div().flex_1().min_w_0())
             .children(trailing)
@@ -292,7 +307,7 @@ impl GitPanel {
     /// The History tab's commits, scrolling under the strip.
     fn render_history(&self, rows: Vec<AnyElement>, empty: EmptyState, cx: &mut Context<Self>) -> AnyElement {
         if rows.is_empty() {
-            return div().flex().flex_1().items_center().justify_center().p(px(16.)).child(empty).into_any_element();
+            return div().flex().flex_1().items_center().justify_center().p(metrics::space_xl()).child(empty).into_any_element();
         }
         let list = div()
             .id("git-history-list")
@@ -304,8 +319,8 @@ impl GitPanel {
             .overflow_y_scroll()
             .track_scroll(&self.history_scroll)
             .px(metrics::sidebar_inset())
-            .pb(px(8.))
-            .gap(px(2.))
+            .pb(metrics::space_md())
+            .gap(metrics::space_xs())
             .children(rows);
         ui::faded_scroll(list, &self.history_scroll, ui::plane_color(ui::Plane::Page, cx)).flex_1().into_any_element()
     }
@@ -320,7 +335,7 @@ impl GitPanel {
             .tooltip(if open { "Hide filter" } else { "Filter changes" })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_filter(window, cx)))
             .into_any_element();
-        div().flex().flex_none().items_center().gap(px(2.)).child(filter).child(self.render_compare_button(cx)).into_any_element()
+        div().flex().flex_none().items_center().gap(metrics::space_xs()).child(filter).child(self.render_compare_button(cx)).into_any_element()
     }
 
     /// The Changes filter field, under the strip while it is open.
@@ -339,17 +354,17 @@ impl GitPanel {
             .tooltip(if open { "Hide filter" } else { "Filter changes" })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_filter(window, cx)))
             .into_any_element();
-        let trailing = div().flex().flex_none().items_center().gap(px(2.)).child(filter).child(self.render_compare_button(cx));
+        let trailing = div().flex().flex_none().items_center().gap(metrics::space_xs()).child(filter).child(self.render_compare_button(cx));
         match open {
             true => self.render_toolbar(self.filter_input.clone(), Some(trailing.into_any_element())).into_any_element(),
             false => div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .h(bar_height())
-                .pl(px(12.))
-                .pr(px(8.))
+                .pl(metrics::space_lg())
+                .pr(metrics::space_md())
                 .child(div().flex_1().min_w_0().text_size(typography::text_caption()).text_color(cx.theme().colors.subtle_foreground).child(plural(self.file_count(), "change")))
                 .child(trailing)
                 .into_any_element(),
@@ -387,9 +402,9 @@ impl GitPanel {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .h(metrics::chrome_control())
-            .px(px(6.))
+            .px(metrics::space())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .hover(move |style| style.bg(accent))
@@ -433,9 +448,9 @@ impl GitPanel {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .h(bar_height())
-            .px(px(8.))
+            .px(metrics::space_md())
             .child(self.render_branch_chip(colors, cx))
             .child(div().flex_1())
             .child(self.render_sync_button(cx))
@@ -505,7 +520,7 @@ impl GitPanel {
         };
         let can_commit = self.can_commit(cx);
         let theme = cx.theme().clone();
-        div().flex_none().px(px(8.)).pt(px(4.)).pb(px(8.)).child(
+        div().flex_none().px(metrics::space_md()).pt(metrics::space_sm()).pb(metrics::space_md()).child(
             div()
                 .flex()
                 .flex_col()
@@ -532,8 +547,8 @@ impl GitPanel {
                 .child(
                     div()
                         .px(px(10.))
-                        .pt(px(8.))
-                        .pb(px(4.))
+                        .pt(metrics::space_md())
+                        .pb(metrics::space_sm())
                         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                             let keys = &event.keystroke;
                             if keys.key == "enter" && keys.modifiers.shift && (keys.modifiers.platform || keys.modifiers.control) {
@@ -547,10 +562,10 @@ impl GitPanel {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .pl(px(10.))
-                        .pr(px(4.))
-                        .pb(px(4.))
+                        .pr(metrics::space_sm())
+                        .pb(metrics::space_sm())
                         .child(
                             Button::icon("git-generate-message", IconName::Sparkle)
                                 .size(ButtonSize::XSmall)
@@ -565,64 +580,27 @@ impl GitPanel {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .overflow_hidden()
                                 .child(caption(scope.label(), colors).flex_none())
                                 .when(self.composer_width.get() >= 230., |this| this.children(diff_numbers(additions, deletions, colors))),
                         )
-                        // One 24px primary block with square inner edges (`h-6 overflow-hidden
-                        // rounded-md`): Commit, then the menu chevron behind a faint divider.
-                        // GPUI clips to a rectangle, so a rounded parent does not round a filled
-                        // child: each half rounds its own outer corners instead.
-                        .child({
-                            let (hover, divider) = (colors.primary_hover, colors.primary_foreground.opacity(0.2));
-                            // Commit can be unavailable while the menu is not: with a message
-                            // typed and nothing staged, Stage All & Commit still works. So the
-                            // label dims on its own; dimming the half would leave the chevron
-                            // bright beside it and split the block in two.
-                            let label = if can_commit { colors.primary_foreground } else { colors.primary_foreground.opacity(0.5) };
-                            div()
-                                .flex()
-                                .flex_none()
-                                .h(px(24.))
-                                .text_color(colors.primary_foreground)
-                                .child(
-                                    div()
-                                        .id("git-commit")
-                                        .flex()
-                                        .items_center()
-                                        .px(px(10.))
-                                        .rounded_l(metrics::radius_md())
-                                        .bg(colors.primary)
-                                        .text_size(typography::text_sm())
-                                        .font_weight(typography::MEDIUM)
-                                        .whitespace_nowrap()
-                                        .text_color(label)
-                                        .child(if self.committing { "Committing…" } else { "Commit" })
-                                        .anchored_tooltip(|| ui::Tooltip::new("Commit (⌘↵)"))
-                                        .when(can_commit, |this| {
-                                            this.hover(move |style| style.bg(hover)).on_click(cx.listener(|this, _, _, cx| this.commit(false, false, cx)))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("git-commit-menu")
-                                        .flex()
-                                        .items_center()
-                                        .px(px(4.))
-                                        .rounded_r(metrics::radius_md())
-                                        .border_l_1()
-                                        .border_color(divider)
-                                        .bg(colors.primary)
-                                        .hover(move |style| style.bg(hover))
-                                        .anchored_tooltip(move || ui::Tooltip::new("More commit options"))
-                                        .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(colors.primary_foreground))
-                                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                                            let entries = this.commit_menu(cx);
-                                            this.show_menu("git-commit", entries, below(event), Anchor::TopRight, window, cx);
-                                        })),
-                                )
-                        }),
+                        // Commit and the menu chevron as one split button. Commit can be unavailable
+                        // while the menu is not (with a message typed and nothing staged, Stage All &
+                        // Commit still works), which the split half allows for.
+                        .child(
+                            Button::new("git-commit", if self.committing { "Committing…" } else { "Commit" })
+                                .variant(ButtonVariant::Accent)
+                                .size(ButtonSize::Small)
+                                .tooltip("Commit")
+                                .shortcut("⌘↵")
+                                .disabled(!can_commit)
+                                .on_click(cx.listener(|this, _, _, cx| this.commit(false, false, cx)))
+                                .split("git-commit-menu", "More commit options", cx.listener(|this, event: &ClickEvent, window, cx| {
+                                    let entries = this.commit_menu(cx);
+                                    this.show_menu("git-commit", entries, below(event), Anchor::TopRight, window, cx);
+                                })),
+                        ),
                 ),
         )
     }
@@ -632,10 +610,10 @@ impl GitPanel {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .h(bar_height())
-            .pl(px(12.))
-            .pr(px(8.))
+            .pl(metrics::space_lg())
+            .pr(metrics::space_md())
             .child(div().flex_1().min_w_0().child(input))
             .children(trailing)
     }
@@ -742,7 +720,7 @@ impl GitPanel {
             .count(self.section_count(section))
             .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_section(section, cx)));
         if !actions.is_empty() {
-            header = header.trailing(div().flex().items_center().gap(px(2.)).children(actions));
+            header = header.trailing(div().flex().items_center().gap(metrics::space_xs()).children(actions));
         }
         let header = header.into_any_element();
         match section {
@@ -974,16 +952,9 @@ impl GitPanel {
             self.stage_drop(section == Section::Staged, content.into_any_element(), cx)
         }).collect::<Vec<_>>();
         if self.is_visible("changes") && self.file_count() == 0 {
-            return div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(2.))
-                .px(px(12.))
-                .py(px(24.))
-                .text_size(typography::text_sm())
-                .child(div().text_color(colors.muted_foreground).child("Working tree clean"))
-                .child(div().text_color(colors.subtle_foreground).child("Edit something and it will show up here."))
+            return EmptyState::new("Working tree clean")
+                .icon(IconName::GitBranch)
+                .message("Edit something and it will show up here.")
                 .into_any_element();
         }
         // A repository's section of the multi-repository panel has no height of its own to
@@ -1039,16 +1010,16 @@ impl GitPanel {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
-                .px(px(12.))
-                .py(px(6.))
+                .gap(metrics::space())
+                .px(metrics::space_lg())
+                .py(metrics::space())
                 .child(caption(format!("New branch from {from}"), colors))
                 .child(self.branch_name_input.clone())
                 .child(
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .child(Button::new("git-branch-cancel", "Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(|this, _, _, cx| {
                             this.branch_draft = None;
                             cx.notify();
@@ -1065,7 +1036,7 @@ impl GitPanel {
         )
     }
 
-    fn render_draft(&self, kind: DraftKind, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_draft(&self, kind: DraftKind, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match kind {
             DraftKind::Worktree => "New worktree".to_string(),
             DraftKind::Remote => "Add remote".to_string(),
@@ -1077,18 +1048,18 @@ impl GitPanel {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(4.))
-            .pt(px(4.))
+            .gap(metrics::space())
+            .px(metrics::space_sm())
+            .pt(metrics::space_sm())
             .pb(px(10.))
-            .child(caption(title, colors).px(px(4.)))
+            .child(caption(title, colors).px(metrics::space_sm()))
             .child(self.draft_first.clone())
             .child(self.draft_second.clone())
             .child(
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .child(
                         Button::new("git-draft-cancel", "Cancel")
                             .variant(ButtonVariant::Ghost)
@@ -1119,31 +1090,31 @@ impl GitPanel {
                 let composer = self.render_composer(&colors, cx).into_any_element();
                 let toolbar = self.render_changes_toolbar(cx).into_any_element();
                 let changes = self.render_changes(&colors, window, cx).into_any_element();
-                let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
+                let draft = self.draft.filter(|kind| *kind == DraftKind::Worktree).map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
                 div()
                     .flex()
                     .flex_col()
                     .w_full()
                     .min_w_0()
-                    .pb(px(4.))
+                    .pb(metrics::space_sm())
                     .child(identity)
                     .children(branch_draft)
                     .child(composer)
                     .child(toolbar)
                     .child(div().flex().flex_col().w_full().min_w_0().overflow_x_hidden().child(changes))
-                    .children(draft.map(|draft| div().flex_none().px(px(8.)).child(draft)))
+                    .children(draft.map(|draft| div().flex_none().px(metrics::space_md()).child(draft)))
                     .into_any_element()
             }
             RepoState::Missing { error } => div()
-                .px(px(12.))
-                .py(px(6.))
+                .px(metrics::space_lg())
+                .py(metrics::space())
                 .text_size(typography::text_caption())
                 .text_color(colors.subtle_foreground)
                 .child(error.clone().unwrap_or_else(|| "Not a Git repository".into()))
                 .into_any_element(),
             _ => div()
-                .px(px(12.))
-                .py(px(6.))
+                .px(metrics::space_lg())
+                .py(metrics::space())
                 .text_size(typography::text_caption())
                 .text_color(colors.subtle_foreground)
                 .child("Loading Git status…")
@@ -1181,7 +1152,7 @@ impl Render for GitPanel {
                 let header = self.render_single_repo_header(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
                 let changes = self.render_changes_section(&colors, window, cx).into_any_element();
-                let draft = self.draft.map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
+                let draft = self.draft.filter(|kind| *kind == DraftKind::Worktree).map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
                 div()
                     .flex()
                     .flex_col()
@@ -1190,7 +1161,7 @@ impl Render for GitPanel {
                     .child(header)
                     .children(branch_draft)
                     .child(changes)
-                    .children(draft.map(|draft| div().flex_none().px(px(8.)).child(draft)))
+                    .children(draft.map(|draft| div().flex_none().px(metrics::space_md()).child(draft)))
                     .into_any_element()
             }
             _ => div()

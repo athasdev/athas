@@ -234,9 +234,10 @@ impl DiffView {
     fn build(root: PathBuf, target: DiffTarget, patch: Option<Vec<FileDiff>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         init(cx);
         let mut subscriptions = Vec::new();
-        // The working tree and the index change behind the view's back: read them again whenever
-        // the window comes back to the front.
-        if target.is_editable() {
+        // The working tree, the index, a branch and the stash list change behind the view's back:
+        // read them again whenever the window comes back to the front or the repository moves.
+        // A commit's diff and the in-memory ones never change.
+        if target.is_editable() || matches!(target, DiffTarget::Compare { .. } | DiffTarget::Stash { .. }) {
             subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.load(cx);
@@ -877,7 +878,7 @@ impl DiffView {
                     .flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .children(file.map(|file| status_badge(file.status, colors)))
                     .child(div().flex_none().font_weight(typography::MEDIUM).text_color(colors.foreground).child(name))
                     .when(!dir.is_empty(), |this| this.child(div().min_w_0().truncate().text_color(colors.subtle_foreground).child(dir)))
@@ -892,7 +893,7 @@ impl DiffView {
                     .flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(ui::metrics::space())
                     .child(ui::Avatar::new(author).size(px(18.)).image(crate::avatar::author_avatar(email, cx)))
                     .child(div().min_w_0().truncate().child(summary.clone()))
                     .into_any_element(),
@@ -906,7 +907,7 @@ impl DiffView {
         if !self.compact && hunk_count > 0 {
             actions.push(
                 div()
-                    .px(px(4.))
+                    .px(ui::metrics::space_sm())
                     .text_size(typography::text_caption())
                     .text_color(colors.subtle_foreground)
                     .child(match position {
@@ -1009,21 +1010,14 @@ impl DiffView {
                 );
             }
         }
-        if !self.patch {
-            actions.push(
-                Button::icon("diff-reload", IconName::ArrowClockwise)
-                    .size(ButtonSize::Small)
-                    .tooltip("Reload")
-                    .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
-                    .into_any_element(),
-            );
-        }
+        // No Reload: a working-tree or index diff follows the repository and the window coming
+        // back to the front (`build`), and a commit's diff never changes.
 
         if self.compact {
             let title = div().flex().min_w_0().overflow_hidden().children(diff_numbers(additions, deletions, colors)).into_any_element();
             return Header { icon: None, title, detail: None, actions };
         }
-        let mut detail = div().flex().items_center().gap(px(6.));
+        let mut detail = div().flex().items_center().gap(ui::metrics::space());
         if let DiffTarget::Commit { commit } = &self.target {
             detail = detail.child(div().font_family(typography::MONO_FONT).child(crate::target::short_hash(commit).to_string()));
         }
@@ -1127,9 +1121,9 @@ impl DiffView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(ui::metrics::space())
                 .h(px(28.))
-                .px(px(12.))
+                .px(ui::metrics::space_lg())
                 .bg(colors.background)
                 .font_family(typography::ui_font())
                 .text_size(typography::text_sm())
@@ -1257,7 +1251,7 @@ impl DiffView {
                 .right(px(8.))
                 .h(line_height())
                 .bg(colors.background)
-                .child(div().flex().items_center().h_full().px(px(2.)).when_some(tint, |this, tint| this.bg(tint)).children(actions))
+                .child(div().flex().items_center().h_full().px(ui::metrics::space_xs()).when_some(tint, |this, tint| this.bg(tint)).children(actions))
                 .into_any_element(),
         )
     }
@@ -1306,7 +1300,7 @@ impl DiffView {
             .on_mouse_move(track)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .w_full()
             .h(px(28.))
             .bg(colors.surface)
@@ -1340,7 +1334,7 @@ impl DiffView {
             .id(id)
             .flex_none()
             .w(number_width())
-            .pr(px(8.))
+            .pr(ui::metrics::space_md())
             .text_right()
             .text_color(colors.subtle_foreground)
             .children(value.map(|value| value.to_string()))
@@ -1408,7 +1402,7 @@ impl DiffView {
             .flex()
             .items_center()
             .overflow_hidden()
-            .pr(px(16.))
+            .pr(ui::metrics::space_xl())
             .text_color(colors.foreground)
             .cursor(gpui::CursorStyle::IBeam)
             .on_mouse_down(
@@ -1588,7 +1582,7 @@ fn merge_highlights(words: Vec<(Range<usize>, HighlightStyle)>, found: Vec<(Rang
 }
 
 fn separator(colors: &ThemeColors) -> AnyElement {
-    div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(colors.divider).into_any_element()
+    div().flex_none().w(px(1.)).h(px(16.)).mx(ui::metrics::space_sm()).bg(colors.divider).into_any_element()
 }
 
 fn model_plural(count: usize, word: &str) -> String {
@@ -1607,9 +1601,9 @@ impl DiffView {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(4.))
-            .px(px(12.))
-            .pt(px(8.))
+            .gap(ui::metrics::space_sm())
+            .px(ui::metrics::space_lg())
+            .pt(ui::metrics::space_md())
             .child(
                 Button::icon("diff-image-zoom-out", IconName::ZoomOut)
                     .size(ButtonSize::Small)
@@ -1669,7 +1663,7 @@ fn render_image_diff(path: &str, old: Option<&ImageSide>, new: Option<&ImageSide
                     .items_center()
                     .justify_center()
                     .relative()
-                    .p(px(12.))
+                    .p(ui::metrics::space_lg())
                     .child(ui::checkerboard(colors))
                     .overflow_hidden()
                     .child(zoomed_image(image, side.size, zoom))
@@ -1703,7 +1697,7 @@ fn render_image_diff(path: &str, old: Option<&ImageSide>, new: Option<&ImageSide
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .h(px(28.))
                     .px(px(10.))
                     .border_b_1()
@@ -1716,8 +1710,8 @@ fn render_image_diff(path: &str, old: Option<&ImageSide>, new: Option<&ImageSide
     };
     div()
         .flex()
-        .gap(px(12.))
-        .p(px(12.))
+        .gap(ui::metrics::space_lg())
+        .p(ui::metrics::space_lg())
         .child(panel("Before", old, colors.git_deleted))
         .child(panel("After", new, colors.git_added))
         .into_any_element()
@@ -1763,9 +1757,9 @@ impl Render for DiffView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(6.))
+                .gap(ui::metrics::space_md())
+                .px(ui::metrics::space_lg())
+                .py(ui::metrics::space())
                 .bg(colors.destructive_soft)
                 .text_size(typography::text_sm())
                 .text_color(colors.destructive)
@@ -1861,12 +1855,12 @@ impl DiffView {
                 .right(px(16.))
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(ui::metrics::space_xs())
                 .w(px(420.))
                 .max_w_full()
                 .h(px(32.))
-                .pl(px(8.))
-                .pr(px(4.))
+                .pl(ui::metrics::space_md())
+                .pr(ui::metrics::space_sm())
                 .rounded(ui::metrics::radius_lg())
                 .bg(colors.overlay)
                 .border_1()
@@ -1887,7 +1881,7 @@ impl DiffView {
                         }))
                         .child(find.input.clone()),
                 )
-                .children(label.map(|label| div().flex_none().px(px(4.)).text_size(typography::text_caption()).text_color(if warn { colors.warning } else { colors.subtle_foreground }).child(label)))
+                .children(label.map(|label| div().flex_none().px(ui::metrics::space_sm()).text_size(typography::text_caption()).text_color(if warn { colors.warning } else { colors.subtle_foreground }).child(label)))
                 .child(option("diff-find-case", IconName::CaseSensitive, "Match case", find.options.case_sensitive, |options| options.case_sensitive = !options.case_sensitive, cx))
                 .child(option("diff-find-word", IconName::Text, "Match whole word", find.options.whole_word, |options| options.whole_word = !options.whole_word, cx))
                 .child(option("diff-find-regex", IconName::BracketsCurly, "Use regular expression", find.options.regex, |options| options.regex = !options.regex, cx))

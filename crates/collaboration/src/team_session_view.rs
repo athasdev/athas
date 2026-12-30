@@ -21,6 +21,8 @@ use crate::{
 };
 
 const LIVE_REFRESH: Duration = Duration::from_secs(5);
+/// A session that is no longer live is read every this many `LIVE_REFRESH` ticks (30 s).
+const IDLE_REFRESH_TICKS: u64 = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TeamSessionEvent {
@@ -93,11 +95,18 @@ impl TeamSessionView {
                 _ => {}
             }),
         ];
+        // In place of a Refresh button: a live session every 5 seconds, a finished one (whose
+        // comments still come in) every 30, and only while an Athas window is in front.
         let poll = cx.spawn(async move |this, cx| {
+            let mut ticks = 0u64;
             loop {
                 cx.background_executor().timer(LIVE_REFRESH).await;
-                let live = this.read_with(cx, |this, _| this.detail.as_ref().is_some_and(|detail| detail.session.live));
-                match live {
+                ticks += 1;
+                let due = this.read_with(cx, |this, cx| {
+                    let live = this.detail.as_ref().is_some_and(|detail| detail.session.live);
+                    cx.active_window().is_some() && !this.busy && (live || ticks.is_multiple_of(IDLE_REFRESH_TICKS))
+                });
+                match due {
                     Ok(true) => {
                         this.update(cx, |this, cx| this.load(cx)).ok();
                     }
@@ -287,14 +296,7 @@ impl TeamSessionView {
                 }))
                 .into_any_element(),
         );
-        actions.push(
-            Button::icon("team-session-refresh", IconName::ArrowClockwise)
-                .size(ButtonSize::Small)
-                .tooltip("Refresh")
-                .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
-                .into_any_element(),
-        );
-        pane_actions().gap(px(6.)).children(actions).into_any_element()
+        pane_actions().gap(ui::metrics::space()).children(actions).into_any_element()
     }
 
     fn render_picker(&self, to: SendTo, cx: &mut Context<Self>) -> AnyElement {
@@ -316,14 +318,14 @@ impl TeamSessionView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(12.))
+            .gap(ui::metrics::space_md())
+            .p(ui::metrics::space_lg())
             .rounded(ui::metrics::radius_lg())
             .bg(colors.raised)
             .shadow(cx.theme().shadows.raised.clone())
             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).child(to.title()))
             .child(self.note.clone())
-            .child(div().flex().flex_wrap().gap(px(6.)).children(choices))
+            .child(div().flex().flex_wrap().gap(ui::metrics::space()).children(choices))
             .child(
                 div().child(
                     Button::new("team-send-cancel", "Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(|this, _, _, cx| {
@@ -342,7 +344,7 @@ impl TeamSessionView {
             .id(("team-message", index))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(ui::metrics::space_sm())
             .p(px(10.))
             .rounded(ui::metrics::radius_lg())
             .when(user, |this| this.bg(colors.selected))
@@ -365,7 +367,7 @@ impl TeamSessionView {
         }
         div()
             .flex()
-            .gap(px(12.))
+            .gap(ui::metrics::space_lg())
             .child(Avatar::person(&Person::new(comment.author_name.clone()).user_id(comment.author_user_id), cx).size(px(24.)))
             .child(
                 div()
@@ -373,13 +375,13 @@ impl TeamSessionView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(ui::metrics::space_xs())
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_baseline()
-                            .gap(px(6.))
+                            .gap(ui::metrics::space())
                             .text_size(typography::text_sm())
                             .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(comment.author_name.clone()))
                             .children(comment.kind.verb().map(|verb| div().text_color(colors.muted_foreground).child(verb)))
@@ -430,8 +432,8 @@ impl Render for TeamSessionView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(20.))
-                    .py(px(12.))
-                    .gap(px(12.))
+                    .py(ui::metrics::space_lg())
+                    .gap(ui::metrics::space_lg())
                     .children(picker)
                     .children(self.error.clone().map(|error| widgets::error_text(error, cx)))
                     .when(messages.is_empty(), |this| this.child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("This session has no messages yet.")))
@@ -449,7 +451,7 @@ impl Render for TeamSessionView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(ui::metrics::space_md())
                             .child(div().flex_1().child(self.comment.clone()))
                             .child(Button::new("team-comment", "Comment").disabled(!can_post).on_click(cx.listener(|this, _, _, cx| this.post(CommentKind::Comment, cx)))),
                     )

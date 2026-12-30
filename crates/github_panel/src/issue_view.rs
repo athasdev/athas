@@ -63,7 +63,11 @@ pub struct IssueView {
     assignee_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     label_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     confirmation: Option<Confirmation>,
+    /// The load under way was started by the view itself (`auto_refresh`): it shows no
+    /// "Refreshing…" and, while a page is on screen, keeps a failure to the log.
+    quiet: bool,
     _subscriptions: Vec<Subscription>,
+    _refresh: gpui::Task<()>,
 }
 
 impl Focusable for IssueView {
@@ -155,7 +159,9 @@ impl IssueView {
             assignee_bounds: Rc::default(),
             label_bounds: Rc::default(),
             confirmation: None,
+            quiet: false,
             _subscriptions: subscriptions,
+            _refresh: store::every(cx, store::PAGE_REFRESH, Self::auto_refresh),
         };
         if let Some(page) = view.page.clone() {
             view.configure_composer(&page.issue, cx);
@@ -188,15 +194,36 @@ impl IssueView {
         let (path, number) = (self.path(), self.number);
         store::fetch(cx, move |token| Ok(build_page(crate::gh::github_get_issue_details(path, number, Some(token))?)), |this, result, cx| {
             this.loading = false;
+            let quiet = std::mem::take(&mut this.quiet);
             match result {
                 Ok(page) => {
                     this.set_page(page, cx);
                     this.error = None;
                 }
+                Err(error) if quiet && this.page.is_some() => log::warn!("Issue #{} was not refreshed: {error}", this.number),
                 Err(error) => this.error = Some(error.into()),
             }
             cx.notify();
         });
+    }
+
+    /// Keeps the page current without a Refresh button: reads it again unless the reader is in
+    /// the middle of something a new page would disturb (an edit, an open menu, a change on its
+    /// way to GitHub).
+    fn auto_refresh(&mut self, cx: &mut Context<Self>) {
+        let busy = self.loading
+            || self.mutation.is_some()
+            || self.open_menu.is_some()
+            || self.popover.is_some()
+            || self.confirmation.is_some()
+            || self.title_input.is_some()
+            || self.body_editor.is_some()
+            || self.comment_editor.is_some();
+        if busy {
+            return;
+        }
+        self.quiet = true;
+        self.load(cx);
     }
 
     fn load_metadata(&mut self, cx: &mut Context<Self>) {
@@ -525,7 +552,6 @@ impl IssueView {
             }
         }
         entries.push(MenuEntry::Separator);
-        entries.push(menus::item(if self.loading { "Refreshing…" } else { "Refresh" }, cx, |this, _, cx| this.load(cx)).icon(IconName::ArrowClockwise).disabled(self.loading).into());
         entries.push(menus::link("Open on GitHub", issue.url.clone()).icon(IconName::OpenExternal).into());
         entries.push(menus::copy_named("Copy link", "Issue link", issue.url.clone()).icon(IconName::Link).into());
         entries
@@ -598,14 +624,14 @@ impl IssueView {
             div().child(format!("Opened {}", model::time_ago(&issue.created_at, now))).into_any_element(),
             div().child(format!("Updated {}", model::time_ago(&issue.updated_at, now))).into_any_element(),
         ];
-        if self.loading {
+        if self.loading && !self.quiet {
             meta.push(crate::widgets::caption("Refreshing…", colors).into_any_element());
         }
         if let Some(closed) = &issue.closed_at {
             meta.push(div().child(format!("Closed {}", model::time_ago(closed, now))).into_any_element());
         }
         if let Some(user) = &issue.closed_by {
-            meta.push(div().flex().items_center().gap(px(4.)).child("Closed by").child(user_chip("issue-closed-by", &user.login, colors)).into_any_element());
+            meta.push(div().flex().items_center().gap(metrics::space_sm()).child("Closed by").child(user_chip("issue-closed-by", &user.login, colors)).into_any_element());
         }
         meta.push(div().child(model::plural(issue.comments.len(), "comment")).into_any_element());
         let icon = Icon::new(IconName::CircleDot).size(IconSize::Custom(px(20.))).color(tone_color(tone, colors));
@@ -621,7 +647,7 @@ impl IssueView {
             let body = div()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .child(editor.clone())
                 .child(editor::save_row(
                     "issue-body",
@@ -697,7 +723,7 @@ impl IssueView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
+                            .gap(metrics::space_lg())
                             .child(editor.clone())
                             .child(editor::save_row(
                                 &format!("issue-comment-edit-{id}"),
@@ -820,7 +846,7 @@ impl IssueView {
                 .max_w(px(420.))
                 .flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .p(px(10.))
                 .rounded(ui::metrics::radius_lg())
                 .bg(colors.overlay)
@@ -873,15 +899,15 @@ impl Render for IssueView {
             .child(section("Description", edit, description, &colors))
             .child(section("Activity", None, self.render_activity(&page, &colors, cx), &colors));
         container
-            .child(div().flex_none().pt(px(20.)).pb(px(12.)).border_b_1().border_color(colors.divider).child(rail(self.render_summary(&page, &colors, cx))))
-            .when_some(self.error.clone(), |this, error| this.child(rail(div().py(px(6.)).text_size(typography::text_sm()).text_color(colors.destructive).child(error))))
+            .child(div().flex_none().pt(px(20.)).pb(metrics::space_lg()).border_b_1().border_color(colors.divider).child(rail(self.render_summary(&page, &colors, cx))))
+            .when_some(self.error.clone(), |this, error| this.child(rail(div().py(metrics::space()).text_size(typography::text_sm()).text_color(colors.destructive).child(error))))
             .child(
                 div()
                     .id("issue-content")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pt(px(24.))
+                    .pt(metrics::space_2xl())
                     .pb(px(32.))
                     .child(rail(div().flex().items_start().gap(px(40.)).child(main).child(self.render_sidebar(&page, &colors, cx))))
                     .scrollbar(_window, cx),

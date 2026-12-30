@@ -24,7 +24,7 @@ pub use api::{
    github_lock_issue, github_merge_pull_request, github_rerun_workflow_run,
    github_resolve_notification_workflow_run, github_submit_pr_review, github_unlock_issue,
    github_update_issue, github_update_issue_comment, github_update_issue_state,
-   github_update_pull_request,
+   github_pr_involves_user, github_update_pull_request,
 };
 #[cfg(feature = "native")]
 pub use copilot::{CopilotAllowance, CopilotQuota};

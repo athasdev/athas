@@ -291,19 +291,9 @@ impl SkillsView {
         let weak = cx.weak_entity();
         let mut entries: Vec<ui::MenuEntry> = Vec::new();
         let sources = self.sources();
-        entries.push(
-            ui::MenuItem::new("Refresh skills")
-                .icon(IconName::ArrowClockwise)
-                .on_select({
-                    let weak = weak.clone();
-                    move |_, cx| {
-                        weak.update(cx, |this, cx| this.reload(cx)).ok();
-                    }
-                })
-                .into(),
-        );
+        // No Refresh row: the skills are read again when the window comes back to the front and
+        // when the settings or extensions change.
         if !sources.is_empty() {
-            entries.push(ui::MenuEntry::Separator);
             let any = weak.clone();
             entries.push(
                 ui::MenuItem::new("Any source")

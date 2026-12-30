@@ -430,7 +430,7 @@ impl CreateView {
 
     fn render_error(&self, colors: &ThemeColors) -> Option<impl IntoElement> {
         let error = self.error.clone()?;
-        Some(div().mt(px(12.)).px(px(12.)).py(px(8.)).rounded(metrics::radius_lg()).bg(colors.destructive_soft).text_size(typography::text_sm()).text_color(colors.destructive).child(error))
+        Some(div().mt(metrics::space_lg()).px(metrics::space_lg()).py(metrics::space_md()).rounded(metrics::radius_lg()).bg(colors.destructive_soft).text_size(typography::text_sm()).text_color(colors.destructive).child(error))
     }
 
     fn render_action_form(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -440,7 +440,7 @@ impl CreateView {
                 .flex_1()
                 .min_w(px(224.))
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(div().flex_none().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(label))
                 .child(div().flex_1().min_w_0().child(select.clone()))
         };
@@ -451,13 +451,13 @@ impl CreateView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .pb(px(24.))
+                    .gap(metrics::space_md())
+                    .pb(metrics::space_2xl())
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .text_size(typography::text_sm())
                             .text_color(colors.subtle_foreground)
                             .child(Icon::new(IconName::Activity).size(IconSize::Small).color(colors.subtle_foreground))
@@ -466,7 +466,7 @@ impl CreateView {
                     .child(div().text_size(typography::text_base()).font_weight(typography::SEMIBOLD).text_color(colors.foreground).child("Run workflow"))
                     .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Choose a workflow and the branch or tag it should run against.")),
             )
-            .child(div().flex().flex_wrap().items_center().gap(px(12.)).py(px(8.)).child(field("Workflow", &self.workflow)).child(field("Ref", &self.reference)))
+            .child(div().flex().flex_wrap().items_center().gap(metrics::space_lg()).py(metrics::space_md()).child(field("Workflow", &self.workflow)).child(field("Ref", &self.reference)))
             .children(self.render_error(colors))
             .child(
                 div().mt(px(20.)).flex().justify_end().child(
@@ -490,8 +490,8 @@ impl CreateView {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.))
-                .pb(px(12.))
+                .gap(metrics::space_md())
+                .pb(metrics::space_lg())
                 .child(Icon::new(IconName::GitBranch).size(IconSize::Small).color(colors.subtle_foreground))
                 .child(caption("Head"))
                 .child(div().w(px(208.)).child(self.head.clone()))
@@ -503,9 +503,9 @@ impl CreateView {
                         .ml_auto()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .h(px(28.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .text_size(typography::text_sm())
                         .text_color(colors.subtle_foreground)
                         .child(Switch::new("create-draft", self.draft).on_change({
@@ -530,14 +530,14 @@ impl CreateView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.))
-            .pt(px(16.))
+            .gap(metrics::space_lg())
+            .pt(metrics::space_xl())
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .min_w_0()
                     .child(Button::icon("create-labels", IconName::Tag).size(ButtonSize::Small).tooltip("Edit labels").on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.open_label_picker(event, window, cx))))
                     .children(selected_labels.iter().map(|label| label_chip(&label.name, &label.color, colors)))
@@ -553,7 +553,7 @@ impl CreateView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(
                         Button::new("create-generate", if self.generating { "Generating…" } else { "Generate" })
                             .leading_icon(IconName::Sparkle)
@@ -579,13 +579,13 @@ impl CreateView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .pb(px(20.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .text_size(typography::text_sm())
                             .text_color(colors.subtle_foreground)
                             .child(Icon::new(kind.icon()).size(IconSize::Small).color(colors.subtle_foreground))
@@ -596,7 +596,7 @@ impl CreateView {
             .children(branches)
             .child(div().rounded(metrics::radius_lg()).shadow(theme.shadows.raised.clone()).child(self.body.clone()))
             .children(self.metadata_error.clone().map(|error| {
-                div().mt(px(12.)).text_size(typography::text_sm()).text_color(colors.destructive).child(format!("Labels and milestones are unavailable. {error}"))
+                div().mt(metrics::space_lg()).text_size(typography::text_sm()).text_color(colors.destructive).child(format!("Labels and milestones are unavailable. {error}"))
             }))
             .children(self.render_error(colors))
             .child(footer)
@@ -615,13 +615,13 @@ impl CreateView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap(px(12.))
-                .py(px(24.))
-                .child(div().flex().items_center().gap(px(8.)).text_size(typography::text_sm()).text_color(colors.foreground).child(Icon::new(IconName::CheckCircle).size(IconSize::Small).color(colors.success)).child(message))
+                .gap(metrics::space_lg())
+                .py(metrics::space_2xl())
+                .child(div().flex().items_center().gap(metrics::space_md()).text_size(typography::text_sm()).text_color(colors.foreground).child(Icon::new(IconName::CheckCircle).size(IconSize::Small).color(colors.success)).child(message))
                 .child(
                     div()
                         .flex()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .children(open)
                         .child(Button::new("create-another", "Create another").variant(ButtonVariant::Ghost).size(ButtonSize::Small).on_click(cx.listener(|this, _, window, cx| this.start_over(window, cx)))),
                 )
@@ -658,8 +658,8 @@ impl Render for CreateView {
             .bg(colors.background)
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
-            .child(div().flex_none().pt(px(20.)).pb(px(12.)).border_b_1().border_color(colors.divider).child(rail(summary.render(&colors))))
-            .child(div().id("github-create-content").flex_1().min_h_0().overflow_y_scroll().pt(px(24.)).pb(px(32.)).child(rail(div().max_w(px(880.)).child(body))).scrollbar(_window, cx))
+            .child(div().flex_none().pt(px(20.)).pb(metrics::space_lg()).border_b_1().border_color(colors.divider).child(rail(summary.render(&colors))))
+            .child(div().id("github-create-content").flex_1().min_h_0().overflow_y_scroll().pt(metrics::space_2xl()).pb(px(32.)).child(rail(div().max_w(px(880.)).child(body))).scrollbar(_window, cx))
             .children(self.popover.as_ref().map(|popover| popover.render()))
     }
 }

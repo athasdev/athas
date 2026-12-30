@@ -164,7 +164,11 @@ pub struct PullRequestView {
     assignee_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     label_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     confirmation: Option<Confirmation>,
+    /// The load under way was started by the view itself (`auto_refresh`): it shows no
+    /// "Refreshing…" and, while a page is on screen, keeps a failure to the log.
+    quiet: bool,
     _subscriptions: Vec<Subscription>,
+    _refresh: gpui::Task<()>,
 }
 
 impl ConfirmHost for PullRequestView {
@@ -189,10 +193,15 @@ fn page_key(root: &std::path::Path, number: i64) -> String {
     format!("{}|pr|{number}", root.display())
 }
 
-/// Blocking: details, then comments; the page still opens when comments fail.
+/// Blocking: details and comments side by side; the page still opens when comments fail.
 fn fetch_page(path: String, number: i64, token: String) -> Result<Page, String> {
-    let details = crate::gh::github_get_pr_details(path.clone(), number, Some(token.clone()))?;
-    let (comments, comments_error) = match crate::gh::github_get_pr_comments(path, number, Some(token)) {
+    let (details, comments) = std::thread::scope(|scope| {
+        let comments = scope.spawn(|| crate::gh::github_get_pr_comments(path.clone(), number, Some(token.clone())));
+        let details = crate::gh::github_get_pr_details(path.clone(), number, Some(token.clone()));
+        (details, comments.join().unwrap_or_else(|_| Err("Loading the comments failed.".to_string())))
+    });
+    let details = details?;
+    let (comments, comments_error) = match comments {
         Ok(comments) => (Some(comments), None),
         Err(error) => (None, Some(error)),
     };
@@ -269,7 +278,9 @@ impl PullRequestView {
             assignee_bounds: Rc::default(),
             label_bounds: Rc::default(),
             confirmation: None,
+            quiet: false,
             _subscriptions: subscriptions,
+            _refresh: store::every(cx, store::PAGE_REFRESH, Self::auto_refresh),
         };
         view.load(cx);
         view.load_metadata(cx);
@@ -633,6 +644,7 @@ impl PullRequestView {
         let (path, number) = (self.path(), self.number);
         store::fetch(cx, move |token| fetch_page(path, number, token), |this, result, cx| {
             this.loading = false;
+            let quiet = std::mem::take(&mut this.quiet);
             if std::mem::take(&mut this.reload_queued) {
                 this.load(cx);
                 return;
@@ -649,6 +661,7 @@ impl PullRequestView {
                         this.load_changes(cx);
                     }
                 }
+                Err(error) if quiet && this.page.is_some() => log::warn!("Pull request #{} was not refreshed: {error}", this.number),
                 Err(error) => this.error = Some(error.into()),
             }
             cx.notify();
@@ -699,7 +712,24 @@ impl PullRequestView {
         );
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Keeps the page current without a Refresh button: reads it again unless the reader is in
+    /// the middle of something a new page would disturb (an edit, an open menu, a change on its
+    /// way to GitHub).
+    fn auto_refresh(&mut self, cx: &mut Context<Self>) {
+        let busy = self.loading
+            || self.busy.is_some()
+            || self.mutation.is_some()
+            || self.open_menu.is_some()
+            || self.popover.is_some()
+            || self.inline_action.is_some()
+            || self.confirmation.is_some()
+            || self.title_input.is_some()
+            || self.body_editor.is_some()
+            || self.comment_editor.is_some();
+        if busy {
+            return;
+        }
+        self.quiet = true;
         self.load(cx);
         if self.tab == Tab::Changes || self.changes.is_some() || self.diff.is_some() {
             self.load_changes(cx);
@@ -745,7 +775,6 @@ impl PullRequestView {
             menus::item("Approve", cx, |this, window, cx| this.open_inline_action(ActionKind::Approve, window, cx)).icon(IconName::CheckCircle).disabled(closed || busy).into(),
             menus::item("Request changes", cx, |this, window, cx| this.open_inline_action(ActionKind::RequestChanges, window, cx)).icon(IconName::Xcircle).disabled(closed || busy).into(),
             menus::item("Close pull request", cx, |this, window, cx| this.close_pull_request(window, cx)).icon(IconName::X).disabled(closed || busy).into(),
-            menus::item(if self.loading { "Refreshing…" } else { "Refresh" }, cx, |this, _, cx| this.refresh(cx)).icon(IconName::ArrowClockwise).disabled(self.loading).into(),
             MenuEntry::Separator,
             menus::link("Open on GitHub", details.url.clone()).icon(IconName::OpenExternal).into(),
             menus::copy_named("Copy link", "PR link", details.url.clone()).icon(IconName::Link).into(),
@@ -809,7 +838,7 @@ impl PullRequestView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .min_w_0()
                 .child(meta_chip("pr-head", Some(IconName::GitBranch), pr.head_ref.clone(), branch_url(&pr.head_ref), true, colors))
                 .child(Icon::new(IconName::ArrowRight).size(IconSize::XSmall).color(colors.subtle_foreground))
@@ -819,7 +848,7 @@ impl PullRequestView {
             div().child(format!("Updated {}", model::time_ago(&pr.updated_at, now))).into_any_element(),
         ];
         let mut badges = vec![badge(status.label(), status.tone(), colors).into_any_element()];
-        if self.loading {
+        if self.loading && !self.quiet {
             badges.push(widgets::caption("Refreshing…", colors).into_any_element());
         }
         Summary { icon: icon.into_any_element(), title: self.render_title(&pr.title, colors, cx), badges, description: None, meta, actions, aside: None }.render(colors).into_any_element()
@@ -863,8 +892,8 @@ impl PullRequestView {
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .py(px(4.))
+            .gap(metrics::space())
+            .py(metrics::space_sm())
             .child(tabs)
             // The commits are a menu, not a tab: it opens a list to search rather than putting
             // a fourth view under the row.
@@ -930,7 +959,7 @@ impl PullRequestView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .pt(px(24.))
+            .pt(metrics::space_2xl())
             .pb(px(32.))
             .child(rail(content))
             .scrollbar(window, cx)
@@ -942,7 +971,7 @@ impl PullRequestView {
             let body = div()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .child(editor.clone())
                 .child(editor::save_row(
                     "pr-body",
@@ -983,7 +1012,7 @@ impl PullRequestView {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .children(MergeMethod::ALL.map(|method| {
                     Button::new(SharedString::from(format!("pr-merge-{}", method.api_value())), method.label())
                         .variant(ButtonVariant::Ghost)
@@ -1008,8 +1037,8 @@ impl PullRequestView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
-                        .p(px(12.))
+                        .gap(metrics::space_lg())
+                        .p(metrics::space_lg())
                         .rounded(metrics::radius_lg())
                         .border_1()
                         .border_color(colors.divider)
@@ -1066,9 +1095,9 @@ impl PullRequestView {
                                 .flex_1()
                                 .min_w_0()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .mx(px(-6.))
-                                .px(px(6.))
+                                .px(metrics::space())
                                 .rounded(metrics::radius_md())
                                 .hover(move |style| style.bg(accent))
                                 .child(strong(&commit.author))
@@ -1123,7 +1152,7 @@ impl PullRequestView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
+                            .gap(metrics::space_lg())
                             .child(editor.clone())
                             .child(editor::save_row(
                                 &format!("pr-comment-edit-{id}"),
@@ -1170,7 +1199,7 @@ impl PullRequestView {
         if page.comments.is_none() && page.comments_error.is_none() {
             items.push(event_row(Icon::new(IconName::Clock).size(IconSize::Small).color(colors.subtle_foreground), vec![plain("Loading activity".into())], colors).into_any_element());
         }
-        let mut activity = div().flex().flex_col().gap(px(16.)).child(timeline(items, colors));
+        let mut activity = div().flex().flex_col().gap(metrics::space_xl()).child(timeline(items, colors));
         if let Some(error) = &page.comments_error {
             activity = activity.child(div().text_size(typography::text_sm()).text_color(colors.destructive).child(error.clone()));
         }
@@ -1200,7 +1229,7 @@ impl PullRequestView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .children(reviewers.iter().enumerate().map(|(index, reviewer)| {
                     let (icon, color) = match reviewer.state {
                         ReviewerState::Requested => (IconName::Clock, colors.subtle_foreground),
@@ -1213,7 +1242,7 @@ impl PullRequestView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .text_color(colors.foreground)
                         .child(user_chip(SharedString::from(format!("pr-reviewer-{index}")), &reviewer.login, colors))
                         .child(
@@ -1270,13 +1299,13 @@ impl PullRequestView {
             sidebar = sidebar.child(section(
                 "Linked issues",
                 None,
-                div().flex().flex_wrap().gap(px(8.)).children(pr.linked_issues.iter().map(|issue| {
+                div().flex().flex_wrap().gap(metrics::space_md()).children(pr.linked_issues.iter().map(|issue| {
                     let url = issue.url.clone();
                     div()
                         .id(SharedString::from(format!("pr-linked-{}", issue.number)))
                         .flex()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .text_color(primary)
                         .child(Icon::new(IconName::CircleDot).size(IconSize::XSmall).color(colors.subtle_foreground))
                         .child(format!("#{}", issue.number))
@@ -1303,8 +1332,8 @@ impl PullRequestView {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .child(div().mb(px(4.)).text_color(tone_color(tone, colors)).child(summary))
+            .gap(metrics::space_xs())
+            .child(div().mb(metrics::space_sm()).text_color(tone_color(tone, colors)).child(summary))
             .children(sorted.into_iter().take(limit).enumerate().map(|(index, check)| {
                 let state = model::check_state(check);
                 let url = check.details_url.clone();
@@ -1314,10 +1343,10 @@ impl PullRequestView {
                     .id(SharedString::from(format!("pr-check-{collapse}-{index}")))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .h(px(28.))
                     .mx(px(-6.))
-                    .px(px(6.))
+                    .px(metrics::space())
                     .rounded(metrics::radius_md())
                     .text_color(colors.muted_foreground)
                     .hover(move |style| style.bg(accent).text_color(hover))
@@ -1332,7 +1361,7 @@ impl PullRequestView {
             }))
             .when(collapse && (hidden > 0 || self.show_all_checks), |this| {
                 this.child(
-                    div().mt(px(4.)).child(
+                    div().mt(metrics::space_sm()).child(
                         Button::new("pr-checks-more", if self.show_all_checks { "Show fewer".to_string() } else { format!("Show {hidden} more") })
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Small)
@@ -1352,7 +1381,7 @@ impl PullRequestView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .pt(px(24.))
+            .pt(metrics::space_2xl())
             .pb(px(32.))
             .child(rail(div().text_size(typography::text_sm()).child(self.render_checks_list(page, false, colors, cx))))
             .scrollbar(window, cx)
@@ -1398,7 +1427,7 @@ impl PullRequestView {
                 .max_w(px(420.))
                 .flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .p(px(10.))
                 .rounded(metrics::radius_lg())
                 .bg(colors.overlay)
@@ -1438,13 +1467,13 @@ pub(crate) fn comment_item(
         .group(group.clone())
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .min_w_0()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .child(timeline_marker(marker, colors))
                 .child(
                     div()
@@ -1452,7 +1481,7 @@ pub(crate) fn comment_item(
                         .flex_1()
                         .flex_wrap()
                         .items_center()
-                        .gap_x(px(6.))
+                        .gap_x(metrics::space())
                         .min_w_0()
                         .text_size(typography::text_sm())
                         .text_color(colors.subtle_foreground)
@@ -1507,9 +1536,9 @@ impl Render for PullRequestView {
             Tab::Checks => self.render_checks_tab(&page, &colors, window, cx),
         };
         container
-            .child(div().flex_none().pt(px(20.)).pb(px(8.)).child(rail(self.render_summary(&page, &colors, cx))))
+            .child(div().flex_none().pt(px(20.)).pb(metrics::space_md()).child(rail(self.render_summary(&page, &colors, cx))))
             .when_some(self.error.clone(), |this, error| {
-                this.child(rail(div().pb(px(6.)).text_size(typography::text_sm()).text_color(colors.destructive).child(error)))
+                this.child(rail(div().pb(metrics::space()).text_size(typography::text_sm()).text_color(colors.destructive).child(error)))
             })
             .child(div().flex_none().border_b_1().border_color(colors.divider).child(rail(self.render_tabs(&page, &colors, cx))))
             .child(div().flex().flex_col().flex_1().min_h_0().child(content))
@@ -1526,7 +1555,7 @@ pub(crate) fn editable_title(id: &'static str, title: &str, colors: &ThemeColors
     div()
         .id(id)
         .min_w_0()
-        .px(px(4.))
+        .px(metrics::space_sm())
         .ml(px(-4.))
         .rounded(metrics::radius_md())
         .truncate()
@@ -1541,8 +1570,8 @@ pub(crate) fn metadata_error(id: &'static str, error: SharedString, colors: &The
         .id(id)
         .flex()
         .flex_col()
-        .gap(px(4.))
-        .p(px(8.))
+        .gap(metrics::space_sm())
+        .p(metrics::space_md())
         .rounded(metrics::radius_md())
         .bg(colors.destructive_soft)
         .text_size(typography::text_sm())
