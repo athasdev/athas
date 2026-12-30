@@ -6,6 +6,11 @@
 //!
 //! So whichever edge is hiding something fades into the surface behind it. Flat when everything
 //! fits -- the fade is the sign that there is more, and it is the same sign everywhere.
+//!
+//! Glass is the one surface a fade cannot be painted on: the plane is a see-through tint, and a
+//! band of the same tint laid over it doubles it into a darker stripe that stops in a hard edge.
+//! There a clipped edge says so with a hairline in the divider colour instead, as the system's
+//! own scroll edges do, and a sideways strip fades its items (`side_fade_opacity`).
 
 use gpui::{Div, Hsla, IntoElement, ParentElement, ScrollHandle, Styled, div, linear_color_stop, linear_gradient, prelude::*};
 
@@ -28,37 +33,43 @@ const SLACK: f32 = 1.;
 /// The wrapper does the positioning, so the element passed in keeps its own `overflow_y_scroll`,
 /// its scroll handle and its scrollbar. The fades take no pointer events: they are unidentified
 /// divs, which GPUI does not hit-test.
-pub fn faded_scroll(content: impl IntoElement, handle: &ScrollHandle, plane: Hsla) -> Div {
+pub fn faded_scroll(content: impl IntoElement, handle: &ScrollHandle, plane: Hsla, cx: &gpui::App) -> Div {
     // `offset().y` is 0 at the top and goes negative as the content rises; `max_offset().y` is
     // how far it can go. Both are 0 before the first layout, which reads as "nothing hidden" --
     // the right answer for a frame that has not measured anything yet.
-    faded_vertical(content, -handle.offset().y, handle.max_offset().y, plane)
+    faded_vertical(content, -handle.offset().y, handle.max_offset().y, plane, cx)
 }
 
 /// The same for a `list`, which only knows the rows it has measured.
-pub fn faded_list_scroll(content: impl IntoElement, state: &gpui::ListState, plane: Hsla) -> Div {
-    faded_vertical(content, -state.scroll_px_offset_for_scrollbar().y, state.max_offset_for_scrollbar().y, plane)
+pub fn faded_list_scroll(content: impl IntoElement, state: &gpui::ListState, plane: Hsla, cx: &gpui::App) -> Div {
+    faded_vertical(content, -state.scroll_px_offset_for_scrollbar().y, state.max_offset_for_scrollbar().y, plane, cx)
 }
 
-fn faded_vertical(content: impl IntoElement, scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla) -> Div {
+fn faded_vertical(content: impl IntoElement, scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla, cx: &gpui::App) -> Div {
     // No `flex_1` and no height of its own: the wrapper takes whatever shape the caller gives
     // it, so a panel that fills and a popup that grows to a maximum both keep theirs.
-    div().relative().flex().flex_col().min_h_0().min_w_0().child(content).children(edge_fades(scrolled, furthest, plane))
+    div().relative().flex().flex_col().min_h_0().min_w_0().child(content).children(edge_fades(scrolled, furthest, plane, cx))
 }
 
 /// The fades themselves, for a `relative` parent that already holds the scrolling element -- an
 /// element that builds its own wrapper (`ScrollArea`) adds these rather than wrapping again.
 /// Empty while everything fits, so the fade stays the sign that there is more.
-pub fn edge_fades(scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla) -> Vec<Div> {
-    let clear = Hsla { a: 0., ..plane };
+pub fn edge_fades(scrolled: gpui::Pixels, furthest: gpui::Pixels, plane: Hsla, cx: &gpui::App) -> Vec<Div> {
+    let line = edge_line(plane, cx);
     let mut fades = Vec::new();
     if scrolled > px(SLACK) {
-        fades.push(fade(plane, clear, true));
+        fades.push(fade(plane, line, true));
     }
     if scrolled < furthest - px(SLACK) {
-        fades.push(fade(plane, clear, false));
+        fades.push(fade(plane, line, false));
     }
     fades
+}
+
+/// The hairline a clipped edge draws over a see-through plane in place of a fade; `None` where
+/// the plane is opaque and the fade can be painted.
+pub(crate) fn edge_line(plane: Hsla, cx: &gpui::App) -> Option<Hsla> {
+    see_through(plane).then(|| theme::ActiveTheme::theme(cx).colors.divider)
 }
 
 /// Where the fades go for a painted area, and which way each one points: the box of what is on
@@ -138,6 +149,8 @@ pub fn faded_scroll_x(content: impl IntoElement, handle: &ScrollHandle, plane: H
     let before = scrolled > px(SLACK);
     let after = scrolled < furthest - px(SLACK);
     let clear = Hsla { a: 0., ..plane };
+    // Over glass the strip fades its items instead: see `side_fade_opacity`.
+    let painted = !see_through(plane);
     div()
         .relative()
         .flex()
@@ -145,12 +158,59 @@ pub fn faded_scroll_x(content: impl IntoElement, handle: &ScrollHandle, plane: H
         .min_w_0()
         .overflow_hidden()
         .child(content)
-        .when(before, |this| this.child(side_fade(plane, clear, true)))
-        .when(after, |this| this.child(side_fade(plane, clear, false)))
+        .when(painted && before, |this| this.child(side_fade(plane, clear, true)))
+        .when(painted && after, |this| this.child(side_fade(plane, clear, false)))
 }
 
-/// Solid against the edge it sits on, clear by the time it is `DEPTH` in.
-fn fade(plane: Hsla, clear: Hsla, top: bool) -> Div {
+/// Whether `plane` lets the desktop through (the chrome with glass on). A fade cannot be painted
+/// over it: a band of the plane's tint laid on the same tint doubles it, a darker stripe that
+/// stops in a hard edge where the band does.
+pub fn see_through(plane: Hsla) -> bool {
+    plane.a < 1.
+}
+
+/// How opaque the strip's item `index` is drawn over a see-through plane, where
+/// [`faded_scroll_x`] paints no fade: the item cut off at a clipped edge goes faint, the further
+/// past the edge the fainter, so the strip still says there is more. 1 for an item clear of both
+/// edges, and for every item while everything fits. Read from the strip's last layout.
+pub fn side_fade_opacity(handle: &ScrollHandle, index: usize) -> f32 {
+    let Some(item) = handle.bounds_for_item(index) else { return 1. };
+    let viewport = handle.bounds();
+    let scrolled = -handle.offset().x;
+    let furthest = handle.max_offset().x;
+    // The item's place in the visible box: layout bounds do not carry the scroll offset.
+    let left = item.left() - viewport.left() - scrolled;
+    let right = left + item.size.width;
+    let depth = px(SIDE_DEPTH);
+    let mut past = gpui::Pixels::ZERO;
+    if scrolled > px(SLACK) {
+        past = past.max(depth - left);
+    }
+    if scrolled < furthest - px(SLACK) {
+        past = past.max(right - (viewport.size.width - depth));
+    }
+    if past <= gpui::Pixels::ZERO {
+        return 1.;
+    }
+    let share = (past / (item.size.width + depth)).clamp(0., 1.);
+    1. - share * 0.8
+}
+
+/// Solid against the edge it sits on, clear by the time it is `DEPTH` in; over glass, the
+/// hairline along the edge instead.
+fn fade(plane: Hsla, line: Option<Hsla>, top: bool) -> Div {
+    if let Some(line) = line {
+        // Clear of a rounded panel's bottom corners, which the line would otherwise cut across.
+        let inset = if top { px(0.) } else { crate::metrics::island_radius() };
+        return div()
+            .absolute()
+            .left(inset)
+            .right(inset)
+            .h(gpui::px(1.))
+            .map(|this| if top { this.top_0() } else { this.bottom_0() })
+            .bg(line);
+    }
+    let clear = Hsla { a: 0., ..plane };
     let angle = if top { 180. } else { 0. };
     div()
         .absolute()
@@ -174,7 +234,7 @@ fn side_fade(plane: Hsla, clear: Hsla, left: bool) -> Div {
 }
 
 /// The same for a `uniform_list`, which keeps its scroll state one layer in.
-pub fn faded_uniform_scroll(content: impl IntoElement, handle: &gpui::UniformListScrollHandle, plane: Hsla) -> Div {
+pub fn faded_uniform_scroll(content: impl IntoElement, handle: &gpui::UniformListScrollHandle, plane: Hsla, cx: &gpui::App) -> Div {
     let base = handle.0.borrow().base_handle.clone();
-    faded_scroll(content, &base, plane)
+    faded_scroll(content, &base, plane, cx)
 }

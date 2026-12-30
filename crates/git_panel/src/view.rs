@@ -322,7 +322,7 @@ impl GitPanel {
             .pb(metrics::space_md())
             .gap(metrics::space_xs())
             .children(rows);
-        ui::faded_scroll(list, &self.history_scroll, ui::plane_color(ui::Plane::Page, cx)).flex_1().into_any_element()
+        ui::faded_scroll(list, &self.history_scroll, ui::plane_color(ui::Plane::Page, cx), cx).flex_1().into_any_element()
     }
 
     /// The Changes buttons: the filter behind its button, then Compare.

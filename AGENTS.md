@@ -135,6 +135,12 @@ colour behind it: `Plane::Content` (the default) for the editor and document are
 `Plane::Page` for the sidebar and the panels on the chrome, `Plane::Overlay` for menus,
 popovers, dialogs and the command surface. The wrong plane shows as a grey band at the edge.
 
+With glass on, `Plane::Page` is a see-through tint, and a fade of it laid over the same tint
+doubles into a dark stripe with a hard edge. So over a see-through plane a vertical edge draws a
+hairline in the divider colour instead, and `faded_scroll_x` paints nothing: the strip fades its
+items with `ui::side_fade_opacity` (see the centre's tabs). The helpers decide this themselves;
+do not paint a gradient of `colors.window` or `colors.surface` by hand.
+
 `ui::faded_scroll`, `faded_list_scroll` and `faded_uniform_scroll` wrap an element that already
 has its bar elsewhere; `faded_scroll_x` is the sideways one, for a strip of tabs. Reading the
 offset needs a `ScrollHandle`, so a surface with nowhere to keep one keeps it on its view (see

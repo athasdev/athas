@@ -167,6 +167,7 @@ impl Render for SessionView {
                             .size_full(),
                         &self.list,
                         ui::plane_color(ui::Plane::Content, cx),
+                        cx,
                     )
                     .flex_1()
                     .min_h_0()

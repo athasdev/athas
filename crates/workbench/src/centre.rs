@@ -330,6 +330,10 @@ impl Workbench {
             }
             handle.clone()
         };
+        let strip_plane = if in_title { ui::Plane::Page } else { ui::Plane::Content };
+        // Over glass no fade can be painted at the strip's ends, so a tab cut off there goes
+        // faint instead. Never the one in front: its foot covers the card's line.
+        let fade_tabs = ui::see_through(ui::plane_color(strip_plane, cx));
         let owner = cx.entity_id();
         let pin_count = tabs.pinned;
         let drop_marker = cx.theme().colors.primary;
@@ -462,6 +466,7 @@ impl Workbench {
                     .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedSession>, _, cx| {
                         this.hover_tab(group_id, index, event.bounds.contains(&event.event.position), cx);
                     }))
+                    .when(fade_tabs && !active, |this| this.opacity(ui::side_fade_opacity(&scroll, index)))
                     .child(tab)
                     .children([false, true].map(|after| {
                         let before = index + usize::from(after);

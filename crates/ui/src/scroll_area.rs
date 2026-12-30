@@ -358,7 +358,17 @@ impl Element for FadeEdges {
             return;
         }
         let Some(plane) = self.plane.color(cx) else { return };
+        let line = crate::scroll_fade::edge_line(plane, cx);
         for (bounds, angle) in crate::scroll_fade::edge_bounds(viewport, self.source.offset(), self.source.max()) {
+            // Over glass, the hairline along the clipped edge: see `scroll_fade`.
+            if let Some(line) = line {
+                let top = angle != 0.;
+                let inset = if top { px(0.) } else { crate::metrics::island_radius() };
+                let y = if top { bounds.top() } else { bounds.bottom() - gpui::px(1.) };
+                let hairline = Bounds::new(gpui::point(bounds.left() + inset, y), gpui::size(bounds.size.width - inset * 2., gpui::px(1.)));
+                window.paint_quad(fill(hairline, line));
+                continue;
+            }
             // Content masks are square, so a square fade would paint over the arc of a rounded
             // panel's bottom border. Round it as the div fade in `scroll_fade` does.
             let radius = if angle == 0. { crate::metrics::island_radius() } else { px(0.) };
@@ -716,7 +726,7 @@ impl RenderOnce for ScrollArea {
             )
             // Whichever edge hides a row fades into the plane behind it, as every other
             // scrolling surface does; the wrapper here is already `relative`.
-            .children(self.plane.color(cx).map(|plane| crate::edge_fades(-handle.offset().y, handle.max_offset().y, plane)).unwrap_or_default())
+            .children(self.plane.color(cx).map(|plane| crate::edge_fades(-handle.offset().y, handle.max_offset().y, plane, cx)).unwrap_or_default())
             .child(Scrollbar::new("scrollbar", &handle).inside())
     }
 }

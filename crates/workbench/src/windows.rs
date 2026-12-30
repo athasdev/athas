@@ -444,6 +444,9 @@ impl Workbench {
         let inset = if window.is_fullscreen() { metrics::workbench_gap() + metrics::chrome_padding_inline() } else { metrics::traffic_lights_inset() };
         let muted = cx.theme().colors.subtle_foreground;
         let keep_press = || crate::over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
+        // Over glass the strip's ends cannot be faded, so a tab cut off there goes faint instead.
+        let fade_tabs = ui::see_through(ui::plane_color(ui::Plane::Page, cx));
+        let scroll = self.window_tab_scroll.clone();
         let items: Vec<gpui::AnyElement> = tabs
             .into_iter()
             .enumerate()
@@ -484,7 +487,9 @@ impl Workbench {
                 // slight move between down and up does not swallow the click. The wrapper takes
                 // the stretched tab's place in the strip.
                 let target = cx.theme().colors.primary_soft;
+                let faint = fade_tabs && !tab.active;
                 keep_press().flex_1().min_w_0().rounded(metrics::radius_md())
+                    .when(faint, |row| row.opacity(ui::side_fade_opacity(&scroll, index)))
                     .when(!tab.active, |row| row
                         .drag_over::<agent_ui::DraggedTab>(move |style, _, _, _| style.bg(target))
                         .drag_over::<crate::session_folders::DraggedSession>(move |style, _, _, _| style.bg(target))
