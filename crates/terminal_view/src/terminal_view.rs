@@ -17,6 +17,7 @@ mod shell;
 mod terminal;
 mod view;
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::{
     cell::RefCell,
@@ -2016,7 +2017,7 @@ impl Render for TerminalPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(cx.theme().colors.background);
+            .card_fill(cx);
         self.register_actions(root, cx)
             .when(!self.buffer, |this| this.child(pane_header(cx).child(self.render_tabs(self.tabs_focus.is_focused(window), cx)).child(self.render_actions(cx))))
             .child(body)

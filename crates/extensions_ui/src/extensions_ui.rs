@@ -15,6 +15,7 @@ mod tool_watch;
 pub mod ui_extensions;
 mod widgets;
 
+use ui::CardFill as _;
 use extensions::sandboxes::{Account, SandboxInventory};
 use extensions::{CatalogEntry, CatalogSource, ExtensionKind, ExtensionStatus, Extensions};
 use ui::scale::px;
@@ -1377,7 +1378,7 @@ impl Render for ExtensionsView {
             // default `flex-shrink`) is squeezed into the page instead of scrolling it.
             // On its own it is a centre tab beside the editors, so it stands on the same ground
             // they do. `surface` is the chrome's colour and left a seam down the tab strip.
-            .when(!self.embedded(), |this| this.min_h_0().size_full().bg(colors.background))
+            .when(!self.embedded(), |this| this.min_h_0().size_full().card_fill(cx))
             .when(self.embedded(), |this| this.w_full().flex_none())
             .text_color(colors.foreground)
             .font_family(typography::ui_font())

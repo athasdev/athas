@@ -12,6 +12,7 @@
 mod model;
 mod saved;
 
+use ui::CardFill as _;
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
 use ui::scale::px;
@@ -520,7 +521,7 @@ impl<V: 'static> Multibuffer<V> {
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
-            .bg(colors.background)
+            .card_fill(cx)
             .children(header)
             .child(
                 div()

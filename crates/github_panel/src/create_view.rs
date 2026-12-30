@@ -1,5 +1,6 @@
 //! New pull request, new issue and Run workflow in the centre (`github-create-view.tsx`).
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{path::PathBuf, sync::Arc};
 
@@ -655,7 +656,7 @@ impl Render for CreateView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .child(div().flex_none().pt(px(20.)).pb(metrics::space_lg()).border_b_1().border_color(colors.divider).child(rail(summary.render(&colors))))

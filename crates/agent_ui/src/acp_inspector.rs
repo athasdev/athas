@@ -3,6 +3,7 @@
 //!
 //! Ported from Athas's `features/ai/acp-inspector`.
 
+use ui::CardFill as _;
 use std::{collections::HashSet, time::Duration};
 
 use ui::WithScrollbar as _;
@@ -448,7 +449,7 @@ impl Render for AcpInspectorView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)

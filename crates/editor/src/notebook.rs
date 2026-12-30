@@ -7,6 +7,7 @@ mod model;
 mod script_cells;
 mod script_lenses;
 
+use ui::CardFill as _;
 use ui::WithScrollbar;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -329,7 +330,7 @@ impl Editor {
             .flex_1()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .text_color(colors.foreground)
             .font_family(typography::ui_font())
             .text_size(px(settings::get(cx).font_size as f32))

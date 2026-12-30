@@ -1,6 +1,7 @@
 //! A step's own change in a tab of its own (`openAcpDiffOutput`): the diffs one tool call
 //! recorded, not the files against HEAD, which would mix in every other edit.
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{collections::HashMap, path::PathBuf};
 
@@ -236,7 +237,7 @@ impl Render for ToolDiffView {
             // Sideways too: a diff is lines that run past the pane, not paragraphs that wrap.
             .overflow_scroll()
             .scrollbar(window, cx)
-            .bg(colors.background)
+            .card_fill(cx)
             .flex()
             .flex_col()
             .when(self.changes.is_empty(), |this| {

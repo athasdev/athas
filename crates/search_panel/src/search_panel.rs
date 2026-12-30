@@ -9,6 +9,7 @@ mod remote;
 mod replace;
 mod sessions;
 pub use sessions::SearchSession;
+use ui::CardFill as _;
 use sessions::Scope;
 
 use std::{
@@ -1187,7 +1188,7 @@ impl Render for SearchView {
             // the view growing past the tab and the navigator covering the results' right edge.
             .min_w_0()
             .overflow_hidden()
-            .bg(colors.background)
+            .card_fill(cx)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_toolbar(cx))
             .children(ui::disclosure("search-filters", self.details_visible && self.scope != Scope::Sessions, self.render_details(cx).into_any_element(), window, cx))

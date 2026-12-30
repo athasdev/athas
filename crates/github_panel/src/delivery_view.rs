@@ -1,6 +1,7 @@
 //! A release or a deployment in the centre (`github-delivery-viewer.tsx`): a release's notes,
 //! assets and editor; a deployment's status history.
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -922,7 +923,7 @@ impl Render for DeliveryView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let noun = if self.kind == DeliveryKind::Release { "release" } else { "deployment" };

@@ -75,7 +75,7 @@ pub use menu::{CloseSubmenu, Menu, MenuAction, MenuEntry, MenuItem, MenuMeter, M
 pub use message::{Attachment, AttachmentState, Message, ResourceSection, ResourceSummary, message_action};
 pub use number_input::{NumberInput, NumberInputEvent};
 pub use occlusion::occluder;
-pub use pane::{PaneTitle, PanelHeader, framed_pane, island, overlay_surface, pane_actions, pane_header, shell};
+pub use pane::{CardFill, PaneTitle, PanelHeader, framed_pane, glass_light, island, overlay_surface, pane_actions, pane_header, shell};
 pub use popover::{Popover, PopoverHeader, anchored_overlay};
 pub use progress::{Progress, ProgressCircle, ProgressTone, ToggleGroup, ToggleOption};
 pub use questionnaire::{Questionnaire, QuestionnaireChoice, QuestionnaireEvent, QuestionnaireQuestion};

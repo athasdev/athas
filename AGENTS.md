@@ -202,6 +202,9 @@ and copying the gallery is how a surface ends up looking like the rest of the ap
   field, a badge, a document tab.
 - A hand-rolled version of something `ui` has is a bug even when it looks right: it will not
   follow the next theme, token or shape change.
+- A view that fills a workbench card (a tab's page, a session, a tool) fills itself with
+  `.card_fill(cx)` (`ui::CardFill`), never `.bg(colors.background)`. GPUI clips children to a
+  square, so a square fill shows past the card's rounded corner, an opaque corner over glass.
 
 ## GPUI re-entrancy (this crashed the app several times)
 

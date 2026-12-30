@@ -64,6 +64,21 @@ pub fn shell(cx: &App, border_width: gpui::Pixels) -> Div {
         .bg(theme.colors.background)
 }
 
+/// The fill of a view that can stand in a workbench card (a tab's page, a session, a tool): the
+/// content colour, rounded as the card's inside is.
+///
+/// GPUI clips a child to a square, never to its parent's rounded corner, so a square fill that
+/// reaches the card's corner shows past its curve -- over glass as an opaque corner where the
+/// desktop should come through. Rounded like the card, the fill meets the curve; anywhere else in
+/// the card the rounding lies over the same colour and does not show.
+pub trait CardFill: Styled + Sized {
+    fn card_fill(self, cx: &App) -> Self {
+        self.bg(cx.theme().colors.background).rounded(metrics::island_radius())
+    }
+}
+
+impl<E: Styled> CardFill for E {}
+
 /// A pane inside [`shell`]: the shell draws the surface, so the pane only lays its content out.
 pub fn framed_pane() -> Div {
     div().flex().flex_col().min_h_0().min_w_0().overflow_hidden().rounded_b(metrics::island_radius())

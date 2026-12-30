@@ -3,6 +3,7 @@
 //!
 //! Drawn after Athas's `features/ai/components/{chat,messages,input}` and `src/ui/{bubble,marker}`.
 
+use ui::CardFill as _;
 use std::{path::PathBuf, rc::Rc};
 
 use ui::scale::px;
@@ -254,7 +255,7 @@ impl Render for SessionView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)

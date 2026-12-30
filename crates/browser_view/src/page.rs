@@ -3,6 +3,7 @@
 //! Ported from Athas's `features/browser/components/browser-page.tsx` and the page side of
 //! `browser-tab-manager.ts`.
 
+use ui::CardFill as _;
 use browser::BrowserEvent;
 use futures::{StreamExt, channel::mpsc};
 use ui::scale::px;
@@ -715,7 +716,7 @@ impl Render for BrowserPage {
             .flex()
             .flex_col()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .child(
                 pane_header(cx)
                     .child(div().flex().flex_none().items_center().gap(metrics::chrome_gap_tight()).child(back).child(forward).child(reload))

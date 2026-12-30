@@ -2,6 +2,7 @@
 //! stash, two refs compared), unified or side by side, with hunk actions on working and staged
 //! diffs. After Athas's `git-diff-viewer`, `git-diff-header` and `git-diff-hunk-header`.
 
+use ui::CardFill as _;
 use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use ui::scale::px;
@@ -1750,7 +1751,7 @@ impl Render for DiffView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let error = self.error.clone().map(|error| {

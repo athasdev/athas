@@ -8,6 +8,7 @@
 //! It is its own view, so the workbench can open it in a tab beside the editor; the editor also
 //! shows it in place of the text, or next to it, as the preview mode asks.
 
+use ui::CardFill as _;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -1584,7 +1585,7 @@ impl Render for MarkdownPreview {
                     .id("markdown-preview")
                     .size_full()
                     .overflow_y_scroll()
-                    .bg(colors.background)
+                    .card_fill(cx)
                     .text_color(colors.foreground)
                     .font_family(typography::ui_font())
                     .text_size(px(14.))

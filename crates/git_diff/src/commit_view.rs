@@ -1,6 +1,7 @@
 //! A commit's details: message, author, dates, parents and the files it changed. Clicking a file
 //! opens its diff at the commit; a parent opens that commit.
 
+use ui::CardFill as _;
 use std::path::PathBuf;
 
 use ui::scale::px;
@@ -206,7 +207,7 @@ impl Render for CommitView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let details = match &self.state {

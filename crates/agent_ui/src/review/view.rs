@@ -4,6 +4,7 @@
 //!
 //! Drawn after Athas's `components/chat/agent-edits-review.tsx`.
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{
     collections::HashSet,
@@ -425,7 +426,7 @@ impl Render for ReviewView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)

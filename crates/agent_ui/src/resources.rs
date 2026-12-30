@@ -1,3 +1,4 @@
+use ui::CardFill as _;
 use gpui::Focusable;
 use gpui::{AnyElement, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*};
 use serde::{Deserialize, Serialize};
@@ -251,7 +252,7 @@ impl Layout<'_> {
             .on_action(move |_: &FocusResourceSearch, w, cx| w.focus(&search, cx))
             .size_full()
             .flex()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)

@@ -1,6 +1,7 @@
 //! Drawing the view, after `debugger-view.tsx`: a segmented bar (Call Stack, Variables, Watch,
 //! Console, Breakpoints with counts) over a configuration column and the selected panel.
 
+use ui::CardFill as _;
 use std::path::Path;
 
 use dap::{Breakpoint, BreakpointField, DebugSession, OutputCategory, SessionStatus};
@@ -895,7 +896,7 @@ impl Render for DebuggerView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .text_color(colors.foreground)
             .font_family(typography::ui_font())
             .child(bar)

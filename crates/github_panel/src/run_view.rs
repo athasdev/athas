@@ -1,6 +1,7 @@
 //! A workflow run in the centre (`github-action-viewer.tsx`): its summary and job progress, the
 //! jobs and their steps, and the selected job's log.
 
+use ui::CardFill as _;
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use crate::gh::{WorkflowRunDetails, WorkflowRunJob};
@@ -1130,7 +1131,7 @@ impl Render for RunView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let Some(details) = self.details.clone() else {

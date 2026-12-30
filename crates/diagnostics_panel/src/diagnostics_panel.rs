@@ -7,6 +7,7 @@
 mod model;
 mod references;
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::{
     collections::{HashMap, HashSet},
@@ -938,7 +939,7 @@ impl Render for DiagnosticsPanel {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(cx.theme().colors.background)
+            .card_fill(cx)
             .child(header)
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))

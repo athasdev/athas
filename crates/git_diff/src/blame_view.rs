@@ -1,6 +1,7 @@
 //! A file with who last changed each line beside it. Each run of lines from one commit shows the
 //! commit once; clicking it opens the commit, clicking a line opens the file there.
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::path::{Path, PathBuf};
 
@@ -274,7 +275,7 @@ impl Render for BlameView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         match &self.state {

@@ -2,6 +2,7 @@
 //! the editable title and description, activity with the comment box, and the type, milestone,
 //! assignees and labels in the sidebar.
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -874,7 +875,7 @@ impl Render for IssueView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let Some(page) = self.page.clone() else {

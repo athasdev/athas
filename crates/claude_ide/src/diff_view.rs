@@ -4,6 +4,7 @@
 //!
 //! Ported from `claude-ide-diff-review.ts` and `components/claude-diff-review-bar.tsx`.
 
+use ui::CardFill as _;
 use std::collections::HashMap;
 
 use agent_ui::diff::{self, DiffRow, LineKind};
@@ -118,7 +119,7 @@ impl Render for ClaudeDiffView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(colors.background)
+                .card_fill(cx)
                 .text_size(typography::text_sm())
                 .text_color(colors.subtle_foreground)
                 .child("Claude Code no longer waits on this change")
@@ -155,7 +156,7 @@ impl Render for ClaudeDiffView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .child(
                 div()

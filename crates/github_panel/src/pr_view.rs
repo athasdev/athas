@@ -2,6 +2,7 @@
 //! Overview (description, activity, reviewers, checks, labels), Changes (files and their diffs)
 //! and Checks.
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -1515,7 +1516,7 @@ impl Render for PullRequestView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let Some(page) = self.page.clone() else {
