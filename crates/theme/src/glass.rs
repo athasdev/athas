@@ -61,9 +61,16 @@ const KEEP_INCREASED: f32 = 0.85;
 const DARK_RANGE: (f32, f32) = (0.5, 0.9);
 const LIGHT_RANGE: (f32, f32) = (0.55, 0.92);
 
+/// The contrast the chrome's text keeps over the adverse wallpaper whatever the theme, unless
+/// the theme's own surface gives it less: a share alone let a soft theme's labels sink to 2.5:1.
+/// The body text reads at 4.5:1; the muted ink, which the title bar's tabs and buttons are
+/// drawn in, at 4:1.
+pub(crate) const FOREGROUND_FLOOR: f32 = 4.5;
+pub(crate) const MUTED_FLOOR: f32 = 4.;
+
 /// The least opaque tint of `surface` over which every text colour keeps its share of the
-/// contrast it has on `surface` itself, over the adverse wallpaper.
-pub(crate) fn solve_tint(surface: Rgba, text: &[Rgba], dark: bool, increase_contrast: bool) -> f32 {
+/// contrast it has on `surface` itself, and its floor, over the adverse wallpaper.
+pub(crate) fn solve_tint(surface: Rgba, text: &[(Rgba, f32)], dark: bool, increase_contrast: bool) -> f32 {
     let surface = Rgba { a: 1., ..surface };
     let backdrop = adverse_backdrop(dark);
     let keep = if increase_contrast { KEEP_INCREASED } else { KEEP };
@@ -71,7 +78,10 @@ pub(crate) fn solve_tint(surface: Rgba, text: &[Rgba], dark: bool, increase_cont
     let low = if increase_contrast { (low + 0.15).min(high) } else { low };
     let reads = |alpha: f32| {
         let pane = mix(surface, alpha, backdrop);
-        text.iter().all(|&ink| contrast(ink, pane) >= keep * contrast(ink, surface))
+        text.iter().all(|&(ink, floor)| {
+            let own = contrast(ink, surface);
+            contrast(ink, pane) >= (keep * own).max(own.min(floor))
+        })
     };
     let mut alpha = low;
     while alpha < high && !reads(alpha) {
@@ -100,7 +110,7 @@ impl Theme {
         let dark = self.appearance.is_dark();
         let base = &self.colors;
         let surface = Rgba::from(base.surface);
-        let alpha = solve_tint(surface, &[base.foreground.into(), base.muted_foreground.into()], dark, increase_contrast);
+        let alpha = solve_tint(surface, &[(base.foreground.into(), FOREGROUND_FLOOR), (base.muted_foreground.into(), MUTED_FLOOR)], dark, increase_contrast);
         let (border, border_strong, hover, active) = if dark { (0.12, 0.28, 0.08, 0.14) } else { (0.12, 0.28, 0.06, 0.11) };
         let (border, border_strong) = if increase_contrast { (0.3, 0.5) } else { (border, border_strong) };
 
@@ -174,6 +184,29 @@ mod tests {
         alphas.sort_unstable();
         alphas.dedup();
         assert!(alphas.len() > 3, "the tint follows each theme's contrast: {alphas:?}");
+    }
+
+    /// The muted ink, which the title bar's tabs and buttons are drawn in, reads at its floor
+    /// over the adverse wallpaper on every theme whose own surface gives it that much.
+    #[test]
+    fn the_chrome_ink_keeps_its_floor() {
+        let registry = ThemeRegistry::builtin(ThemeOptions::default());
+        for theme in registry.themes() {
+            let dark = theme.appearance.is_dark();
+            let glass = theme.glassed(false);
+            let alpha = glass.colors.window.a;
+            let (_, high) = if dark { DARK_RANGE } else { LIGHT_RANGE };
+            if alpha >= high - 0.001 {
+                continue;
+            }
+            let surface = Rgba { a: 1., ..Rgba::from(theme.colors.surface) };
+            let pane = mix(surface, alpha, adverse_backdrop(dark));
+            for (ink, floor) in [(theme.colors.foreground, FOREGROUND_FLOOR), (theme.colors.muted_foreground, MUTED_FLOOR)] {
+                let own = contrast(ink.into(), surface);
+                let ratio = contrast(ink.into(), pane);
+                assert!(ratio >= own.min(floor) - 0.01, "{}: {ratio:.2} under {floor}", theme.id);
+            }
+        }
     }
 
     #[test]

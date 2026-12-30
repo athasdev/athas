@@ -35,7 +35,7 @@ impl Workbench {
         let leading_end = self.title_leading_end.clone();
         let platform = self.platform;
         let switcher_open = self.menu_is_open(PROJECT_SWITCHER_MENU);
-        let muted = cx.theme().colors.subtle_foreground;
+        let muted = cx.theme().colors.muted_foreground;
         let right = settings::sidebar_on_right(cx);
         // Over the sidebar, the row ends where the sidebar does; a long project name truncates.
         // A sidebar on the right is not under the row, which then sits over the centre.
@@ -176,7 +176,7 @@ impl Workbench {
             .child(
                 div()
                     .group_hover(group, |style| style.invisible())
-                    .child(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(cx.theme().colors.foreground)),
+                    .child(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(cx.theme().colors.muted_foreground)),
             )
             .child(
                 div()
@@ -207,6 +207,8 @@ impl Workbench {
             .child(
                 Button::new("title-sign-in", label)
                     .size(ButtonSize::Medium)
+                    // The title bar's own trigger, as its other buttons: no grey plate of its own.
+                    .variant(ui::ButtonVariant::Chrome)
                     .leading(leading)
                     .disabled(matches!(state.sign_in, SignInFlow::Starting))
                     .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx))),
@@ -325,7 +327,7 @@ impl Workbench {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .hover(move |style| style.bg(hover))
                 .anchored_tooltip(move || ui::Tooltip::new(label).shortcut(shortcut.clone()))
-                .child(Icon::new(icon).size(IconSize::Small).color(colors.subtle_foreground))
+                .child(Icon::new(icon).size(IconSize::Small).color(colors.muted_foreground))
                 .on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),

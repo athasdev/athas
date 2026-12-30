@@ -442,7 +442,7 @@ impl Workbench {
     pub(crate) fn render_window_tabs(&self, tabs: Vec<WindowTab>, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let only_tab = tabs.len() == 1;
         let inset = if window.is_fullscreen() { metrics::workbench_gap() + metrics::chrome_padding_inline() } else { metrics::traffic_lights_inset() };
-        let muted = cx.theme().colors.subtle_foreground;
+        let muted = cx.theme().colors.muted_foreground;
         let keep_press = || crate::over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         // Over glass the strip's ends cannot be faded, so a tab cut off there goes faint instead.
         let fade_tabs = ui::see_through(ui::plane_color(ui::Plane::Page, cx));

@@ -193,7 +193,7 @@ impl RenderOnce for Tab {
         let theme = cx.theme();
         let colors = &theme.colors;
         let group = SharedString::from(format!("tab-{}", self.id));
-        let text = if self.active { colors.foreground } else { colors.subtle_foreground };
+        let text = if self.active { colors.foreground } else { colors.muted_foreground };
         let close_id = ElementId::Name(format!("{}-close", self.id).into());
         let hover_fg = colors.foreground;
         let hover_bg = colors.segment_track;
@@ -207,7 +207,7 @@ impl RenderOnce for Tab {
         // end as an extra-small ghost icon button (20px, subtle, a fill on hover) with 4px
         // between it and the label. Unsaved
         // changes show as an 8px primary dot after the label (`tab-bar-item.tsx`).
-        let subtle = colors.subtle_foreground;
+        let subtle = colors.muted_foreground;
         let close_group = group.clone();
         div()
             .id(self.id)
@@ -229,9 +229,13 @@ impl RenderOnce for Tab {
             .text_size(typography::text_chrome())
             .text_color(text)
             .when(self.active, |this| {
-                this.font_weight(typography::MEDIUM).bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone())
+                // No heavier weight in front: a wider label would resize the tab when picked.
+                this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone())
             })
-            .when(self.active && theme::accessibility(cx).differentiate_without_color, |this| this.border_1().border_color(colors.border_strong))
+            // With the outline on, every tab keeps room for it, so the picked one does not grow.
+            .when(theme::accessibility(cx).differentiate_without_color, |this| {
+                this.border_1().border_color(if self.active { colors.border_strong } else { gpui::transparent_black() })
+            })
             .when(!self.active, |this| this.hover(move |style| style.text_color(hover_fg).bg(hover_bg)))
             .when(forced, |this| this.bg(hover_bg))
             .children(self.leading)
@@ -346,13 +350,16 @@ impl Tab {
         // others lie on the title bar and only take a fill while hovered.
         let content = colors.background;
         let line = colors.divider;
-        let text = if self.active { colors.foreground } else { colors.subtle_foreground };
+        // The tabs behind take the title bar's own ink, `ButtonVariant::Chrome`'s: the muted one,
+        // which the glass pane is solved to keep readable.
+        let text = if self.active { colors.foreground } else { colors.muted_foreground };
         let forced = self.forced_hover && !self.active;
         let show_close = self.show_close.unwrap_or(self.active) || self.forced_hover;
         let hover_fg = colors.foreground;
-        let hover_bg = colors.segment_track;
+        // A hovered tab behind is a hovered chrome button: the same fill, height and capsule.
+        let hover_bg = colors.accent;
         let close_hover = colors.foreground.opacity(0.12);
-        let subtle = colors.subtle_foreground;
+        let subtle = colors.muted_foreground;
         let close_id = ElementId::Name(format!("{}-close", self.id).into());
         let close_group = group.clone();
         let closable = self.closable;
@@ -406,9 +413,9 @@ impl Tab {
             .flex()
             .flex_1()
             .min_w_0()
-            .my(px(4.))
+            .my((height - metrics::control_md()) / 2.)
             .mx(px(2.))
-            .rounded(metrics::radius_md())
+            .rounded(metrics::control_md() / 2.)
             .when(!active, |this| this.group_hover(group.clone(), move |style| style.bg(hover_bg)))
             .when(forced, |this| this.bg(hover_bg))
             .child(face);
@@ -468,7 +475,8 @@ impl Tab {
             .when(!self.stretch, |this| this.flex_none().min_w(px(96.)).max_w(px(220.)))
             .text_size(typography::text_chrome())
             .text_color(text)
-            .when(active, |this| this.font_weight(typography::MEDIUM))
+            // One weight for both states: a heavier label in front is wider, so picking a tab
+            // resized it and shifted every tab after it.
             .when(!active, |this| this.hover(move |style| style.text_color(hover_fg)))
             .child(
                 div()
@@ -477,7 +485,13 @@ impl Tab {
                     .min_h_0()
                     .min_w_0()
                     .rounded_t(radius)
-                    .when(active, |this| this.bg(content).border_t_1().border_l_1().border_r_1().border_color(line))
+                    // The outline is there in both states, clear behind: drawn only in front, it
+                    // made the picked tab 2px wider and shifted every tab after it.
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(gpui::transparent_black())
+                    .when(active, |this| this.bg(content).border_color(line))
                     .when(active && border, |this| this.border_color(colors.border_strong))
                     .child(plate),
             )

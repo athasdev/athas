@@ -384,7 +384,9 @@ impl RenderOnce for Button {
             // The window tab's look, Athas's trigger style: a soft track on hover, a raised knob
             // while active (the sidebar toggle, the project switcher, the rail).
             ButtonVariant::Ghost => (transparent, colors.subtle_foreground, colors.segment_track, colors.foreground),
-            ButtonVariant::Chrome => (transparent, colors.subtle_foreground, colors.accent, colors.foreground),
+            // The muted ink, not the subtle one: the chrome is the glass pane, which is solved to
+            // keep the foreground and the muted ink readable over the desktop and nothing fainter.
+            ButtonVariant::Chrome => (transparent, colors.muted_foreground, colors.accent, colors.foreground),
         };
         let mut shadow = (self.variant == ButtonVariant::Outline).then(|| shadows.raised.clone());
 

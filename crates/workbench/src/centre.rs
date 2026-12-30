@@ -53,7 +53,7 @@ impl TabLeading {
         match self {
             TabLeading::Brand(agent) => tab.leading(agent_ui::model_vendor::agent_mark(agent, px(12.), cx.theme().colors.foreground)),
             TabLeading::Favicon(url) => {
-                let globe = cx.theme().colors.subtle_foreground;
+                let globe = cx.theme().colors.muted_foreground;
                 let fallback = move || Icon::new(IconName::Globe).size(IconSize::XSmall).color(globe).into_any_element();
                 tab.leading(gpui::img(url.clone()).flex_none().size(px(12.)).object_fit(gpui::ObjectFit::Contain).with_loading(fallback).with_fallback(fallback))
             }
