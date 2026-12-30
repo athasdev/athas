@@ -363,16 +363,20 @@ impl Element for FadeEdges {
             // Over glass, the hairline along the clipped edge: see `scroll_fade`.
             if let Some(line) = line {
                 let top = angle != 0.;
-                let inset = if top { px(0.) } else { crate::metrics::island_radius() };
+                let inset = crate::metrics::island_radius();
                 let y = if top { bounds.top() } else { bounds.bottom() - gpui::px(1.) };
                 let hairline = Bounds::new(gpui::point(bounds.left() + inset, y), gpui::size(bounds.size.width - inset * 2., gpui::px(1.)));
                 window.paint_quad(fill(hairline, line));
                 continue;
             }
-            // Content masks are square, so a square fade would paint over the arc of a rounded
-            // panel's bottom border. Round it as the div fade in `scroll_fade` does.
-            let radius = if angle == 0. { crate::metrics::island_radius() } else { px(0.) };
-            let corners = gpui::Corners { top_left: px(0.), top_right: px(0.), bottom_right: radius, bottom_left: radius };
+            // Content masks are square, so a square fade would paint past the arc of a rounded
+            // card's corner. Round it as the div fade in `scroll_fade` does.
+            let radius = crate::metrics::island_radius();
+            let corners = if angle == 0. {
+                gpui::Corners { top_left: px(0.), top_right: px(0.), bottom_right: radius, bottom_left: radius }
+            } else {
+                gpui::Corners { top_left: radius, top_right: radius, bottom_right: px(0.), bottom_left: px(0.) }
+            };
             window.paint_quad(
                 fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.)))
                     .corner_radii(corners),

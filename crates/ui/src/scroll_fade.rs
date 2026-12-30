@@ -200,8 +200,8 @@ pub fn side_fade_opacity(handle: &ScrollHandle, index: usize) -> f32 {
 /// hairline along the edge instead.
 fn fade(plane: Hsla, line: Option<Hsla>, top: bool) -> Div {
     if let Some(line) = line {
-        // Clear of a rounded panel's bottom corners, which the line would otherwise cut across.
-        let inset = if top { px(0.) } else { crate::metrics::island_radius() };
+        // Clear of a rounded card's corners, which the line would otherwise cut across.
+        let inset = crate::metrics::island_radius();
         return div()
             .absolute()
             .left(inset)
@@ -218,7 +218,8 @@ fn fade(plane: Hsla, line: Option<Hsla>, top: bool) -> Div {
         .right_0()
         .h(px(DEPTH))
         .map(|this| if top { this.top_0() } else { this.bottom_0() })
-        .when(!top, |this| this.rounded_b(crate::metrics::island_radius()))
+        // Content masks are square: an unrounded fade paints past the arc of a card's corner.
+        .map(|this| if top { this.rounded_t(crate::metrics::island_radius()) } else { this.rounded_b(crate::metrics::island_radius()) })
         .bg(linear_gradient(angle, linear_color_stop(plane, 0.), linear_color_stop(clear, 1.)))
 }
 
