@@ -364,10 +364,10 @@ impl KeybindingsEditor {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(24.))
+                    .gap(metrics::space_2xl())
                     .min_h(px(44.))
                     .py(px(10.))
-                    .px(px(12.))
+                    .px(metrics::space_lg())
                     .rounded(metrics::radius_lg())
                     .bg(colors.raised)
                     .border_1().border_color(colors.border)
@@ -375,7 +375,7 @@ impl KeybindingsEditor {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child("Shortcuts"))
                             .when(count > 0, |this| {
                                 this.child(
@@ -401,7 +401,7 @@ impl KeybindingsEditor {
         div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .children(chords.into_iter().enumerate().flat_map(|(index, chord)| {
                 let then = (index > 0).then(|| {
                     div().text_size(typography::text_caption()).text_color(cx.theme().colors.subtle_foreground).child("then").into_any_element()
@@ -419,11 +419,11 @@ impl KeybindingsEditor {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .w_full()
                 .h(px(28.))
-                .pl(px(8.))
-                .pr(px(2.))
+                .pl(metrics::space_md())
+                .pr(metrics::space_xs())
                 .rounded(metrics::radius_md())
                 .bg(colors.primary_soft)
                 .border_2()
@@ -451,7 +451,7 @@ impl KeybindingsEditor {
             .items_center()
             .w_full()
             .h(px(28.))
-            .px(px(8.))
+            .px(metrics::space_md())
             .rounded(metrics::radius_md())
             .bg(colors.raised)
             .shadow(cx.theme().shadows.raised.clone())
@@ -473,7 +473,7 @@ impl KeybindingsEditor {
         let actions = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .when(narrow, |this| this.flex_wrap())
             .child(
                 Button::new("keybindings-json", "Edit JSON")
@@ -495,9 +495,9 @@ impl KeybindingsEditor {
         let search_row = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             // Clear of the Settings window's close button in the corner above.
-            .when(!narrow, |this| this.pr(px(24.)))
+            .when(!narrow, |this| this.pr(metrics::space_2xl()))
             .child(
                 Button::icon("keybindings-back", IconName::ArrowLeft)
                     .tooltip("Back to Keybindings")
@@ -505,7 +505,7 @@ impl KeybindingsEditor {
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()));
         if narrow {
-            return div().flex().flex_col().gap(px(8.)).child(search_row).child(actions).into_any_element();
+            return div().flex().flex_col().gap(metrics::space_md()).child(search_row).child(actions).into_any_element();
         }
         search_row.child(actions).into_any_element()
     }
@@ -520,7 +520,7 @@ fn dirs_home() -> std::path::PathBuf {
 const COLUMNS: [f32; 5] = [0.32, 0.23, 0.20, 0.11, 0.14];
 
 fn column(index: usize) -> gpui::Div {
-    div().flex_none().min_w_0().w(gpui::relative(COLUMNS[index])).pr(px(12.))
+    div().flex_none().min_w_0().w(gpui::relative(COLUMNS[index])).pr(metrics::space_lg())
 }
 
 impl Render for KeybindingsEditor {
@@ -630,7 +630,7 @@ impl Render for KeybindingsEditor {
             .flex_none()
             .items_center()
             .h(px(32.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_caption())
@@ -661,15 +661,15 @@ impl Render for KeybindingsEditor {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .child(self.render_toolbar(cx))
             .child(
                 div()
                     .flex()
-                    .gap(px(12.))
+                    .gap(metrics::space_lg())
                     // Side by side the count is pushed off a narrow pane, so there it sits under
                     // the filters instead.
-                    .map(|this| if self.narrow { this.flex_col().items_start().gap(px(6.)) } else { this.items_center().justify_between() })
+                    .map(|this| if self.narrow { this.flex_col().items_start().gap(metrics::space()) } else { this.items_center().justify_between() })
                     .child(filters)
                     .child(div().flex_none().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(format!("{count} commands"))),
             )
@@ -707,7 +707,7 @@ impl KeybindingsEditor {
                 let title = div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .min_w_0()
                     .child(
                         div()
@@ -746,7 +746,7 @@ impl KeybindingsEditor {
                 });
                 let frame = div()
                     .w_full()
-                    .px(px(12.))
+                    .px(metrics::space_lg())
                     .border_b_1()
                     .border_color(colors.divider)
                     .when(conflict.is_some(), |this| this.bg(colors.destructive_soft));
@@ -758,7 +758,7 @@ impl KeybindingsEditor {
                             .flex()
                             .flex_col()
                             .justify_center()
-                            .gap(px(4.))
+                            .gap(metrics::space_sm())
                             .h(px(STACKED_ROW_HEIGHT))
                             .child(title)
                             .child(subtitle)
@@ -766,7 +766,7 @@ impl KeybindingsEditor {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(metrics::space())
                                     .child(div().flex_1().min_w_0().child(key_cell))
                                     .children(conflict_mark)
                                     .child(source_badge)
@@ -781,8 +781,8 @@ impl KeybindingsEditor {
                         .flex()
                         .items_center()
                         .h(px(ROW_HEIGHT))
-                        .child(column(0).flex().flex_col().gap(px(2.)).child(title).child(subtitle))
-                        .child(column(1).flex().items_center().gap(px(6.)).child(key_cell).children(conflict_mark))
+                        .child(column(0).flex().flex_col().gap(metrics::space_xs()).child(title).child(subtitle))
+                        .child(column(1).flex().items_center().gap(metrics::space()).child(key_cell).children(conflict_mark))
                         .child(
                             column(2)
                                 .truncate()
@@ -796,7 +796,7 @@ impl KeybindingsEditor {
                                 .flex()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .children(reset_button)
                                 .children(remove_button),
                         )

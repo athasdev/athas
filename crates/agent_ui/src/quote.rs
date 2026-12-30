@@ -90,7 +90,7 @@ impl SessionView {
     /// The card itself, drawn over everything else in the session.
     pub(crate) fn render_quote_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let card = self.quote_card.as_ref()?;
-        let quoted = crate::quote::quote_block(&card.text, window, cx);
+        let quoted = crate::quote::quote_block(&card.text, ui::Plane::Overlay, window, cx);
         let body = match &card.reply {
             // The button alone until it is pressed: a reply field nobody asked for would cover
             // the passage it is about.
@@ -149,13 +149,13 @@ impl SessionView {
 
 /// A passage drawn as a quote: the rule down its left, the text muted beside it. The composer's
 /// attachment and the card share it, so what the card previews is what the composer shows.
-pub(crate) fn quote_block(text: &str, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn quote_block(text: &str, plane: ui::Plane, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
     let colors = cx.theme().colors.clone();
     gpui::div()
         .id("quote-block")
         .max_h(px(PREVIEW_HEIGHT))
         .overflow_y_scroll()
-        .scrollbar(window, cx)
+        .scrollbar_on(plane, window, cx)
         .border_l_2()
         .border_color(colors.border_strong)
         .pl(px(8.))

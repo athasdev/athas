@@ -8,6 +8,12 @@ use ui::{metrics, typography};
 
 /// A titled group of rows on a raised card, like a Settings section.
 pub fn section(title: Option<&str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    section_with(title.map(|title| SharedString::from(title.to_string())), None, None, rows, cx)
+}
+
+/// A section with a note beside its title and actions at the end of the title row. The Account
+/// and Team pages both draw their sections through this, so they cannot drift apart.
+pub fn section_with(title: Option<SharedString>, description: Option<SharedString>, actions: Option<AnyElement>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let rows = rows.into_iter().enumerate().map(|(index, row)| {
         div()
@@ -17,69 +23,68 @@ pub fn section(title: Option<&str>, rows: Vec<AnyElement>, cx: &App) -> AnyEleme
             })
             .child(row)
     });
+    let heading = (title.is_some() || actions.is_some()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(metrics::space_lg())
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(metrics::space_md())
+                    .children(title.map(|title| {
+                        div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(theme.colors.muted_foreground).child(title)
+                    }))
+                    .children(description.map(|description| div().text_size(typography::text_sm()).text_color(theme.colors.subtle_foreground).child(description))),
+            )
+            .children(actions)
+    });
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .children(title.map(|title| {
-            div()
-                .px(px(12.))
-                .text_size(typography::text_sm())
-                .font_weight(typography::MEDIUM)
-                .text_color(theme.colors.muted_foreground)
-                .child(SharedString::from(title.to_string()))
-        }))
-        .child(
-            ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
-                .children(rows),
-        )
+        .gap(metrics::space_md())
+        .children(heading)
+        .child(ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush).children(rows))
         .into_any_element()
 }
 
-/// One row: a label with an optional description, and the controls on the right.
+/// One row: a label with an optional description, and the controls on the right. The
+/// description is the Settings page's own size, so a row here reads like a row there.
 pub fn row(label: impl Into<SharedString>, description: Option<SharedString>, controls: impl IntoElement, cx: &App) -> AnyElement {
     let colors = &cx.theme().colors;
     div()
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(24.))
+        .gap(metrics::space_2xl())
         .min_h(px(44.))
         .py(px(10.))
-        .px(px(12.))
+        .px(metrics::space_lg())
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(label.into()))
                 .children(description.map(|description| {
-                    div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(description)
+                    div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description)
                 })),
         )
-        .child(div().flex().flex_none().items_center().gap(px(6.)).child(controls))
+        .child(div().flex().flex_none().items_center().gap(metrics::space()).child(controls))
         .into_any_element()
 }
 
 /// A quiet label in a pill, such as a plan or a review state.
-pub fn badge(label: impl Into<SharedString>, tone: Option<Hsla>, cx: &App) -> Div {
-    let colors = &cx.theme().colors;
-    let (text, fill) = match tone {
-        Some(tone) => (tone, tone.opacity(0.14)),
-        None => (colors.muted_foreground, colors.selected),
-    };
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(metrics::radius())
-        .bg(fill)
-        .text_size(typography::text_caption())
-        .font_weight(typography::MEDIUM)
-        .text_color(text)
-        .child(label.into())
+pub fn badge(label: impl Into<SharedString>, tone: Option<Hsla>, _cx: &App) -> ui::Badge {
+    // The app's `Badge`: a capsule like every other, in the tone's colour when it has one.
+    match tone {
+        Some(tone) => ui::Badge::new(label).label_color(tone),
+        None => ui::Badge::new(label),
+    }
 }
 
 /// A thin bar filled to `fraction` (0 to 1).
@@ -105,16 +110,16 @@ pub fn dialog(title: impl Into<SharedString>, body: impl IntoElement, footer: Ve
                 .font_weight(typography::SEMIBOLD)
                 .child(title.into()),
         )
-        .child(div().flex().flex_col().gap(px(12.)).px(px(20.)).pb(px(16.)).child(body))
+        .child(div().flex().flex_col().gap(metrics::space_lg()).px(px(20.)).pb(metrics::space_xl()).child(body))
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_end()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .px(px(20.))
-                .py(px(12.))
+                .py(metrics::space_lg())
                 .border_t_1()
                 .border_color(theme.colors.divider)
                 .children(footer),
@@ -127,7 +132,7 @@ pub fn field(label: impl Into<SharedString>, control: impl IntoElement, hint: Op
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(metrics::space())
         .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(label.into()))
         .child(control)
         .children(hint.map(|hint| div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(hint)))

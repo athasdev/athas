@@ -138,13 +138,13 @@ impl Render for ToolDiffView {
             div()
                 .flex()
                 .flex_none()
-                .gap(px(6.))
+                .gap(ui::metrics::space())
                 .font_family(typography::MONO_FONT)
                 .text_size(typography::text_caption())
                 .when(added > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{added}"))))
                 .when(removed > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("\u{2212}{removed}"))))
         };
-        let number = |value: Option<usize>| div().flex_none().w(number_width()).pr(px(8.)).text_right().text_color(colors.subtle_foreground).children(value.map(|value| value.to_string()));
+        let number = |value: Option<usize>| div().flex_none().w(number_width()).pr(ui::metrics::space_md()).text_right().text_color(colors.subtle_foreground).children(value.map(|value| value.to_string()));
         // Collected before the scrollbar asks for `cx` again: the rows read the icon theme.
         let files: Vec<_> = self.changes.iter().enumerate().map(|(file_index, change)| {
             let rows = diff::shared_rows(change.old.as_deref().unwrap_or(""), &change.new);
@@ -162,9 +162,9 @@ impl Render for ToolDiffView {
                 .id(("tool-diff-file", file_index))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .h(px(36.))
-                .px(px(12.))
+                .px(ui::metrics::space_lg())
                 .bg(colors.surface)
                 .border_b_1()
                 .border_color(colors.divider)
@@ -182,7 +182,7 @@ impl Render for ToolDiffView {
                 NumberedRow::Header(range) => div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .h(px(32.))
                     .w_full()
                     .bg(colors.surface)
@@ -212,7 +212,7 @@ impl Render for ToolDiffView {
                         .child(number(*old))
                         .child(number(*new))
                         .child(div().flex_none().w(px(16.)).text_color(sign_color).child(sign))
-                        .child(div().flex_none().pr(px(12.)).child(crate::inline_edit::styled_code_line(text, line_spans, &theme)))
+                        .child(div().flex_none().pr(ui::metrics::space_lg()).child(crate::inline_edit::styled_code_line(text, line_spans, &theme)))
                         .into_any_element()
                 }
             });
@@ -240,7 +240,7 @@ impl Render for ToolDiffView {
             .flex()
             .flex_col()
             .when(self.changes.is_empty(), |this| {
-                this.child(div().p(px(16.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("This change is no longer available."))
+                this.child(div().p(ui::metrics::space_xl()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("This change is no longer available."))
             })
             .children(files)
     }

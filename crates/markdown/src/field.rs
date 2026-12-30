@@ -324,13 +324,13 @@ impl MarkdownField {
         let slash = self.slash.as_ref()?;
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         if slash.commands.is_empty() {
-            rows.push(div().px(px(8.)).py(px(6.)).text_color(colors.subtle_foreground).child("no matching blocks").into_any_element());
+            rows.push(div().px(metrics::space_md()).py(metrics::space()).text_color(colors.subtle_foreground).child("no matching blocks").into_any_element());
         }
         let mut group = "";
         for (index, definition) in slash.commands.iter().enumerate() {
             if definition.group != group {
                 group = definition.group;
-                rows.push(div().px(px(8.)).pt(px(6.)).pb(px(2.)).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(group).into_any_element());
+                rows.push(div().px(metrics::space_md()).pt(metrics::space()).pb(metrics::space_xs()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(group).into_any_element());
             }
             let selected = index == slash.selected;
             let command = definition.command;
@@ -339,9 +339,9 @@ impl MarkdownField {
                     .id(SharedString::from(format!("{}-slash-{index}", self.id)))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .h(metrics::list_row())
-                    .px(px(8.))
+                    .px(metrics::space_md())
                     .rounded(metrics::radius_md())
                     .text_color(if selected { colors.primary_foreground } else { colors.foreground })
                     .when(selected, |this| this.bg(colors.primary))
@@ -363,12 +363,12 @@ impl MarkdownField {
                 div()
                     .id(SharedString::from(format!("{}-slash-menu", self.id)))
                     .occlude()
-                    .mt(px(4.))
+                    .mt(metrics::space_sm())
                     .w(px(240.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .scrollbar_with_on(ui::Plane::Overlay, &self.slash_scroll)
-                    .p(px(4.))
+                    .p(metrics::space_sm())
                     .rounded(metrics::radius_lg())
                     .bg(colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -404,7 +404,7 @@ impl Render for MarkdownField {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .child(div().flex_1())
             .children(self.render_format_bar(cx))
             .child(
@@ -426,10 +426,10 @@ impl Render for MarkdownField {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .min_w_0()
-            .px(px(12.))
-            .pt(px(4.))
+            .px(metrics::space_lg())
+            .pt(metrics::space_sm())
             .pb(px(10.))
             .rounded(metrics::radius_lg())
             .bg(colors.raised)

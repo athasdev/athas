@@ -296,7 +296,7 @@ impl DeviceSessionView {
             .id(("device-message", index))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(ui::metrics::space_sm())
             .p(px(10.))
             .rounded(ui::metrics::radius_lg())
             .when(user, |this| this.bg(colors.selected))
@@ -346,7 +346,7 @@ impl Render for DeviceSessionView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .px(px(20.))
-                .py(px(12.))
+                .py(ui::metrics::space_lg())
                 .gap(px(10.))
                 .children(self.error.clone().map(|error| widgets::error_text(error, cx)))
                 .when(messages.is_empty(), |this| {
@@ -368,7 +368,7 @@ impl Render for DeviceSessionView {
             .child(
                 pane_header(cx)
                     .child(PaneTitle::new(self.title.clone()).icon(IconName::Laptop).detail(connection))
-                    .child(pane_actions().gap(px(6.)).child(
+                    .child(pane_actions().gap(ui::metrics::space()).child(
                         Button::new("device-session-stop", "Stop").variant(ButtonVariant::Ghost).size(ButtonSize::Small).disabled(!self.state.running).on_click(
                             cx.listener(|this, _, _, cx| this.stop(cx)),
                         ),
@@ -379,7 +379,7 @@ impl Render for DeviceSessionView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .px(px(20.))
                     .py(px(10.))
                     .border_t_1()

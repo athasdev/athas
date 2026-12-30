@@ -493,9 +493,9 @@ impl ExtensionView {
                         .flex_none()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .min_w_0()
-                        .when(surface == Surface::Sidebar, |this| this.h(metrics::pane_header()).px(px(12.)).border_b_1().border_color(colors.divider))
+                        .when(surface == Surface::Sidebar, |this| this.h(metrics::pane_header()).px(metrics::space_lg()).border_b_1().border_color(colors.divider))
                         .child(
                             div()
                                 .min_w_0()
@@ -505,10 +505,10 @@ impl ExtensionView {
                                 .text_color(colors.foreground)
                                 .child(title.clone().unwrap_or_default()),
                         )
-                        .child(div().flex().items_center().gap(px(2.)).children(actions))
+                        .child(div().flex().items_center().gap(metrics::space_xs()).children(actions))
                 });
                 if surface == Surface::Embedded {
-                    return div().flex().flex_col().gap(px(8.)).min_w_0().children(header).child(div().flex().flex_col().gap(px(8.)).min_w_0().children(body)).into_any_element();
+                    return div().flex().flex_col().gap(metrics::space_md()).min_w_0().children(header).child(div().flex().flex_col().gap(metrics::space_md()).min_w_0().children(body)).into_any_element();
                 }
                 div()
                     .flex()
@@ -522,20 +522,20 @@ impl ExtensionView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(div().flex().flex_col().gap(px(8.)).p(px(8.)).children(body))
+                            .child(div().flex().flex_col().gap(metrics::space_md()).p(metrics::space_md()).children(body))
                             .scrollbar_with(&self.scroll),
                     )
                     .into_any_element()
             }
-            Node::Stack { children } => div().flex().flex_col().gap(px(8.)).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
-            Node::Row { children } => div().flex().flex_wrap().items_center().gap(px(8.)).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
-            Node::List { children } => div().flex().flex_col().gap(px(2.)).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
+            Node::Stack { children } => div().flex().flex_col().gap(metrics::space_md()).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
+            Node::Row { children } => div().flex().flex_wrap().items_center().gap(metrics::space_md()).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
+            Node::List { children } => div().flex().flex_col().gap(metrics::space_xs()).min_w_0().children(self.render_children(children, path, form, colors, cx)).into_any_element(),
             Node::Section { title, children } => {
                 let label: AnyElement = match surface {
                     Surface::Sidebar => SectionLabel::new(title.clone()).into_any_element(),
-                    Surface::Embedded => div().mb(px(4.)).text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(title.clone()).into_any_element(),
+                    Surface::Embedded => div().mb(metrics::space_sm()).text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(title.clone()).into_any_element(),
                 };
-                div().min_w_0().child(label).child(div().flex().flex_col().gap(px(2.)).children(self.render_children(children, path, form, colors, cx))).into_any_element()
+                div().min_w_0().child(label).child(div().flex().flex_col().gap(metrics::space_xs()).children(self.render_children(children, path, form, colors, cx))).into_any_element()
             }
             Node::Card { title, description, variant, children } => {
                 let mut card = Card::new().variant(if *variant == Some(ViewCardVariant::Outline) { CardVariant::Outline } else { CardVariant::Default });
@@ -552,7 +552,7 @@ impl ExtensionView {
                     card = card.child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(description.clone()));
                 }
                 if !children.is_empty() {
-                    card = card.child(card_content().flex().flex_col().gap(px(8.)).min_w_0().children(self.render_children(children, path, form, colors, cx)));
+                    card = card.child(card_content().flex().flex_col().gap(metrics::space_md()).min_w_0().children(self.render_children(children, path, form, colors, cx)));
                 }
                 card.into_any_element()
             }
@@ -569,9 +569,9 @@ impl ExtensionView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
+                    .gap(metrics::space_lg())
                     .min_w_0()
-                    .child(div().flex().flex_col().gap(px(8.)).min_w_0().children(fields))
+                    .child(div().flex().flex_col().gap(metrics::space_md()).min_w_0().children(fields))
                     .when(missing, |this| this.child(div().text_size(typography::text_sm()).text_color(colors.destructive).child("Complete the required fields before continuing.")))
                     .when(too_large, |this| {
                         this.child(
@@ -601,7 +601,7 @@ impl ExtensionView {
                         .flex()
                         .items_end()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .min_w_0()
                         .p(px(10.))
                         .child(
@@ -654,7 +654,7 @@ impl ExtensionView {
             Node::Code { value, wrap, .. } => div()
                 .id(element_id(path, "code"))
                 .max_w_full()
-                .p(px(8.))
+                .p(metrics::space_md())
                 .rounded(metrics::radius_lg())
                 .bg(colors.surface)
                 .font_family(typography::MONO_FONT)
@@ -683,9 +683,9 @@ impl ExtensionView {
                             .id(element_id(path, &format!("activity{index}")))
                             .flex()
                             .items_start()
-                            .gap(px(8.))
-                            .px(px(6.))
-                            .py(px(4.))
+                            .gap(metrics::space_md())
+                            .px(metrics::space())
+                            .py(metrics::space_sm())
                             .rounded(metrics::radius_md())
                             .when(action.is_some(), |this| this.hover(move |style| style.bg(hover)))
                             .child(div().pt(px(1.)).child(Icon::new(icon).size(IconSize::Small).color(dot)))
@@ -699,7 +699,7 @@ impl ExtensionView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(6.))
+                                            .gap(metrics::space())
                                             .child(div().flex_1().min_w_0().truncate().text_size(typography::text_sm()).text_color(colors.foreground).child(item.title.clone()))
                                             .children(item.meta.clone().map(|meta| div().flex_none().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(meta))),
                                     )
@@ -711,7 +711,7 @@ impl ExtensionView {
                             .into_any_element()
                     })
                     .collect();
-                div().flex().flex_col().gap(px(2.)).children(rows).into_any_element()
+                div().flex().flex_col().gap(metrics::space_xs()).children(rows).into_any_element()
             }
             Node::Button { label, pending_label, action, tone, disabled } => {
                 let pending = self.pending.contains(path);
@@ -743,7 +743,7 @@ impl ExtensionView {
                         .flex()
                         .items_center()
                         .h(px(28.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .rounded(metrics::radius_md())
                         .bg(colors.field)
                         .border_1()
@@ -757,7 +757,7 @@ impl ExtensionView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .min_w_0()
                     .children(Self::field_label(label.as_ref(), field.required == Some(true), colors))
                     .children(control)
@@ -792,7 +792,7 @@ impl ExtensionView {
                     .min_w_0()
                     .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(if field.required == Some(true) { format!("{label} *") } else { label.clone() }))
                     .children(description.clone().map(|text| div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(text)));
-                let row = div().flex().items_start().gap(px(8.));
+                let row = div().flex().items_start().gap(metrics::space_md());
                 let row = if is_toggle {
                     row.child(text).child(div().flex_none().child(control))
                 } else {
@@ -801,7 +801,7 @@ impl ExtensionView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .child(row)
                     .children(self.required_error(form, field.name.as_ref(), colors))
                     .into_any_element()
@@ -843,7 +843,7 @@ impl ExtensionView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .children(Self::field_label(label.as_ref(), field.required == Some(true), colors))
                     .children(description.clone().map(|text| div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(text)))
                     .child(div().flex().child(group.disabled(disabled.unwrap_or(false))))
@@ -865,7 +865,7 @@ impl ExtensionView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .min_w_0()
                     .child(Tabs::new(element_id(path, "tabs"), triggers, selected).on_change(move |value, _, cx| {
                         let value = value.to_string();
@@ -880,7 +880,7 @@ impl ExtensionView {
                             cx.notify();
                         });
                     }))
-                    .child(div().flex().flex_col().gap(px(8.)).min_w_0().children(panel.into_iter().flatten()))
+                    .child(div().flex().flex_col().gap(metrics::space_md()).min_w_0().children(panel.into_iter().flatten()))
                     .into_any_element()
             }
             Node::Disclosure { title, description, open, children, on_change } => {
@@ -915,13 +915,13 @@ impl ExtensionView {
             Node::KeyValue { items } => div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .min_w_0()
                 .text_size(typography::text_sm())
                 .children(items.iter().map(|item| {
                     div()
                         .flex()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .min_w_0()
                         .child(div().w(px(84.)).flex_none().truncate().text_color(colors.subtle_foreground).child(item.label.clone()))
                         .child(
@@ -944,7 +944,7 @@ impl ExtensionView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .text_size(typography::text_caption())
                         .text_color(colors.subtle_foreground)
                         .children(badges.iter().flatten().map(|badge| Badge::new(badge.label.clone()).tone(badge_tone(badge.tone))))
@@ -984,7 +984,7 @@ impl ExtensionView {
             Node::Loading { message } => div()
                 .flex()
                 .justify_center()
-                .py(px(16.))
+                .py(metrics::space_xl())
                 .child(Spinner::new(element_id(path, "loading")).label(message.clone().unwrap_or_else(|| "Loading".into())).show_label().compact())
                 .into_any_element(),
             Node::Error { message, description } => state_panel(EmptyState::new(message.clone()).icon(IconName::WarningCircle), description.as_ref()),
@@ -1005,10 +1005,10 @@ impl ExtensionView {
                     .id(SharedString::from(format!("extension-tree-{key}")))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .h(metrics::list_row())
                     .pl(px(4. + depth as f32 * 14.))
-                    .pr(px(6.))
+                    .pr(metrics::space())
                     .rounded(metrics::radius_md())
                     .hover(move |style| style.bg(hover))
                     .child(div().w(px(14.)).flex_none().when(has_children, |this| {
@@ -1045,7 +1045,7 @@ fn state_panel(state: EmptyState, description: Option<&String>) -> AnyElement {
         Some(description) => state.message(description.clone()),
         None => state,
     };
-    div().flex().justify_center().py(px(16.)).child(state).into_any_element()
+    div().flex().justify_center().py(metrics::space_xl()).child(state).into_any_element()
 }
 
 fn sparkline(label: &str, values: &[f64], detail: Option<&String>, tone: Option<ViewTone>, colors: &ThemeColors) -> AnyElement {
@@ -1059,7 +1059,7 @@ fn sparkline(label: &str, values: &[f64], detail: Option<&String>, tone: Option<
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .child(
             div()
                 .flex()
@@ -1103,7 +1103,7 @@ fn bar_chart(label: Option<&String>, items: &[BarItem], colors: &ThemeColors) ->
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(metrics::space())
         .text_size(typography::text_sm())
         .children(label.map(|label| div().text_color(colors.subtle_foreground).child(label.clone())))
         .children(items.iter().map(|item| {
@@ -1115,12 +1115,12 @@ fn bar_chart(label: Option<&String>, items: &[BarItem], colors: &ThemeColors) ->
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .child(div().truncate().text_color(colors.foreground).child(item.label.clone()))
                         .child(div().flex_none().text_color(colors.subtle_foreground).child(item.detail.clone().unwrap_or_else(|| view::format_number(item.value)))),
                 )
@@ -1136,7 +1136,7 @@ fn diff_preview(file_path: &str, old_path: Option<&String>, lines: &[DiffLine], 
     };
     let added = lines.iter().filter(|line| line.kind == DiffLineType::Added).count();
     let removed = lines.iter().filter(|line| line.kind == DiffLineType::Removed).count();
-    let number = |value: Option<u32>| div().w(px(32.)).flex_none().text_right().pr(px(6.)).text_color(colors.subtle_foreground).child(value.map(|n| n.to_string()).unwrap_or_default());
+    let number = |value: Option<u32>| div().w(px(32.)).flex_none().text_right().pr(metrics::space()).text_color(colors.subtle_foreground).child(value.map(|n| n.to_string()).unwrap_or_default());
     div()
         .flex()
         .flex_col()
@@ -1149,9 +1149,9 @@ fn diff_preview(file_path: &str, old_path: Option<&String>, lines: &[DiffLine], 
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(6.))
+                .gap(metrics::space_md())
+                .px(metrics::space_md())
+                .py(metrics::space())
                 .bg(colors.surface)
                 .text_size(typography::text_sm())
                 .child(div().flex_1().min_w_0().truncate().text_color(colors.foreground).child(title))
@@ -1175,7 +1175,7 @@ fn diff_preview(file_path: &str, old_path: Option<&String>, lines: &[DiffLine], 
                 .child(div().w(px(12.)).flex_none().text_color(fg).child(sign))
                 .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_color(fg).child(line.content.clone()))
         }))
-        .when(truncated, |this| this.child(div().px(px(8.)).py(px(4.)).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child("Diff truncated")))
+        .when(truncated, |this| this.child(div().px(metrics::space_md()).py(metrics::space_sm()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child("Diff truncated")))
         .into_any_element()
 }
 
@@ -1288,12 +1288,12 @@ fn pro_gate(colors: &theme::ThemeColors) -> gpui::Div {
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.))
-        .p(px(12.))
+        .gap(metrics::space_md())
+        .p(metrics::space_lg())
         .text_center()
         .child(
             div()
-                .mb(px(4.))
+                .mb(metrics::space_sm())
                 .size(px(40.))
                 .flex()
                 .items_center()
@@ -1306,7 +1306,7 @@ fn pro_gate(colors: &theme::ThemeColors) -> gpui::Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .text_size(typography::text_base())
                 .font_weight(typography::MEDIUM)
                 .child("Pro Feature")
@@ -1332,7 +1332,7 @@ impl Render for ExtensionView {
             };
         }
         let Some(node) = self.node.clone() else {
-            return base.justify_center().child(div().flex().justify_center().py(px(16.)).child(Spinner::new("extension-view-loading").label("Loading integration").show_label().compact()));
+            return base.justify_center().child(div().flex().justify_center().py(metrics::space_xl()).child(Spinner::new("extension-view-loading").label("Loading integration").show_label().compact()));
         };
         self.sync_controls(window, cx);
         let content = self.render_node(&node, "0", None, &colors, cx);

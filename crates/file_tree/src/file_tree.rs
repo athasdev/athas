@@ -382,10 +382,10 @@ impl Render for PropertiesDialog {
             .on_close(move |_, cx| {
                 this.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
             })
-            .child(div().flex().flex_col().gap(px(8.)).text_size(typography::text_base()).children(rows.into_iter().map(|(label, value)| {
+            .child(div().flex().flex_col().gap(metrics::space_md()).text_size(typography::text_base()).children(rows.into_iter().map(|(label, value)| {
                 div()
                     .flex()
-                    .gap(px(12.))
+                    .gap(metrics::space_lg())
                     .child(div().flex_none().w(px(72.)).text_color(colors.subtle_foreground).child(label))
                     .child(div().flex_1().min_w_0().text_color(colors.foreground).child(value.clone()))
             })))
@@ -680,7 +680,7 @@ impl FileTree {
         div()
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .child(
                 Button::icon("files-new", IconName::Plus)
                     .size(ButtonSize::Small)
@@ -2235,7 +2235,7 @@ impl FileTree {
                 .items_center()
                 .justify_center()
                 .size(px(16.))
-                .mr(px(2.))
+                .mr(metrics::space_xs())
                 .children(chevron.map(|chevron| Icon::new(chevron).size(IconSize::XSmall).color(colors.subtle_foreground)))
         });
 
@@ -2273,7 +2273,7 @@ impl FileTree {
                 .flex_1()
                 .min_w_0()
                 .h(px(20.))
-                .px(px(4.))
+                .px(metrics::space_sm())
                 .flex()
                 .items_center()
                 .rounded(metrics::radius())
@@ -2311,9 +2311,9 @@ impl FileTree {
             .min_w_0()
             .h_full()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .pl(px(BASE_INDENT + row.depth as f32 * indent))
-            .pr(px(6.))
+            .pr(metrics::space())
             .rounded(metrics::radius_md())
             .border_1()
             .border_color(if has_ring { colors.focus_ring } else { gpui::transparent_black() })

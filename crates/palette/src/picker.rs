@@ -272,14 +272,14 @@ impl<D: PickerDelegate> Picker<D> {
         let colors = cx.theme().colors.clone();
         // The list's own padding sits outside the scrolled rows, so the inset is on each item.
         let last = ix + 1 == self.entries.len();
-        let item = div().pl(px(4.)).pr(px(8.)).when(ix == 0, |this| this.pt(px(4.))).when(last, |this| this.pb(px(4.)));
+        let item = div().pl(metrics::space_sm()).pr(metrics::space_md()).when(ix == 0, |this| this.pt(metrics::space_sm())).when(last, |this| this.pb(metrics::space_sm()));
         match self.entries.get(ix).cloned() {
             Some(Entry::Section(label)) => item
                 .child(
                     div()
-                        .px(px(8.))
-                        .pt(px(6.))
-                        .pb(px(2.))
+                        .px(metrics::space_md())
+                        .pt(metrics::space())
+                        .pb(metrics::space_xs())
                         .text_size(typography::text_caption())
                         .font_weight(typography::MEDIUM)
                         .text_color(colors.subtle_foreground)
@@ -407,7 +407,7 @@ impl<D: PickerDelegate> Render for Picker<D> {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .max_w(px(220.))
                 .child(Icon::new(self.delegate.title_icon()).size(IconSize::Small).color(colors.subtle_foreground))
                 .child(div().flex_none().truncate().font_weight(typography::MEDIUM).text_color(colors.foreground).child(title))
@@ -418,9 +418,9 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .h(px(36.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_sm())
@@ -435,64 +435,48 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .child(div().flex_1().min_w_0().h(px(24.)).flex().items_center().child(self.input.clone()))
             .children(actions)
             .child(
-                div()
-                    .id("picker-close")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(20.))
-                    .rounded(metrics::radius_md())
-                    .hover(|style| style.bg(colors.accent))
-                    .child(Icon::new(IconName::X).size(IconSize::XSmall).color(colors.subtle_foreground))
+                ui::Button::icon("picker-close", IconName::X)
+                    .size(ui::ButtonSize::XSmall)
+                    .tooltip("Close")
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
             );
 
         let tab_bar = (!tabs.is_empty()).then(|| {
-            let tabs = tabs.into_iter().enumerate().map(|(index, (label, active))| {
-                let text = if active { colors.foreground } else { colors.subtle_foreground };
-                div()
-                    .id(("picker-tab", index))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(metrics::chrome_gap())
-                    .h(metrics::chrome_control())
-                    .px(px(12.))
-                    .rounded_full()
-                    .whitespace_nowrap()
-                    .text_color(text)
-                    .when(active, |this| this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone()))
-                    .when(!active, |this| this.hover(|style| style.text_color(colors.foreground)))
-                    .children(self.delegate.tab_icon(index).map(|icon| Icon::new(icon).size(IconSize::Small).color(text)))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, window, cx| this.switch_tab(index, window, cx)))
-            });
-            div().flex().flex_none().px(px(8.)).pt(px(8.)).child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(2.))
-                    .p(px(2.))
-                    .rounded_full()
-                    .bg(colors.segment_track)
-                    .text_size(typography::text_chrome())
-                    .font_weight(typography::MEDIUM)
-                    .children(tabs),
+            // The app's one switcher, so a picker's tabs are the panels' tabs.
+            let active = tabs.iter().position(|(_, active)| *active).unwrap_or(0);
+            let triggers = tabs
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, _))| {
+                    let trigger = ui::TabsTrigger::new(SharedString::from(index.to_string()), label);
+                    match self.delegate.tab_icon(index) {
+                        Some(icon) => trigger.icon(icon),
+                        None => trigger,
+                    }
+                })
+                .collect();
+            div().flex().flex_none().px(metrics::space_md()).pt(metrics::space_md()).child(
+                ui::Tabs::new("picker-tabs", triggers, SharedString::from(active.to_string())).natural().on_change(cx.listener(
+                    |this, value: &SharedString, window, cx| {
+                        if let Ok(index) = value.parse::<usize>() {
+                            this.switch_tab(index, window, cx);
+                        }
+                    },
+                )),
             )
         });
         // The keys that work here, always: a command surface is driven from the keyboard, and a
         // hint row costs less than guessing. What the delegate adds sits beside them.
         let hint = |keys: &'static str, label: &'static str| {
-            div().flex().flex_none().items_center().gap(px(4.)).child(Kbd::new(keys)).child(div().text_color(colors.subtle_foreground).child(label))
+            div().flex().flex_none().items_center().gap(metrics::space_sm()).child(Kbd::new(keys)).child(div().text_color(colors.subtle_foreground).child(label))
         };
         let footer = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .h(px(28.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .border_t_1()
             .border_color(colors.divider)
             .text_size(typography::text_caption())
@@ -510,7 +494,7 @@ impl<D: PickerDelegate> Render for Picker<D> {
 
         let empty = (count == 0).then(|| {
             div()
-                .px(px(8.))
+                .px(metrics::space_md())
                 .py(px(10.))
                 .text_center()
                 .text_size(typography::text_sm())

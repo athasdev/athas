@@ -127,7 +127,7 @@ impl PickerDelegate for IconThemePickerDelegate {
         let accessory = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(ui::metrics::space())
             .children(files)
             // Not here yet: picking it fetches it first.
             .when(self.installs.contains_key(theme_index), |this| this.child(ui::Icon::new(IconName::Download).size(IconSize::Small).color(subtle)))

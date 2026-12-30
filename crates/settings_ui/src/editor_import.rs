@@ -206,7 +206,7 @@ impl EditorImport {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .child(
                 Button::new("import-back", "Back")
                     .variant(ButtonVariant::Ghost)
@@ -254,10 +254,10 @@ impl EditorImport {
                     .relative()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(ui::metrics::space_lg())
                     .min_h(px(48.))
-                    .px(px(12.))
-                    .py(px(8.))
+                    .px(ui::metrics::space_lg())
+                    .py(ui::metrics::space_md())
                     .when(index > 0, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
                     .when(found, |this| this.hover(|style| style.bg(colors.accent)).on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx))))
                     .when(!found, |this| this.opacity(0.6))
@@ -278,11 +278,11 @@ impl EditorImport {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(ui::metrics::space_lg())
             .child(self.header("Import From Another Editor".into(), cx))
             .child(
                 div()
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .text_size(typography::text_sm())
                     .text_color(colors.muted_foreground)
                     .child("Settings and keybindings are read from the editor's own files. You review every change before it applies."),
@@ -306,10 +306,10 @@ impl EditorImport {
                     .relative()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(ui::metrics::space_lg())
                     .min_h(px(44.))
-                    .px(px(12.))
-                    .py(px(6.))
+                    .px(ui::metrics::space_lg())
+                    .py(ui::metrics::space())
                     .when(position > 0, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
                     .child(
                         div()
@@ -324,7 +324,7 @@ impl EditorImport {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(ui::metrics::space())
                             .max_w(px(280.))
                             .text_size(typography::text_sm())
                             .child(div().truncate().text_color(colors.subtle_foreground).line_through().child(value_label(&change.old)))
@@ -350,7 +350,7 @@ impl EditorImport {
         let mut sections: Vec<AnyElement> = vec![self.header(format!("Import From {}", source.editor.name()).into(), cx)];
         sections.push(
             div()
-                .px(px(12.))
+                .px(ui::metrics::space_lg())
                 .text_size(typography::text_sm())
                 .font_weight(typography::MEDIUM)
                 .text_color(colors.muted_foreground)
@@ -362,7 +362,7 @@ impl EditorImport {
                 Self::card(
                     vec![
                         div()
-                            .p(px(16.))
+                            .p(ui::metrics::space_xl())
                             .text_size(typography::text_sm())
                             .text_color(colors.muted_foreground)
                             .child("Nothing to change: your settings already match.")
@@ -380,7 +380,7 @@ impl EditorImport {
             let summary = keymap::issue_summary(&import.issues);
             sections.push(
                 div()
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.muted_foreground)
@@ -392,10 +392,10 @@ impl EditorImport {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(ui::metrics::space_lg())
                         .min_h(px(44.))
-                        .px(px(12.))
-                        .py(px(6.))
+                        .px(ui::metrics::space_lg())
+                        .py(ui::metrics::space())
                         .child(
                             div()
                                 .flex()
@@ -429,7 +429,7 @@ impl EditorImport {
             let this = this.clone();
             sections.push(
                 div()
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.muted_foreground)
@@ -441,10 +441,10 @@ impl EditorImport {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(ui::metrics::space_lg())
                         .min_h(px(44.))
-                        .px(px(12.))
-                        .py(px(6.))
+                        .px(ui::metrics::space_lg())
+                        .py(ui::metrics::space())
                         .child(div().flex_1().min_w_0().text_size(typography::text_sm()).text_color(colors.foreground).child(format!(
                             "{} recent project{} from {}",
                             source.projects.len(),
@@ -469,7 +469,7 @@ impl EditorImport {
             div()
                 .flex()
                 .justify_end()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .child(
                     Button::new("import-cancel", "Cancel").variant(ButtonVariant::Outline).on_click(cx.listener(|this, _, _, cx| {
                         this.chosen = None;
@@ -485,7 +485,7 @@ impl EditorImport {
                 )
                 .into_any_element(),
         );
-        div().flex().flex_col().gap(px(12.)).children(sections).into_any_element()
+        div().flex().flex_col().gap(ui::metrics::space_lg()).children(sections).into_any_element()
     }
 }
 

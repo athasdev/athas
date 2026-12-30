@@ -127,7 +127,7 @@ impl SessionView {
                         cx.notify();
                     }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Popover::new().size(MenuSize::Default).list().child(div().py(px(2.)).child(slider))),
+                    .child(Popover::new().size(MenuSize::Default).list().child(div().py(ui::metrics::space_xs()).child(slider))),
             )
             .into_any_element(),
         )

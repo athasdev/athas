@@ -54,7 +54,7 @@ impl Render for Root {
                 .bg(cx.theme().colors.background)
                 .flex()
                 .justify_center()
-                .p(px(24.))
+                .p(ui::metrics::space_2xl())
                 .child(div().w_full().max_w(px(760.)).child(self.centre.clone()))
                 .into_any_element()
         } else {
@@ -436,7 +436,7 @@ impl Render for ScrolledPage {
             .bg(cx.theme().colors.background)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p(px(24.))
+            .p(ui::metrics::space_2xl())
             .child(div().w_full().max_w(px(760.)).mx_auto().child(self.view.clone()))
     }
 }

@@ -185,7 +185,7 @@ impl Render for ReferencesView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(
                         Button::icon("references-full-screen", if self.full_screen { IconName::ArrowsIn } else { IconName::ArrowsOut })
                             .size(ButtonSize::Small)
@@ -208,11 +208,12 @@ impl Render for ReferencesView {
             } else {
                 "Use Shift+F12 to find references"
             };
-            div().flex().flex_col().flex_1().child(EmptyState::new("").message(message)).into_any_element()
+            // Titled, with an icon, as the Problems panel's is: the two panels sit side by side.
+            div().flex().flex_1().justify_center().py(metrics::space_2xl()).child(EmptyState::new(message).icon(IconName::Search)).into_any_element()
         } else {
             // The original's `Accordion`: a file per item (file icon, name, chevron; the count at
             // the end), its references as `SidebarListItem`s led by the line number, 20px in.
-            let mut list = div().id("references-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().scrollbar(window, cx);
+            let mut list = div().id("references-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll();
             for (group_index, group) in self.groups.iter().enumerate() {
                 let name = group.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| display_path(&group.path, self.project_root.as_deref()));
                 let expanded = !self.collapsed.contains(&group.path);
@@ -221,6 +222,9 @@ impl Render for ReferencesView {
                 let hover_bg = colors.accent;
                 let trigger = div()
                     .id(SharedString::from(format!("references-file-{group_index}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(SharedString::from(name.clone()))
+                    .aria_expanded(expanded)
                     .on_drag(ui::DraggedEntry::file(&group.path), ui::DraggedEntry::preview)
                     .flex()
                     .items_center()
@@ -228,7 +232,7 @@ impl Render for ReferencesView {
                     .h(metrics::tab())
                     .max_w_full()
                     .min_w_0()
-                    .px(px(8.))
+                    .px(metrics::space_md())
                     .rounded(metrics::radius_md())
                     .text_size(typography::text_chrome())
                     .font_weight(typography::MEDIUM)
@@ -259,12 +263,16 @@ impl Render for ReferencesView {
                         .min_w_0()
                         .bg(colors.background)
                         .child(trigger)
-                        .child(div().flex_none().pr(px(8.)).text_size(typography::text_sm()).text_color(colors.foreground).child(group.items.len().to_string())),
+                        .child(div().flex_none().pr(metrics::space_md()).child(ui::Badge::new(group.items.len().to_string()))),
                 );
-                if !expanded {
+                // Folds through `ui::disclosure`, the one motion every section opens with; a shut
+                // file builds no rows.
+                let fold_id = SharedString::from(format!("references-fold-{}", group.path.display()));
+                let amount = ui::disclosure_frame(fold_id.clone(), expanded, window, cx);
+                if amount <= 0. {
                     continue;
                 }
-                let mut items = div().flex().flex_col().gap(px(4.)).pl(px(20.));
+                let mut items = div().flex().flex_col().gap(metrics::space_sm()).pl(px(20.));
                 for (index, (location, preview)) in group.items.iter().enumerate() {
                     let (path, line, column) = (location.path.clone(), location.line(), location.column());
                     let row = SidebarListItem::new(SharedString::from(format!("reference-{group_index}-{index}")), preview.clone())
@@ -277,9 +285,9 @@ impl Render for ReferencesView {
                             .child(row),
                     );
                 }
-                list = list.child(items);
+                list = list.children(ui::disclosure_body(fold_id, amount, items, window, cx));
             }
-            list.scrollbar(window, cx).into_any_element()
+            list.scrollbar_on(ui::Plane::Page, window, cx).into_any_element()
         };
         div().track_focus(&self.focus_handle).flex().flex_col().size_full().min_h_0().child(header).child(body)
     }

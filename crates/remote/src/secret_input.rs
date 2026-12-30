@@ -78,7 +78,7 @@ impl Render for SecretInput {
             .flex()
             .items_center()
             .h(ui::metrics::list_row())
-            .px(px(12.))
+            .px(ui::metrics::space_lg())
             .rounded_full()
             .bg(theme.colors.raised)
             .shadow(theme.shadows.raised.clone())

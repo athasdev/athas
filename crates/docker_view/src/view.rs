@@ -58,7 +58,7 @@ fn status_dot(color: Hsla) -> impl IntoElement {
 
 /// A table cell: a share of the row's width, one truncated line.
 fn cell(share: f32) -> gpui::Div {
-    div().flex_none().w(relative(share)).min_w_0().pr(px(12.)).truncate()
+    div().flex_none().w(relative(share)).min_w_0().pr(metrics::space_lg()).truncate()
 }
 
 /// A small icon button inside a row; it keeps the click from reaching the row.
@@ -107,7 +107,7 @@ impl TableRow {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .h(row_height())
             .px(px(10.))
             .rounded(metrics::radius_md())
@@ -124,12 +124,12 @@ impl TableRow {
                     .w(actions_width())
                     .justify_end()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .invisible()
                             .group_hover(group, |style| style.visible())
                             .children(self.actions),
@@ -151,7 +151,7 @@ fn table_header(columns: &[(&'static str, f32)], colors: &ThemeColors) -> impl I
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(12.))
+        .gap(metrics::space_lg())
         .h(px(28.))
         .px(px(10.))
         .text_size(typography::text_caption())
@@ -204,12 +204,12 @@ impl DockerView {
         let ready = matches!(self.status, Status::Ready);
         let prune_open = self.menu_is_open("prune");
         pane_header(cx)
-            .px(px(12.))
+            .px(metrics::space_lg())
             .child(div().flex_none().child(PaneTitle::new("Docker").icon(IconName::Package).detail(detail)))
-            .when(ready, |this| this.child(div().ml(px(12.)).child(self.render_tabs(colors, cx))))
+            .when(ready, |this| this.child(div().ml(metrics::space_lg()).child(self.render_tabs(colors, cx))))
             .child(
                 pane_actions()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .when(ready && self.detail.is_none() && self.tab != Tab::Compose, |this| {
                         this.child(
                             div()
@@ -217,7 +217,7 @@ impl DockerView {
                                 .h(metrics::chrome_control())
                                 .flex()
                                 .items_center()
-                                .px(px(6.))
+                                .px(metrics::space())
                                 .rounded(metrics::radius_md())
                                 .bg(colors.field)
                                 .child(self.filter_input.clone()),
@@ -290,7 +290,7 @@ impl DockerView {
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .child(
                 EmptyState::new(title)
                     .icon(IconName::Package)
@@ -313,7 +313,7 @@ impl DockerView {
             .child(
                 div()
                     .max_w(px(520.))
-                    .px(px(16.))
+                    .px(metrics::space_xl())
                     .text_center()
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_caption())
@@ -341,9 +341,9 @@ impl DockerView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .px(px(8.))
+            .px(metrics::space_md())
             .child(header)
-            .child(div().id(id).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().pb(px(12.)).children(rows).scrollbar(window, cx))
+            .child(div().id(id).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().pb(metrics::space_lg()).children(rows).scrollbar(window, cx))
             .into_any_element()
     }
 
@@ -406,7 +406,7 @@ impl DockerView {
                         cell(0.22).child(container.image.clone()).into_any_element(),
                         cell(0.2)
                             .flex()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(div().flex_none().text_color(tone).font_weight(typography::MEDIUM).child(status_label))
                             .child(div().min_w_0().truncate().text_color(colors.subtle_foreground).child(container.status.clone()))
                             .into_any_element(),
@@ -676,10 +676,10 @@ impl DockerView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .mx(px(8.))
-            .mb(px(6.))
-            .px(px(12.))
+            .gap(metrics::space_lg())
+            .mx(metrics::space_md())
+            .mb(metrics::space())
+            .px(metrics::space_lg())
             .py(px(10.))
             .rounded(metrics::radius_lg())
             .bg(colors.surface)
@@ -788,7 +788,7 @@ impl DockerView {
                         cell(0.24).child(service.container_name.clone().unwrap_or_else(|| "Not created".to_string())).into_any_element(),
                         cell(0.3)
                             .flex()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(
                                 div()
                                     .flex_none()
@@ -815,7 +815,7 @@ impl DockerView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .pt(px(4.))
+            .pt(metrics::space_sm())
             .child(project_bar)
             .child(self.table(
                 "docker-services",
@@ -865,7 +865,7 @@ impl DockerView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .h(px(36.))
             .px(px(10.))
             .border_b_1()
@@ -890,7 +890,7 @@ impl DockerView {
         let bar = self
             .render_detail_bar(logs.title.clone(), "Logs", colors, cx)
             .children(logs.ended.clone().map(|ended| {
-                div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).mr(px(6.)).child(ended)
+                div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).mr(metrics::space()).child(ended)
             }))
             .child(
                 Button::new("docker-logs-follow", "Follow")
@@ -956,7 +956,7 @@ impl DockerView {
                         .with_width_from_item(widest)
                         .track_scroll(&scroll)
                         .flex_1()
-                        .py(px(6.)),
+                        .py(metrics::space()),
                 )
                 .child(Scrollbar::uniform("docker-log-scrollbar", &scroll))
                 .into_any_element()
@@ -973,8 +973,8 @@ impl DockerView {
                 div()
                     .flex()
                     .h(line_height())
-                    .px(px(12.))
-                    .gap(px(12.))
+                    .px(metrics::space_lg())
+                    .gap(metrics::space_lg())
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_sm())
                     .whitespace_nowrap()
@@ -1021,7 +1021,7 @@ impl DockerView {
                 uniform_list("docker-inspect-lines", inspect.lines.len(), cx.processor(Self::render_inspect_lines))
                     .track_scroll(&inspect.scroll)
                     .flex_1()
-                    .py(px(6.)),
+                    .py(metrics::space()),
                 Scrollbar::uniform("docker-inspect-scrollbar", &inspect.scroll),
             )
             .into_any_element(),
@@ -1046,7 +1046,7 @@ impl DockerView {
                     .map(|(range, token)| (range, HighlightStyle { color: Some(color(token)), ..Default::default() }));
                 div()
                     .h(line_height())
-                    .px(px(12.))
+                    .px(metrics::space_lg())
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_sm())
                     .text_color(colors.muted_foreground)
@@ -1067,25 +1067,25 @@ impl DockerView {
         Some(
             div()
                 .flex_none()
-                .px(px(8.))
-                .pb(px(8.))
+                .px(metrics::space_md())
+                .pb(metrics::space_md())
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.))
-                        .p(px(12.))
+                        .gap(metrics::space_md())
+                        .p(metrics::space_lg())
                         .rounded(metrics::radius_lg())
                         .bg(colors.raised)
                         .shadow(theme.shadows.raised.clone())
                         .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(form.title.clone()))
-                        .child(div().flex().flex_wrap().gap(px(8.)).children(form.fields.iter().map(|(label, input)| {
+                        .child(div().flex().flex_wrap().gap(metrics::space_md()).children(form.fields.iter().map(|(label, input)| {
                             div()
                                 .flex()
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(180.))
-                                .gap(px(4.))
+                                .gap(metrics::space_sm())
                                 .child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(label.clone()))
                                 .child(input.clone())
                         })))
@@ -1094,7 +1094,7 @@ impl DockerView {
                             div()
                                 .flex()
                                 .justify_end()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .children(form.secondary.clone().map(|label| {
                                     Button::new("docker-form-secondary", label)
                                         .size(ButtonSize::Small)
@@ -1135,9 +1135,9 @@ impl DockerView {
                 .id(ElementId::Name(format!("docker-search-{}", result.name).into()))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .h(px(26.))
-                .px(px(8.))
+                .px(metrics::space_md())
                 .rounded(metrics::radius_md())
                 .text_size(typography::text_sm())
                 .hover(|style| style.bg(colors.accent))
@@ -1149,7 +1149,7 @@ impl DockerView {
         div()
             .flex()
             .flex_col()
-            .children(status.map(|status| div().px(px(8.)).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(status)))
+            .children(status.map(|status| div().px(metrics::space_md()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(status)))
             .children(rows)
             .into_any_element()
     }
@@ -1164,19 +1164,19 @@ impl DockerView {
         Some(
             div()
                 .flex_none()
-                .px(px(8.))
-                .pb(px(8.))
+                .px(metrics::space_md())
+                .pb(metrics::space_md())
                 .child(
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(8.))
-                        .p(px(8.))
+                        .gap(metrics::space_md())
+                        .p(metrics::space_md())
                         .rounded(metrics::radius_lg())
                         .bg(colors.raised)
                         .shadow(theme.shadows.raised.clone())
                         .text_size(typography::text_sm())
-                        .child(div().pt(px(2.)).child(Icon::new(icon).size(IconSize::XSmall).color(tone)))
+                        .child(div().pt(metrics::space_xs()).child(Icon::new(icon).size(IconSize::XSmall).color(tone)))
                         .child(div().flex_1().min_w_0().text_color(colors.foreground).child(notice.message.clone()))
                         .child(
                             Button::icon("docker-notice-close", IconName::X)

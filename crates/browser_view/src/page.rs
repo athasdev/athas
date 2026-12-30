@@ -640,8 +640,8 @@ pub(crate) fn page_placeholder(url: &str, cx: &App) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.))
-        .px(px(24.))
+        .gap(ui::metrics::space_md())
+        .px(ui::metrics::space_2xl())
         .max_w(px(420.))
         .text_center()
         .child(Icon::new(IconName::Globe).size(IconSize::Custom(px(24.))).color(colors.subtle_foreground))
@@ -736,6 +736,6 @@ impl Render for BrowserPage {
                     ),
             )
             .children(banner)
-            .child(div().flex().flex_1().min_h_0().px(px(6.)).pb(px(6.)).child(self.render_slot(cx)))
+            .child(div().flex().flex_1().min_h_0().px(ui::metrics::space()).pb(ui::metrics::space()).child(self.render_slot(cx)))
     }
 }

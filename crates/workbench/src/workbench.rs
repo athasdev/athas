@@ -498,7 +498,6 @@ pub struct Workbench {
     settings_motion: ui::Transition,
     settings_previous_focus: Option<FocusHandle>,
     /// Archived Sessions: what is ticked there.
-    pub(crate) archived_selected: std::collections::HashSet<SessionId>,
     /// The Git panel, its events and the observer that publishes its repository
     /// (`workbench_api::git_repository`).
     git_panel: Option<(Entity<GitPanel>, [Subscription; 2])>,
@@ -819,7 +818,6 @@ impl Workbench {
             settings_open: false,
             settings_motion: ui::Transition::new(false),
             settings_previous_focus: None,
-            archived_selected: Default::default(),
             git_panel: None,
             terminal: None,
             parked_terminals: HashMap::new(),
@@ -2043,11 +2041,10 @@ impl Workbench {
     fn render_zoom_badge(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let levels = (ui::scale::zoom(), settings::get(cx).terminal_font_size as f32);
         if levels != self.zoom_seen {
-            let (label, level) = if levels.0 != self.zoom_seen.0 {
-                ("Zoom", levels.0)
+            let label = if levels.0 != self.zoom_seen.0 {
+                format!("Zoom: {}%", (levels.0 * 100.).round())
             } else {
-                // The terminal's keys change its font size, not a zoom level: show the size.
-                ("Terminal", levels.1 / 100.)
+                format!("Terminal: {} px", levels.1)
             };
             self.zoom_seen = levels;
             let hide = cx.spawn(async move |this, cx| {
@@ -2058,7 +2055,7 @@ impl Workbench {
                 })
                 .ok();
             });
-            self.zoom_badge = Some((format!("{label}: {}%", (level * 100.).round()).into(), hide));
+            self.zoom_badge = Some((label.into(), hide));
         }
         let (text, _) = self.zoom_badge.as_ref()?;
         let theme = cx.theme();
@@ -2068,8 +2065,8 @@ impl Workbench {
                     .absolute()
                     .top(px(16.))
                     .right(px(16.))
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px(metrics::space_md())
+                    .py(metrics::space_sm())
                     .rounded(metrics::radius_md())
                     .bg(theme.colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -2704,21 +2701,8 @@ impl Workbench {
             entries.push(tool("Memory", ui::IconName::Brain, agent_ui::memory::RESOURCE_KIND, "Memory"));
             entries.push(tool("Skills", ui::IconName::BookOpen, agent_ui::skills::RESOURCE_KIND, "Skills"));
         }
-        // History is quick open's Agents section: every chat is already listed there, under the
-        // search that finds them, so there is no second list of chats to keep in step with it.
-        {
-            entries.push(
-                MenuItem::new("History")
-                    .icon(ui::IconName::History)
-                    .on_select({
-                        let weak = weak.clone();
-                        move |window, cx| {
-                            weak.update(cx, |this, cx| this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)).ok();
-                        }
-                    })
-                    .into(),
-            );
-        }
+        // History opens a tab of its own: every session, with the archived ones on a second
+        // shelf of the same page, so the menu needs no separate Archived row.
         entries.push(
             MenuItem::new("Archived")
                 .icon(ui::IconName::Archive)
@@ -2942,17 +2926,7 @@ impl Workbench {
             format!("Delete \u{201c}{title}\u{201d}? This cannot be undone."),
             ui::ConfirmOptions { confirm_label: "Delete".into(), destructive: true, ..Default::default() },
             move |_, cx| {
-                let id = id.clone();
-                weak.update(cx, |this, cx| {
-                    let key = crate::centre_views::tab_key(&TabItem::Session { id: id.clone() });
-                    if let Some(session) = this.centre_views.get(&key).and_then(|view| view.session.clone()) {
-                        session.update(cx, |session, cx| session.close_agent_session(cx));
-                    }
-                    agent_ui::review::Store::global().forget(&id.0);
-                    this.update_state(cx, |state| state.delete_session(&id));
-                    agent_ui::persistence::delete_saved_session(&id.0, cx);
-                })
-                .ok();
+                weak.update(cx, |this, cx| this.delete_sessions(std::slice::from_ref(&id), cx)).ok();
             },
             cx,
         );
@@ -3046,6 +3020,7 @@ impl Workbench {
         // keep a row clear for them.
         let title_row = div()
             .id("title-row")
+            .relative()
             .h(metrics::pane_header())
             .w_full()
             .flex_none()
@@ -3142,7 +3117,6 @@ impl Workbench {
             .items_center()
             .pl(inset)
             .pr(metrics::workbench_gap())
-            .child(over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())).child(back))
             .child(div().flex_1())
             .children(self.render_window_controls(window, cx));
         div()
@@ -3155,7 +3129,6 @@ impl Workbench {
             .size_full()
             .opacity(amount)
             .occlude()
-            .bg(cx.theme().colors.background)
             .children(self.settings_panel.as_ref().map(|(view, _)| view.clone()))
             .child(self.drag_region(title, cx))
     }
@@ -3184,7 +3157,7 @@ impl Render for Workbench {
             self.settings_motion = ui::Transition::new(self.settings_open);
         }
         let amount = self.settings_motion.frame(self.settings_open, window);
-        let workspace = (amount < 1.).then(|| self.render_workspace(window, cx));
+        let workspace = (amount < 1.).then(|| self.render_workspace(window, cx).opacity(1. - amount));
         let drawer = (self.settings_open || amount > 0.).then(|| self.render_settings_drawer(amount, window, cx));
 
         let root = div()
@@ -3310,7 +3283,6 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &collaboration::HandOffSession, _, cx| this.send_session_to_team(collaboration::SendTo::HandOff, cx)))
             .on_action(cx.listener(|this, _: &collaboration::RequestReview, _, cx| this.send_session_to_team(collaboration::SendTo::Review, cx)))
             .on_action(cx.listener(|this, _: &ToggleAccountMenu, window, cx| this.toggle_account_menu(window, cx)))
-            .on_action(cx.listener(Self::open_github_repository))
             .on_action(cx.listener(|this, _: &ShowDebugger, window, cx| this.show_debugger_pane(true, window, cx)))
             .on_action(cx.listener(|this, _: &DebugStart, window, cx| {
                 if let Some(debugger) = this.ensure_debugger(window, cx) {
@@ -3601,7 +3573,7 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
         )
     };
     let stack = if expanded {
-        div().flex().flex_col().gap(px(8.)).children(toasts.iter().map(|item| toast(item, cx)).collect::<Vec<_>>()).into_any_element()
+        div().flex().flex_col().gap(metrics::space_md()).children(toasts.iter().map(|item| toast(item, cx)).collect::<Vec<_>>()).into_any_element()
     } else {
         let newest = toasts.last()?;
         let behind = toasts.len().saturating_sub(1).min(2);

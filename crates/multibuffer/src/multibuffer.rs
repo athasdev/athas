@@ -75,7 +75,7 @@ fn readings(readings: &[(SharedString, Tone)], colors: &ThemeColors) -> Option<A
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .children(readings.iter().map(|(label, tone)| div().flex_none().text_color(tone.color(colors)).child(label.clone())))
             .into_any_element()
     })
@@ -435,11 +435,11 @@ impl<V: 'static> Multibuffer<V> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .w_full()
             .min_w_0()
             .h(header_height())
-            .px(px(8.))
+            .px(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .bg(colors.background)
@@ -462,9 +462,9 @@ impl<V: 'static> Multibuffer<V> {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .h(px(28.))
-                    .px(px(6.))
+                    .px(metrics::space())
                     .rounded(metrics::radius_md())
                     .hover(move |style| style.bg(hover))
                     .child(file_icon(item.icon_name(), item.tone, cx))
@@ -479,8 +479,8 @@ impl<V: 'static> Multibuffer<V> {
                         }
                     })),
             )
-            .children(readings(&item.trailing, &colors).map(|trailing| div().flex_none().px(px(4.)).text_color(colors.subtle_foreground).child(trailing)))
-            .when(!actions.is_empty(), |this| this.child(div().flex().flex_none().items_center().gap(px(2.)).text_color(colors.subtle_foreground).children(actions)))
+            .children(readings(&item.trailing, &colors).map(|trailing| div().flex_none().px(metrics::space_sm()).text_color(colors.subtle_foreground).child(trailing)))
+            .when(!actions.is_empty(), |this| this.child(div().flex().flex_none().items_center().gap(metrics::space_xs()).text_color(colors.subtle_foreground).children(actions)))
             .into_any_element()
     }
 
@@ -492,18 +492,18 @@ impl<V: 'static> Multibuffer<V> {
         let header = header.map(|header| {
             let mut actions = vec![self.render_toggle(true, cx)];
             if !header.actions.is_empty() {
-                actions.push(div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(colors.divider).into_any_element());
+                actions.push(div().w(px(1.)).h(px(16.)).mx(metrics::space_xs()).bg(colors.divider).into_any_element());
                 actions.extend(header.actions);
             }
             ui::pane_header(cx)
-                .px(px(12.))
+                .px(metrics::space_lg())
                 .child(
                     div()
                         .flex()
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .children(header.icon.map(|icon| Icon::new(icon).size(IconSize::Small).color(colors.subtle_foreground)))
                         .child(div().flex().min_w_0().items_center().text_color(colors.foreground).font_weight(typography::MEDIUM).child(header.title))
                         .children(header.detail.map(|detail| div().flex().flex_none().items_center().text_color(colors.subtle_foreground).child(detail))),
@@ -601,7 +601,7 @@ impl<V: 'static> Multibuffer<V> {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .p(px(12.))
+                .p(metrics::space_lg())
                 .text_size(typography::text_sm())
                 .text_color(colors.subtle_foreground)
                 .child("No files match")
@@ -616,7 +616,7 @@ impl<V: 'static> Multibuffer<V> {
                 .track_scroll(&self.navigator_scroll)
                 .flex_1()
                 .min_h_0()
-                .p(px(4.)),
+                .p(metrics::space_sm()),
                 ui::Scrollbar::uniform(SharedString::from(format!("{}-navigator-scrollbar", self.id)), &self.navigator_scroll),
             )
             .into_any_element()
@@ -645,10 +645,10 @@ impl<V: 'static> Multibuffer<V> {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .h(px(36.))
-                    .pl(px(8.))
-                    .pr(px(4.))
+                    .pl(metrics::space_md())
+                    .pr(metrics::space_sm())
                     .border_b_1()
                     .border_color(colors.divider)
                     .child(div().flex_1().min_w_0().child(self.filter.clone()))

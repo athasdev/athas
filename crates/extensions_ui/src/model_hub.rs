@@ -403,7 +403,7 @@ pub(crate) fn render_page(view: &mut ExtensionsView, model: &HubModel, colors: &
     let files_section = div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(metrics::space_md())
         .child(div().text_size(typography::text_sm()).font_weight(typography::SEMIBOLD).text_color(colors.foreground).child("Sizes"))
         .child(ui::Card::new().layout(ui::CardLayout::Flush).radius(metrics::island_radius()).child(files));
 
@@ -416,7 +416,7 @@ pub(crate) fn render_page(view: &mut ExtensionsView, model: &HubModel, colors: &
         .child(header)
         .child(files_section);
     if embedded {
-        return div().flex().flex_col().w_full().gap(px(12.)).child(breadcrumb).child(body).into_any_element();
+        return div().flex().flex_col().w_full().gap(metrics::space_lg()).child(breadcrumb).child(body).into_any_element();
     }
     div()
         .flex()

@@ -604,7 +604,7 @@ impl PickerDelegate for DockerPaletteDelegate {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(6.))
+                .gap(ui::metrics::space())
                 .max_w(px(240.))
                 .child(
                     Button::icon("docker-back", IconName::ArrowLeft)
@@ -629,6 +629,6 @@ impl PickerDelegate for DockerPaletteDelegate {
             (None, true) => ("Loading Docker resources…".into(), colors.subtle_foreground),
             (None, false) => return None,
         };
-        Some(div().px(px(12.)).py(px(6.)).text_size(typography::text_sm()).text_color(color).child(message).into_any_element())
+        Some(div().px(ui::metrics::space_lg()).py(ui::metrics::space()).text_size(typography::text_sm()).text_color(color).child(message).into_any_element())
     }
 }

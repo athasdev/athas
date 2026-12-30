@@ -363,8 +363,8 @@ impl Editor {
         let toolbar = div()
             .flex()
             .justify_end()
-            .gap(px(4.))
-            .mb(px(12.))
+            .gap(ui::metrics::space_sm())
+            .mb(ui::metrics::space_lg())
             .child(
                 Button::new("notebook-add-code", "Code")
                     .leading_icon(IconName::Code)
@@ -397,7 +397,7 @@ impl Editor {
                     .flex_col()
                     .items_center()
                     .px(px(20.))
-                    .pt(px(16.))
+                    .pt(ui::metrics::space_xl())
                     .pb(px(32.))
                     .children(items.into_iter().map(|item| div().w_full().max_w(px(MAX_WIDTH)).child(item)))
                     .scrollbar_with(&self.notebook.scroll),
@@ -422,7 +422,7 @@ impl Editor {
         let dots = div()
             .grid()
             .grid_cols(2)
-            .gap(px(2.))
+            .gap(ui::metrics::space_xs())
             .w(px(10.))
             .opacity(0.7)
             .children((0..6).map(|_| div().size(px(4.)).rounded_full().bg(colors.subtle_foreground)));
@@ -431,9 +431,9 @@ impl Editor {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(4.))
-            .px(px(4.))
-            .py(px(2.))
+            .gap(ui::metrics::space_sm())
+            .px(ui::metrics::space_sm())
+            .py(ui::metrics::space_xs())
             .rounded(ui::metrics::radius())
             .cursor_grab()
             .text_color(colors.subtle_foreground)
@@ -446,7 +446,7 @@ impl Editor {
             .child(div().font(mono.clone()).text_size(typography::text_caption()).child(label));
 
         let button = |id: &'static str, icon: IconName, tooltip: &'static str| Button::icon((id, index), icon).size(ButtonSize::Small).tooltip(tooltip);
-        let mut actions = div().flex().items_center().gap(px(2.));
+        let mut actions = div().flex().items_center().gap(ui::metrics::space_xs());
         if code {
             actions = actions.child(
                 button("notebook-run", IconName::Play, if running { "Running cell" } else { "Run cell" })
@@ -473,7 +473,7 @@ impl Editor {
             .min_h(px(28.))
             .items_center()
             .justify_between()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .opacity(0.75)
             .hover(|style| style.opacity(1.))
             .child(div().font(mono.clone()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(cell_type.clone()))
@@ -492,7 +492,7 @@ impl Editor {
                 .child(input)
                 .into_any_element(),
             Some(input) => div().child(input).into_any_element(),
-            None if markdown => div().py(px(6.)).child(markdown_preview::markdown_element(&source, base_dir.to_path_buf(), cx)).into_any_element(),
+            None if markdown => div().py(ui::metrics::space()).child(markdown_preview::markdown_element(&source, base_dir.to_path_buf(), cx)).into_any_element(),
             None => {
                 let runs = if code {
                     markdown_preview::code_runs(Some(language), &source, &mono, colors.foreground, cx.theme())
@@ -508,10 +508,10 @@ impl Editor {
             .id(("notebook-cell", index))
             .relative()
             .flex()
-            .gap(px(12.))
-            .mb(px(16.))
-            .py(px(4.))
-            .pr(px(4.))
+            .gap(ui::metrics::space_lg())
+            .mb(ui::metrics::space_xl())
+            .py(ui::metrics::space_sm())
+            .pr(ui::metrics::space_sm())
             .rounded(ui::metrics::radius_md())
             .border_1()
             .border_color(if selected { colors.primary } else { gpui::transparent_black() })
@@ -544,7 +544,7 @@ impl Editor {
                     .min_w_0()
                     .child(header)
                     .child(body)
-                    .when(!outputs.is_empty(), |this| this.child(div().mt(px(8.)).flex().flex_col().gap(px(8.)).children(outputs))),
+                    .when(!outputs.is_empty(), |this| this.child(div().mt(ui::metrics::space_md()).flex().flex_col().gap(ui::metrics::space_md()).children(outputs))),
             )
             .into_any_element()
     }

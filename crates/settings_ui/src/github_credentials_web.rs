@@ -2,7 +2,6 @@
 //! credential (`GITHUB_TOKEN`/`GH_TOKEN` or its `gh` CLI), so the rows show which one is active and
 //! whom it belongs to. The token itself never reaches the browser.
 
-use ui::scale::px;
 use gpui::{AnyElement, Context, Window, div, prelude::*,};
 use ui::{Badge, Button, ButtonVariant};
 use github_panel::relay::TokenStatus;
@@ -10,11 +9,18 @@ use github_panel::relay::TokenStatus;
 pub struct GitHubCredentials {
     status: Option<Result<TokenStatus, String>>,
     loading: bool,
+    _focus: gpui::Subscription,
 }
 
 impl GitHubCredentials {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut credentials = Self { status: None, loading: false };
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // No Refresh or Re-read buttons: coming back to the window reads the credential again.
+        let focus = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() && !this.loading {
+                this.load(true, cx);
+            }
+        });
+        let mut credentials = Self { status: None, loading: false, _focus: focus };
         credentials.load(false, cx);
         credentials
     }
@@ -51,7 +57,7 @@ impl GitHubCredentials {
 
     pub fn description(&self, label: &str) -> Option<String> {
         match label {
-            "Active Credential" if self.loading => None,
+            "Active Credential" if self.loading && self.status.is_none() => None,
             "Active Credential" => Some(match &self.status {
                 Some(Err(error)) => error.clone(),
                 Some(Ok(status)) if status.source.is_some() && status.login.is_some() => status.login.clone().unwrap_or_default(),
@@ -84,21 +90,16 @@ impl GitHubCredentials {
             "Active Credential" => div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .map(|this| match self.source_label() {
-                    _ if self.loading => this.child(Badge::new("Checking credential")),
+                    _ if self.loading && self.status.is_none() => this.child(Badge::new("Checking credential")),
                     Some(source) if self.status().is_some_and(|status| status.login.is_some()) => this.child(Badge::new(source)),
                     _ => this,
                 })
-                .child(Button::new("github-credential-refresh", "Refresh").variant(ButtonVariant::Outline).on_click(cx.listener(|this, _, _, cx| this.load(false, cx))))
                 .into_any_element(),
             "Personal Access Token" if self.status().is_some_and(|status| status.has_environment_token) => {
                 Badge::new("Server environment").into_any_element()
             }
-            "GitHub CLI" if self.status().is_some_and(|status| status.gh_cli_installed) => Button::new("github-gh-refresh", "Re-read token")
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(|this, _, _, cx| this.load(true, cx)))
-                .into_any_element(),
             _ => div().into_any_element(),
         }
     }

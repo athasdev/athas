@@ -380,6 +380,8 @@ impl SessionView {
         let click = path.clone();
         div()
             .id(("changes-file-strip", index))
+            .role(gpui::Role::Button)
+            .aria_label(SharedString::from(name.to_string()))
             .on_drag(ui::DraggedEntry::file(&path), ui::DraggedEntry::preview)
             .flex()
             .min_w_full()

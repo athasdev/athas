@@ -66,7 +66,7 @@ impl Render for TypedConfirm {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .child(div().w(px(112.)).child(self.input.clone()))
             .child(
                 Button::new(SharedString::from(format!("{}-confirm", self.id)), self.label.clone())

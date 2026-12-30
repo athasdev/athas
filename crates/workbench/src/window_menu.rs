@@ -85,7 +85,7 @@ impl Workbench {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .children(names.into_iter().enumerate().map(|(index, name)| {
                         let key = menu_key(index);
                         Button::new(gpui::ElementId::Name(format!("window-menu-{name}").into()), name)

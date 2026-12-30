@@ -133,10 +133,10 @@ mod tests {
         // than racing the tests that move it.
         let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
         SIZE.store(UI_FONT_SIZE.to_bits(), Ordering::Relaxed);
-        assert_eq!(text_base(), gpui::px(13.));
-        assert_eq!(text_sm(), gpui::px(12.));
-        assert_eq!(text_caption(), gpui::px(11.));
-        assert_eq!(text_lg(), gpui::px(15.));
+        assert_eq!(text_base(), gpui::px(15.));
+        assert_eq!(text_sm(), gpui::px(14.));
+        assert_eq!(text_caption(), gpui::px(13.));
+        assert_eq!(text_lg(), gpui::px(17.));
 
         SIZE.store(18.0f32.to_bits(), Ordering::Relaxed);
         assert_eq!(text_base(), gpui::px(18.));
