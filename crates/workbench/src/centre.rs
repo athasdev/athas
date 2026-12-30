@@ -1175,6 +1175,7 @@ impl Workbench {
                     "agent-review" => IconName::GitDiff,
                     "skills" => IconName::BookOpen,
                     "memory" => IconName::Brain,
+                    crate::session_history::RESOURCE_KIND => IconName::History,
                     "acp-inspector" => IconName::ArrowsLeftRight,
                     "browser" => IconName::Globe,
                     "preview" => IconName::Eye,

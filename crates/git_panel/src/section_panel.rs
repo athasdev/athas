@@ -1,9 +1,8 @@
-//! The bodies of the Source Control footer's lists, as the secondary column draws them.
+//! The lists of the Source Control page: History, stashes, remotes and tags.
 //!
-//! History, stashes, remotes and tags used to open the Command surface — a palette over the
-//! whole window for a list that belongs beside the sidebar. They are panels in the secondary
-//! column now, the shape Usage, Accounts and Archived take, so the workbench builds the shell
-//! (title, actions, hairline) and asks here for what goes in it.
+//! They opened a column beside the sidebar; they are the tabs of a page in the centre now, so
+//! the workbench draws the page (its tabs, search and actions) and asks here for the rows. The
+//! page's search narrows each list, so none of them keeps a search field of its own.
 //!
 //! A row shows the item and, on hover, the one or two actions worth reaching for without
 //! thinking. Clicking it opens that item's own surface, which still holds every action it had.
@@ -15,7 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, IconSize
 
 use crate::{DraftKind, GitPanel, GitSection, StashAction, model, view};
 
-/// What the secondary column needs to draw one of these lists.
+/// What the Source Control page needs to draw one of these lists.
 pub struct SectionBody {
     /// The buttons beside the page's search.
     pub actions: Vec<AnyElement>,

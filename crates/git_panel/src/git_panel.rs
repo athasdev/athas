@@ -134,8 +134,8 @@ pub enum GitCommand {
 pub enum GitPanelEvent {
     /// Open the file at this path in the centre.
     OpenFile(PathBuf),
-    /// Show this list in the secondary column, or close the column when it is `None`.
-    OpenSection(Option<GitSection>),
+    /// Open the Source Control page on this list.
+    OpenPage(GitSection),
     /// Ask this over the whole window.
     ShowDialog(Entity<ui::AlertDialog>),
 }
@@ -155,9 +155,8 @@ enum Reload {
     Full,
 }
 
-/// The lists the Source Control sidebar's footer opens in the secondary column: History, then
-/// the three that used to open a command surface. Changes is not among them -- it is the panel
-/// itself, always open, so it needs no row to unfold it.
+/// The tabs of the Source Control page: History, then the three that used to open a command
+/// surface. Changes is not among them -- it is the sidebar itself, always open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GitSection {
     History,
@@ -376,9 +375,6 @@ pub struct GitPanel {
     open_commit_totals: Option<CommitTotals>,
     reloading: bool,
     queued_reload: Option<Reload>,
-    /// Which of the footer's lists is open in the secondary column, for its row to read as
-    /// pressed. The column itself is the workbench's; this follows it.
-    open_section: Option<GitSection>,
     /// Whether the filter field over Changes is showing. It lives behind a button: the field was
     /// a row of its own under a heading that is always open now, and a filter you are not using
     /// should not cost a row.
@@ -2261,15 +2257,9 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// Follows the secondary column: the workbench calls this when the column closes or shows
-    /// something else, so a footer row never reads as pressed over a column that moved on.
-    pub fn open_section(&mut self, section: Option<GitSection>, cx: &mut Context<Self>) {
-        if self.open_section == section {
-            return;
-        }
-        self.open_section = section;
-        cx.emit(GitPanelEvent::OpenSection(section));
-        cx.notify();
+    /// Asks the workbench for the Source Control page, on `section`.
+    pub fn open_page(&mut self, section: GitSection, cx: &mut Context<Self>) {
+        cx.emit(GitPanelEvent::OpenPage(section));
     }
 
     /// Shows one of the panel's two lists. Switching away from History closes its search, so
@@ -2564,7 +2554,7 @@ impl GitPanel {
         ]
     }
 
-    /// A menu entry that opens one of the footer's lists in the secondary column.
+    /// A menu entry that opens the Source Control page on one of its lists.
     fn section_item(&self, section: GitSection, icon: ui::IconName, cx: &Context<Self>) -> MenuEntry {
         self.item(section.title(), cx, move |this, _, cx| {
             this.open_menu = None;

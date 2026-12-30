@@ -827,6 +827,32 @@ impl Workbench {
                     });
                     CentreView { focus: Some(docker.focus_handle(cx)), view: docker.into(), _subscription: Some(subscription), editor: None, session: None }
                 }
+                crate::pages::GITHUB_KIND => {
+                    let workbench = cx.entity();
+                    let view = cx.new(|cx| crate::pages::GitHubPage::new(&workbench, window, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
+                crate::pages::SOURCE_CONTROL_KIND => {
+                    let workbench = cx.entity();
+                    let view = cx.new(|cx| crate::pages::SourceControlPage::new(&workbench, window, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
+                #[cfg(not(target_family = "wasm"))]
+                crate::pages::DEVICES_KIND => {
+                    let workbench = cx.entity();
+                    let view = cx.new(|cx| crate::pages::DevicesPage::new(&workbench, window, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
+                crate::pages::ACCOUNTS_KIND => {
+                    let workbench = cx.entity();
+                    let view = cx.new(|cx| crate::pages::AccountsPage::new(&workbench, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
+                crate::session_history::RESOURCE_KIND => {
+                    let workbench = cx.entity();
+                    let view = cx.new(|cx| crate::session_history::SessionHistoryView::new(&workbench, &self.state, id == "archived", window, cx));
+                    CentreView { focus: Some(view.focus_handle(cx)), view: view.into(), _subscription: None, editor: None, session: None }
+                }
                 agent_ui::memory::RESOURCE_KIND => {
                     let project = (!id.is_empty()).then(|| PathBuf::from(id));
                     let view = cx.new(|cx| agent_ui::memory::MemoryView::new(project, window, cx));

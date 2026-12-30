@@ -720,9 +720,6 @@ impl Panes {
 pub struct Layout {
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
-    /// The secondary column beside the sidebar, while a list is open in it.
-    #[serde(alias = "inbox_width")]
-    pub secondary_width: f32,
     pub sidebar_view: SidebarView,
     pub dock_hidden: bool,
     pub dock_width: f32,
@@ -779,7 +776,6 @@ impl Default for Layout {
         Self {
             sidebar_visible: true,
             sidebar_width: 220.,
-            secondary_width: 320.,
             sidebar_view: SidebarView::Agents,
             dock_hidden: false,
             dock_width: 420.,

@@ -581,6 +581,10 @@ impl GitHubPanel {
         row.secondary = Some(format!("#{} · {}", pr.number, pr.author.login).into());
         row.meta = Some(div().child(model::sidebar_time(&pr.updated_at, now)).into_any_element());
         row.selected = self.selected == Some((Section::PullRequests, pr.number));
+        row.in_content = in_page;
+        if in_page {
+            row.secondary = Some(format!("#{} · {} · {}", pr.number, pr.author.login, pr.head_ref).into());
+        }
         let (number, title) = (pr.number, pr.title.clone());
         row.action = Some(self.new_window_action("github-pr", number, title.clone(), cx));
         let menu_pr = pr.clone();

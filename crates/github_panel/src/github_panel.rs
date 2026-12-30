@@ -140,8 +140,8 @@ pub enum GitHubEvent {
     OpenFile(PathBuf),
     /// Open a pull request, issue or run in a window of its own (`openGitHubContentInNewWindow`).
     OpenInNewWindow { kind: String, id: String, title: String },
-    /// Show one of the footer's lists in the secondary column, or close the column when `None`.
-    OpenSection(Option<Section>),
+    /// Open the GitHub page on this section.
+    OpenPage(Section),
 }
 
 /// The kinds of centre views GitHub opens.
@@ -260,8 +260,6 @@ pub(crate) struct Notice {
 
 /// The sidebar view: the project's pull requests, issues, workflow runs, releases and deployments.
 pub struct GitHubPanel {
-    /// The footer list the secondary column shows, so its row reads as pressed while it is open.
-    open_footer_section: Option<Section>,
     root: PathBuf,
     /// A repository picked with Browse Repository; detection runs from here instead of the root.
     manual_root: Option<PathBuf>,
@@ -456,29 +454,24 @@ impl GitHubPanel {
         self.render_more_button(cx)
     }
 
-    /// Which footer list the secondary column is showing, if it is showing one of ours.
-    pub fn open_footer_section(&self) -> Option<Section> {
-        self.open_footer_section
+    /// Asks the workbench for the GitHub page, on `section`.
+    pub fn open_page(&mut self, section: Section, cx: &mut Context<Self>) {
+        cx.emit(GitHubEvent::OpenPage(section));
     }
 
-    /// Follows the secondary column: the workbench calls this when the column closes or shows
-    /// something else, so a footer row never reads as pressed over a column that moved on.
-    pub fn open_section(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
-        if self.open_footer_section == section {
-            return;
-        }
-        self.open_footer_section = section;
-        // A list nobody has asked GitHub for yet is fetched the moment it is opened.
-        if let Some(section) = section {
-            let empty = match section {
-                Section::Actions => self.runs.items.is_none(),
-                Section::Releases => self.releases.items.is_none(),
-                Section::Deployments => self.deployments.items.is_none(),
-                _ => false,
-            };
-            if empty {
-                self.load_section(section, cx);
-            }
+    /// The GitHub page is showing `section`: it is kept fresh from now on, and a list nobody
+    /// has asked GitHub for yet is fetched now.
+    pub fn show_page_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.open_sections.insert(section);
+        let (empty, loading) = match section {
+            Section::PullRequests => (self.pulls.items.is_none(), self.pulls.loading),
+            Section::Issues => (self.issues.items.is_none(), self.issues.loading),
+            Section::Actions => (self.runs.items.is_none(), self.runs.loading),
+            Section::Releases => (self.releases.items.is_none(), self.releases.loading),
+            Section::Deployments => (self.deployments.items.is_none(), self.deployments.loading),
+        };
+        if empty && !loading {
+            self.load_section(section, cx);
         }
     }
 

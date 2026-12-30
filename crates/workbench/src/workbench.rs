@@ -3,8 +3,7 @@
 
 mod activity_bar;
 mod agent_hooks;
-mod archived_sessions;
-pub(crate) mod secondary;
+mod pages;
 pub mod agent_usage;
 mod centre;
 mod centre_views;
@@ -29,6 +28,7 @@ mod dock;
 // The session browser's controls wait for the browser tab to take the session's servers.
 #[allow(dead_code)]
 mod session_browser;
+mod session_history;
 mod session_folders;
 mod shortcuts_dialog;
 mod folder_picker;
@@ -450,15 +450,10 @@ fn export_file_name(title: &str) -> String {
     let stem = stem.trim().trim_matches('-').trim();
     if stem.is_empty() { "conversation.md".to_string() } else { format!("{stem}.md") }
 }
-/// How wide the secondary column opens beside the sidebar.
-const SECONDARY_WIDTH: f32 = 320.;
-const SECONDARY_MIN_WIDTH: f32 = 260.;
-const SECONDARY_MAX_WIDTH: f32 = 560.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     Sidebar { start_x: Pixels, start_width: f32 },
-    Secondary { start_x: Pixels, start_width: f32 },
     BottomPane { start_y: Pixels, start_height: f32 },
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
 }
@@ -569,11 +564,10 @@ pub struct Workbench {
     /// Where and when a press outside closed the account menu: the press on its trigger closes it
     /// first, and the click after it must not open it again.
     account_menu_pressed: Option<(Point<Pixels>, web_time::Instant)>,
-    /// The one secondary column beside the sidebar: one of the lists the sidebar's footer opens.
-    /// One slot, so opening one puts the last away.
-    pub(crate) secondary: Option<crate::secondary::Secondary>,
-    /// Where the secondary column's list has scrolled, so its clipped edge can fade.
-    pub(crate) secondary_scroll: gpui::ScrollHandle,
+    /// The tab the GitHub page shows, which the sidebar's rows pick when they open it.
+    pub(crate) github_page_section: github_panel::Section,
+    /// The tab the Source Control page shows.
+    pub(crate) git_page_section: git_panel::GitSection,
     /// What the next team session tab opens to do: a review or a hand-off.
     pending_team_send: Option<collaboration::SendTo>,
     /// Terminals on their way into an editor tab, by the tab's id: one dragged out of the bottom
@@ -861,8 +855,8 @@ impl Workbench {
             account_menu: None,
             sign_in_dismissed: false,
             account_menu_pressed: None,
-            secondary: None,
-            secondary_scroll: gpui::ScrollHandle::new(),
+            github_page_section: github_panel::Section::PullRequests,
+            git_page_section: git_panel::GitSection::History,
             pending_team_send: None,
             pending_terminals: HashMap::new(),
             next_terminal_tab: 0,
@@ -1176,7 +1170,8 @@ impl Workbench {
         if stale_github || root.is_none() {
             self.github_panel = None;
         }
-        if self.github_panel.is_none() && view == SidebarView::GitHub && let Some(root) = root.clone() {
+        let github_wanted = view == SidebarView::GitHub || self.page_is_open(crate::pages::GITHUB_KIND);
+        if self.github_panel.is_none() && github_wanted && let Some(root) = root.clone() {
             let github = cx.new(|cx| github_panel::GitHubPanel::new(root, window, cx));
             let subscription = cx.subscribe(&github, |this, _, event: &github_panel::GitHubEvent, cx| match event {
                 github_panel::GitHubEvent::OpenResource { kind, id, title } => {
@@ -1187,11 +1182,7 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 github_panel::GitHubEvent::OpenInNewWindow { kind, id, title } => this.open_resource_in_detached_window(kind, id, title, cx),
-                // The footer rows drive the column the sessions and Source Control footers drive.
-                github_panel::GitHubEvent::OpenSection(section) => {
-                    this.secondary = section.map(crate::secondary::Secondary::GitHub);
-                    cx.notify();
-                }
+                github_panel::GitHubEvent::OpenPage(section) => this.open_github_page(*section, cx),
             });
             self.github_panel = Some((github, subscription));
         }
@@ -1219,7 +1210,8 @@ impl Workbench {
             workbench_api::set_git_repository(cx, None);
         }
         let auto_fetch = settings::get(cx).git_auto_fetch_interval > 0.;
-        if self.git_panel.is_none() && (view == SidebarView::Git || (auto_fetch && root.is_some())) {
+        let git_wanted = view == SidebarView::Git || (root.is_some() && (auto_fetch || self.page_is_open(crate::pages::SOURCE_CONTROL_KIND)));
+        if self.git_panel.is_none() && git_wanted {
             let git = cx.new(|cx| match root.as_deref().and_then(remote_projects::git_discovery) {
                 Some(discover) => GitPanel::with_discovery(git_root, discover, window, cx),
                 None => GitPanel::new(git_root, window, cx),
@@ -1229,11 +1221,7 @@ impl Workbench {
                     let path = path.to_string_lossy().into_owned();
                     this.update_state(cx, |state| state.open_file(&path));
                 }
-                // The footer rows drive the column the sessions footer drives.
-                GitPanelEvent::OpenSection(section) => {
-                    this.secondary = section.map(crate::secondary::Secondary::Git);
-                    cx.notify();
-                }
+                GitPanelEvent::OpenPage(section) => this.open_source_control_page(*section, cx),
                 GitPanelEvent::ShowDialog(dialog) => this.open_modal(dialog.clone(), window, cx),
             });
             // The selected repository, for views that follow it (`context-references.ts`).
@@ -1431,12 +1419,7 @@ impl Workbench {
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         if Self::is_narrow(window) {
-            if self.secondary.is_some() {
-                self.close_secondary(window, cx);
-                self.sidebar_overlay_open = true;
-            } else {
-                self.sidebar_overlay_open = !self.sidebar_overlay_open;
-            }
+            self.sidebar_overlay_open = !self.sidebar_overlay_open;
             cx.notify();
         } else {
             self.update_state(cx, |state| state.layout.sidebar_visible = !state.layout.sidebar_visible);
@@ -1450,9 +1433,6 @@ impl Workbench {
             return;
         }
         let narrow = Self::is_narrow(window);
-        if narrow && self.secondary.is_some() {
-            self.close_secondary(window, cx);
-        }
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
         if shown && self.state.layout.sidebar_view == view {
             if narrow {
@@ -1906,10 +1886,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether an overlay over the workbench holds the keyboard: a modal, a menu, the account
-    /// menu or the secondary column. Views built underneath must not take it from them.
+    /// Whether an overlay over the workbench holds the keyboard: a modal, a menu or the account
+    /// menu. Views built underneath must not take it from them.
     pub(crate) fn overlay_has_focus(&self) -> bool {
-        self.settings_open || self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some() || self.secondary.is_some()
+        self.settings_open || self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some()
     }
 
     /// Remembers where the keyboard is before an overlay takes it, unless an overlay already has
@@ -1963,88 +1943,6 @@ impl Workbench {
             })
             .detach();
         }
-    }
-
-    pub(crate) fn close_secondary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.secondary = None;
-        self.clear_git_section(cx);
-        let _ = window;
-        cx.notify();
-    }
-
-    /// The Git panel draws its own footer, so it keeps its own note of which list is open to
-    /// light the row. This puts it out when the column shows something else or closes.
-    pub(crate) fn clear_git_section(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.secondary, Some(crate::secondary::Secondary::Git(_)))
-            && let Some((git, _)) = self.git_panel.as_ref()
-        {
-            git.clone().update(cx, |panel, cx| panel.open_section(None, cx));
-        }
-        if !matches!(self.secondary, Some(crate::secondary::Secondary::GitHub(_)))
-            && let Some((github, _)) = self.github_panel.as_ref()
-        {
-            github.clone().update(cx, |panel, cx| panel.open_section(None, cx));
-        }
-    }
-
-    /// The secondary column beside the sidebar, with a resize edge as the sidebar has.
-    fn render_secondary_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let panel = self.render_secondary_panel(cx)?;
-        let resizing = matches!(self.drag, Some(Drag::Secondary { .. }));
-        let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-        // Like the sidebar, the column sits on the window plane beside the rail: the centre's
-        // border divides them, so the resize edge draws no line of its own.
-        let hairline = gpui::transparent_black();
-        Some(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .h_full()
-                .w(px(self.state.layout.secondary_width.clamp(SECONDARY_MIN_WIDTH, SECONDARY_MAX_WIDTH)))
-                .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(panel))
-                .child(resize_edge(
-                    true,
-                    hairline,
-                    div()
-                        .id("secondary-resize")
-                        .flex()
-                        .justify_center()
-                        .cursor_col_resize()
-                        .group("secondary-resize")
-                        .child(
-                            div()
-                                .w(px(1.))
-                                .h_full()
-                                .when(resizing, |this| this.bg(line))
-                                .group_hover("secondary-resize", move |style| style.bg(line)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.drag = Some(Drag::Secondary { start_x: event.position.x, start_width: this.state.layout.secondary_width });
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        )
-                        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                            if event.click_count() == 2 {
-                                this.update_state(cx, |state| state.layout.secondary_width = SECONDARY_WIDTH);
-                            }
-                        })),
-                )),
-        )
-    }
-
-    /// In a narrow window the secondary column floats over the centre, as the sidebar does. It
-    /// keeps its own width: the two are different tools, not two halves of one.
-    fn render_secondary_overlay(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if !narrow {
-            return None;
-        }
-        let panel = self.render_secondary_panel(cx)?;
-        let dismiss = cx.listener(|this: &mut Self, _, window, cx| this.close_secondary(window, cx));
-        Some(crate::sidebar::narrow_overlay("secondary-backdrop", px(SECONDARY_WIDTH), dismiss, panel, cx))
     }
 
     /// "Editor: 110%" at the top right for a moment after a zoom level changes.
@@ -2714,10 +2612,34 @@ impl Workbench {
         // History opens a tab of its own: every session, with the archived ones on a second
         // shelf of the same page, so the menu needs no separate Archived row.
         entries.push(
-            MenuItem::new("Archived")
-                .icon(ui::IconName::Archive)
-                .on_select(move |window, cx| {
-                    weak.update(cx, |this, cx| this.toggle_secondary(crate::secondary::Secondary::Archived, window, cx)).ok();
+            MenuItem::new("History")
+                .icon(ui::IconName::History)
+                .on_select({
+                    let weak = weak.clone();
+                    move |_, cx| {
+                        weak.update(cx, |this, cx| this.open_session_history(false, cx)).ok();
+                    }
+                })
+                .into(),
+        );
+        // Your machines and your accounts, each a page in the centre.
+        #[cfg(not(target_family = "wasm"))]
+        entries.push(
+            MenuItem::new("Devices")
+                .icon(ui::IconName::Laptop)
+                .on_select({
+                    let weak = weak.clone();
+                    move |_, cx| {
+                        weak.update(cx, |this, cx| this.open_page(crate::pages::DEVICES_KIND, "Devices", cx)).ok();
+                    }
+                })
+                .into(),
+        );
+        entries.push(
+            MenuItem::new("Accounts")
+                .icon(ui::IconName::UserCircle)
+                .on_select(move |_, cx| {
+                    weak.update(cx, |this, cx| this.open_accounts_page(cx)).ok();
                 })
                 .into(),
         );
@@ -2984,12 +2906,6 @@ impl Workbench {
                     .clamp(f32::from(metrics::sidebar_min_width()), max);
                 self.state.layout.sidebar_width = width;
             }
-            Drag::Secondary { start_x, start_width } => {
-                let sidebar = if self.state.layout.sidebar_visible { self.state.layout.sidebar_width } else { 0. };
-                let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control() - px(sidebar)).max(SECONDARY_MIN_WIDTH);
-                let width = (start_width + f32::from(event.position.x - start_x)).clamp(SECONDARY_MIN_WIDTH, max.min(SECONDARY_MAX_WIDTH));
-                self.state.layout.secondary_width = width;
-            }
             Drag::Split { split, horizontal, start, start_ratio } => {
                 let size = self.split_sizes.borrow().get(&split).copied().unwrap_or(px(0.));
                 if size > px(0.) {
@@ -3113,9 +3029,6 @@ impl Workbench {
             ),
         };
         let title_row = self.drag_region(title_row, cx);
-        // The sidebar is a panel of its own beside the centre, keeping the chrome's fill; the
-        // secondary column still sits on the window plane.
-        let centre_card = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32)).child(self.render_centre(window, cx));
         let shell = div()
             .relative()
             .flex()
@@ -3124,9 +3037,8 @@ impl Workbench {
             .min_h_0()
             .min_w_0()
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
-            .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
             .child(centre_card)
-            .when(!pane_fullscreen && !sidebar_column && narrow && self.sidebar_overlay_open && self.secondary.is_none(), |shell| {
+            .when(!pane_fullscreen && (sidebar_column || (narrow && self.sidebar_overlay_open)), |shell| {
                 let line = cx.theme().colors.divider;
                 let clear = gpui::Hsla { a: 0., ..line };
                 let fade = |angle| div().w_full().h(gpui::relative(0.16)).bg(gpui::linear_gradient(
@@ -3147,8 +3059,7 @@ impl Workbench {
                         .child(fade(0.)),
                 )
             })
-            .children(self.render_sidebar_overlay(narrow, window, cx))
-            .children(self.render_secondary_overlay(narrow, cx));
+            .children(self.render_sidebar_overlay(narrow, window, cx));
         let body = div()
             .relative()
             .flex()
@@ -3325,9 +3236,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowOutline, _, cx| {
                 this.update_state(cx, |state| state.open_resource("outline", "", "Outline"))
             }))
-            .on_action(cx.listener(|this, _: &ShowSessionHistory, window, cx| {
-                this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)
-            }))
+            .on_action(cx.listener(|this, _: &ShowSessionHistory, _, cx| this.open_session_history(false, cx)))
             .on_action(cx.listener(|this, _: &ShowMemory, _, cx| {
                 let root = this.active_root();
                 this.update_state(cx, |state| state.open_resource(agent_ui::memory::RESOURCE_KIND, &root, "Memory"))

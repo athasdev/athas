@@ -84,7 +84,7 @@ pub struct Row {
 
 impl Row {
     pub fn new(id: impl Into<ElementId>, leading: impl IntoElement, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), leading: leading.into_any_element(), title: title.into(), secondary: None, meta: None, action: None, selected: false }
+        Self { id: id.into(), leading: leading.into_any_element(), title: title.into(), secondary: None, meta: None, action: None, selected: false, in_content: false }
     }
 
     /// Delegates to the shared sidebar row, so a pull request sits and highlights exactly like

@@ -56,9 +56,6 @@ impl Workbench {
         self.dismiss_settings(window, cx);
         self.leave_extension_view();
         if Self::is_narrow(window) {
-            if self.secondary.is_some() {
-                self.close_secondary(window, cx);
-            }
             self.sidebar_overlay_open = true;
         }
         self.update_state(cx, |state| {

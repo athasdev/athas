@@ -13,7 +13,7 @@ use workspace::{Owner, Session, SessionStatus, SidebarView, now_ms, relative_tim
 
 use crate::{Drag, Workbench};
 
-/// A tool that floats over the centre in a narrow window: the sidebar, or the secondary column. It lies
+/// A tool that floats over the centre in a narrow window: the sidebar. It lies
 /// inside the shell, flush with its edges, so the title row and its sidebar toggle stay above it
 /// and take their own clicks (#817), and a press on the backdrop behind it puts it away.
 pub(crate) fn narrow_overlay(
@@ -235,15 +235,10 @@ impl Workbench {
             .w(shown)
             .overflow_hidden()
             .flex_row()
-            .child(
-                div().flex().flex_col().flex_none().w(width - metrics::workbench_gap()).h_full().child(
-                    ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32))
-                        .flex_col()
-                        .bg(cx.theme().colors.surface)
-                        .child(self.render_sidebar(false, window, cx)),
-                ),
-            )
-            .child(div().flex().flex_none().justify_center().w(metrics::workbench_gap()).h_full().child(crate::resize_edge(
+            .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
+            // The column has no surface: it is the window plane the rail is on. The centre's own
+            // border is the line between the two, so the resize edge draws nothing of its own.
+            .child(crate::resize_edge(
                 true,
                 gpui::transparent_black(),
                 div()
@@ -277,7 +272,7 @@ impl Workbench {
                             });
                         }
                     })),
-            )))
+            ))
     }
 
     /// In a narrow window the sidebar floats over the centre, below the title row.
@@ -293,7 +288,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !narrow || !self.sidebar_overlay_open || self.secondary.is_some() {
+        if !narrow || !self.sidebar_overlay_open {
             return None;
         }
         let content = self.render_sidebar(false, window, cx).into_any_element();
@@ -339,7 +334,7 @@ impl Workbench {
                 .items_center()
                 .justify_end()
                 .h(metrics::chrome_control() + px(4.))
-                .px(px(4.))
+                .px(metrics::space_sm())
                 .invisible()
                 .group_hover("sidebar-pane", |style| style.visible())
                 .child(actions)
@@ -429,7 +424,7 @@ impl Workbench {
 
         // The header is a line of its own, not a label stuck to the first row: the list starts a
         // gap below it, the same gap the footer keeps at the bottom.
-        let mut content = div().flex().flex_col().gap(px(12.)).px(metrics::sidebar_inset()).pt(metrics::sidebar_list_top()).pb(px(8.));
+        let mut content = div().flex().flex_col().gap(metrics::space_lg()).px(metrics::sidebar_inset()).pt(metrics::sidebar_list_top()).pb(metrics::space_md());
 
         let project = self.state.active_project().cloned();
         if project.is_none() {
@@ -449,7 +444,7 @@ impl Workbench {
                 let project_id = project_id.clone();
                 move |this, _, _, cx| this.start_session(project_id.clone(), cx)
             }));
-        let header_actions = div().flex().items_center().gap(px(2.)).child(new_session).child(self.render_session_filter(cx));
+        let header_actions = div().flex().items_center().gap(metrics::space_xs()).child(new_session).child(self.render_session_filter(cx));
         let header_more = {
             let menu_key = "sessions-actions".to_string();
             let menu_open = self.menu_is_open(&menu_key);
@@ -470,7 +465,7 @@ impl Workbench {
             .as_ref()
             .map(|project| agent_ui::outside_sessions::sidebar_sessions(std::path::Path::new(&project.path), cx))
             .unwrap_or_default();
-        let mut section = div().id("project-sessions").flex().flex_col().gap(px(4.));
+        let mut section = div().id("project-sessions").flex().flex_col().gap(metrics::space_sm());
         if project_id.is_some() {
             section = section.on_mouse_down(
                 MouseButton::Right,
@@ -488,9 +483,9 @@ impl Workbench {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .pt(px(2.))
+                    .pt(metrics::space_xs())
                     .children(lists.pinned.iter().map(|session| row(session, self, cx)))
-                    .child(div().pt(px(4.)).pb(px(1.)).px(px(6.)).child(ui::Separator::horizontal())),
+                    .child(div().pt(metrics::space_sm()).pb(px(1.)).px(metrics::space()).child(ui::Separator::horizontal())),
             );
         }
         // Folders sit between the pinned rows and the list itself: a session filed under one is
@@ -505,7 +500,7 @@ impl Workbench {
         if sessions.is_empty() && outside.is_empty() {
             // The header's New session button says what to do; a row repeating it read as a session.
             list = list.child(
-                ui::quiet_note("No sessions yet", cx).w_full().text_center().py(px(24.)),
+                ui::quiet_note("No sessions yet", cx).w_full().text_center().py(metrics::space_2xl()),
             );
         } else {
             let list_key = project_id.as_ref().map_or_else(|| "chats".to_string(), |id| id.0.clone());
@@ -527,8 +522,8 @@ impl Workbench {
             if entries.is_empty() && !folders_shown {
                 list = list.child(
                     div()
-                        .px(px(6.))
-                        .py(px(2.))
+                        .px(metrics::space())
+                        .py(metrics::space_xs())
                         .text_size(ui::typography::text_caption())
                         .text_color(colors.subtle_foreground)
                         .child(format!("No session is {}", filter.label().to_lowercase())),
@@ -859,13 +854,10 @@ impl Workbench {
                 self.show_menu("composer-usage", entries, position, Anchor::BottomRight, window, cx);
             }
             #[cfg(not(target_family = "wasm"))]
-            "devices" => self.toggle_secondary(crate::secondary::Secondary::Devices, window, cx),
-            "accounts" => self.toggle_secondary(crate::secondary::Secondary::Accounts, window, cx),
-            "archived" => self.toggle_secondary(crate::secondary::Secondary::Archived, window, cx),
-            "archived-filter" => {
-                self.toggle_secondary(crate::secondary::Secondary::Archived, window, cx);
-                self.show_archived_filter_menu(position, window, cx);
-            }
+            "devices" => self.open_page(crate::pages::DEVICES_KIND, "Devices", cx),
+            "accounts" => self.open_accounts_page(cx),
+            "history" => self.open_session_history(false, cx),
+            "archived" => self.open_session_history(true, cx),
             "filter" => self.show_session_filter_menu(position, window, cx),
             _ => {}
         }
@@ -874,22 +866,14 @@ impl Workbench {
     /// Opens a sidebar tool's command surface, so a headless snapshot can draw it
     /// (`ATHAS_SNAPSHOT_COMMAND_SURFACE`).
     pub fn show_tool_command_surface(&mut self, which: &str, cx: &mut Context<Self>) {
-        // Source Control's four open in the secondary column now, not over the window.
-        if let Some(section) = git_panel::GitSection::from_key(which)
-            && let Some((git, _)) = self.git_panel.as_ref()
-        {
-            git.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
+        // Source Control's four and GitHub's lists open as pages in the centre now.
+        if let Some(section) = git_panel::GitSection::from_key(which) {
+            self.open_source_control_page(section, cx);
             return;
         }
-        // GitHub's three open in the secondary column as well, beside the sidebar that opened them.
-        let Some((github, _)) = self.github_panel.as_ref() else { return };
-        let section = match which {
-            "actions" => github_panel::Section::Actions,
-            "releases" => github_panel::Section::Releases,
-            "deployments" => github_panel::Section::Deployments,
-            _ => return,
-        };
-        github.clone().update(cx, |panel, cx| panel.open_section(Some(section), cx));
+        if let Some(section) = github_panel::Section::ALL.into_iter().find(|section| section.id() == which) {
+            self.open_github_page(section, cx);
+        }
     }
 
     /// A search field over an open menu's rows, as the Source Control menus have.
@@ -924,19 +908,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let colors = &rows.colors;
-        let now = rows.now;
-        // `StatusIcon` of `SessionSidebarRow`: the agent's mark while idle, a spinner while it
-        // works, else the most urgent state's mark in its colour.
-        let status_icon = |icon: IconName, color| Icon::new(icon).size(IconSize::XSmall).color(color).into_any_element();
-        let leading = match session.status {
-            SessionStatus::Idle => status_icon(agent_ui::model_vendor::provider_icon(&session.agent), colors.subtle_foreground),
-            SessionStatus::Running => ui::Spinner::new(gpui::ElementId::Name(format!("session-spinner-{}", session.id.0).into())).compact().into_any_element(),
-            SessionStatus::NeedsInput => status_icon(IconName::WarningCircle, colors.warning),
-            SessionStatus::ReviewReady => status_icon(IconName::CheckCircle, colors.success),
-            SessionStatus::PrOpen => status_icon(IconName::GitPullRequest, colors.success),
-            SessionStatus::Merged => status_icon(IconName::GitMerge, colors.merged),
-            SessionStatus::Failed => status_icon(IconName::Xcircle, colors.destructive),
-        };
         let detached = rows.detached.contains(&session.id.0);
         if let Some((_, input, _, _)) = self.session_rename.as_ref().filter(|(id, ..)| renamable && *id == session.id) {
             return div()
@@ -945,12 +916,12 @@ impl Workbench {
                 .items_center()
                 .gap(metrics::chrome_gap())
                 .min_h(metrics::list_row())
-                .px(px(6.))
-                .py(px(2.))
+                .px(metrics::space())
+                .py(metrics::space_xs())
                 .rounded(metrics::radius_md())
                 .bg(colors.selected)
                 .child(Icon::new(agent_ui::model_vendor::provider_icon(&session.agent)).size(IconSize::XSmall).color(colors.subtle_foreground))
-                .child(div().flex_1().min_w_0().py(px(4.)).border_b_1().border_color(colors.primary).child(input.clone()))
+                .child(div().flex_1().min_w_0().py(metrics::space_sm()).border_b_1().border_color(colors.primary).child(input.clone()))
                 .into_any_element();
         }
         let (icon, color) = match session.status {
@@ -987,24 +958,24 @@ impl Workbench {
         let more_id = session.id.clone();
         let more_key = format!("session-more:{}", session.id.0);
         let more_open = self.menu_is_open(&more_key);
-        // Unread, pinned and how long ago, in the caption colour (`tabular-nums`).
         let trailing = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .text_size(ui::typography::text_caption())
             .text_color(colors.subtle_foreground)
             .when(session.pinned, |this| {
                 this.child(Icon::new(IconName::Pin).size(IconSize::XSmall).color(colors.subtle_foreground))
             })
-            .child(session_age(session.last_activity_at, now));
+            .child(if session.status == SessionStatus::Running {
+                ui::Spinner::new(gpui::ElementId::Name(format!("session-spinner-{}", session.id.0).into())).compact().into_any_element()
+            } else {
+                session_age(session.last_activity_at, rows.now).into_any_element()
+            });
 
         let new_window_id = session.id.clone();
         SidebarListItem::new(gpui::ElementId::Name(format!("session-{}", session.id.0).into()), session.title.clone())
             .leading(leading)
-            .indicator((session.unread && !active).then(|| {
-                div().id(gpui::ElementId::Name(format!("session-unread-{}", session.id.0).into())).flex_none().size(px(6.)).rounded_full().bg(colors.primary)
-            }))
             .trailing(trailing)
             .hover_trailing(
                 Button::icon(gpui::ElementId::Name(format!("session-more-{}", session.id.0).into()), IconName::Dots)

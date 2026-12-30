@@ -1,9 +1,8 @@
-//! The bodies of the GitHub footer's lists, as the secondary column draws them.
+//! The lists of the GitHub page: pull requests, issues, workflow runs, releases and deployments.
 //!
-//! Releases and deployments opened the Command surface -- a palette over the whole window for a
-//! list that belongs beside the sidebar that opened it. They are panels in the secondary column
-//! now, the shape Source Control's History and the session footer's Usage take: the workbench
-//! builds the shell (title, actions, hairline) and asks here for what goes in it.
+//! Runs, releases and deployments opened a column beside the sidebar; every list is a tab of a
+//! page in the centre now. The workbench draws the page (its tabs, search and buttons) and asks
+//! here for each tab's rows and the filters that narrow them.
 
 use chrono::Utc;
 use gpui::{AnyElement, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled, div};
@@ -14,7 +13,7 @@ use crate::gh::{IssueListItem, PullRequest};
 use crate::model::{IssueFilter, PrFilter};
 use crate::{GitHubPanel, Section, delivery_view, model};
 
-/// What the secondary column needs to draw one of these lists.
+/// What the GitHub page needs to draw one of these lists.
 pub struct SectionBody {
     /// The buttons beside the page's search: the section's create button.
     pub actions: Vec<AnyElement>,
