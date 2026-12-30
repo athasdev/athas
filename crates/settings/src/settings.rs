@@ -20,6 +20,9 @@ use serde_json::Value;
 pub use jsonc::parse_jsonc;
 pub use schema::SETTING_DEFS;
 
+pub const DEFAULT_UI_FONT_SIZE: f64 = 15.0;
+pub const DEFAULT_TERMINAL_FONT_SIZE: f64 = 15.0;
+
 /// Build output, dependency and tool folders the Git repository scan skips by default.
 pub const DEFAULT_REPOSITORY_SCAN_EXCLUDE: &[&str] = &[
     "node_modules", "bin", "obj", "target", "vendor", "build", "dist", "out", "coverage", ".next", ".nuxt", ".turbo", ".yarn", ".pnpm",
@@ -439,7 +442,7 @@ impl Default for Settings {
             auto_check_for_updates: true,
             confirm_quit_with_running_agents: true,
             font_family: "Geist Mono".into(),
-            font_size: 14.0,
+            font_size: 15.0,
             editor_line_height: 1.4,
             tab_size: 2.0,
             word_wrap: false,
@@ -467,7 +470,7 @@ impl Default for Settings {
             editor_rulers: Vec::new(),
             editor_multi_cursor_modifier: "alt".into(),
             terminal_font_family: "Geist Mono".into(),
-            terminal_font_size: 14.0,
+            terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
             terminal_line_height: 1.0,
             terminal_letter_spacing: 0.0,
             terminal_scrollback: 10000.0,
@@ -489,7 +492,7 @@ impl Default for Settings {
             terminal_default_profile_id: "".into(),
             ui_font_family: "Geist".into(),
             system_accent_color: true,
-            ui_font_size: 13.0,
+            ui_font_size: DEFAULT_UI_FONT_SIZE,
             zoom_level: 100.0,
             shell_border_width: 1.0,
             show_tab_icons: true,
@@ -1140,6 +1143,9 @@ mod tests {
     #[test]
     fn defaults_match_the_web_workbench() {
         let settings = Settings::default();
+        assert_eq!(settings.font_size, 15.0);
+        assert_eq!(settings.ui_font_size, 15.0);
+        assert_eq!(settings.terminal_font_size, 15.0);
         assert_eq!(settings.tab_size, 2.0);
         assert_eq!(settings.theme, "athas-dark");
         assert!(settings.sync_system_theme);

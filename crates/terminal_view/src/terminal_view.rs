@@ -1404,7 +1404,7 @@ impl TerminalPanel {
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.set_zoom(|_| 1., cx)))
             .on_action(cx.listener(|this, _: &IncreaseFontSize, _, cx| this.change_font_size(|size| (size + 2.).clamp(8., 32.), cx)))
             .on_action(cx.listener(|this, _: &DecreaseFontSize, _, cx| this.change_font_size(|size| (size - 2.).clamp(8., 32.), cx)))
-            .on_action(cx.listener(|this, _: &ResetFontSize, _, cx| this.change_font_size(|_| 14., cx)))
+            .on_action(cx.listener(|this, _: &ResetFontSize, _, cx| this.change_font_size(|_| settings::DEFAULT_TERMINAL_FONT_SIZE, cx)))
     }
 
     /// Ctrl-Tab and Ctrl-PageDown (and their backwards halves) move between the terminal's own

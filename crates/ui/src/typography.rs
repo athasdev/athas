@@ -18,7 +18,7 @@ use crate::scale::px;
 pub const UI_FONT: &str = "Geist";
 pub const MONO_FONT: &str = "Geist Mono";
 /// What `uiFontSize` is before anyone changes it; the rungs below are offsets from it.
-pub const UI_FONT_SIZE: f32 = 13.;
+pub const UI_FONT_SIZE: f32 = settings::DEFAULT_UI_FONT_SIZE as f32;
 
 static SIZE: AtomicU32 = AtomicU32::new(UI_FONT_SIZE.to_bits());
 static FAMILY: RwLock<Option<SharedString>> = RwLock::new(None);
