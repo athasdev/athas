@@ -17,7 +17,9 @@ static USER_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         // The path must start the text or follow a character that cannot be part of a path,
         // so `crates/x/src/a.rs` (relative) is not taken for `/x/src/a.rs`.
-        r#"(^|[^A-Za-z0-9._~@/\\-])(?:file://)?(?:/[A-Za-z0-9._@-]+/[^\s:)'"`]*|[A-Za-z]:[\\/][^\s:)'"`]*|~[\\/][^\s:)'"`]*)"#,
+        // A space inside a path (`/Users/Jane Smith/…`) does not end it while a later part
+        // follows, or the tail -- a surname, a project's name -- would be sent.
+        r#"(^|[^A-Za-z0-9._~@/\\-])(?:file://)?(?:/[A-Za-z0-9._@-]+/[^\s:)'"`]*(?: [^\s:)'"`/\\]+[\\/][^\s:)'"`]*)*|[A-Za-z]:[\\/][^\s:)'"`]*(?: [^\s:)'"`/\\]+[\\/][^\s:)'"`]*)*|~[\\/][^\s:)'"`]*(?: [^\s:)'"`/\\]+[\\/][^\s:)'"`]*)*)"#,
     )
     .expect("user path pattern")
 });
@@ -61,6 +63,8 @@ mod tests {
         assert_eq!(redact_crash_text("file:///tmp/x.txt").unwrap(), "<path>");
         assert_eq!(redact_crash_text("open /opt/acme/app.rs failed").unwrap(), "open <path> failed");
         assert_eq!(redact_crash_text(r"D:\clients\acme\a.rs broke").unwrap(), "<path> broke");
+        assert_eq!(redact_crash_text("open /Users/Jane Smith/proj/a.rs failed").unwrap(), "open <path> failed");
+        assert_eq!(redact_crash_text(r"C:\Users\Jane Smith\x.rs broke").unwrap(), "<path> broke");
         assert!(!redact_crash_text("GET https://api.x.dev/v1?token=abc failed").unwrap().contains("abc"));
     }
 

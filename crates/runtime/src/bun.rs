@@ -283,7 +283,7 @@ fn bun_asset_sha256(version: &str, filename: &str) -> Option<&'static str> {
    }
 }
 
-fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), RuntimeError> {
+pub(crate) fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), RuntimeError> {
    let actual = format!("{:x}", Sha256::digest(bytes));
    if actual != expected {
       return Err(RuntimeError::DownloadFailed(format!(

@@ -186,7 +186,10 @@ impl Fs for WslFs {
                     if stopped.load(Ordering::Relaxed) {
                         return;
                     }
-                    let after = list(&folder).map(|entries| snapshot(&entries)).unwrap_or_default();
+                    // A failed listing (the distro restarting, wsl.exe timing out) says nothing
+                    // about the folder: keep the last snapshot rather than call everything gone.
+                    let Ok(entries) = list(&folder) else { continue };
+                    let after = snapshot(&entries);
                     if after != before {
                         changes.paths.extend(
                             after

@@ -1,7 +1,6 @@
 //! New / Edit run action (`run-action-dialog.tsx`): name, command and working directory of an
 //! action saved for one project.
 
-use ui::scale::px;
 use gpui::{App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, prelude::*,};
 use theme::ActiveTheme;
 use ui::{Button, ButtonVariant, Dialog, DialogSize, Field, IconName, TextInput, TextInputEvent, metrics, typography};
@@ -143,13 +142,13 @@ impl Render for RunActionDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(metrics::space_xl())
                     .child(
                         div()
                             .rounded(metrics::radius_lg())
                             .bg(colors.surface)
-                            .px(px(12.))
-                            .py(px(8.))
+                            .px(metrics::space_lg())
+                            .py(metrics::space_md())
                             .text_size(typography::text_sm())
                             .text_color(colors.subtle_foreground)
                             .child({

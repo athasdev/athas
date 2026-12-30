@@ -131,7 +131,9 @@ pub fn split_path_position(arg: &str) -> (&str, Option<u32>, Option<u32>) {
 
 /// Resolves a path argument against `cwd`. `None` when the path does not exist.
 pub fn parse_open_arg(arg: &str, cwd: &Path) -> Option<CliRequest> {
-    let (file_part, line, column) = split_path_position(arg);
+    // A file that exists under the whole name (`notes:2024`) is that file, not `notes` at line 2024.
+    let whole = if Path::new(arg).is_absolute() { PathBuf::from(arg) } else { cwd.join(arg) };
+    let (file_part, line, column) = if whole.exists() { (arg, None, None) } else { split_path_position(arg) };
     let path = if Path::new(file_part).is_absolute() { PathBuf::from(file_part) } else { cwd.join(file_part) };
     // `dunce` keeps Windows paths in their plain `C:\...` form rather than `\\?\C:\...`.
     let canonical = dunce::canonicalize(&path).ok()?;

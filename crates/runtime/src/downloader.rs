@@ -61,8 +61,14 @@ pub async fn download_node(version: &str, target_dir: &Path) -> Result<(), Runti
 
    log::info!("Downloading Node.js {} from {}", version, url);
 
-   // Download the file
+   // Download the file, and check it against the release's own list of digests: a cut-short or
+   // altered archive must not be unpacked and later run as the language servers' host.
    let bytes = download_bytes(&url).await?;
+   let sums = download_bytes(&format!("https://nodejs.org/dist/v{}/SHASUMS256.txt", version)).await?;
+   let expected = sha256_for(&String::from_utf8_lossy(&sums), &filename).ok_or_else(|| {
+      RuntimeError::DownloadFailed(format!("No SHA-256 for {filename} in the release's SHASUMS256.txt"))
+   })?;
+   crate::bun::verify_sha256(&bytes, &expected)?;
 
    log::info!(
       "Downloaded {} bytes, extracting to {:?}",
@@ -86,6 +92,14 @@ pub async fn download_node(version: &str, target_dir: &Path) -> Result<(), Runti
       target_dir
    );
    Ok(())
+}
+
+/// The digest `SHASUMS256.txt` lists for `filename` (`<hex>  <filename>` per line).
+fn sha256_for(sums: &str, filename: &str) -> Option<String> {
+   sums.lines().find_map(|line| {
+      let (digest, name) = line.split_once(char::is_whitespace)?;
+      (name.trim() == filename && digest.len() == 64).then(|| digest.to_ascii_lowercase())
+   })
 }
 
 pub(crate) async fn download_bytes(url: &str) -> Result<Vec<u8>, RuntimeError> {
@@ -393,6 +407,14 @@ mod tests {
          !outside_marker.exists(),
          "payload must not have been written outside the staging directory"
       );
+   }
+
+   #[test]
+   fn finds_the_digest_for_one_file_in_shasums() {
+      let digest = "a".repeat(64);
+      let sums = format!("{}  node-v1-linux-x64.tar.xz\n{}  node-v1-darwin-arm64.tar.gz\n", "b".repeat(64), digest);
+      assert_eq!(sha256_for(&sums, "node-v1-darwin-arm64.tar.gz"), Some(digest));
+      assert_eq!(sha256_for(&sums, "node-v1-win-x64.zip"), None);
    }
 
    #[test]

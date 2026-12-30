@@ -1,6 +1,6 @@
 use crate::{
    RuntimeError, RuntimeStatus, downloader,
-   runtime_version::{check_runtime_version, managed_runtime_dir},
+   runtime_version::{check_runtime_version, managed_runtime_dir, parse_runtime_version},
 };
 use std::path::{Path, PathBuf};
 
@@ -147,16 +147,37 @@ impl NodeRuntime {
    /// Download Node.js and install it
    async fn download_and_install(managed_root: Option<&Path>) -> Result<Self, RuntimeError> {
       let managed_dir = Self::get_managed_dir(managed_root)?;
+      let managed_parent = managed_dir.parent().ok_or_else(|| {
+         RuntimeError::PathError("managed Node.js directory has no parent".to_string())
+      })?;
+      std::fs::create_dir_all(managed_parent)?;
 
-      // Remove existing installation if present
-      if managed_dir.exists() {
-         std::fs::remove_dir_all(&managed_dir).ok();
+      // Into a staging folder beside it, checked by running it, and only then in place: a failed
+      // or cut-short install leaves the old runtime, never half a new one that passes for whole.
+      let staging = tempfile::Builder::new()
+         .prefix(".node-install-")
+         .tempdir_in(managed_parent)
+         .map_err(|error| RuntimeError::ExtractionFailed(error.to_string()))?;
+      downloader::download_node(NODE_VERSION, staging.path()).await?;
+
+      let staged = Self::from_managed_path(staging.path())?;
+      let staged_version = staged.check_version().await?;
+      let expected_version = parse_runtime_version(NODE_VERSION, false)?;
+      if staged_version != expected_version {
+         return Err(RuntimeError::VersionCheckFailed(format!(
+            "Downloaded Node.js reported {}.{}.{} instead of {}",
+            staged_version.0, staged_version.1, staged_version.2, NODE_VERSION
+         )));
       }
 
-      // Download and extract
-      downloader::download_node(NODE_VERSION, &managed_dir).await?;
-
-      // Return the new runtime
+      let staging_path = staging.keep();
+      if managed_dir.exists() {
+         std::fs::remove_dir_all(&managed_dir)?;
+      }
+      if let Err(error) = std::fs::rename(&staging_path, &managed_dir) {
+         std::fs::remove_dir_all(&staging_path).ok();
+         return Err(RuntimeError::IoError(error));
+      }
       Self::from_managed_path(&managed_dir)
    }
 

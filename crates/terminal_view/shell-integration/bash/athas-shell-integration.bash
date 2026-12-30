@@ -41,7 +41,8 @@ __athas_precmd() {
     __athas_osc "133;D;${exit_code}"
     __athas_command_running=""
   fi
-  __athas_osc "7;file://${HOSTNAME:-localhost}${PWD}"
+  local path=${PWD//\%/%25}
+  __athas_osc "7;file://${HOSTNAME:-localhost}${path// /%20}"
   __athas_osc "133;A"
 }
 
