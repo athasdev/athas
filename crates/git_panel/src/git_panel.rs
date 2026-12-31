@@ -17,7 +17,7 @@ mod store;
 mod view;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -450,6 +450,23 @@ pub struct GitPanel {
     /// When the window last brought a refresh by coming to the front.
     last_activation_reload: Option<web_time::Instant>,
     multi_scroll: gpui::ScrollHandle,
+    /// How tall this section of a multi-repository panel is, once the user dragged its edge. Only
+    /// the embedded panels and the ordering workspace panel set it; `None` fits the content up to
+    /// the auto cap.
+    pub(crate) section_height: Option<f32>,
+    /// The height the user dragged each section to, by repository key, remembered across runs.
+    section_heights: HashMap<String, f32>,
+    /// The section body's height at the last paint, the starting point of a resize drag.
+    own_measured: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Where an embedded section's changes list has scrolled.
+    section_scroll: gpui::UniformListScrollHandle,
+    /// This section's chrome (branch bar, commit box, toolbar) plus its resize strip, as last
+    /// painted, in unscaled units — the stored section heights are unscaled too.
+    pub(crate) section_min: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The section edge currently being dragged.
+    repo_resize: Option<multi_repo::RepoResize>,
+    /// Each section's resize separator keeps a focus handle, so the arrow keys reach it.
+    repo_resize_focus: std::cell::RefCell<HashMap<String, gpui::FocusHandle>>,
 }
 
 impl EventEmitter<GitPanelEvent> for GitPanel {}
@@ -617,6 +634,13 @@ impl GitPanel {
             last_full_reload: None,
             last_activation_reload: None,
             multi_scroll: gpui::ScrollHandle::new(),
+            section_height: None,
+            section_heights: HashMap::new(),
+            own_measured: Default::default(),
+            section_scroll: gpui::UniformListScrollHandle::new(),
+            section_min: Default::default(),
+            repo_resize: None,
+            repo_resize_focus: Default::default(),
             tab: PanelTab::default(),
             history_scroll: gpui::ScrollHandle::new(),
         };
@@ -627,6 +651,20 @@ impl GitPanel {
         }
         panel.discover(root, cx);
         panel
+    }
+
+    /// The shortest this section may be drawn: its measured chrome plus its first one or two
+    /// change rows, in the unscaled units the stored section heights use.
+    pub(crate) fn section_min_now(&self) -> f32 {
+        let changes = f32::from(view::section_changes_height(&self.rows)) / ui::scale::zoom();
+        self.section_min.get() + changes
+    }
+
+    /// The section's height as it may be drawn this frame: the user's, but never below what the
+    /// content now needs, so a taller commit box or a second change file keeps its room even
+    /// though the remembered height predates it.
+    pub(crate) fn effective_section_height(&self) -> Option<f32> {
+        self.section_height.map(|height| height.max(self.section_min_now()))
     }
 
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2732,6 +2770,195 @@ mod tests {
         panic!("timed out");
     }
 
+    /// A workspace folder inside its repository (no `.git` of its own): its section's key is
+    /// the folder's, not the discovered repository root's, so a drag on it lands.
+    #[gpui::test]
+    fn a_workspace_inside_its_repository_resizes_its_own_section(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        let workspace = dir.path().join("packages");
+        std::fs::create_dir_all(&workspace).unwrap();
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(workspace.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some()));
+        let key = multi_repo::path_key(&workspace);
+        panel.update(cx, |panel, cx| panel.set_section_height(&key, Some(300.), cx));
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), Some(300.));
+        let min = panel.read_with(cx, |panel, cx| panel.section_min_height(&key, cx));
+        assert!(min > 0., "the minimum answers for the workspace folder's key");
+    }
+
+    /// A section dragged to its minimum keeps the worktree form's room when the form opens:
+    /// the form is chrome, measured with it, so the clamp grows instead of eating the files.
+    #[gpui::test]
+    fn the_worktree_form_keeps_its_room_in_a_minimised_section(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q", "-b", "main"]);
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some() && !panel.children.is_empty()));
+        let paint = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        paint(cx);
+        let before = panel.read_with(cx, |panel, _| panel.section_min_now());
+        panel.update(cx, |panel, cx| panel.set_section_height(&multi_repo::path_key(&root), Some(before), cx));
+        panel.update_in(cx, |panel, window, cx| panel.start_draft(DraftKind::Worktree, window, cx));
+        paint(cx);
+        let after = panel.read_with(cx, |panel, _| panel.section_min_now());
+        assert!(after > before + 40., "the form's height is reserved: {before} -> {after}");
+        assert_eq!(panel.read_with(cx, |panel, _| panel.effective_section_height()), Some(after));
+    }
+
+    /// A saved height that predates a taller commit box: the clamp raises what is drawn to the
+    /// new minimum, and a key press steps from that drawn height, not from the stale saved one.
+    /// Pressing Down after the worktree form opens must grow by a row, not stall at the minimum.
+    #[gpui::test]
+    fn a_key_press_steps_from_the_drawn_height_not_the_stale_saved_one(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q", "-b", "main"]);
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some() && !panel.children.is_empty()));
+        let paint = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        paint(cx);
+        let key = multi_repo::path_key(&root);
+        let before = panel.read_with(cx, |panel, _| panel.section_min_now());
+        // A height saved before the form existed, below the minimum the form will raise it to.
+        panel.update(cx, |panel, cx| panel.set_section_height(&key, Some(before), cx));
+        panel.update_in(cx, |panel, window, cx| panel.start_draft(DraftKind::Worktree, window, cx));
+        paint(cx);
+        let drawn = panel.read_with(cx, |panel, _| panel.section_min_now());
+        assert!(drawn > before, "the form raised the drawn minimum: {before} -> {drawn}");
+        // Focus the separator with a real press, then step it down a row.
+        let at = cx.debug_bounds("git-repo-resize-own").expect("the separator is drawn").center();
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+        cx.simulate_keystrokes("down");
+        let row = f32::from(ui::metrics::list_row()) / ui::scale::zoom();
+        assert_eq!(
+            panel.read_with(cx, |panel, _| panel.section_height),
+            Some(drawn + row),
+            "Down steps from the drawn height, not the stale saved one"
+        );
+    }
+
+    /// The resize separator under real input: a drag grows and shrinks the section, shrinking
+    /// stops at the content minimum, the arrow keys move it a row at a time, and Enter or a
+    /// double click puts it back to fitting its content.
+    #[gpui::test]
+    fn section_resize_follows_the_pointer_and_the_keyboard(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q", "-b", "main"]);
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some() && !panel.children.is_empty()));
+        let paint = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        paint(cx);
+        // A screen reader finds the separator under its name, as a splitter with a value.
+        cx.simulate_accessibility_activation();
+        paint(cx);
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("the accessibility tree");
+        assert!(tree.contains("Resize "), "the separator is named: {tree}");
+        assert!(tree.contains("Splitter"), "the separator reads as a splitter: {tree}");
+        let at = cx.debug_bounds("git-repo-resize-own").expect("the separator is drawn").center();
+        let start = panel.read_with(cx, |panel, _| panel.own_measured.get());
+
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(gpui::point(at.x, at.y + gpui::px(150.)), gpui::MouseButton::Left, Default::default());
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), Some(start + 150.));
+
+        // Far past the minimum (the window's top edge): the section stops where its chrome and
+        // two rows fit.
+        cx.simulate_mouse_move(gpui::point(at.x, gpui::px(0.)), gpui::MouseButton::Left, Default::default());
+        let min = panel.read_with(cx, |panel, _| panel.section_min_now());
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), Some(min));
+        cx.simulate_mouse_up(gpui::point(at.x, gpui::px(0.)), gpui::MouseButton::Left, Default::default());
+        assert!(panel.read_with(cx, |panel, _| panel.repo_resize.is_none()));
+
+        // The press focused the separator: a row per arrow, four with shift, Enter resets.
+        cx.simulate_keystrokes("down");
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), Some(min + 28.));
+        cx.simulate_keystrokes("shift-down");
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), Some(min + 28. + 112.));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), None);
+
+        // A double click on the strip resets a dragged height too.
+        cx.simulate_keystrokes("down");
+        paint(cx);
+        let at = cx.debug_bounds("git-repo-resize-own").expect("the separator is drawn").center();
+        cx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: Default::default(), button: gpui::MouseButton::Left, click_count: 2, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: Default::default(), button: gpui::MouseButton::Left, click_count: 2 });
+        assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), None);
+    }
+
+    /// A file dragged to the bottom edge of a section's short list scrolls that list, so the
+    /// groups below the two rows on screen can be reached without letting go.
+    #[gpui::test]
+    fn dragging_a_file_scrolls_the_sections_own_list(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        git(dir.path(), &["add", "a.txt"]);
+        for index in 0..12 {
+            std::fs::write(dir.path().join(format!("note-{index}.txt")), "draft\n").unwrap();
+        }
+        let nested = dir.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q", "-b", "main"]);
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some() && !panel.children.is_empty()));
+        let paint = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        paint(cx);
+        let list = panel.read_with(cx, |panel, _| panel.section_scroll.0.borrow().base_handle.bounds());
+        // The first file row: the staged group's caption is the row above it.
+        let start = gpui::point(list.left() + gpui::px(40.), list.top() + gpui::px(42.));
+        cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(gpui::point(start.x, start.y + gpui::px(12.)), gpui::MouseButton::Left, Default::default());
+        assert!(cx.update(|_, cx| cx.has_active_drag()), "the file row began a drag");
+        for _ in 0..8 {
+            let list = panel.read_with(cx, |panel, _| panel.section_scroll.0.borrow().base_handle.bounds());
+            let edge = gpui::point(list.center().x, list.bottom() - gpui::px(2.));
+            cx.simulate_mouse_move(edge, gpui::MouseButton::Left, Default::default());
+            paint(cx);
+        }
+        let offset = panel.read_with(cx, |panel, _| panel.section_scroll.0.borrow().base_handle.offset().y);
+        assert!(offset < gpui::px(0.), "the list scrolled toward the edge under the drag: {offset:?}");
+        cx.simulate_mouse_up(gpui::point(list.center().x, list.bottom()), gpui::MouseButton::Left, Default::default());
+    }
+
     #[gpui::test]
     fn one_store_per_repository_reads_again_when_a_write_is_touched_and_answers_from_its_last_read(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -2816,7 +3043,6 @@ mod tests {
                         crate::view::ChangeRow::Header(section) => format!("[{}]", GitPanel::section_title(*section)),
                         crate::view::ChangeRow::Folder { dir, .. } => format!("<{dir}>"),
                         crate::view::ChangeRow::File { file, .. } => file.name.clone(),
-                        crate::view::ChangeRow::More(count) => format!("+{count}"),
                     })
                     .collect::<Vec<_>>()
             })
