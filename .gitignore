@@ -5,3 +5,7 @@
 /result-*
 .DS_Store
 .env
+
+# Working notes and local planning docs: never tracked.
+.notes/
+docs/flutter-support-plan.md
