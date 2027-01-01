@@ -72,6 +72,19 @@ pub(crate) fn edge_line(plane: Hsla, cx: &gpui::App) -> Option<Hsla> {
     see_through(plane).then(|| theme::ActiveTheme::theme(cx).colors.divider)
 }
 
+/// How tall a fade's box is. The fade itself is `DEPTH` deep; the rest of the box is clear and is
+/// there for the corners: GPUI holds a corner to half its box, so a box as shallow as the fade
+/// turned a 4px corner inside the card's 10px one and painted past its curve.
+fn band_height() -> gpui::Pixels {
+    px(DEPTH).max(crate::metrics::island_radius() * 2.)
+}
+
+/// The fade's colours over a box `height` tall: solid at the edge, clear by `DEPTH` in.
+pub(crate) fn fade_fill(angle: f32, plane: Hsla, height: gpui::Pixels) -> gpui::Background {
+    let end = (px(DEPTH) / height.max(gpui::px(1.))).min(1.);
+    linear_gradient(angle, linear_color_stop(plane, 0.), linear_color_stop(Hsla { a: 0., ..plane }, end))
+}
+
 /// Where the fades go for a painted area, and which way each one points: the box of what is on
 /// screen, how far it has scrolled and how far it can. Empty while everything fits.
 pub(crate) fn edge_bounds(
@@ -79,7 +92,7 @@ pub(crate) fn edge_bounds(
     scrolled: gpui::Pixels,
     furthest: gpui::Pixels,
 ) -> Vec<(gpui::Bounds<gpui::Pixels>, f32)> {
-    let depth = px(DEPTH).min(viewport.size.height);
+    let depth = band_height().min(viewport.size.height);
     let mut edges = Vec::new();
     if scrolled > px(SLACK) {
         edges.push((gpui::Bounds::new(viewport.origin, gpui::size(viewport.size.width, depth)), 180.));
@@ -210,17 +223,16 @@ fn fade(plane: Hsla, line: Option<Hsla>, top: bool) -> Div {
             .map(|this| if top { this.top_0() } else { this.bottom_0() })
             .bg(line);
     }
-    let clear = Hsla { a: 0., ..plane };
     let angle = if top { 180. } else { 0. };
     div()
         .absolute()
         .left_0()
         .right_0()
-        .h(px(DEPTH))
+        .h(band_height())
         .map(|this| if top { this.top_0() } else { this.bottom_0() })
         // Content masks are square: an unrounded fade paints past the arc of a card's corner.
         .map(|this| if top { this.rounded_t(crate::metrics::island_radius()) } else { this.rounded_b(crate::metrics::island_radius()) })
-        .bg(linear_gradient(angle, linear_color_stop(plane, 0.), linear_color_stop(clear, 1.)))
+        .bg(fade_fill(angle, plane, band_height()))
 }
 
 fn side_fade(plane: Hsla, clear: Hsla, left: bool) -> Div {

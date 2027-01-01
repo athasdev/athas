@@ -607,6 +607,7 @@ impl RunView {
             .flex()
             .flex_col()
             .flex_none()
+            .rounded_t(ui::metrics::island_radius())
             .bg(colors.background)
             .child(
                 div()

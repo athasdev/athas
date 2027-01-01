@@ -259,7 +259,7 @@ impl EditorImport {
                     .px(ui::metrics::space_lg())
                     .py(ui::metrics::space_md())
                     .when(index > 0, |this| this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider)))
-                    .when(found, |this| this.hover(|style| style.bg(colors.accent)).on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx))))
+                    .when(found, |this| this.group(ui::ROW_GROUP).child(ui::row_fill(None, Some(colors.accent))).on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx))))
                     .when(!found, |this| this.opacity(0.6))
                     .child(
                         div()

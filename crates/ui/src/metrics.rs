@@ -138,9 +138,10 @@ pub fn chrome_tab_radius() -> Pixels { scale::px(8.) }
 pub fn title_axis() -> Pixels { pane_header() / 2. }
 /// How far down a title-bar tab its content starts, for a control-height row to centre on
 /// [`title_axis`]. The tab stands on the row's foot and its own foot covers the hairline under
-/// the row, so it starts that much lower; the rest of its height is under the content.
+/// the row, so it starts that much lower; its outline takes the first pixel, and the rest of its
+/// height is under the content.
 pub fn chrome_tab_content_top() -> Pixels {
-    title_axis() - (pane_header() + gpui::px(1.) - chrome_tab()) - control_md() / 2.
+    title_axis() - (pane_header() + gpui::px(1.) - chrome_tab()) - gpui::px(1.) - control_md() / 2.
 }
 /// The one gutter: around the workbench and between its columns and stacked panes.
 pub fn workbench_gap() -> Pixels { scale::px(6.) }

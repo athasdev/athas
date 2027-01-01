@@ -1412,11 +1412,8 @@ impl SettingsView {
             .min_h(px(44.))
             .py(px(10.))
             .px(metrics::space_lg())
-            .when(activates && !flashing, |this| {
-                let hover = colors.accent;
-                this.hover(move |style| style.bg(hover))
-            })
-            .when(flashing, |this| this.bg(colors.primary_soft))
+            .group(ui::ROW_GROUP)
+            .child(ui::row_fill(flashing.then_some(colors.primary_soft), (activates && !flashing).then_some(colors.accent)))
             .when(!first, |this| {
                 this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
             })

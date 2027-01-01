@@ -431,6 +431,7 @@ impl PreviewView {
                     .justify_center()
                     .overflow_scroll()
                     .p(ui::metrics::space_xl())
+                    .rounded_b(ui::metrics::island_radius())
                     .bg(colors.background)
                     .children(image)
                     .into_any_element()

@@ -27,6 +27,7 @@
 //! `ATHAS_SNAPSHOT_THEME`, `ATHAS_SNAPSHOT_SETTLE_MS`, `ATHAS_SNAPSHOT_GIT_TAB` (the Source Control tab shown), `ATHAS_SNAPSHOT_COMMAND` (a command id run
 //! after the scene, such as `help.showWhatsNew`), `ATHAS_SNAPSHOT_TAB_MENU` (a tab's context menu,
 //! by index), `ATHAS_SNAPSHOT_SESSION_MENU=x,y` (the session in front's More actions menu),
+//! `ATHAS_SNAPSHOT_GLASS=1` (the chrome see-through, as the Glass style draws it),
 //! `ATHAS_SNAPSHOT_SIDEBAR_MENU=usage:x,y` (a Sessions sidebar menu: `usage`, `accounts`,
 //!   `archived`, `archived-filter`, `filter`),
 //! `ATHAS_SNAPSHOT_COMMAND_SURFACE=stashes` (a sidebar tool's command surface),
@@ -92,6 +93,9 @@ fn main() -> Result<()> {
         }
         settings::init(cx, settings, None);
         theme::set_accessibility_reader(cx, snapshot_accessibility);
+        if std::env::var_os("ATHAS_SNAPSHOT_GLASS").is_some() {
+            theme::set_glass(cx, true);
+        }
         match std::env::var("ATHAS_SNAPSHOT_EXTENSIONS_DIR") {
             Ok(dir) => extensions::init_with(cx, Some(dir.into()), None),
             Err(_) => extensions::init_with(cx, None, None),

@@ -240,7 +240,13 @@ impl RenderOnce for Item {
                 ItemSize::Comfortable => this.gap(px(12.)).px(px(8.)).py(px(8.)),
             })
             .when_some(self.on_click, |this, handler| {
-                this.hover(move |style| style.bg(hover)).on_click(move |event, window, cx| handler(event, window, cx))
+                let this = if self.variant == ItemVariant::List {
+                    // In a card the fill keeps clear of the card's corners.
+                    this.relative().group(crate::ROW_GROUP).child(crate::row_fill(None, Some(hover)))
+                } else {
+                    this.hover(move |style| style.bg(hover))
+                };
+                this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .children(media)
             .children(content)

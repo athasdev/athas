@@ -640,6 +640,8 @@ impl<V: 'static> Multibuffer<V> {
             .overflow_hidden()
             .border_l_1()
             .border_color(colors.divider)
+            // It fills the card's bottom corner.
+            .rounded_br(metrics::island_radius())
             .bg(colors.background)
             .child(
                 div()

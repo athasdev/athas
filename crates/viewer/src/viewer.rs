@@ -17,6 +17,7 @@ use gpui::{
     UniformListScrollHandle, Window, canvas, div, img, prelude::*, uniform_list,
 };
 use theme::ActiveTheme;
+use ui::CardFill as _;
 use ui::{Button, ButtonSize, EmptyState, IconName, MenuEntry, MenuItem, OpenMenu, PathBreadcrumb, WithScrollbar, metrics, pane_actions, pane_header, typography};
 
 /// Zoom levels the zoom buttons step through.
@@ -924,7 +925,6 @@ impl From<String> for StatusText {
 
 impl Render for FileViewer {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx.theme().colors.background;
         let content = match &self.content {
             Content::Loading => div().flex().flex_1().into_any_element(),
             Content::Failed(error) => div()
@@ -956,7 +956,7 @@ impl Render for FileViewer {
             .flex_1()
             .size_full()
             .min_h_0()
-            .bg(background)
+            .card_fill(cx)
             .child(content)
             .children(self.menu.as_ref().map(|menu| menu.render()))
     }

@@ -414,7 +414,7 @@ impl Tab {
             .flex_1()
             .min_w_0()
             .mt(metrics::chrome_tab_content_top())
-            .mb(height - metrics::control_md() - metrics::chrome_tab_content_top())
+            .mb(height - gpui::px(1.) - metrics::control_md() - metrics::chrome_tab_content_top())
             .mx(px(2.))
             .rounded(metrics::control_md() / 2.)
             .when(!active, |this| this.group_hover(group.clone(), move |style| style.bg(hover_bg)))
@@ -428,13 +428,18 @@ impl Tab {
         // outer corner. It is drawn as a ring cut off by the square, not as a content-coloured
         // square under a page-coloured one: with glass on the page is see-through, so a covering
         // square showed the content's square through it.
+        // The square takes in the pixel of the tab's side and the pixel of the strip's line, so
+        // the curve's line starts on the one and ends on the other. Short of them it left the
+        // side hanging and the fill a step wide of it.
+        let hairline = gpui::px(1.);
+        let foot = radius + hairline;
         let foot_curve = |left: bool| {
             // Where the circle's centre is, from the square's left edge.
-            let centre = if left { px(0.) } else { radius };
+            let centre = if left { px(0.) } else { foot };
             div()
                 .absolute()
                 .bottom_0()
-                .size(radius)
+                .size(foot)
                 .when(left, |this| this.left(-radius))
                 .when(!left, |this| this.right(-radius))
                 .overflow_hidden()
@@ -453,10 +458,10 @@ impl Tab {
                 .child(
                     div()
                         .absolute()
-                        .left(centre - radius - px(1.))
-                        .top(-radius - px(1.))
-                        .size(radius * 2. + px(2.))
-                        .rounded(radius + px(1.))
+                        .left(centre - foot)
+                        .top(-foot)
+                        .size(foot * 2.)
+                        .rounded(foot)
                         .border_1()
                         .border_color(line),
                 )
@@ -497,9 +502,9 @@ impl Tab {
                     .child(plate),
             )
             .when(active, |this| {
-                // Covers the last `radius` of the sides as well as the line, so the sides end
-                // where the curves take over.
-                this.child(div().flex_none().h(radius).mt(-radius).bg(content))
+                // Covers the foot of the sides as well as the line, so the sides end where the
+                // curves take over.
+                this.child(div().flex_none().h(foot).mt(-foot).bg(content))
                     .child(foot_curve(true))
                     .child(foot_curve(false))
             })

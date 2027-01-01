@@ -378,7 +378,7 @@ impl Element for FadeEdges {
                 gpui::Corners { top_left: radius, top_right: radius, bottom_right: px(0.), bottom_left: px(0.) }
             };
             window.paint_quad(
-                fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.)))
+                fill(bounds, crate::scroll_fade::fade_fill(angle, plane, bounds.size.height))
                     .corner_radii(corners),
             );
         }

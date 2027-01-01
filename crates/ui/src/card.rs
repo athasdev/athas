@@ -421,6 +421,23 @@ pub fn quiet_note(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
     div().text_size(typography::text_sm()).text_color(cx.theme().colors.subtle_foreground).child(text.into())
 }
 
+/// The hover group of a row drawn with [`row_fill`].
+pub const ROW_GROUP: &str = "ui-card-row";
+
+/// The fill of a row in a card: a plate a little inside the row, its corners the card's own less
+/// that room. GPUI clips to a square, so a fill the full size of the row cut across the card's
+/// rounded corners in its first and last rows. First child of a `relative` row in the group
+/// [`ROW_GROUP`]; `fill` shows always, `hover` under the pointer.
+pub fn row_fill(fill: Option<gpui::Hsla>, hover: Option<gpui::Hsla>) -> gpui::Div {
+    let inset = metrics::space_sm();
+    div()
+        .absolute()
+        .inset(inset)
+        .rounded(metrics::island_radius() - inset)
+        .when_some(fill, |this, fill| this.bg(fill))
+        .when_some(hover, |this, hover| this.group_hover(ROW_GROUP, move |style| style.bg(hover)))
+}
+
 pub fn settings_section(title: Option<&'static str>, rows: Vec<AnyElement>, radius: Pixels, danger: bool, cx: &App) -> gpui::Div {
     let colors = &cx.theme().colors;
     div()
