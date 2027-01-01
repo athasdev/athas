@@ -896,8 +896,8 @@ impl SessionView {
         let running_last = self.is_running() && index + 1 == self.transcript.entries.len();
         let last_answer = !self.is_running() && !self.transcript.entries[index + 1..].iter().any(|entry| matches!(entry, Entry::Agent(_) | Entry::User(_)));
         let chips: Vec<AnyElement> = if last_answer {
-            follow_ups
-                .into_iter()
+            let mut chips: Vec<AnyElement> = follow_ups
+                .iter()
                 .enumerate()
                 .map(|(chip, action)| {
                     let prompt = action.prompt.clone();
@@ -909,7 +909,24 @@ impl SessionView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(prompt.clone(), cx)))
                         .into_any_element()
                 })
-                .collect()
+                .collect();
+            // One suggestion is its own "all".
+            if follow_ups.len() > 1 {
+                chips.push(
+                    div()
+                        .debug_selector(|| "follow-up-all".to_string())
+                        .child(
+                            Button::new("do-all-follow-ups", "Do them all")
+                                .leading_icon(IconName::ListChecks)
+                                .variant(ButtonVariant::Default)
+                                .size(ButtonSize::Small)
+                                .tooltip("Send every suggested prompt as one message")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send_all_follow_ups(&follow_ups, cx))),
+                        )
+                        .into_any_element(),
+                );
+            }
+            chips
         } else {
             Vec::new()
         };

@@ -544,4 +544,49 @@ mod tests {
         cx.simulate_keystrokes(copy);
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
     }
+
+    /// A finished reply ending in `suggestions`.
+    fn follow_up_session<'a>(suggestions: &str, cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<SessionView>, &'a mut gpui::VisualTestContext) {
+        let info = crate::SessionInfo { id: "follow-up-actions".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let text = format!("Done.\n\n[FOLLOW_UP_ACTIONS]\n[{suggestions}]\n[/FOLLOW_UP_ACTIONS]");
+        let (session, cx) = cx.add_window_view(|window, cx| SessionView::new(info, window, cx));
+        session.update_in(cx, |session, _, cx| {
+            session.transcript.entries.push(crate::thread::Entry::Agent(crate::thread::AgentMessage { text, ..Default::default() }));
+            session.entries_added(0, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (session, cx)
+    }
+
+    const TESTS: &str = r#"{"label":"Run tests","prompt":"Run the tests."}"#;
+    const RELEASE: &str = r#"{"label":"Prepare a release","prompt":"Prepare a release."}"#;
+
+    // `debug_bounds` only answers under `debug_assertions`.
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn do_them_all_sends_every_prompt_as_one_message(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let (session, cx) = follow_up_session(&format!("{TESTS},{RELEASE}"), cx);
+        assert!(cx.debug_bounds("follow-up-all").is_some(), "two suggestions offer Do them all");
+        let actions = session.read_with(cx, |session, _| match session.transcript.entries.last() {
+            Some(crate::thread::Entry::Agent(message)) => crate::follow_ups::extract(&message.text).1,
+            _ => Vec::new(),
+        });
+        // While a turn runs the message is queued, so it can be read without an agent.
+        session.update(cx, |session, cx| {
+            session.turn = Some(cx.spawn(async |_, _| {}));
+            session.send_all_follow_ups(&actions, cx);
+        });
+        let queue = cx.read(|cx| session.read(cx).queue.clone());
+        assert_eq!(queue.iter().map(|queued| queued.text.as_str()).collect::<Vec<_>>(), ["Run the tests.\n\nPrepare a release."]);
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn a_single_suggestion_does_not_offer_do_them_all(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let (_session, cx) = follow_up_session(TESTS, cx);
+        assert!(cx.debug_bounds("follow-up-all").is_none());
+    }
 }

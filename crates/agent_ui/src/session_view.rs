@@ -1686,6 +1686,11 @@ impl SessionView {
         self.send_with(text, Vec::new(), cx);
     }
 
+    /// "Do them all": every suggested prompt as one message, in the order the chips show them.
+    pub(crate) fn send_all_follow_ups(&mut self, actions: &[crate::follow_ups::FollowUp], cx: &mut Context<Self>) {
+        self.send(crate::follow_ups::combined_prompt(actions), cx);
+    }
+
     fn send_with(&mut self, text: String, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
         let edit = self.submitting_edit.take();
         if self.replaying || self.history_error.is_some() {
