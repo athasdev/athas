@@ -139,6 +139,15 @@
       "server": "elm-language-server"
     },
     {
+      "id": "erlang",
+      "extensions": [
+        "erl",
+        "hrl"
+      ],
+      "filenames": [],
+      "server": "elp"
+    },
+    {
       "id": "go",
       "extensions": [
         "go"
@@ -546,6 +555,19 @@
       "initializationOptions": null,
       "rootMarkers": [
         "package.json"
+      ]
+    },
+    "elp": {
+      "runtime": "binary",
+      "command": "elp",
+      "package": null,
+      "args": [
+        "server"
+      ],
+      "initializationOptions": null,
+      "rootMarkers": [
+        ".elp.toml",
+        "rebar.config"
       ]
     },
     "gopls": {

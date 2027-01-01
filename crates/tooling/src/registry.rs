@@ -7,6 +7,7 @@ use std::collections::HashMap;
 const CLANGD_VERSION: &str = "22.1.0";
 const SERVE_D_VERSION: &str = "0.7.6";
 const ELIXIR_LS_VERSION: &str = "v0.30.0";
+const ELP_VERSION: &str = "2026-12-14";
 const TERRAFORM_LS_VERSION: &str = "0.38.6";
 const ZIG_VERSION: &str = "0.16.0";
 
@@ -59,6 +60,7 @@ impl ToolRegistry {
             "clangd" => Some(Self::clangd_download_url()),
             "dart" => Some(Self::dart_sdk_download_url()),
             "elixir-ls" => Some(Self::elixir_ls_download_url()),
+            "elp" => Some(Self::elp_download_url()),
             "jdtls" => Some(Self::jdtls_download_url()),
             "kotlin-language-server" => Some(Self::kotlin_language_server_download_url()),
             "omnisharp" => Some(Self::omnisharp_download_url()),
@@ -144,6 +146,23 @@ impl ToolRegistry {
 
     fn elixir_ls_download_url() -> String {
         format!("https://github.com/elixir-lsp/elixir-ls/releases/download/{}/elixir-ls-{}.zip", ELIXIR_LS_VERSION, ELIXIR_LS_VERSION)
+    }
+
+    /// Each ELP build runs on the Erlang/OTP release in its name and on newer ones, so this takes
+    /// the oldest. Windows has an x86_64 build only.
+    fn elp_download_url() -> String {
+        let (os, target) = match std::env::consts::OS {
+            "macos" => ("macos", "apple-darwin"),
+            "windows" => ("windows", "pc-windows-msvc"),
+            _ => ("linux", "unknown-linux-gnu"),
+        };
+
+        let arch = match std::env::consts::ARCH {
+            "aarch64" if os != "windows" => "aarch64",
+            _ => "x86_64",
+        };
+
+        format!("https://github.com/WhatsApp/erlang-language-platform/releases/download/{ELP_VERSION}/elp-{os}-{arch}-{target}-otp-27.3.tar.gz")
     }
 
     fn jdtls_download_url() -> String {
@@ -475,7 +494,7 @@ mod tests {
 
     #[test]
     fn supplies_known_download_urls_for_standalone_language_servers() {
-        for name in ["clangd", "jdtls", "kotlin-language-server", "serve-d", "stylua", "terraform-ls", "zig", "zls"] {
+        for name in ["clangd", "elp", "jdtls", "kotlin-language-server", "serve-d", "stylua", "terraform-ls", "zig", "zls"] {
             let config = ToolConfig {
                 name: name.to_string(),
                 command: None,
