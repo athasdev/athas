@@ -2920,14 +2920,55 @@ mod tests {
         assert_eq!(panel.read_with(cx, |panel, _| panel.section_height), None);
     }
 
+    /// Nobody has dragged the section: an ordinary set of changes is all on screen, and a long
+    /// one stops at the cap and scrolls.
+    #[gpui::test]
+    fn a_section_shows_its_changes_up_to_the_cap(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = changed_repo();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q", "-b", "main"]);
+        for index in 0..11 {
+            std::fs::write(dir.path().join(format!("note-{index}.txt")), "draft\n").unwrap();
+        }
+        cx.update(|cx| {
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+        });
+        let root = dir.path().canonicalize().unwrap();
+        let (panel, cx) = cx.add_window_view(|window, cx| GitPanel::new(root.clone(), window, cx));
+        settle(cx, |cx| panel.read_with(cx, |panel, _| panel.tree.is_some() && !panel.children.is_empty()));
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            panel.read_with(cx, |panel, _| {
+                let list = panel.section_scroll.0.borrow().base_handle.clone();
+                (panel.rows.len(), list.bounds().size.height, list.max_offset().y)
+            })
+        };
+        let (rows, height, hidden) = drawn(cx);
+        assert!(rows >= 12, "every change has a row: {rows}");
+        assert!(height >= ui::metrics::list_row() * rows, "{rows} rows fit in {height:?}");
+        assert!(hidden <= gpui::px(0.5), "nothing is left to scroll to: {hidden:?}");
+
+        for index in 11..60 {
+            std::fs::write(dir.path().join(format!("note-{index}.txt")), "draft\n").unwrap();
+        }
+        panel.update(cx, |panel, cx| panel.refresh(cx));
+        settle(cx, |cx| panel.update(cx, |panel, cx| { panel.changes_rows(cx); panel.rows.len() >= 60 }));
+        let (rows, height, hidden) = drawn(cx);
+        assert!(height < ui::metrics::list_row() * rows, "{rows} rows are cut at {height:?}");
+        assert!(hidden > gpui::px(0.), "the rest is reached by scrolling");
+    }
+
     /// A file dragged to the bottom edge of a section's short list scrolls that list, so the
-    /// groups below the two rows on screen can be reached without letting go.
+    /// groups below the rows on screen can be reached without letting go.
     #[gpui::test]
     fn dragging_a_file_scrolls_the_sections_own_list(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let dir = changed_repo();
         git(dir.path(), &["add", "a.txt"]);
-        for index in 0..12 {
+        for index in 0..30 {
             std::fs::write(dir.path().join(format!("note-{index}.txt")), "draft\n").unwrap();
         }
         let nested = dir.path().join("nested");

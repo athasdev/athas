@@ -17,12 +17,17 @@ use crate::{
     repository::{FileStatus, RemoteOp},
 };
 
-/// How tall the first one or two file changes of a section are: every section shows at least
-/// that much and scrolls the rest, and shrinking a dragged section stops there. Scaled; divide
+/// The rows a section shows before its changes scroll in place, until its edge is dragged. An
+/// ordinary set of changes is all there to read; only a long one is cut, so the repositories
+/// below it stay within reach.
+const SECTION_AUTO_ROWS: usize = 20;
+
+/// How tall the first one or two file changes of a section are: shrinking a dragged section stops
+/// there. Scaled; divide
 /// by the zoom before mixing with the unscaled stored heights.
 pub(crate) fn section_changes_height(rows: &[ChangeRow]) -> gpui::Pixels {
-    // Show up to the first two file changes; everything else scrolls. With a single change the
-    // row fits, and an empty repository keeps a small strip for its message.
+    // With a single change the row fits, and an empty repository keeps a small strip for its
+    // message.
     let mut files = 0;
     let mut shown = 0;
     for row in rows {
@@ -975,13 +980,12 @@ impl GitPanel {
                 .into_any_element();
         }
         // A repository's section of the multi-repository panel scrolls its own changes, under a
-        // height that fits the content up to its first two files until the user drags the
+        // height that fits the content up to `SECTION_AUTO_ROWS` until the user drags the
         // section's edge. The list is virtualised either way: a section that has been dragged
         // tall must reach every row of a tree with thousands of changes.
         if layout != ChangesLayout::Panel {
             let list_id = SharedString::from(format!("git-changes-{}", self.root.display()));
-            let natural = metrics::list_row() * self.rows.len() + metrics::sidebar_inset();
-            let cap = section_changes_height(&self.rows);
+            let auto = metrics::list_row() * self.rows.len().min(SECTION_AUTO_ROWS) + metrics::sidebar_inset();
             let list = ui::with_scrollbar_on(
                 gpui::uniform_list(list_id.clone(), self.rows.len(), cx.processor(Self::render_change_rows))
                     .track_scroll(&self.section_scroll)
@@ -998,11 +1002,11 @@ impl GitPanel {
                 .min_w_0()
                 .min_h_0()
                 // A file dragged toward an edge scrolls the section's own list, so a stage or
-                // unstage header below the two rows on screen can be reached.
+                // unstage header below the rows on screen can be reached.
                 .child(ui::drag_scroll(&self.section_scroll.0.borrow().base_handle, false))
                 .children(targets)
                 .child(list)
-                .when(layout == ChangesLayout::SectionAuto, |this| this.h(cap.min(natural)))
+                .when(layout == ChangesLayout::SectionAuto, |this| this.h(auto))
                 .when(layout == ChangesLayout::SectionBounded, |this| this.flex_1())
                 .into_any_element();
         }
