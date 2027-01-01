@@ -1988,7 +1988,21 @@ impl Editor {
         }
         let old = std::mem::replace(&mut self.path, path.clone());
         let document = self.text_document.clone();
-        text_document::TextDocument::register(path, Some(&old), &document, cx);
+        text_document::TextDocument::register(path.clone(), Some(&old), &document, cx);
+        // The new name or folder may have other `.editorconfig` rules.
+        let fs = self.fs.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let target = path.clone();
+            let editorconfig = cx.background_spawn(async move { editorconfig_for(&*fs, &target) }).await;
+            this.update(cx, |editor, cx| {
+                if editor.path == path {
+                    let tab_size = default_tab_size(settings::get(cx));
+                    editor.edit_document(cx, |document| document.set_editorconfig(editorconfig, tab_size));
+                }
+            })
+            .ok();
+        });
+        self._tasks.push(task);
         self.refresh_language(cx);
         if !self.is_markdown() && !self.always_rendered {
             // No longer a document to render, and nothing would switch back to its text.

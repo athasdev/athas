@@ -1091,4 +1091,50 @@ mod move_tests {
         assert!(!src.exists(), "nothing is written back to the old folder");
         std::fs::remove_dir_all(&root).ok();
     }
+
+    #[gpui::test]
+    async fn a_renamed_file_takes_the_indentation_of_its_new_name(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            settings::init(cx, settings::Settings::default(), None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+        });
+        let root = std::env::temp_dir().join(format!("athas-rename-indent-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".editorconfig"), "root = true\n[*]\nindent_style = space\nindent_size = 3\n[Makefile]\nindent_style = tab\n").unwrap();
+        let (old, new) = (root.join("rules.txt"), root.join("Makefile"));
+        std::fs::write(&old, "").unwrap();
+        let (workbench, cx) = cx.add_window_view(|window, cx| Workbench::with_state(Default::default(), None, window, cx));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.update_state(cx, |state| {
+                state.open_project(&root.to_string_lossy());
+                state.open_file(&old.to_string_lossy());
+            });
+            workbench.sync_centre_views(window, cx);
+        });
+        let editor = workbench.read_with(cx, |workbench, _| workbench.active_editor()).expect("the file's editor");
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if editor.read_with(cx, |editor, _| editor.view_state().is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        editor.update_in(cx, |editor, window, cx| window.focus(&gpui::Focusable::focus_handle(editor, cx), cx));
+        cx.dispatch_action(editor::Tab);
+        assert_eq!(editor.read_with(cx, |editor, _| editor.text()), "   ");
+
+        std::fs::rename(&old, &new).unwrap();
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.files_moved(&old, &new, cx);
+            workbench.sync_centre_views(window, cx);
+        });
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.dispatch_action(editor::Tab);
+        assert_eq!(editor.read_with(cx, |editor, _| editor.text()), "   \t");
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
