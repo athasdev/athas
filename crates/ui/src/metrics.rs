@@ -130,14 +130,18 @@ pub fn tab() -> Pixels { control_sm() }
 pub fn tab_max_width() -> Pixels { scale::px(200.) }
 /// A tab in the title bar (`Tab::chrome`): it stands on the content below it, so it is taller
 /// than a chip and leaves only a little of the title row above it.
-pub fn chrome_tab() -> Pixels { scale::px(34.) }
+pub fn chrome_tab() -> Pixels { scale::px(36.) }
 /// The top corners of a title-bar tab, and the curve its foot makes into the strip's line.
 pub fn chrome_tab_radius() -> Pixels { scale::px(8.) }
-/// How far the title row's controls sit below its top: they centre in the band a title-bar tab
-/// fills, so the buttons, the window buttons and the tabs share one centre line.
-pub fn title_row_top() -> Pixels { pane_header() - chrome_tab() }
-/// The title row's centre line: the middle of a title-bar tab standing on the row's foot.
-pub fn title_axis() -> Pixels { title_row_top() + chrome_tab() / 2. }
+/// The title row's centre line: its own middle, with as much room over a button as under it. The
+/// buttons, the window buttons and what a tab shows all centre on it.
+pub fn title_axis() -> Pixels { pane_header() / 2. }
+/// How far down a title-bar tab its content starts, for a control-height row to centre on
+/// [`title_axis`]. The tab stands on the row's foot and its own foot covers the hairline under
+/// the row, so it starts that much lower; the rest of its height is under the content.
+pub fn chrome_tab_content_top() -> Pixels {
+    title_axis() - (pane_header() + gpui::px(1.) - chrome_tab()) - control_md() / 2.
+}
 /// The one gutter: around the workbench and between its columns and stacked panes.
 pub fn workbench_gap() -> Pixels { scale::px(6.) }
 /// A workbench pane: the sidebar, the centre, the editor. It rounds a little more than the cards
@@ -302,8 +306,8 @@ mod traffic_lights {
     fn the_buttons_and_the_row_line_up_at_every_zoom() {
         let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|held| held.into_inner());
         crate::scale::set_zoom_for_test(1.0);
-        // A 34px tab on a 40px strip centres at 23, which puts a 14px button at 16.
-        assert_eq!(workbench_traffic_lights(), gpui::point(gpui::px(TRAFFIC_LIGHT_X), gpui::px(16.)));
+        // A 40px strip centres at 20, which puts a 14px button at 13.
+        assert_eq!(workbench_traffic_lights(), gpui::point(gpui::px(TRAFFIC_LIGHT_X), gpui::px(13.)));
         let inset_at_100 = traffic_lights_inset();
 
         for zoom in [0.75, 1.5, 2.0] {

@@ -507,8 +507,6 @@ impl Workbench {
             .items_center()
             .gap(metrics::chrome_gap())
             .h(window_tabs_height())
-            // Level with the window buttons, on the title row's centre line.
-            .pt(metrics::title_row_top())
             .pl(inset)
             .pr(metrics::workbench_gap())
             .w_full()

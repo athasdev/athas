@@ -94,9 +94,8 @@ impl Workbench {
 
         let row = div()
             .id("title-leading")
-            // The band a title-bar tab fills, so its controls centre with the tabs and the
-            // window buttons.
-            .h(metrics::chrome_tab())
+            // The whole row, so its controls centre with the tabs and the window buttons.
+            .h(metrics::pane_header())
             .pl(inset)
             .pr(metrics::space_sm())
             .max_w(max_width)
@@ -161,7 +160,14 @@ impl Workbench {
         let leading = div()
             .relative()
             .flex_none()
-            .size(IconSize::XSmall.pixels())
+            .flex()
+            .items_center()
+            .justify_center()
+            // As big as the dismiss button that takes the icon's place, which stands as far from
+            // the chip's end as from its top, and clear of the label.
+            .size(metrics::control_xs())
+            .ml((metrics::control_md() - metrics::control_xs()) / 2. - metrics::chrome_padding_inline())
+            .mr(px(-2.))
             .child(
                 div()
                     .group_hover(group, |style| style.invisible())

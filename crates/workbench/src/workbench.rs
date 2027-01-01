@@ -3024,9 +3024,10 @@ impl Workbench {
         let title_strip = self.title_strip.borrow_mut().take();
 
         let leading = self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx);
-        // The controls stand in the band a title-bar tab fills -- from its top down to the card's
-        // line, which the tab's foot covers -- so they centre with the tabs and the window buttons.
-        let band = |row: gpui::Div| row.h(metrics::chrome_tab()).flex().items_center().gap(metrics::chrome_gap());
+        // The controls centre in the row, with the window buttons. A tab's foot covers the card's
+        // line, so a line thicker than a hairline lowers the tabs, and the controls go with them.
+        let line_offset = border - gpui::px(1.);
+        let band = |row: gpui::Div| row.relative().top(line_offset).h(metrics::pane_header()).flex().items_center().gap(metrics::chrome_gap());
         let title_row = div()
             .id("title-row")
             .relative()
@@ -3035,9 +3036,8 @@ impl Workbench {
             .flex_none()
             .flex()
             .items_start()
-            .pt(metrics::title_row_top() + border)
             .pr(metrics::workbench_gap())
-            .child(leading);
+            .child(div().relative().top(line_offset).min_w_0().child(leading));
         // The strip is laid over the title row and the card's top edge, after both, so the tab in
         // front paints over the card's line and opens into it. It starts past the card's rounded
         // corner, so the curve at the first tab's foot never meets the corner's.
@@ -3058,7 +3058,7 @@ impl Workbench {
                     .gap(metrics::chrome_gap())
                     .child(div().flex().flex_1().min_w_0().h_full().child(tabs))
                     .child(
-                        band(div().mt(metrics::title_row_top() + border))
+                        band(div())
                             .child(actions)
                             .children(self.render_title_trailing(cx))
                             .children(self.render_title_sign_in(cx))
@@ -3156,8 +3156,6 @@ impl Workbench {
             .h(metrics::pane_header())
             .flex()
             .items_center()
-            // Level with the window buttons, on the title row's centre line.
-            .pt(metrics::title_row_top())
             .pr(metrics::workbench_gap())
             .child(div().flex_1())
             .children(self.render_window_controls(window, cx));
@@ -3391,6 +3389,8 @@ impl Render for Workbench {
             .text_color(theme.colors.foreground)
             .when(dragging, |this| this.cursor_col_resize())
             // First, so it lies under everything: the light along the glass.
+            .children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx))
+            .children(workspace)
             // The sidebar floating over a narrow window takes the pointer from what is under it,
             // this root included, so its resize is followed from above it.
             .when(matches!(self.drag, Some(Drag::Sidebar { .. })) && Self::is_narrow(window), |this| {
@@ -3403,8 +3403,6 @@ impl Render for Workbench {
                         .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag)),
                 ))
             })
-            .children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx))
-            .children(workspace)
             .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {
                 let (position, anchor) = crate::activity_bar::account_menu_anchor(window, cx);
@@ -3466,12 +3464,12 @@ pub fn forget_window(window: gpui::WindowId, cx: &mut App) {
 
 pub(crate) fn bounds_right(bounds: Bounds<Pixels>) -> Pixels {
     bounds.origin.x + bounds.size.width
+}
+
 /// The width a sidebar pulled to `pulled` takes, or `None` once it is pulled in past half its
 /// narrowest and shuts.
 fn dragged_sidebar_width(pulled: f32, min: f32, max: f32) -> Option<f32> {
     (pulled >= min / 2.).then(|| pulled.min(max).max(min))
-}
-
 }
 
 /// A 1px divider between two areas, flush with both, and `grab`, the wider strip that resizes
@@ -3690,6 +3688,8 @@ fn repair_session_titles(mut state: WorkspaceState) -> (WorkspaceState, bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::export_file_name;
+
     /// Real presses and moves on the sidebar's edge, in a wide and a narrow window, on both sides.
     #[gpui::test]
     fn the_sidebar_edge_shuts_and_opens_it(cx: &mut gpui::TestAppContext) {
@@ -3766,8 +3766,6 @@ mod tests {
         // A large interface scale can put the narrowest width over the room there is.
         assert_eq!(dragged_sidebar_width(250., 280., 200.), Some(280.));
     }
-
-    use super::export_file_name;
 
     #[test]
     fn export_name_keeps_a_readable_title() {
