@@ -227,10 +227,8 @@ impl Workbench {
     pub(crate) fn render_sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Opening and closing slides the column out from under the centre: the pane keeps its
         // full width throughout and the column clips it, so nothing inside reflows as it moves.
-        let width = px(self.state.layout.sidebar_width);
+        let width = px(self.sidebar_width());
         let shown = width * self.sidebar_motion.value();
-        let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
-        let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
         div()
             .relative()
             .flex()
@@ -243,41 +241,77 @@ impl Workbench {
             .child(div().flex().flex_col().flex_none().w(width - px(1.)).h_full().child(self.render_sidebar(false, window, cx)))
             // The column has no surface: it is the window plane the rail is on. The centre's own
             // border is the line between the two, so the resize edge draws nothing of its own.
-            .child(crate::resize_edge(
-                true,
-                gpui::transparent_black(),
+            .child(crate::resize_edge(true, gpui::transparent_black(), self.sidebar_grab(cx)))
+    }
+
+    /// The width the sidebar is drawn at: its own, or the one a drag shut it at while it slides away.
+    pub(crate) fn sidebar_width(&self) -> f32 {
+        self.sidebar_closing_width.filter(|_| !self.state.layout.sidebar_visible).unwrap_or(self.state.layout.sidebar_width)
+    }
+
+    /// The strip that resizes the sidebar. Pulled in past half the narrowest width it shuts the
+    /// sidebar, and pulled back out it opens it again.
+    fn sidebar_grab(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let resizing = matches!(self.drag, Some(Drag::Sidebar { .. }));
+        let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
+        div()
+            .id("sidebar-resize")
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .group("sidebar-resize")
+            .child(
                 div()
-                    .id("sidebar-resize")
-                    .flex()
-                    .justify_center()
-                    .cursor_col_resize()
-                    .group("sidebar-resize")
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h_full()
-                            .when(resizing, |this| this.bg(line))
-                            .group_hover("sidebar-resize", move |style| style.bg(line)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.drag = Some(Drag::Sidebar {
-                                start_x: event.position.x,
-                                start_width: this.state.layout.sidebar_width,
-                            });
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                        if event.click_count() == 2 {
-                            this.update_state(cx, |state| {
-                                state.layout.sidebar_width = f32::from(metrics::sidebar_default_width())
-                            });
+                    .w(px(1.))
+                    .h_full()
+                    .when(resizing, |this| this.bg(line))
+                    .group_hover("sidebar-resize", move |style| style.bg(line)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    let width = this.state.layout.sidebar_width;
+                    let shown = if Self::is_narrow(window) { this.sidebar_overlay_open } else { this.state.layout.sidebar_visible };
+                    this.drag = Some(Drag::Sidebar {
+                        start_x: event.position.x,
+                        start_width: if shown { width } else { 0. },
+                        last_width: width,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    let narrow = Self::is_narrow(window);
+                    if narrow {
+                        this.sidebar_overlay_open = true;
+                    }
+                    this.update_state(cx, |state| {
+                        state.layout.sidebar_width = f32::from(metrics::sidebar_default_width());
+                        if !narrow {
+                            state.layout.sidebar_visible = true;
                         }
-                    })),
-            ))
+                    });
+                }
+            }))
+    }
+
+    /// The resize strip while no column carries it: in the gap beside the rail when the sidebar is
+    /// shut, or on the edge of the sidebar floating over a narrow window.
+    pub(crate) fn render_sidebar_edge(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let gap = metrics::workbench_gap();
+        let offset = if narrow && self.sidebar_overlay_open { px(self.state.layout.sidebar_width) - gap / 2. } else { -gap };
+        let right = settings::sidebar_on_right(cx);
+        gpui::deferred(
+            self.sidebar_grab(cx)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(gap)
+                .when(right, |this| this.right(offset))
+                .when(!right, |this| this.left(offset)),
+        )
     }
 
     /// In a narrow window the sidebar floats over the centre, below the title row.

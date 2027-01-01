@@ -728,6 +728,11 @@
    "description": "Match common JetBrains IDE shortcuts.",
    "overrides": [
     {
+     "key": "cmd+shift+F12",
+     "command": "workbench.toggleSidebar",
+     "source": "preset"
+    },
+    {
      "key": "cmd+y",
      "command": "ai.keepAgentHunk",
      "source": "preset",
@@ -1423,8 +1428,7 @@
     }
    ],
    "disabledCommands": [
-    "workbench.newWindow",
-    "workbench.toggleSidebar"
+    "workbench.newWindow"
    ]
   },
   "sublime": {

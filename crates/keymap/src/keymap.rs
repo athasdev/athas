@@ -234,10 +234,23 @@ fn preset_base(preset: &str) -> Vec<Keybinding> {
     };
     let overrides: HashMap<&str, &Keybinding> =
         definition.overrides.iter().map(|binding| (binding.command.as_str(), binding)).collect();
+    // A preset names one key a command. Where that is a key the command already has, the preset
+    // agrees with the defaults, and the command's other keys stay unless the preset took them.
+    let keeps_default = |binding: &Keybinding, preset: &Keybinding| {
+        default_bindings().iter().any(|other| other.command == preset.command && other.key == preset.key && other.when == preset.when)
+            && !definition.overrides.iter().any(|taken| {
+                taken.command != binding.command
+                    && normalize_key(&taken.key) == normalize_key(&binding.key)
+                    && (taken.when.is_none() || taken.when == binding.when)
+            })
+    };
     let mut base: Vec<Keybinding> = default_bindings()
         .iter()
         .filter(|binding| !definition.disabled_commands.contains(&binding.command))
-        .map(|binding| overrides.get(binding.command.as_str()).map_or(binding, |o| *o).clone())
+        .map(|binding| match overrides.get(binding.command.as_str()) {
+            Some(preset) if !keeps_default(binding, preset) => (*preset).clone(),
+            _ => binding.clone(),
+        })
         .collect();
     for binding in &definition.overrides {
         if !base.iter().any(|existing| existing.command == binding.command) {
@@ -858,6 +871,22 @@ mod tests {
         assert_eq!(by_command["file.save"].key, "cmd+k cmd+s");
         assert_eq!(by_command["workbench.toggleSidebar"].key, "cmd+b");
         assert!(!by_command.contains_key("missing.command"));
+    }
+
+    #[test]
+    fn presets_keep_the_other_keys_of_a_command() {
+        let keys = |preset: &str, command: &str| -> Vec<String> {
+            effective_bindings(preset, &[]).into_iter().filter(|binding| binding.command == command).map(|binding| binding.key).collect()
+        };
+        for command in ["workbench.toggleSidebar", "workbench.closeWindow", "workbench.nextTab"] {
+            assert_eq!(keys("vscode", command), keys("none", command), "{command}");
+        }
+        // A preset that moves a command to a key of its own replaces the defaults.
+        assert!(keys("xcode", "workbench.toggleSidebar").iter().all(|key| key == "cmd+0"));
+        // No button shows or hides the sidebar, so every preset has a key for it.
+        for preset in presets().keys() {
+            assert!(!keys(preset, "workbench.toggleSidebar").is_empty(), "{preset}");
+        }
     }
 
     #[test]

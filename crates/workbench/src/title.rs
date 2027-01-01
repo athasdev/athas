@@ -7,13 +7,13 @@ use gpui::{
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, Icon, IconName, IconSize, metrics};
 
-use crate::{Platform, ToggleSidebar, Workbench, bounds_right};
+use crate::{Platform, Workbench, bounds_right};
 
 const PROJECT_SWITCHER_MENU: &str = "project-switcher";
 
 impl Workbench {
-    /// The leading end of the title row, next to the window controls: the sidebar toggle, search,
-    /// then the project switcher. It floats over the top of the sidebar, in line with the pane
+    /// The leading end of the title row, next to the window controls: search, then the
+    /// project switcher. It floats over the top of the sidebar, in line with the pane
     /// headers; while the sidebar is hidden the centre's header makes room for it.
     pub(crate) fn render_title_leading(
         &self,
@@ -24,7 +24,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let narrow = Self::is_narrow(window);
-        let sidebar_visible = if narrow { self.sidebar_overlay_open } else { sidebar_shown };
         let inset = if traffic_lights {
             metrics::traffic_lights_inset()
         } else {
@@ -40,7 +39,7 @@ impl Workbench {
         // Over the sidebar, the row ends where the sidebar does; a long project name truncates.
         // A sidebar on the right is not under the row, which then sits over the centre.
         let max_width = if sidebar_shown && !narrow && !right {
-            metrics::workbench_gap() + metrics::rail_control() + px(self.state.layout.sidebar_width)
+            metrics::workbench_gap() + metrics::rail_control() + px(self.sidebar_width())
         } else {
             window.viewport_size().width * 0.5
         };
@@ -105,16 +104,6 @@ impl Workbench {
             .items_center()
             .gap(if platform == Platform::Mac { metrics::chrome_gap_tight() } else { metrics::chrome_gap() })
             .children(self.render_window_menu_button(cx).map(|button| keep_press().child(button)))
-            .child(keep_press().child(
-                Button::icon("toggle-sidebar", if right { IconName::SidebarTrailing } else { IconName::Sidebar })
-                    .size(ButtonSize::Medium)
-                    .variant(ui::ButtonVariant::Chrome)
-                    .filled_when_active()
-                    .active(sidebar_visible)
-                    .tooltip(if sidebar_visible { "Hide Sidebar" } else { "Show Sidebar" })
-                    .shortcut(platform.shortcut("⌘B", "Ctrl+B"))
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
-            ))
             .child(keep_press().child({
                 let search_active = self.search_tab_active();
                 Button::icon("global-search", if search_active { IconName::X } else { IconName::Search })

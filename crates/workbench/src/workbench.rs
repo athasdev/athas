@@ -451,7 +451,9 @@ fn export_file_name(title: &str) -> String {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
-    Sidebar { start_x: Pixels, start_width: f32 },
+    /// `start_width` is 0 from a shut sidebar; `last_width` is what a drag that shuts it leaves
+    /// for the next time it opens.
+    Sidebar { start_x: Pixels, start_width: f32, last_width: f32 },
     BottomPane { start_y: Pixels, start_height: f32 },
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
 }
@@ -489,6 +491,8 @@ pub struct Workbench {
     /// The sidebar's and the bottom pane's openness while they slide, 0 shut to 1 open. Toggling
     /// one flips the layout flag; these carry the pane there over a few frames.
     sidebar_motion: ui::Transition,
+    /// The width the sidebar had when a drag shut it, kept while it slides away.
+    sidebar_closing_width: Option<f32>,
     bottom_motion: ui::Transition,
     /// Switch between the light and dark theme with the system.
     pub follow_system_appearance: bool,
@@ -813,6 +817,7 @@ impl Workbench {
             title_trailing_end: Rc::new(Cell::new(px(0.))),
             centre_maximized: false,
             sidebar_motion: ui::Transition::new(sidebar_visible),
+            sidebar_closing_width: None,
             bottom_motion: ui::Transition::new(bottom_visible),
             follow_system_appearance: true,
             file_tree: None,
@@ -2904,6 +2909,13 @@ impl Workbench {
             })
     }
 
+    fn end_drag(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            self.save();
+            cx.notify();
+        }
+    }
+
     fn on_drag_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag else { return };
         if !event.dragging() {
@@ -2916,11 +2928,25 @@ impl Workbench {
         // On the right a column grows as its edge moves left.
         let direction = if settings::sidebar_on_right(cx) { -1. } else { 1. };
         match drag {
-            Drag::Sidebar { start_x, start_width } => {
-                let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control()).max(200.);
-                let width = (start_width + direction * f32::from(event.position.x - start_x))
-                    .clamp(f32::from(metrics::sidebar_min_width()), max);
-                self.state.layout.sidebar_width = width;
+            Drag::Sidebar { start_x, start_width, last_width } => {
+                let narrow = Self::is_narrow(window);
+                // Over a narrow window the sidebar floats, so it may cover what the centre would
+                // need beside it, up to what still fits once the window is wide again.
+                let room = if narrow { metrics::narrow_window() } else { viewport.width };
+                let max = f32::from(room - metrics::min_centre_width() - metrics::rail_control())
+                    .min(f32::from(viewport.width - metrics::rail_control() * 2.))
+                    .max(200.);
+                let pulled = start_width + direction * f32::from(event.position.x - start_x);
+                let width = dragged_sidebar_width(pulled, f32::from(metrics::sidebar_min_width()), max);
+                if narrow {
+                    self.sidebar_overlay_open = width.is_some();
+                } else {
+                    if width.is_none() && self.state.layout.sidebar_visible {
+                        self.sidebar_closing_width = Some(self.state.layout.sidebar_width);
+                    }
+                    self.state.layout.sidebar_visible = width.is_some();
+                }
+                self.state.layout.sidebar_width = width.unwrap_or(last_width);
             }
             Drag::Split { split, horizontal, start, start_ratio } => {
                 let size = self.split_sizes.borrow().get(&split).copied().unwrap_or(px(0.));
@@ -2951,6 +2977,9 @@ impl Workbench {
         // frame they are leaving counts them in the layout until they have gone.
         let sidebar_open = self.state.layout.sidebar_visible && !narrow && !pane_fullscreen;
         self.sidebar_motion.frame(sidebar_open, window);
+        if sidebar_open {
+            self.sidebar_closing_width = None;
+        }
         self.bottom_motion.frame(self.state.layout.bottom_pane_visible && !self.centre_maximized, window);
         let sidebar_column = sidebar_open || self.sidebar_motion.visible();
         // The sidebar's side: on the right the rail, the sidebar and the secondary column are
@@ -3080,7 +3109,8 @@ impl Workbench {
                         .child(fade(0.)),
                 )
             })
-            .children(self.render_sidebar_overlay(narrow, window, cx));
+            .children(self.render_sidebar_overlay(narrow, window, cx))
+            .when(!pane_fullscreen && !sidebar_column, |this| this.child(self.render_sidebar_edge(narrow, cx)));
         let body = div()
             .relative()
             .flex()
@@ -3342,15 +3372,7 @@ impl Render for Workbench {
                 this.open_modal(picker, window, cx);
             }))
             .on_mouse_move(cx.listener(Self::on_drag_move))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.drag.take().is_some() {
-                        this.save();
-                        cx.notify();
-                    }
-                }),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .relative()
             .size_full()
             .flex()
@@ -3369,6 +3391,18 @@ impl Render for Workbench {
             .text_color(theme.colors.foreground)
             .when(dragging, |this| this.cursor_col_resize())
             // First, so it lies under everything: the light along the glass.
+            // The sidebar floating over a narrow window takes the pointer from what is under it,
+            // this root included, so its resize is followed from above it.
+            .when(matches!(self.drag, Some(Drag::Sidebar { .. })) && Self::is_narrow(window), |this| {
+                this.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .cursor_col_resize()
+                        .on_mouse_move(cx.listener(Self::on_drag_move))
+                        .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag)),
+                ))
+            })
             .children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx))
             .children(workspace)
             .children(drawer)
@@ -3432,6 +3466,12 @@ pub fn forget_window(window: gpui::WindowId, cx: &mut App) {
 
 pub(crate) fn bounds_right(bounds: Bounds<Pixels>) -> Pixels {
     bounds.origin.x + bounds.size.width
+/// The width a sidebar pulled to `pulled` takes, or `None` once it is pulled in past half its
+/// narrowest and shuts.
+fn dragged_sidebar_width(pulled: f32, min: f32, max: f32) -> Option<f32> {
+    (pulled >= min / 2.).then(|| pulled.min(max).max(min))
+}
+
 }
 
 /// A 1px divider between two areas, flush with both, and `grab`, the wider strip that resizes
@@ -3650,6 +3690,83 @@ fn repair_session_titles(mut state: WorkspaceState) -> (WorkspaceState, bool) {
 
 #[cfg(test)]
 mod tests {
+    /// Real presses and moves on the sidebar's edge, in a wide and a narrow window, on both sides.
+    #[gpui::test]
+    fn the_sidebar_edge_shuts_and_opens_it(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point, px, size};
+        use ui::metrics;
+
+        cx.update(|cx| {
+            let mut settings = settings::Settings::default();
+            settings.extra.insert("gpuiOnboardingCompleted".into(), true.into());
+            settings::init(cx, settings, None);
+            extensions::init(cx);
+            extensions_ui::ui_extensions::init_with(cx, None);
+            extensions_ui::init(cx);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            settings_ui::init(cx);
+            super::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| super::Workbench::with_state(super::WorkspaceState::default(), None, window, cx));
+        for (width, right) in [(1200., false), (1200., true), (600., false), (600., true)] {
+            let narrow = width < 760.;
+            cx.simulate_resize(size(px(width), px(800.)));
+            cx.update(|_, cx| settings::update(cx, |settings| settings.sidebar_position = if right { "right" } else { "left" }.into()));
+            view.update(cx, |this, cx| {
+                this.state.layout.sidebar_width = 220.;
+                this.state.layout.sidebar_visible = true;
+                this.sidebar_overlay_open = true;
+                cx.notify();
+            });
+            // Lets the slide end, so the edge is where it rests.
+            let settle = |cx: &mut gpui::VisualTestContext| {
+                for _ in 0..2 {
+                    cx.update(|window, _| window.refresh());
+                    cx.run_until_parked();
+                    std::thread::sleep(ui::PANE_MOTION + std::time::Duration::from_millis(20));
+                }
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            };
+            let (gap, rail) = (f32::from(metrics::workbench_gap()), f32::from(metrics::rail_control()));
+            let at = |from_side: f32| point(px(if right { width - from_side } else { from_side }), px(400.));
+            let shut_edge = gap + rail + gap / 2.;
+            let open_edge = |sidebar: f32| gap + rail + gap + sidebar;
+            let drag = |from: f32, to: f32, cx: &mut gpui::VisualTestContext| {
+                settle(cx);
+                cx.simulate_mouse_move(at(from), None, Modifiers::default());
+                cx.simulate_mouse_down(at(from), MouseButton::Left, Modifiers::default());
+                for step in 1..=4 {
+                    cx.simulate_mouse_move(at(from + (to - from) * step as f32 / 4.), MouseButton::Left, Modifiers::default());
+                    cx.run_until_parked();
+                }
+                cx.simulate_mouse_up(at(to), MouseButton::Left, Modifiers::default());
+                view.update(cx, |this, _| {
+                    assert!(this.drag.is_none(), "the drag ended");
+                    let shown = if narrow { this.sidebar_overlay_open } else { this.state.layout.sidebar_visible };
+                    (shown, this.state.layout.sidebar_width.round())
+                })
+            };
+            let case = format!("width {width}, right {right}");
+            assert_eq!(drag(open_edge(220.), open_edge(190.), cx), (true, 190.), "resize: {case}");
+            assert_eq!(drag(open_edge(190.), shut_edge, cx), (false, 190.), "shut: {case}");
+            assert_eq!(drag(shut_edge, shut_edge + 30., cx), (false, 190.), "a nudge: {case}");
+            assert_eq!(drag(shut_edge, shut_edge + 180., cx), (true, 180.), "open: {case}");
+        }
+    }
+
+    #[test]
+    fn a_dragged_sidebar_shuts_past_half_its_narrowest() {
+        use super::dragged_sidebar_width;
+        assert_eq!(dragged_sidebar_width(300., 140., 600.), Some(300.));
+        assert_eq!(dragged_sidebar_width(900., 140., 600.), Some(600.));
+        assert_eq!(dragged_sidebar_width(90., 140., 600.), Some(140.));
+        assert_eq!(dragged_sidebar_width(69., 140., 600.), None);
+        assert_eq!(dragged_sidebar_width(-40., 140., 600.), None);
+        // A large interface scale can put the narrowest width over the room there is.
+        assert_eq!(dragged_sidebar_width(250., 280., 200.), Some(280.));
+    }
+
     use super::export_file_name;
 
     #[test]
