@@ -1035,6 +1035,43 @@
    "monochromeIcon": false
   },
   {
+   "path": "blood",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.blood",
+    "name": "Blood",
+    "displayName": "Blood",
+    "version": "1.0.0",
+    "description": "Blood language support with LSP",
+    "publisher": "Athas",
+    "categories": [
+     "Language"
+    ],
+    "languages": [
+     {
+      "id": "blood",
+      "extensions": [
+       ".blood"
+      ],
+      "aliases": [
+       "Blood"
+      ]
+     }
+    ],
+    "capabilities": {
+     "lsp": {
+      "name": "blood",
+      "runtime": "system",
+      "args": [
+       "lsp"
+      ]
+     }
+    }
+   },
+   "icon": "extensions/icons/athas.blood.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "c",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
