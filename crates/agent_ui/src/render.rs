@@ -2311,10 +2311,32 @@ impl SessionView {
                             .flex()
                             .items_baseline()
                             .gap(metrics::space())
-                            .child(div().font_weight(FontWeight::MEDIUM).text_color(colors.foreground).child(question.title.clone()))
-                            .when(!question.required, |this| this.child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child("Optional")))
+                            // The prompt is a sentence, not a name: let it shrink below its
+                            // longest line so it wraps instead of painting past the card.
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(question.title.clone()),
+                            )
+                            .when(!question.required, |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(typography::text_caption())
+                                        .text_color(colors.subtle_foreground)
+                                        .child("Optional"),
+                                )
+                            })
                             .when(total > 1, |this| {
-                                this.child(div().flex_1()).child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(format!("{} of {total}", step + 1)))
+                                this.child(div().flex_1()).child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(typography::text_caption())
+                                        .text_color(colors.subtle_foreground)
+                                        .child(format!("{} of {total}", step + 1)),
+                                )
                             })
                             .into_any_element(),
                     );

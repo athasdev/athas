@@ -166,6 +166,9 @@ fn main() -> Result<()> {
         // No installed extensions and no CDN: the scenes stand on the bundled catalog alone.
         extensions::init_with(cx, None, None);
         agent_ui::init(cx);
+        // The clock stands still headless, so whatever fades in (the permission bar, the plan)
+        // would stay at its first, invisible frame.
+        cx.set_reduce_motion(true);
         let registry = cx.new(|cx| AgentRegistry::new(Some(temp.join("agents")), false, cx));
         AgentRegistry::set_global(registry, cx);
         Ok(())
@@ -350,6 +353,9 @@ fn main() -> Result<()> {
         cx.update_window(window.into(), |_, window, _| window.refresh())?;
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(80));
+        // The headless executor keeps its own clock, which animations read: without moving it on,
+        // an arriving card stays at its first, transparent frame (see `athas_snapshot`).
+        cx.advance_clock(std::time::Duration::from_millis(80));
     }
     // `ATHAS_SNAPSHOT_SCROLL=x,y:dy[:times]` turns the wheel over a point, so a list can be
     // scrolled without a mouse (negative `dy` scrolls down, as the wheel reports it).

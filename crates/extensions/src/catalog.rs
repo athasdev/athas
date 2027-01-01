@@ -381,7 +381,7 @@ mod tests {
     fn every_official_manifest_parses() {
         let catalog = Catalog::fixture();
         let count = |kind| catalog.entries().iter().filter(|entry| entry.kind == kind).count();
-        assert_eq!(count(ExtensionKind::Language), 47);
+        assert_eq!(count(ExtensionKind::Language), 48);
         assert_eq!(count(ExtensionKind::Mcp), 21);
         assert!(count(ExtensionKind::Agent) >= 25);
         assert!(count(ExtensionKind::Skill) >= 30);

@@ -1,6 +1,6 @@
 //! Renders the extension manager to a PNG with the GPU but without a window.
 //!
-//! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg]`
+//! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg] [width] [height]`
 //! Scenes: `catalog` (default), `category <kind>`, `search <query>`, `detail <extension id>`,
 //! `managed <agent extension id>` (update available), `boat` (Boat's page signed in, with sandboxes, snapshots and
 //! a question open under a row), `boat empty` and `boat create`. A few data-only extensions are installed into a temporary
@@ -71,7 +71,7 @@ fn main() -> Result<()> {
     cx.update(|cx| extensions::set_tool_data_dir(Some(tools.path().to_path_buf()), cx));
 
     let window: gpui::AnyWindowHandle = {
-        let handle = cx.open_window(size(px(1100.), px(760.)), |window, cx| cx.new(|cx| ExtensionsView::new(window, cx)))?;
+        let handle = cx.open_window(size(px(side(4, 1100.)), px(side(5, 760.))), |window, cx| cx.new(|cx| ExtensionsView::new(window, cx)))?;
         cx.update(|cx| {
             handle
                 .update(cx, |view, window, cx| match scene.as_str() {
@@ -104,6 +104,11 @@ fn main() -> Result<()> {
     image.save(&out).with_context(|| format!("writing {out}"))?;
     println!("{out} {}x{}", image.width(), image.height());
     Ok(())
+}
+
+/// The window's width or height, from the argument at `index`.
+fn side(index: usize, fallback: f32) -> f32 {
+    std::env::args().nth(index + 1).and_then(|side| side.parse().ok()).unwrap_or(fallback)
 }
 
 /// Runs the app until `task` finishes.

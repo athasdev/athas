@@ -22,6 +22,7 @@ fn root_markers(server: &str) -> Vec<String> {
         "gopls" => &["go.work", "go.mod"],
         "clangd" => &["compile_commands.json", "compile_flags.txt", "CMakeLists.txt", ".clangd"],
         "zls" => &["build.zig"],
+        "blood" => &["workspace.blood", "package.blood"],
         "lua-language-server" => &[".luarc.json"],
         _ => &["package.json"],
     };
