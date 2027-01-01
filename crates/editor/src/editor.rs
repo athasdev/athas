@@ -16,6 +16,7 @@ mod context_menu;
 mod display_map;
 mod document;
 mod document_links;
+mod editorconfig;
 mod element;
 mod find;
 mod folding;
@@ -81,6 +82,7 @@ pub use vim::{VimMode, VimModeIndicator};
 use crate::{
     display_map::{DisplayMap, WrapIndex},
     document::{ClipboardText, Document},
+    editorconfig::Indentation,
     element::{EditorElement, HitLayout},
     find::FindState,
     folding::{FoldState, line_shifts},
@@ -254,6 +256,15 @@ fn language_path(path: &Path) -> PathBuf {
         return PathBuf::from("Untitled Document.md");
     }
     fs::snapshot_source(path).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// What the `.editorconfig` files above `path` ask for; only local files are looked up.
+fn editorconfig_for(fs: &dyn FileBackend, path: &Path) -> Indentation {
+    if fs.is_local() { editorconfig::for_file(path) } else { Indentation::default() }
+}
+
+fn default_tab_size(settings: &settings::Settings) -> usize {
+    (settings.tab_size as usize).clamp(1, 16)
 }
 
 fn large_file_limit(threshold_mb: f64) -> usize {
@@ -1007,10 +1018,10 @@ impl Editor {
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let (tab_size, auto_close) = {
             let settings = settings::get(cx);
-            ((settings.tab_size as usize).clamp(1, 16), settings.editor_auto_close_brackets)
+            (default_tab_size(settings), settings.editor_auto_close_brackets)
         };
         self.edit_document(cx, |document| {
-            document.tab_size = tab_size;
+            document.set_default_tab_size(tab_size);
             document.auto_close = auto_close;
         });
         let settings = settings::get(cx);
@@ -1093,13 +1104,13 @@ impl Editor {
         let fs = self.fs.clone();
         let path = self.path.clone();
         let task = cx.spawn(async move |this, cx| {
-            let loaded = cx.background_spawn(async move { fs.load(&path) }).await;
-            this.update(cx, |editor, cx| editor.finish_load(loaded, cx)).ok();
+            let (loaded, editorconfig) = cx.background_spawn(async move { (fs.load(&path), editorconfig_for(&*fs, &path)) }).await;
+            this.update(cx, |editor, cx| editor.finish_load(loaded, editorconfig, cx)).ok();
         });
         self._tasks.push(task);
     }
 
-    fn finish_load(&mut self, loaded: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
+    fn finish_load(&mut self, loaded: anyhow::Result<Loaded>, editorconfig: Indentation, cx: &mut Context<Self>) {
         match loaded {
             Ok(Loaded::Text { text, modified }) => {
                 if self.text_document.read(cx).loaded {
@@ -1112,7 +1123,7 @@ impl Editor {
                     let language = syntax::resolve_language(&language_path(&self.path), sample, settings.auto_detect_language, &settings.default_language);
                     let mut document = Document::new(&text, language);
                     document.buffer.follow_version(self.document.buffer.version());
-                    document.tab_size = self.document.tab_size;
+                    document.set_editorconfig(editorconfig, default_tab_size(settings));
                     document.auto_close = self.document.auto_close;
                     document.read_only = self.fs.read_only();
                     self.replace_document(document, cx);
@@ -1254,10 +1265,12 @@ impl Editor {
         cx.notify();
     }
 
-    fn reload_from(&mut self, loaded: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
+    fn reload_from(&mut self, loaded: anyhow::Result<Loaded>, editorconfig: Indentation, cx: &mut Context<Self>) {
         if let Ok(Loaded::Text { text, modified }) = loaded {
+            let tab_size = default_tab_size(settings::get(cx));
             self.edit_document(cx, |document| {
                 document.replace_all(&text);
+                document.set_editorconfig(editorconfig, tab_size);
                 document.buffer.adopt_line_ending(&text);
                 document.mark_saved();
                 document.note_disk_text(&text);
@@ -1308,8 +1321,8 @@ impl Editor {
         let fs = self.fs.clone();
         let path = self.path.clone();
         let task = cx.spawn(async move |this, cx| {
-            let loaded = cx.background_spawn(async move { fs.load(&path) }).await;
-            this.update(cx, |editor, cx| editor.reload_from(loaded, cx)).ok();
+            let (loaded, editorconfig) = cx.background_spawn(async move { (fs.load(&path), editorconfig_for(&*fs, &path)) }).await;
+            this.update(cx, |editor, cx| editor.reload_from(loaded, editorconfig, cx)).ok();
         });
         self._tasks.push(task);
     }
@@ -1911,7 +1924,7 @@ impl Editor {
         self.text_document.update(cx, |text, _| text.saving = true);
         let target = path.clone();
         let task = cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { fs.save(&target, &text) }).await;
+            let (result, editorconfig) = cx.background_spawn(async move { (fs.save(&target, &text), editorconfig_for(&*fs, &target)) }).await;
             this.update(cx, |editor, cx| {
                 editor.text_document.update(cx, |text, _| text.saving = false);
                 match result {
@@ -1922,7 +1935,11 @@ impl Editor {
                         // Whether a watcher covers the new path is the workbench's to say again.
                         editor.disk_events = false;
                         editor.text_document.update(cx, |text, _| text.disk_modified = modified);
-                        editor.edit_document(cx, |document| document.mark_saved_as(rope));
+                        let tab_size = default_tab_size(settings::get(cx));
+                        editor.edit_document(cx, |document| {
+                            document.mark_saved_as(rope);
+                            document.set_editorconfig(editorconfig, tab_size);
+                        });
                         let language = syntax::language_for_path(&path);
                         if language.name != editor.document.syntax.language.name {
                             editor.edit_document(cx, |document| document.syntax = syntax::SyntaxState::new(language));
@@ -2598,7 +2615,7 @@ async fn check_disk(this: &gpui::WeakEntity<Editor>, cx: &mut gpui::AsyncApp) ->
     match reload {
         Ok(true) => {
             let load_path = path.clone();
-            let loaded = cx.background_spawn(async move { fs.load(&load_path) }).await;
+            let (loaded, editorconfig) = cx.background_spawn(async move { (fs.load(&load_path), editorconfig_for(&*fs, &load_path)) }).await;
             this.update(cx, |editor, cx| {
                 let text = editor.text_document.read(cx);
                 if editor.path != path || text.disk_modified != seen || text.saving {
@@ -2607,7 +2624,7 @@ async fn check_disk(this: &gpui::WeakEntity<Editor>, cx: &mut gpui::AsyncApp) ->
                 // Decided now, not before the load: keys typed while it ran make the buffer
                 // dirty, and those must not be replaced.
                 if !editor.last_dirty {
-                    editor.reload_from(loaded, cx);
+                    editor.reload_from(loaded, editorconfig, cx);
                 } else {
                     editor.disk_changed_under_edits(loaded, cx);
                 }
