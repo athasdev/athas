@@ -58,9 +58,13 @@ pub fn disclosure_body(id: impl Into<ElementId>, amount: f32, body: impl IntoEle
         .flex()
         .flex_col()
         .min_w_0()
+        // A section is its body's height, never a share of the column: a shrinkable item in a
+        // scrolling column (several open repositories in the sidebar) would be squeezed below
+        // its rows and paint over the section after it.
+        .flex_none()
         // Open, it is the body and nothing else. On the way, it is a window on to the body: the
         // body keeps its own height inside (`flex_none`), the window grows into it.
-        .when(!settled, |this| this.flex_none().overflow_hidden().opacity(amount).h(measured * amount))
+        .when(!settled, |this| this.overflow_hidden().opacity(amount).h(measured * amount))
         .child(
             div().relative().flex().flex_col().flex_none().min_w_0().child(body).child(
                 canvas(

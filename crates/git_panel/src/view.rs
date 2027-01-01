@@ -17,10 +17,46 @@ use crate::{
     repository::{FileStatus, RemoteOp},
 };
 
-/// How many rows one repository shows in the multi-repository panel, where it has no scroll of
-/// its own: enough to work in, few enough that a tree with thousands of changes does not take
-/// the window down with it.
-const EMBEDDED_ROWS: usize = 200;
+/// The rows a section shows before its changes scroll in place, until its edge is dragged. An
+/// ordinary set of changes is all there to read; only a long one is cut, so the repositories
+/// below it stay within reach.
+const SECTION_AUTO_ROWS: usize = 20;
+
+/// How tall the first one or two file changes of a section are: shrinking a dragged section stops
+/// there. Scaled; divide
+/// by the zoom before mixing with the unscaled stored heights.
+pub(crate) fn section_changes_height(rows: &[ChangeRow]) -> gpui::Pixels {
+    // With a single change the row fits, and an empty repository keeps a small strip for its
+    // message.
+    let mut files = 0;
+    let mut shown = 0;
+    for row in rows {
+        shown += 1;
+        if matches!(row, ChangeRow::File { .. }) {
+            files += 1;
+            if files == 2 {
+                break;
+            }
+        }
+    }
+    if files == 0 {
+        return px(72.);
+    }
+    metrics::list_row() * shown + metrics::sidebar_inset()
+}
+
+/// How the changes list is laid out inside its panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChangesLayout {
+    /// The single repository panel: the list is the whole remaining pane and virtualised.
+    Panel,
+    /// A multi-repository section that has not been dragged: its rows cap their own height and
+    /// scroll, so a short repository hugs its content and a long one stops growing.
+    SectionAuto,
+    /// A multi-repository section with a dragged height: the rows take the room the chrome
+    /// above them leaves and scroll it.
+    SectionBounded,
+}
 
 /// A sidebar bar: the identity row and the toolbars.
 fn bar_height() -> gpui::Pixels { px(32.) }
@@ -123,8 +159,6 @@ pub(crate) enum ChangeRow {
     /// A folder's caption in `gitChangesFolderView`.
     Folder { key: String, dir: String, count: usize },
     File { file: ChangeFile, show_dir: bool, nested: bool },
-    /// What the panel is not showing, at the end of an embedded repository's short list.
-    More(usize),
 }
 
 /// Opens a row's menu at a point of the window.
@@ -250,7 +284,7 @@ impl GitPanel {
                             // sideways, names and all, off the left of the panel.
                             .min_w_0()
                             .overflow_x_hidden()
-                            .child(self.render_changes(colors, window, cx)),
+                            .child(self.render_changes(colors, window, cx, ChangesLayout::Panel)),
                     ),
                 PanelTab::History => {
                     let query = self.history_filter_input.read(cx).text().trim().to_lowercase();
@@ -834,18 +868,6 @@ impl GitPanel {
                 .when(*nested, |this| this.pl(metrics::sidebar_inset() + px(12.)))
                 .child(self.render_file_row(file, *show_dir, colors, cx))
                 .into_any_element(),
-            ChangeRow::More(count) => div()
-                .flex()
-                .flex_none()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .h(metrics::list_row())
-                .px(metrics::sidebar_inset() + px(6.))
-                .text_size(typography::text_caption())
-                .text_color(colors.subtle_foreground)
-                .child(div().min_w_0().truncate().child(format!("{count} more — filter to reach them")))
-                .into_any_element(),
         }
     }
 
@@ -940,7 +962,7 @@ impl GitPanel {
     /// The list itself: every row on screen and no more. A working tree with thousands of
     /// changes drew every row of every section on every frame before this, which is what made
     /// the panel unusable on one.
-    fn render_changes(&mut self, colors: &ThemeColors, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_changes(&mut self, _colors: &ThemeColors, _: &mut Window, cx: &mut Context<Self>, layout: ChangesLayout) -> AnyElement {
         self.changes_rows(cx);
         let missing = [Section::Staged, Section::Changes].into_iter()
             .filter(|section| self.stage_drag.as_ref().is_some_and(|(staged, _)| *staged == (*section == Section::Staged)) && !self.rows.iter().any(|row| matches!(row, ChangeRow::Header(current) if current == section)))
@@ -957,24 +979,35 @@ impl GitPanel {
                 .message("Edit something and it will show up here.")
                 .into_any_element();
         }
-        // A repository's section of the multi-repository panel has no height of its own to
-        // scroll in -- the workspace panel scrolls every section together -- so it shows the
-        // first rows and says how many it is holding back.
-        if self.embedded {
-            let shown = self.rows.len().min(EMBEDDED_ROWS);
-            let mut rows: Vec<ChangeRow> = self.rows[..shown].to_vec();
-            let held = self.rows[shown..].iter().filter(|row| matches!(row, ChangeRow::File { .. })).count();
-            if held > 0 {
-                rows.push(ChangeRow::More(held));
-            }
+        // A repository's section of the multi-repository panel scrolls its own changes, under a
+        // height that fits the content up to `SECTION_AUTO_ROWS` until the user drags the
+        // section's edge. The list is virtualised either way: a section that has been dragged
+        // tall must reach every row of a tree with thousands of changes.
+        if layout != ChangesLayout::Panel {
+            let list_id = SharedString::from(format!("git-changes-{}", self.root.display()));
+            let auto = metrics::list_row() * self.rows.len().min(SECTION_AUTO_ROWS) + metrics::sidebar_inset();
+            let list = ui::with_scrollbar_on(
+                gpui::uniform_list(list_id.clone(), self.rows.len(), cx.processor(Self::render_change_rows))
+                    .track_scroll(&self.section_scroll)
+                    .flex_1()
+                    .pb(metrics::sidebar_inset()),
+                ui::Scrollbar::uniform(SharedString::from(format!("{list_id}-scrollbar")), &self.section_scroll).flush(),
+                ui::Plane::Page,
+            );
             return div()
+                .relative()
                 .flex()
                 .flex_col()
                 .w_full()
                 .min_w_0()
-                .pb(metrics::sidebar_inset())
+                .min_h_0()
+                // A file dragged toward an edge scrolls the section's own list, so a stage or
+                // unstage header below the rows on screen can be reached.
+                .child(ui::drag_scroll(&self.section_scroll.0.borrow().base_handle, false))
                 .children(targets)
-                .children(rows.iter().map(|row| self.render_change_row(row, colors, cx)))
+                .child(list)
+                .when(layout == ChangesLayout::SectionAuto, |this| this.h(auto))
+                .when(layout == ChangesLayout::SectionBounded, |this| this.flex_1())
                 .into_any_element();
         }
         div().flex().flex_col().min_h_0().flex_1().relative()
@@ -1009,6 +1042,7 @@ impl GitPanel {
         Some(
             div()
                 .flex()
+                .flex_none()
                 .flex_col()
                 .gap(metrics::space())
                 .px(metrics::space_lg())
@@ -1081,28 +1115,76 @@ impl GitPanel {
     /// One repository's section of a multi-repository Source Control: its branch bar and
     /// sync button, commit box, toolbar and changes, at their natural height (the workspace
     /// panel scrolls all sections together).
-    pub(crate) fn render_embedded_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_embedded_body(&mut self, window: &mut Window, cx: &mut Context<Self>, section_height: Option<f32>) -> AnyElement {
         let colors = cx.theme().colors.clone();
+        let bounded = section_height.is_some();
+        let layout = if bounded { ChangesLayout::SectionBounded } else { ChangesLayout::SectionAuto };
         match &self.repo {
             RepoState::Ready(_) if self.tree.is_some() => {
                 let identity = self.render_identity(&colors, cx).into_any_element();
                 let branch_draft = self.render_branch_draft(&colors, cx);
                 let composer = self.render_composer(&colors, cx).into_any_element();
                 let toolbar = self.render_changes_toolbar(cx).into_any_element();
-                let changes = self.render_changes(&colors, window, cx).into_any_element();
+                let changes = self.render_changes(&colors, window, cx, layout).into_any_element();
                 let draft = self.draft.filter(|kind| *kind == DraftKind::Worktree).map(|kind| self.render_draft(kind, &colors, cx).into_any_element());
+                let min_height = self.section_min.clone();
+                // The worktree form is part of the chrome: measured with it, so the section's
+                // minimum reserves its room and the changes list keeps its one or two rows
+                // while the form is open. Below the toolbar, above the files.
+                let chrome = div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .child(identity)
+                    .children(branch_draft)
+                    .child(composer)
+                    .child(toolbar)
+                    .children(draft.map(|draft| div().flex_none().px(metrics::space_md()).child(draft)))
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _| {
+                                // Unscaled: bounds arrive at the zoom on screen, the stored
+                                // section heights and this cell are kept at 100%.
+                                let min = f32::from(bounds.size.height) / ui::scale::zoom()
+                                    + crate::multi_repo::SECTION_RESIZE_HANDLE;
+                                if (min_height.get() - min).abs() > 0.25 {
+                                    min_height.set(min);
+                                    // The height this frame was decided before the chrome was
+                                    // measured; redraw so the clamp follows what it just grew
+                                    // by (the branch draft opening, a taller commit box). It
+                                    // converges: the chrome's height does not depend on the
+                                    // section's, so the next frame measures the same.
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    );
                 div()
                     .flex()
                     .flex_col()
                     .w_full()
                     .min_w_0()
+                    .min_h_0()
+                    .when(bounded, |this| this.flex_1())
                     .pb(metrics::space_sm())
-                    .child(identity)
-                    .children(branch_draft)
-                    .child(composer)
-                    .child(toolbar)
-                    .child(div().flex().flex_col().w_full().min_w_0().overflow_x_hidden().child(changes))
-                    .children(draft.map(|draft| div().flex_none().px(metrics::space_md()).child(draft)))
+                    .child(chrome)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_x_hidden()
+                            .when(bounded, |this| this.flex_1())
+                            .child(changes),
+                    )
                     .into_any_element()
             }
             RepoState::Missing { error } => div()
@@ -1130,7 +1212,11 @@ impl Render for GitPanel {
         // A section of the workspace's Source Control draws only its body; the workspace
         // panel draws every repository's section when there is more than one.
         if self.embedded {
-            let body = self.render_embedded_body(window, cx);
+            // Fresh rows before the height is clamped: the minimum reads the first one or two
+            // file changes, and a change that landed since the last paint has to count now.
+            self.changes_rows(cx);
+            let height = self.effective_section_height();
+            let body = self.render_embedded_body(window, cx, height);
             return div()
                 .id("git-panel-section")
                 .track_focus(&self.focus_handle)
@@ -1138,6 +1224,8 @@ impl Render for GitPanel {
                 .flex_col()
                 .w_full()
                 .min_w_0()
+                .min_h_0()
+                .when(height.is_some(), |this| this.flex_1())
                 .child(body)
                 .children(self.open_menu.as_ref().map(|menu| menu.render()));
         }

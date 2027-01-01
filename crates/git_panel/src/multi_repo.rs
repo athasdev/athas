@@ -11,11 +11,13 @@
 //! reopened project shows its repositories at once while a fresh scan runs in the background.
 
 use std::{
+    cell::Cell,
     collections::HashSet,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
-use gpui::{AnyElement, ClickEvent, Context, Entity, IntoElement, SharedString, Subscription, Window, div, prelude::*};
+use gpui::{AnyElement, ClickEvent, Context, Entity, IntoElement, MouseButton, Pixels, SharedString, Subscription, Window, div, prelude::*};
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, Icon, IconName, IconSize, Plane, WithScrollbar as _, scale::px, typography};
 
@@ -28,6 +30,16 @@ const ACTIVATION_FULL_RELOAD: std::time::Duration = std::time::Duration::from_se
 const ACTIVATION_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(2);
 /// Folders the scan visits at most, whatever the depth.
 const MAX_SCAN_DIRECTORIES: usize = 20_000;
+/// The height of the strip under a section that drags its edge, at 100% zoom. Section heights
+/// are kept in unscaled units and scaled once, at layout, through `ui::px`.
+pub(crate) const SECTION_RESIZE_HANDLE: f32 = 6.;
+
+/// A repository section's bottom edge being dragged to a new height.
+pub(crate) struct RepoResize {
+    pub key: String,
+    pub start_y: Pixels,
+    pub start_height: f32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RepoKind {
@@ -66,6 +78,8 @@ pub(crate) struct RepoChild {
     pub path: PathBuf,
     pub kind: RepoKind,
     pub panel: Entity<GitPanel>,
+    /// The section body's height at the last paint, where a resize drag starts.
+    pub measured: Rc<Cell<f32>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -187,6 +201,8 @@ mod memory {
     pub struct Remembered {
         pub repositories: Vec<String>,
         pub collapsed: Vec<String>,
+        #[serde(default)]
+        pub heights: std::collections::BTreeMap<String, f32>,
     }
 
     fn file() -> Option<PathBuf> {
@@ -263,7 +279,11 @@ impl GitPanel {
 
     fn new_child(&mut self, key: String, path: PathBuf, kind: RepoKind, window: &mut Window, cx: &mut Context<Self>) -> RepoChild {
         let discover = self.discover.clone();
+        let height = self.section_heights.get(&key).copied();
         let panel = cx.new(|cx| GitPanel::embedded(path.clone(), discover, window, cx));
+        if let Some(height) = height {
+            panel.update(cx, |panel, _| panel.section_height = Some(height));
+        }
         let subscriptions = vec![
             // A section's file rows open files and diffs through the workspace panel's events.
             cx.subscribe(&panel, |_, _, event: &GitPanelEvent, cx| {
@@ -274,7 +294,7 @@ impl GitPanel {
             // Its header (branch, counts) is drawn here.
             cx.observe(&panel, |_, _, cx| cx.notify()),
         ];
-        RepoChild { key, path, kind, panel, _subscriptions: subscriptions }
+        RepoChild { key, path, kind, panel, measured: Rc::new(Cell::new(0.)), _subscriptions: subscriptions }
     }
 
     /// Shows the repositories found the last time this folder was open, before the scan ends.
@@ -286,6 +306,9 @@ impl GitPanel {
             }
             let remembered = memory::load(&path_key(&self.root));
             self.collapsed_keys = remembered.collapsed.into_iter().collect();
+            self.section_heights = remembered.heights.into_iter().collect();
+            // The workspace's own repository is one of the remembered heights.
+            self.section_height = self.section_heights.get(&path_key(&self.root)).copied();
             self.self_collapsed = self.collapsed_keys.contains(&path_key(&self.root));
             let scanned: Vec<ScannedRepo> = remembered
                 .repositories
@@ -312,6 +335,7 @@ impl GitPanel {
             let remembered = memory::Remembered {
                 repositories: self.children.iter().map(|child| child.path.to_string_lossy().into_owned()).collect(),
                 collapsed: self.collapsed_keys.iter().cloned().collect(),
+                heights: self.section_heights.iter().map(|(key, height)| (key.clone(), *height)).collect(),
             };
             let workspace = path_key(&self.root);
             std::thread::spawn(move || memory::save(workspace, remembered));
@@ -461,6 +485,314 @@ impl GitPanel {
         cx.notify();
     }
 
+    /// A section's height was dragged (or reset with a double click: `None`). The workspace's
+    /// own section reads it from the map when it draws; a child section keeps its copy for its
+    /// own render.
+    pub(crate) fn set_section_height(&mut self, key: &str, height: Option<f32>, cx: &mut Context<Self>) {
+        // The workspace's own section reads its height from this field when it renders; the
+        // children keep their copy on their panels, set below. Its key is the workspace
+        // folder's -- the same key its header, fold and remembered heights use -- not the
+        // discovered repository root, which may lie above the workspace folder.
+        if key == path_key(&self.root) {
+            self.section_height = height;
+        }
+        match height {
+            Some(height) => {
+                self.section_heights.insert(key.to_string(), height);
+            }
+            None => {
+                self.section_heights.remove(key);
+            }
+        }
+        if let Some(child) = self.children.iter().find(|child| child.key == key) {
+            child.panel.update(cx, |panel, cx| {
+                panel.section_height = height;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// The shortest a section may be drawn right now (its chrome plus its first one or two
+    /// change rows), read live from the section's panel so a change that landed after the drag
+    /// height was saved still keeps its room.
+    pub(crate) fn section_min_height(&self, key: &str, cx: &gpui::App) -> f32 {
+        if key == path_key(&self.root) {
+            self.section_min_now()
+        } else {
+            self.children
+                .iter()
+                .find(|child| child.key == key)
+                .map(|child| child.panel.read(cx).section_min_now())
+                .unwrap_or(0.)
+        }
+    }
+
+    /// A section's height as it may be drawn right now: the user's saved height, but never below
+    /// what the content needs. A key press steps from this, not from the saved height, so a saved
+    /// height that predates a taller commit box still moves by a row instead of stalling at the
+    /// minimum the clamp already raised it to.
+    fn section_effective_height(&self, key: &str, cx: &gpui::App) -> Option<f32> {
+        if key == path_key(&self.root) {
+            self.effective_section_height()
+        } else {
+            self.children
+                .iter()
+                .find(|child| child.key == key)
+                .and_then(|child| child.panel.read(cx).effective_section_height())
+        }
+    }
+
+    /// A section's height as last painted: where a drag or a key press starts from.
+    fn section_measured(&self, key: &str) -> f32 {
+        if key == path_key(&self.root) {
+            self.own_measured.get()
+        } else {
+            self.children.iter().find(|child| child.key == key).map(|child| child.measured.get()).unwrap_or(0.)
+        }
+    }
+
+    /// Moves a section's height by `delta` (unscaled), clamped to what its content needs and
+    /// what the window can show. The arrow keys and a screen reader's increment come here.
+    fn resize_section_by(&mut self, key: &str, delta: f32, viewport: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        let min = self.section_min_height(key, cx).max(120.);
+        let max = (f32::from(viewport.height) / ui::scale::zoom() - 120.).max(min);
+        let from = self.section_effective_height(key, cx).unwrap_or_else(|| self.section_measured(key));
+        let height = (from + delta).clamp(min, max);
+        self.set_section_height(key, Some(height), cx);
+        self.remember();
+    }
+
+    fn on_section_resize_move(&mut self, event: &gpui::MouseMoveEvent, viewport: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        let Some(resize) = &self.repo_resize else { return };
+        if !event.dragging() {
+            self.finish_section_resize(cx);
+            return;
+        }
+        // Heights are stored unscaled: the pointer moves on the zoomed screen, the stored value
+        // is at 100%, so the delta is divided out and the height scaled back once at layout.
+        let delta = f32::from(event.position.y - resize.start_y) / ui::scale::zoom();
+        let key = resize.key.clone();
+        let min = self.section_min_height(&key, cx).max(120.);
+        let max = (f32::from(viewport.height) / ui::scale::zoom() - 120.).max(min);
+        let height = (resize.start_height + delta).clamp(min, max);
+        self.set_section_height(&key, Some(height), cx);
+    }
+
+    fn finish_section_resize(&mut self, cx: &mut Context<Self>) {
+        if self.repo_resize.take().is_some() {
+            self.remember();
+            cx.notify();
+        }
+    }
+
+    /// One repository's section: its body, then the strip at the bottom that drags its height.
+    /// Double-clicking that strip puts it back to fitting its content.
+    fn render_repo_section(
+        &self,
+        window: &Window,
+        index: usize,
+        key: String,
+        name: SharedString,
+        height: Option<f32>,
+        content: AnyElement,
+        measured: Rc<Cell<f32>>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = cx.theme().colors.clone();
+        let line = colors.primary;
+        let group = SharedString::from(format!("git-repo-resize-{index}"));
+        let resizing = self.repo_resize.as_ref().is_some_and(|resize| resize.key == key);
+        // The separator is a control: it takes focus for the arrow keys, and a screen reader
+        // reads it as a splitter with the section's height as its value.
+        let focus = self.repo_resize_focus.borrow_mut().entry(key.clone()).or_insert_with(|| cx.focus_handle()).clone();
+        let focused = focus.is_focused(window);
+        let min = self.section_min_height(&key, cx).max(120.);
+        let max = (f32::from(window.viewport_size().height) / ui::scale::zoom() - 120.).max(min);
+        let value = height.unwrap_or_else(|| measured.get());
+        let start_key = key.clone();
+        let reset_key = key.clone();
+        let keys_key = key.clone();
+        let paint_key = key.clone();
+        let focus_down = focus.clone();
+        let paint_measured = measured.clone();
+        let start_measured = measured;
+        div()
+            .id(("git-repo-body", index))
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            // `height` is unscaled; `px` scales it once, here.
+            .when_some(height, |this, height| this.h(px(height)).overflow_hidden())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .when(height.is_some(), |this| this.flex_1())
+                    .child(content),
+            )
+            .child(
+                div()
+                    .id(("git-repo-resize", index))
+                    .debug_selector(move || match index {
+                        0 => "git-repo-resize-own".to_string(),
+                        1 => "git-repo-resize-child".to_string(),
+                        _ => format!("git-repo-resize-{index}"),
+                    })
+                    .group(group.clone())
+                    .track_focus(&focus.tab_stop(true))
+                    .focusable()
+                    .role(gpui::Role::Splitter)
+                    .aria_label(format!("Resize {name} section"))
+                    .aria_orientation(gpui::Orientation::Horizontal)
+                    .aria_numeric_value(f64::from(value))
+                    .aria_min_numeric_value(f64::from(min))
+                    .aria_max_numeric_value(f64::from(max))
+                    .aria_numeric_value_step(f64::from(ui::metrics::list_row()) / f64::from(ui::scale::zoom()))
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        let keystroke = &event.keystroke;
+                        if keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt {
+                            return;
+                        }
+                        let row = f32::from(ui::metrics::list_row()) / ui::scale::zoom();
+                        let step = row * if keystroke.modifiers.shift { 4. } else { 1. };
+                        let min = this.section_min_height(&keys_key, cx).max(120.);
+                        let max = (f32::from(window.viewport_size().height) / ui::scale::zoom() - 120.).max(min);
+                        match keystroke.key.as_str() {
+                            "up" => this.resize_section_by(&keys_key, -step, window.viewport_size(), cx),
+                            "down" => this.resize_section_by(&keys_key, step, window.viewport_size(), cx),
+                            "home" => {
+                                this.set_section_height(&keys_key, Some(min), cx);
+                                this.remember();
+                            }
+                            "end" => {
+                                this.set_section_height(&keys_key, Some(max), cx);
+                                this.remember();
+                            }
+                            // Enter puts the section back to fitting its content, as a double click does.
+                            "enter" => {
+                                this.set_section_height(&keys_key, None, cx);
+                                this.remember();
+                            }
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .on_a11y_action(gpui::AccessibleAction::Increment, {
+                        let panel = cx.entity().downgrade();
+                        let key = key.clone();
+                        move |_, window, cx| {
+                            let key = key.clone();
+                            panel
+                                .update(cx, |this, cx| {
+                                    let step = f32::from(ui::metrics::list_row()) / ui::scale::zoom();
+                                    this.resize_section_by(&key, step, window.viewport_size(), cx);
+                                })
+                                .ok();
+                        }
+                    })
+                    .on_a11y_action(gpui::AccessibleAction::Decrement, {
+                        let panel = cx.entity().downgrade();
+                        move |_, window, cx| {
+                            let key = key.clone();
+                            panel
+                                .update(cx, |this, cx| {
+                                    let step = f32::from(ui::metrics::list_row()) / ui::scale::zoom();
+                                    this.resize_section_by(&key, -step, window.viewport_size(), cx);
+                                })
+                                .ok();
+                        }
+                    })
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w_full()
+                    .h(px(SECTION_RESIZE_HANDLE))
+                    .cursor_row_resize()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            let start_height = start_measured.get();
+                            if start_height <= 0. {
+                                return;
+                            }
+                            window.focus(&focus_down, cx);
+                            this.repo_resize = Some(RepoResize { key: start_key.clone(), start_y: event.position.y, start_height });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.repo_resize = None;
+                            this.set_section_height(&reset_key, None, cx);
+                            this.remember();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(1.))
+                            .when(resizing || focused, |this| this.bg(line))
+                            .group_hover(group, move |style| style.bg(line)),
+                    ),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        // Unscaled: the bounds are on the zoomed screen, the stored heights are
+                        // at 100% and `px` scales them back at layout.
+                        let height = f32::from(bounds.size.height) / ui::scale::zoom();
+                        if (paint_measured.get() - height).abs() > 0.25 {
+                            paint_measured.set(height);
+                        }
+                    },
+                    {
+                        let panel = cx.entity().downgrade();
+                        let key = paint_key;
+                        move |_, _, window, cx| {
+                            // While this section's edge is held, the drag follows the pointer
+                            // anywhere in the window -- over the header, the editor, outside the
+                            // sidebar -- not only over the list the press started in. Window
+                            // listeners live for one frame, so the paint renews them each frame
+                            // the drag is still on.
+                            let held = panel
+                                .upgrade()
+                                .is_some_and(|panel| panel.read(cx).repo_resize.as_ref().is_some_and(|resize| resize.key == key));
+                            if !held {
+                                return;
+                            }
+                            let moving = panel.clone();
+                            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                                if !phase.bubble() {
+                                    return;
+                                }
+                                let viewport = window.viewport_size();
+                                let panel = moving.clone();
+                                panel.update(cx, |this, cx| this.on_section_resize_move(event, viewport, cx)).ok();
+                            });
+                            let releasing = panel.clone();
+                            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                                if !phase.bubble() || event.button != MouseButton::Left {
+                                    return;
+                                }
+                                let panel = releasing.clone();
+                                panel.update(cx, |this, cx| this.finish_section_resize(cx)).ok();
+                            });
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
     /// What a section header shows for a panel: branch, counts, whether it is still loading.
     fn summary(panel: &GitPanel) -> Summary {
         let (ahead, behind) = panel.ahead_behind();
@@ -484,6 +816,9 @@ impl GitPanel {
     /// Source Control with several repositories: a header, then one section per repository.
     pub(crate) fn render_multi(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let root_key = path_key(&self.root);
+        // Fresh rows before any height is clamped: the minimum reads the first one or two file
+        // changes, and a change that landed since the last paint has to count now.
+        self.changes_rows(cx);
         let mut sections: Vec<AnyElement> = Vec::new();
 
         let own_ready = matches!(self.repo, RepoState::Ready(_));
@@ -491,27 +826,40 @@ impl GitPanel {
         if own_ready {
             let summary = Self::summary(self);
             total_changes += summary.staged + summary.unstaged + summary.untracked;
-            let name = self.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string());
+            let name: SharedString = self.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| self.root.display().to_string()).into();
             let collapsed = self.self_collapsed;
-            sections.push(self.render_repo_header(0, name.into(), RepoKind::Repository, &summary, collapsed, None, cx));
+            sections.push(self.render_repo_header(0, name.clone(), RepoKind::Repository, &summary, collapsed, None, cx));
             let amount = ui::disclosure_frame("git-repo-fold-0", !collapsed, window, cx);
             if amount > 0. {
-                let body = div().id("git-repo-body-0").w_full().flex().flex_col().child(self.render_embedded_body(window, cx));
+                // Clamp what is drawn against what the content needs now: a second change that
+                // landed after the height was saved keeps its room.
+                let height = self.effective_section_height();
+                let content = self.render_embedded_body(window, cx, height).into_any_element();
+                let body = self.render_repo_section(window, 0, root_key.clone(), name.clone(), height, content, self.own_measured.clone(), cx);
                 sections.extend(ui::disclosure_body("git-repo-fold-0", amount, body, window, cx));
             }
         }
-        let children: Vec<(String, PathBuf, RepoKind, Entity<GitPanel>)> =
-            self.children.iter().map(|child| (child.key.clone(), child.path.clone(), child.kind, child.panel.clone())).collect();
-        for (index, (key, _path, kind, panel)) in children.into_iter().enumerate() {
+        let children: Vec<(String, PathBuf, RepoKind, Entity<GitPanel>, Rc<Cell<f32>>)> = self
+            .children
+            .iter()
+            .map(|child| (child.key.clone(), child.path.clone(), child.kind, child.panel.clone(), child.measured.clone()))
+            .collect();
+        for (index, (key, _path, kind, panel, measured)) in children.into_iter().enumerate() {
             let summary = Self::summary(panel.read(cx));
             total_changes += summary.staged + summary.unstaged + summary.untracked;
             let collapsed = self.collapsed_keys.contains(&key);
-            let name = relative_name(&key, &root_key);
-            sections.push(self.render_repo_header(index + 1, name.into(), kind, &summary, collapsed, Some(key.clone()), cx));
+            let name: SharedString = relative_name(&key, &root_key).into();
+            sections.push(self.render_repo_header(index + 1, name.clone(), kind, &summary, collapsed, Some(key.clone()), cx));
             let fold = ("git-repo-fold", index + 1);
             let amount = ui::disclosure_frame(fold, !collapsed, window, cx);
             if amount > 0. {
-                let body = div().id(("git-repo-body", index + 1)).w_full().flex().flex_col().child(panel);
+                // In the section's own entity, so its rows are fresh before its height is
+                // clamped -- the rows it keeps cached may predate the change that just landed.
+                let height = panel.update(cx, |panel, cx| {
+                    panel.changes_rows(cx);
+                    panel.effective_section_height()
+                });
+                let body = self.render_repo_section(window, index + 1, key, name.clone(), height, panel.into_any_element(), measured, cx);
                 sections.extend(ui::disclosure_body(fold, amount, body, window, cx));
             }
         }
@@ -550,7 +898,10 @@ impl GitPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.multi_scroll)
                     .children(sections)
-                    .scrollbar_with_on(ui::Plane::Page, &self.multi_scroll),
+                    .scrollbar_with_on(ui::Plane::Page, &self.multi_scroll)
+                    .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| this.on_section_resize_move(event, window.viewport_size(), cx)))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_section_resize(cx)))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_section_resize(cx))),
             )
             .into_any_element()
     }
