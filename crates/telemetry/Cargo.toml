@@ -14,6 +14,7 @@ test-support = []
 
 [dependencies]
 paths.workspace = true
+util.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 serde.workspace = true

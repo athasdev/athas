@@ -4,8 +4,8 @@
 //! falls back to the code it was written as, so nothing is lost.
 //!
 //! Diagram text is untrusted: it comes from whatever file or message is on screen. Rendering
-//! therefore happens off the UI thread, inside `catch_unwind` (the renderer can panic on hostile
-//! input), and only after bounds on the *parsed* diagram reject sources whose layout would loop
+//! therefore happens off the UI thread, in `util::contained` (the renderer can panic on hostile
+//! input, and recurses into nested groups), and only after bounds on the *parsed* diagram reject sources whose layout would loop
 //! or grow without limit. While a diagram renders the fence shows as code; it swaps to the image
 //! once ready. Each rendered fence retains its pending/completed result, including failures, so
 //! cache eviction cannot restart a visible diagram. The shared LRU keeps only 256 unretained
@@ -14,11 +14,11 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{Hash, Hasher},
-    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+    time::Duration,
 };
 
-use gpui::{AnyElement, App, AppContext as _, AsyncApp, ElementId, Hsla, Image, ImageFormat, ImageSource, IntoElement, RenderOnce, Window};
+use gpui::{AnyElement, App, AppContext as _, AsyncApp, ElementId, Hsla, Image, ImageFormat, ImageSource, IntoElement, RenderOnce, Task, Window};
 use theme::ActiveTheme;
 
 /// How much diagram source we will lay out at all: enough for any real diagram, small enough
@@ -40,6 +40,21 @@ const MAX_GANTT_EXCLUDE_STEPS: usize = 32_768;
 const MAX_RADAR_TICKS: u32 = 64;
 /// Block grid geometry sanity: columns, spans and spaces this wide draw degenerate canvases.
 const MAX_BLOCK_COLUMNS: usize = 4096;
+/// The edges a flowchart is laid out with, Mermaid's own `maxEdges` default: `a & b --> c & d`
+/// multiplies, so a few KB can ask for tens of thousands.
+const MAX_FLOW_EDGES: usize = 500;
+/// The same multiplication, bounded before the parser carries it out.
+const MAX_LINE_AMPERSANDS: usize = 64;
+/// Flowchart subgraphs. Parsing and layout recurse into them, and a stack that overflows takes
+/// the app down with no panic to catch, so this is counted in the text, before the parser.
+const MAX_SUBGRAPHS: usize = 100;
+/// States holding states: each level lays out everything inside it again.
+const MAX_COMPOSITE_STATES: usize = 100;
+/// Stack for one render: several times what the deepest diagram the limits let through uses.
+const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
+/// How long a fence has to stay as it is before it is drawn. A reply being streamed, or a
+/// document being typed in, changes it many times a second, and every state is its own diagram.
+const SETTLE: Duration = Duration::from_millis(200);
 /// Completed results kept by the shared LRU. Rendered elements retain their own result handles,
 /// so evicting from this LRU never restarts work for an active fence.
 const MAX_READY: usize = 256;
@@ -72,6 +87,10 @@ struct DiagramView {
 struct RetainedDiagram {
     key: Option<u64>,
     result: Option<Arc<DiagramResult>>,
+    /// The last picture drawn here, shown until its successor is ready.
+    shown: Option<Arc<Image>>,
+    settled: bool,
+    _settle: Option<Task<()>>,
 }
 
 impl RenderOnce for DiagramView {
@@ -87,15 +106,32 @@ impl RenderOnce for DiagramView {
         };
         let key = cache_key(&self.source, &palette, dark);
         let state = window.use_keyed_state((self.id, "mermaid"), cx, |_, _| RetainedDiagram::default());
-        let retained = state.update(cx, |state, _| {
+        let (retained, settled, shown) = state.update(cx, |state, cx| {
             if state.key != Some(key) {
                 state.key = Some(key);
-                state.result = None;
+                // One that is already drawn, here or elsewhere, has nothing to wait for.
+                state.result = lock_cache().existing(key);
+                state.settled = false;
+                state._settle = state.result.is_none().then(|| {
+                    cx.spawn(async move |state, cx| {
+                        cx.background_executor().timer(SETTLE).await;
+                        let _ = state.update(cx, |state, cx| {
+                            state.settled = true;
+                            cx.notify();
+                        });
+                    })
+                });
             }
-            state.result.clone()
+            (state.result.clone(), state.settled, state.shown.clone())
         });
+        let draw = move |picture: Option<Arc<Image>>, cx: &App| match picture {
+            Some(picture) => (self.image)(ImageSource::Image(picture), cx),
+            None => self.fallback,
+        };
         let result = if let Some(result) = retained {
             result
+        } else if !settled {
+            return draw(shown, cx);
         } else {
             let request = lock_cache().request(key, &self.source, &palette.theme(dark));
             let result = match request {
@@ -104,7 +140,7 @@ impl RenderOnce for DiagramView {
                     cx.spawn(async move |cx| pump(cx)).detach();
                     result
                 }
-                Request::Deferred => return self.fallback,
+                Request::Deferred => return draw(shown, cx),
             };
             // Retain the pending handle, not just completed images: a batch may finish and
             // exceed the LRU before any of these elements gets its next frame.
@@ -113,8 +149,11 @@ impl RenderOnce for DiagramView {
         };
         let image = result.image.lock().unwrap().clone();
         match image {
-            Some(Some(image)) => (self.image)(ImageSource::Image(image), cx),
-            _ => self.fallback,
+            Some(picture) => {
+                state.update(cx, |state, _| state.shown = picture.clone());
+                draw(picture, cx)
+            }
+            None => draw(shown, cx),
         }
     }
 }
@@ -139,7 +178,7 @@ fn pump(cx: &AsyncApp) {
 /// of the whole app. Runs on a background thread, never the UI thread. Parsing and the work
 /// bounds run inside the same guard, so even a parser panic on hostile input is contained.
 fn render_guarded(source: &str, theme: &mermaid_svg::Theme) -> Option<String> {
-    guarded(|| {
+    util::contained::contained(RENDER_STACK_BYTES, || {
         if !source_within_bounds(source) {
             return None;
         }
@@ -149,17 +188,15 @@ fn render_guarded(source: &str, theme: &mermaid_svg::Theme) -> Option<String> {
         }
         mermaid_svg::render_with(source, theme).ok()
     })
-}
-
-/// Runs `f` behind `catch_unwind`, turning a panic into `None`. The seam the panic regression
-/// test exercises, independent of any particular diagram's behaviour.
-fn guarded<R>(f: impl FnOnce() -> Option<R>) -> Option<R> {
-    catch_unwind(AssertUnwindSafe(f)).ok().flatten()
+    .flatten()
 }
 
 /// Cheap overall size limits, before any parsing.
 fn source_within_bounds(source: &str) -> bool {
-    source.len() <= MAX_SOURCE_BYTES && source.lines().count() <= MAX_SOURCE_LINES
+    source.len() <= MAX_SOURCE_BYTES
+        && source.lines().count() <= MAX_SOURCE_LINES
+        && source.lines().all(|line| line.matches('&').count() <= MAX_LINE_AMPERSANDS)
+        && source.matches("subgraph").count() <= MAX_SUBGRAPHS
 }
 
 /// Work limits on the *parsed* diagram and its effective config, checked inside the guard before
@@ -179,6 +216,8 @@ fn diagram_within_bounds(diagram: &mermaid_svg::Diagram, meta: &mermaid_svg::Dia
                 .unwrap_or(packet.config.bits_per_row);
             u64::from(last_bit) <= MAX_PACKET_BITS && u64::from(bits_per_row) <= MAX_PACKET_BITS
         }
+        mermaid_svg::Diagram::Flowchart(flowchart) => flowchart.edges.len() <= MAX_FLOW_EDGES,
+        mermaid_svg::Diagram::State(state) => state.composites.len() <= MAX_COMPOSITE_STATES,
         mermaid_svg::Diagram::Gantt(gantt) => gantt_within_bounds(gantt),
         mermaid_svg::Diagram::Radar(radar) => radar.ticks.unwrap_or(5) <= MAX_RADAR_TICKS,
         mermaid_svg::Diagram::Block(block) => block_within_bounds(block),
@@ -498,6 +537,19 @@ impl Cache {
         Request::Admitted(result)
     }
 
+    /// A result someone already asked for, without asking for it.
+    fn existing(&mut self, key: u64) -> Option<Arc<DiagramResult>> {
+        match self.entries.get(&key) {
+            Some(Entry::Ready(result)) => {
+                let result = result.clone();
+                self.touch_ready(key);
+                Some(result)
+            }
+            Some(Entry::Queued { result, .. } | Entry::Rendering(result)) => Some(result.clone()),
+            None => self.retained.get(&key).and_then(Weak::upgrade),
+        }
+    }
+
     fn touch_ready(&mut self, key: u64) {
         if let Some(position) = self.ready_order.iter().position(|queued| *queued == key) {
             self.ready_order.remove(position);
@@ -546,6 +598,7 @@ fn cache() -> &'static Mutex<Cache> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, div};
 
     #[test]
     fn renders_the_common_diagram_kinds_to_svg() {
@@ -711,11 +764,25 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_inside_the_guard_falls_back_instead_of_crashing() {
-        // Deterministic in debug and release alike: the guard, not a diagram's overflow behaviour.
-        assert!(guarded(|| -> Option<()> { panic!("hostile diagram") }).is_none());
-        assert_eq!(guarded(|| Some(7)), Some(7));
-        assert!(render_guarded("flowchart LR\n  A --> B", &mermaid_svg::Theme::default()).is_some());
+    fn a_flowchart_that_multiplies_its_edges_is_rejected() {
+        let theme = mermaid_svg::Theme::default();
+        let names = |prefix: &str, count: usize| (0..count).map(|index| format!("{prefix}{index}")).collect::<Vec<_>>().join(" & ");
+        // 3 KB of text, 90,000 edges: minutes of layout.
+        assert!(render_guarded(&format!("flowchart LR\n{} --> {}", names("a", 300), names("b", 300)), &theme).is_none());
+        assert!(render_guarded(&format!("flowchart LR\n{} --> {}", names("a", 30), names("b", 30)), &theme).is_none());
+        assert!(render_guarded(&format!("flowchart LR\n{} --> {}", names("a", 5), names("b", 5)), &theme).is_some());
+    }
+
+    #[test]
+    fn deeply_nested_subgraphs_cannot_overflow_the_stack() {
+        let theme = mermaid_svg::Theme::default();
+        let nested = |depth: usize| {
+            let open: String = (0..depth).map(|index| format!("subgraph s{index}\n a{index}\n")).collect();
+            format!("flowchart LR\n{open}{}", "end\n".repeat(depth))
+        };
+        assert!(render_guarded(&nested(MAX_SUBGRAPHS), &theme).is_some());
+        // An overflow here would end the test process, not fail the assertion.
+        assert!(render_guarded(&nested(MAX_SUBGRAPHS + 1), &theme).is_none());
     }
 
     #[test]
@@ -894,5 +961,49 @@ mod tests {
         assert_eq!(spawned, keys.len());
         assert_eq!(cache.ready_count, keys.len());
         assert!(cache.queued.is_empty());
+    }
+
+    struct Fence(&'static str);
+
+    impl gpui::Render for Fence {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let code = div().debug_selector(|| "code".into()).size_full().into_any_element();
+            div().size_full().child(diagram("fence", self.0, code, |_, _| div().debug_selector(|| "picture".into()).size_full().into_any_element()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_fence_being_written_is_drawn_once_it_stops_changing(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| theme::init(cx, None, theme::Appearance::Dark, false));
+        let (fence, cx) = cx.add_window_view(|_, _| Fence("flowchart LR\n A"));
+        let renders = || lock_cache().entries.len();
+        for source in ["flowchart LR\n A --", "flowchart LR\n A --> B", "flowchart LR\n A --> B\n B --> C"] {
+            cx.executor().advance_clock(SETTLE / 2);
+            fence.update(cx, |fence, cx| {
+                fence.0 = source;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(renders(), 0, "a fence still being written was rendered");
+        assert!(cx.debug_bounds("code").is_some());
+
+        cx.executor().advance_clock(SETTLE);
+        cx.run_until_parked();
+        assert_eq!(renders(), 1);
+        assert!(cx.debug_bounds("picture").is_some());
+
+        // The next change keeps the picture up until its successor is known, here to be none.
+        fence.update(cx, |fence, cx| {
+            fence.0 = "not a diagram";
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("picture").is_some());
+        cx.executor().advance_clock(SETTLE);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code").is_some());
+        assert!(cx.debug_bounds("picture").is_none());
     }
 }

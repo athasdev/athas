@@ -5538,6 +5538,7 @@ dependencies = [
  "pulldown-cmark",
  "theme",
  "ui",
+ "util",
 ]
 
 [[package]]
@@ -9289,6 +9290,7 @@ dependencies = [
  "serde_json",
  "settings",
  "tempfile",
+ "util",
  "uuid",
 ]
 

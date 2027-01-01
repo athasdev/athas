@@ -12,8 +12,12 @@ path = "src/markdown.rs"
 gpui.workspace = true
 theme.workspace = true
 ui.workspace = true
+util.workspace = true
 pulldown-cmark.workspace = true
 mermaid-svg.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
