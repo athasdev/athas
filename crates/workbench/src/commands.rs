@@ -407,7 +407,7 @@ impl Workbench {
 
     /// Opens Settings on a page: `general`, `appearance`, `keyboard`, …
     pub fn open_settings_page(&mut self, page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_view(page, window, cx);
+        self.open_settings_with(page, |view, window, cx| view.focus_search(window, cx), window, cx);
     }
 
     /// Opens Settings on a page and runs `then` on its view.
@@ -418,6 +418,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::detached::has_windows(cx) {
+            crate::detached::open_settings_window(page, then, cx);
+            return;
+        }
         let view = self.open_settings_view(page, window, cx);
         view.update(cx, |view, cx| then(view, window, cx));
     }
@@ -435,6 +439,8 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Settings over the workbench, where there is no window to open it in: a browser tab, and the
+    /// headless snapshots.
     pub fn open_settings_view(&mut self, page: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<SettingsView> {
         if !self.settings_open {
             self.settings_previous_focus = window.focused(cx);
@@ -450,10 +456,12 @@ impl Workbench {
     /// Opens Settings on a page by its id, searching for `query` when given.
     pub fn open_settings_at(&mut self, page: Option<&str>, query: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let page = page.and_then(settings_ui::known_page);
-        let view = self.open_settings_view(page, window, cx);
-        if let Some(query) = query.filter(|query| !query.is_empty()) {
-            view.update(cx, |view, cx| view.set_query(query, window, cx));
-        }
+        let query = query.filter(|query| !query.is_empty()).map(str::to_string);
+        let then = move |view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>| match &query {
+            Some(query) => view.set_query(query, window, cx),
+            None => view.focus_search(window, cx),
+        };
+        self.open_settings_with(page, then, window, cx);
     }
 
     pub fn select_theme(&mut self, _: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {

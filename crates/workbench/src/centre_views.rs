@@ -170,7 +170,12 @@ impl Workbench {
         if crate::windows::front_window(cx).is_some_and(|front| front != window.window_handle().window_id()) {
             return;
         }
+        let from_settings = cx.active_window().is_some_and(|active| crate::detached::is_settings(active, cx));
         for request in workbench_api::take(cx) {
+            // What Settings opens shows here, so this window comes forward with it.
+            if from_settings && !matches!(request, workbench_api::OpenRequest::Settings { .. } | workbench_api::OpenRequest::RenameResource { .. }) {
+                window.activate_window();
+            }
             match request {
                 workbench_api::OpenRequest::File { path, line, column } => self.open_file_at(path, line, column, cx),
                 workbench_api::OpenRequest::FileSelection { path, range } => {

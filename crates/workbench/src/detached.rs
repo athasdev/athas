@@ -1,5 +1,5 @@
 //! Single-view windows next to the workbench (`window/detached/*`): a terminal, Settings or
-//! Extensions in a bare window of its own (`window.newTerminalWindow`, `newSettingsWindow`,
+//! Extensions in a bare window of its own (`window.newTerminalWindow`, `workbench.openSettings`,
 //! `newExtensionsWindow`, `standalone-content-window.tsx`), and one agent session taken out of the
 //! workbench (`detached-agent-window.tsx`), or a GitHub pull request, issue or run
 //! (`detached-resource-window.tsx`). Each has the minimal title bar of
@@ -24,8 +24,6 @@ actions!(
     [
         /// Opens a terminal in its own window.
         NewTerminalWindow,
-        /// Opens Settings in its own window.
-        NewSettingsWindow,
         /// Opens Extensions in its own window.
         NewExtensionsWindow,
     ]
@@ -33,7 +31,6 @@ actions!(
 
 pub(crate) fn register(cx: &mut App) {
     keymap::register(cx, "window.newTerminalWindow", NewTerminalWindow);
-    keymap::register(cx, "window.newSettingsWindow", NewSettingsWindow);
     keymap::register(cx, "window.newExtensionsWindow", NewExtensionsWindow);
     terminal_view::set_window_opener(
         |cwd, cx| {
@@ -128,6 +125,8 @@ impl DetachedContent {
             Self::Session(session) => Some(format!("session:{}", session.id)),
             // One window per resource (`getResourceWindowKey`).
             Self::Resource { kind, id, root, .. } => Some(format!("{kind}:{}:{id}", root.display())),
+            // An app has one Settings window.
+            Self::Settings => Some("settings".into()),
             _ => None,
         }
     }
@@ -194,6 +193,57 @@ pub fn open_detached(content: DetachedContent, cx: &mut App) -> bool {
     true
 }
 
+/// Whether Settings has a window of its own to open in; a browser tab has none.
+pub(crate) fn has_windows(cx: &App) -> bool {
+    cx.has_global::<DetachedOpener>()
+}
+
+/// Whether `window` is the Settings window.
+pub(crate) fn is_settings(window: AnyWindowHandle, cx: &App) -> bool {
+    DetachedContent::Settings.key().and_then(|key| find(&key, cx)).is_some_and(|settings| settings.window_id() == window.window_id())
+}
+
+/// Opens the Settings window, or brings it forward, on `page` (the last one without it), then
+/// runs `then` on its view.
+pub(crate) fn open_settings_window(
+    page: Option<&'static str>,
+    then: impl FnOnce(&mut settings_ui::SettingsView, &mut Window, &mut Context<settings_ui::SettingsView>) + 'static,
+    cx: &mut App,
+) {
+    let show = move |handle: AnyWindowHandle, cx: &mut App| {
+        let Some(handle) = handle.downcast::<DetachedWindow>() else { return };
+        handle
+            .update(cx, |this, window, cx| {
+                window.activate_window();
+                let Some(view) = this.settings.clone() else { return };
+                view.update(cx, |view, cx| {
+                    if let Some(page) = page {
+                        view.set_page(page, cx);
+                    }
+                    then(view, window, cx);
+                });
+            })
+            .ok();
+    };
+    let Some(key) = DetachedContent::Settings.key() else { return };
+    if let Some(handle) = find(&key, cx) {
+        // The request can come from the Settings window itself, which is busy until it returns.
+        cx.defer(move |cx| show(handle, cx));
+        return;
+    }
+    let Some(opener) = cx.try_global::<DetachedOpener>().cloned() else { return };
+    let opening = (opener.0)(DetachedContent::Settings, cx);
+    cx.spawn(async move |cx| {
+        if let Some(handle) = opening.await {
+            cx.update(|cx| {
+                cx.default_global::<DetachedWindows>().0.insert(key, handle);
+                show(handle, cx);
+            });
+        }
+    })
+    .detach();
+}
+
 /// Whether a session shows in a window of its own.
 pub fn session_is_detached(id: &str, cx: &App) -> bool {
     find(&format!("session:{id}"), cx).is_some()
@@ -229,18 +279,23 @@ pub fn recall_session(id: &str, cx: &mut App) {
 
 /// The root view of a detached window: a 32px title bar and the one view it hosts.
 /// Where the buttons centre in a window that draws over the title bar: the room its own chrome
-/// leaves at the top (`traffic_light_position`'s y 20 plus half a 14px button).
+/// leaves at the top (the middle of the row over Settings' search field).
 const OVERLAY_LIGHTS_CENTRE: f32 = 27.;
 
 /// Where a single-view window that draws over the title bar wants its window buttons, for the
 /// platform crate that opens it.
 pub fn detached_traffic_lights() -> gpui::Point<gpui::Pixels> {
-    ui::metrics::traffic_light_position(ui::scale::px(OVERLAY_LIGHTS_CENTRE))
+    let inset = settings_ui::sidebar_inset();
+    let at = ui::metrics::traffic_light_position(ui::scale::px(OVERLAY_LIGHTS_CENTRE));
+    // The buttons stand on the floating sidebar, as far from its side as from its top.
+    gpui::point(at.x + inset + ui::scale::px(3.), at.y)
 }
 
 pub struct DetachedWindow {
     content: DetachedContent,
     view: AnyView,
+    /// The view, when it is Settings: opening Settings again turns it to a page.
+    settings: Option<gpui::Entity<settings_ui::SettingsView>>,
     focus: FocusHandle,
     /// The window's own focus, on the root that carries the `App` key context. Its view may stop
     /// being drawn; this one always is, so the window keeps answering the global shortcuts.
@@ -264,6 +319,7 @@ impl DetachedWindow {
             }
         }));
         subscriptions.push(cx.observe_global::<notifications::Notifications>(|_, cx| cx.notify()));
+        let mut settings_view = None;
         let (view, focus): (AnyView, FocusHandle) = match &content {
             DetachedContent::Terminal { cwd } => {
                 let terminal = cx.new(|cx| {
@@ -284,6 +340,8 @@ impl DetachedWindow {
                     view.set_presentation(settings_ui::SettingsPresentation::Window);
                     view
                 });
+                subscriptions.push(cx.subscribe_in(&settings, window, |_, _, _: &gpui::DismissEvent, window, _| window.remove_window()));
+                settings_view = Some(settings.clone());
                 let focus = settings.focus_handle(cx);
                 (settings.into(), focus)
             }
@@ -359,6 +417,7 @@ impl DetachedWindow {
         Self {
             content,
             view,
+            settings: settings_view,
             focus,
             root_focus,
             platform: Platform::current(),
@@ -381,7 +440,7 @@ impl DetachedWindow {
         }
         self.traffic_lights_zoom = zoom;
         #[cfg(target_os = "macos")]
-        window.set_traffic_light_position(ui::metrics::traffic_light_position(ui::scale::px(OVERLAY_LIGHTS_CENTRE)));
+        window.set_traffic_light_position(detached_traffic_lights());
         #[cfg(not(target_os = "macos"))]
         let _ = window;
     }
@@ -411,6 +470,10 @@ impl DetachedWindow {
 
     /// Sessions and the Settings sidebar share the workbench's window material.
     fn material(content: &DetachedContent, cx: &App) -> gpui::WindowBackgroundAppearance {
+        // Liquid Glass does its own blurring, under the one part of the window that is clear.
+        if matches!(content, DetachedContent::Settings) && ui::native_glass::available(cx) {
+            return gpui::WindowBackgroundAppearance::Transparent;
+        }
         if content.on_window_plane() { crate::background_appearance(cx) } else { gpui::WindowBackgroundAppearance::Opaque }
     }
 
@@ -461,7 +524,7 @@ impl DetachedWindow {
             .items_center()
             .h(px(32.))
             .w_full()
-            .when(overlay, |this| this.absolute().top_0().left_0().right_0().h(px(40.)))
+            .when(overlay, |this| this.absolute().top_0().left_0().right_0().h(settings_ui::header_height()))
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.should_move_window = true))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.should_move_window = false))
@@ -510,11 +573,14 @@ impl DetachedWindow {
                         .bottom_0()
                         .right_0()
                         .flex()
-                        .child(control("detached-minimize", IconName::Minus, WindowControlArea::Min, "Minimize"))
-                        .child(if maximized {
-                            control("detached-maximize", IconName::ArrowsIn, WindowControlArea::Max, "Restore")
-                        } else {
-                            control("detached-maximize", IconName::ArrowsOut, WindowControlArea::Max, "Maximize")
+                        // Settings is closed when it is done with; it has no smaller or larger state.
+                        .when(!overlay, |this| {
+                            this.child(control("detached-minimize", IconName::Minus, WindowControlArea::Min, "Minimize"))
+                                .child(if maximized {
+                                    control("detached-maximize", IconName::ArrowsIn, WindowControlArea::Max, "Restore")
+                                } else {
+                                    control("detached-maximize", IconName::ArrowsOut, WindowControlArea::Max, "Maximize")
+                                })
                         })
                         .child(control("detached-close", IconName::X, WindowControlArea::Close, "Close")),
                 )
@@ -548,18 +614,23 @@ impl Render for DetachedWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(if plane { colors.window } else { colors.background })
+            // Settings paints itself around its glass sidebar, which has to stay clear.
+            .when(!overlay, |this| this.bg(if plane { colors.window } else { colors.background }))
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(colors.foreground)
-            .when(plane, |this| this.children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx)))
+            .when(plane && !overlay, |this| this.children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             // The macOS menu bar answers Cmd-W before the window does, and File > Close Tab is
             // what it runs. A window with one view has no tabs, so closing the tab closes it.
             .on_action(|_: &CloseTab, window, _| window.remove_window())
-            .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
-            .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
-            .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
+            .map(|this| {
+                // Settings answers them too, by doing nothing: unanswered they would run in the
+                // workbench behind it.
+                this.on_action(move |_: &MinimizeWindow, window, _| if !overlay { window.minimize_window() })
+                    .on_action(move |_: &ZoomWindow, window, _| if !overlay { window.zoom_window() })
+                    .on_action(move |_: &ToggleFullscreen, window, _| if !overlay { window.toggle_fullscreen() })
+            })
             .on_action(|_: &Quit, _, cx| quit_through_workbench(cx))
             // Zoom In, Zoom Out and Reset Zoom act on the view this window shows.
             .on_action(cx.listener(|this, _: &editor::ZoomIn, window, cx| this.zoom_view(Some(true), window, cx)))
@@ -749,10 +820,6 @@ impl crate::Workbench {
         open_detached(DetachedContent::Terminal { cwd: self.detached_terminal_cwd() }, cx);
     }
 
-    pub(crate) fn new_settings_window(&mut self, _: &NewSettingsWindow, _: &mut Window, cx: &mut Context<Self>) {
-        open_detached(DetachedContent::Settings, cx);
-    }
-
     pub(crate) fn new_extensions_window(&mut self, _: &NewExtensionsWindow, _: &mut Window, cx: &mut Context<Self>) {
         open_detached(DetachedContent::Extensions, cx);
     }
@@ -818,6 +885,7 @@ mod tests {
         assert_eq!(DetachedContent::Session(session.clone()).title(), "New session");
         assert!(DetachedContent::Session(session.clone()).on_window_plane());
         assert!(DetachedContent::Settings.on_window_plane());
+        assert_eq!(DetachedContent::Settings.key().as_deref(), Some("settings"), "one Settings window");
         assert_eq!(DetachedContent::Session(session).key().as_deref(), Some("session:s1"));
         assert_eq!(DetachedContent::Terminal { cwd: None }.key(), None);
         let pr = DetachedContent::Resource { kind: "github-pr".into(), id: "41".into(), title: String::new(), root: "/repo".into() };

@@ -103,7 +103,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "workbench.previousTab",
     "file.reopenClosed",
     "window.newTerminalWindow",
-    "window.newSettingsWindow",
     "window.newExtensionsWindow",
     "window.minimize",
     "window.toggleMaximize",

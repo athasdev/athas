@@ -21,6 +21,9 @@ const FILE_NAME: &str = "windows.json";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// The size of a new window, centred on the display (`create_app_window`).
 const NEW_WINDOW_SIZE: (f32, f32) = (1200., 800.);
+/// Settings opens as wide as its sidebar and one readable page, and no narrower than keeps both.
+const SETTINGS_SIZE: (f32, f32) = (920., 700.);
+const SETTINGS_MIN_SIZE: (f32, f32) = (740., 460.);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowEntry {
@@ -463,13 +466,35 @@ fn open(
     })
 }
 
+/// A settings window does not zoom, and says so: its button is dimmed, as the minimize button is
+/// by the window not being minimizable. Its edges still resize it.
+#[cfg(target_os = "macos")]
+fn dim_zoom_button(ns_view: usize) {
+    use objc2::{msg_send, runtime::AnyObject};
+    // SAFETY: `ns_view` is the live view of a window that just opened, on the main thread.
+    unsafe {
+        let window: *mut AnyObject = msg_send![ns_view as *mut AnyObject, window];
+        if window.is_null() {
+            return;
+        }
+        // NSWindowZoomButton
+        let button: *mut AnyObject = msg_send![window, standardWindowButton: 2usize];
+        if !button.is_null() {
+            let _: () = msg_send![button, setEnabled: false];
+        }
+    }
+}
+
 /// Opens a single-view window (`create_app_window` with `content` or `detached`): AppKit's own
 /// traffic lights over a 32px title bar, outside the workbench windows' tab group, and not
 /// restored after a restart.
 pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -> Task<Option<gpui::AnyWindowHandle>> {
-    let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(NEW_WINDOW_SIZE.0), px(NEW_WINDOW_SIZE.1)), cx));
+    let settings = matches!(content, workbench::DetachedContent::Settings);
+    let (opens_at, smallest) = if settings { (SETTINGS_SIZE, SETTINGS_MIN_SIZE) } else { (NEW_WINDOW_SIZE, (400., 400.)) };
+    let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(opens_at.0), px(opens_at.1)), cx));
     let mut options = options(bounds, None);
-    options.window_min_size = Some(size(px(400.), px(400.)));
+    options.window_min_size = Some(size(px(smallest.0), px(smallest.1)));
+    options.is_minimizable = !settings;
     options.tabbing_identifier = None;
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.title = Some(content.window_title().into());
@@ -479,7 +504,13 @@ pub(crate) fn open_detached(content: workbench::DetachedContent, cx: &mut App) -
     }
     let opening = cx.open_window(options, move |window, cx| cx.new(|cx| workbench::DetachedWindow::new(content, window, cx)));
     cx.spawn(async move |cx| match opening.await {
-        Ok(handle) => Some(handle.into()),
+        Ok(handle) => {
+            #[cfg(target_os = "macos")]
+            if settings && let Some(view) = cx.update(|cx| ns_view(handle, cx)) {
+                dim_zoom_button(view);
+            }
+            Some(handle.into())
+        }
         Err(error) => {
             cx.update(|cx| notifications::error(cx, "Could not open a new window", Some(error.to_string().into())));
             None
