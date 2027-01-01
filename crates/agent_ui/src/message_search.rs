@@ -1,7 +1,6 @@
 //! Searching a session's messages (`utils/message-search.ts`, `stores/chat-message-search.store.ts`,
 //! the search row of `chat-header.tsx`). Enter and Shift-Enter step through matching messages.
 
-use ui::scale::px;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, Focusable as _, IntoElement, KeyBinding, ParentElement, Styled, Subscription, Window, actions, div,
     prelude::*,
@@ -135,9 +134,9 @@ impl SessionView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(12.))
-                .py(px(6.))
+                .gap(ui::metrics::space())
+                .px(ui::metrics::space_lg())
+                .py(ui::metrics::space())
                 .border_b_1()
                 .border_color(colors.border)
                 .child(div().flex_1().child(search.input.clone()))

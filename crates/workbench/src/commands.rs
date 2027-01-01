@@ -56,9 +56,6 @@ impl Workbench {
         self.dismiss_settings(window, cx);
         self.leave_extension_view();
         if Self::is_narrow(window) {
-            if self.secondary.is_some() {
-                self.close_secondary(window, cx);
-            }
             self.sidebar_overlay_open = true;
         }
         self.update_state(cx, |state| {
@@ -273,6 +270,13 @@ impl Workbench {
                 }
                 QuickOpenItem::PullRequest { number, title } => this.update_state(cx, |state| state.open_resource("github-pr", &number.to_string(), &title)),
                 QuickOpenItem::Issue { number, title } => this.update_state(cx, |state| state.open_resource("github-issue", &number.to_string(), &title)),
+                // Quick Open is the only way to it: no command, no key, no menu.
+                #[cfg(not(target_family = "wasm"))]
+                QuickOpenItem::Tool(palette::QuickOpenTool::ResourceManager) => {
+                    this.update_state(cx, |state| state.open_resource(resource_manager::KIND, "athas", resource_manager::TITLE))
+                }
+                #[cfg(target_family = "wasm")]
+                QuickOpenItem::Tool(_) => {}
             })
             .ok();
         })
@@ -450,12 +454,6 @@ impl Workbench {
         if let Some(query) = query.filter(|query| !query.is_empty()) {
             view.update(cx, |view, cx| view.set_query(query, window, cx));
         }
-    }
-
-    pub fn select_icon_theme(&mut self, _: &SelectIconTheme, window: &mut Window, cx: &mut Context<Self>) {
-        let delegate = extensions_ui::IconThemePickerDelegate::new(cx);
-        let picker = cx.new(|cx| Picker::new(delegate, window, cx));
-        self.open_modal(picker, window, cx);
     }
 
     pub fn select_theme(&mut self, _: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {

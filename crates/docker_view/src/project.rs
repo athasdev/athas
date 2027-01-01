@@ -413,9 +413,9 @@ impl DockerView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .pb(px(6.))
+            .gap(ui::metrics::space_sm())
+            .px(ui::metrics::space_md())
+            .pb(ui::metrics::space())
             .child(
                 Button::new("docker-open-env", "Open Env File…")
                     .leading_icon(IconName::FileText)
@@ -451,7 +451,7 @@ impl DockerView {
                         .flex_none()
                         .px(px(10.))
                         .pt(px(10.))
-                        .pb(px(4.))
+                        .pb(ui::metrics::space_sm())
                         .text_size(typography::text_caption())
                         .font_weight(typography::MEDIUM)
                         .text_color(colors.subtle_foreground)
@@ -462,9 +462,9 @@ impl DockerView {
                     children.push(self.render_project_row(row, colors, cx));
                 }
             }
-            div().id("docker-project").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(12.)).children(children).scrollbar(window, cx).into_any_element()
+            div().id("docker-project").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(ui::metrics::space_md()).pb(ui::metrics::space_lg()).children(children).scrollbar(window, cx).into_any_element()
         };
-        div().flex().flex_col().flex_1().min_h_0().pt(px(4.)).child(toolbar).child(body).into_any_element()
+        div().flex().flex_col().flex_1().min_h_0().pt(ui::metrics::space_sm()).child(toolbar).child(body).into_any_element()
     }
 
     fn render_project_row(&self, row: ProjectRow, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
@@ -478,7 +478,7 @@ impl DockerView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
+            .gap(ui::metrics::space_lg())
             .h(px(32.))
             .px(px(10.))
             .rounded(ui::metrics::radius_md())
@@ -493,7 +493,7 @@ impl DockerView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(ui::metrics::space_xs())
                     .child(
                         Button::new(gpui::ElementId::Name(format!("{group}-primary").into()), row.primary.0)
                             .leading_icon(row.primary.1)

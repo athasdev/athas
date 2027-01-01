@@ -191,8 +191,8 @@ impl TerminalProfiles {
                     .relative()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .px(px(12.))
+                    .gap(metrics::space_lg())
+                    .px(metrics::space_lg())
                     .py(px(10.))
                     .when(index > 0, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
                     .child(
@@ -200,7 +200,7 @@ impl TerminalProfiles {
                             .flex()
                             .items_start()
                             .justify_between()
-                            .gap(px(12.))
+                            .gap(metrics::space_lg())
                             .child(div().flex_1().min_w_0().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(name.clone()))
                             .child(
                                 Button::icon(("terminal-profile-delete", index), IconName::Trash)
@@ -213,12 +213,12 @@ impl TerminalProfiles {
                     .child(
                         div()
                             .flex()
-                            .gap(px(12.))
-                            .child(div().flex().flex_col().gap(px(6.)).flex_1().child(Self::label("Name", cx)).child(name_input))
-                            .child(div().flex().flex_col().gap(px(6.)).flex_1().child(Self::label("Shell", cx)).child(shell_button)),
+                            .gap(metrics::space_lg())
+                            .child(div().flex().flex_col().gap(metrics::space()).flex_1().child(Self::label("Name", cx)).child(name_input))
+                            .child(div().flex().flex_col().gap(metrics::space()).flex_1().child(Self::label("Shell", cx)).child(shell_button)),
                     )
-                    .child(div().flex().flex_col().gap(px(6.)).child(Self::label("Startup Directory", cx)).child(directory_input))
-                    .child(div().flex().flex_col().gap(px(6.)).child(Self::label("Startup Commands", cx)).child(commands_area))
+                    .child(div().flex().flex_col().gap(metrics::space()).child(Self::label("Startup Directory", cx)).child(directory_input))
+                    .child(div().flex().flex_col().gap(metrics::space()).child(Self::label("Startup Commands", cx)).child(commands_area))
                     .into_any_element(),
             );
         }
@@ -233,13 +233,13 @@ impl TerminalProfiles {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(12.))
+                    .px(metrics::space_lg())
                     .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child("Profiles"))
                     .child(
                         Button::new("terminal-profile-add", "Add Profile")

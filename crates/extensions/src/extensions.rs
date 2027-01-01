@@ -33,7 +33,7 @@ use theme::{ActiveTheme, Appearance, GlobalTheme, GlobalThemeRegistry, ThemeRegi
 
 pub use custom_themes::*;
 pub use catalog::{CDN_BASE_URL, Catalog, CatalogEntry, ExtensionIcon, ExtensionKind};
-pub use icon_theme::{DEFAULT_ICON_THEME, IconTheme};
+use icon_theme::IconTheme;
 pub use languages::{LanguageDefinition, LanguageTools};
 pub use manifest::{
     AgentContribution, ExtensionManifest, McpServerConfig, McpServerContribution,
@@ -100,9 +100,7 @@ pub struct Extensions {
     installed: HashMap<String, Arc<ExtensionManifest>>,
     operations: HashMap<String, Operation>,
     errors: HashMap<String, SharedString>,
-    icon_themes: Vec<Arc<IconTheme>>,
-    /// The icon theme a picker is previewing, drawn instead of the chosen one.
-    previewed_icon_theme: Option<String>,
+    icon_theme: IconTheme,
     languages: Arc<[LanguageDefinition]>,
     /// Where language tools install (`<data dir>/tools`); `None` installs none (tests, snapshots).
     tool_data_dir: Option<PathBuf>,
@@ -229,8 +227,7 @@ impl Extensions {
             installed: HashMap::new(),
             operations: HashMap::new(),
             errors: HashMap::new(),
-            icon_themes: Vec::new(),
-            previewed_icon_theme: None,
+            icon_theme: IconTheme::bundled(),
             languages: Arc::from([]),
             tool_data_dir: None,
             tools: HashMap::new(),
@@ -286,19 +283,6 @@ impl Extensions {
 
     /// Recomputes what the extensions contribute after a change.
     fn rebuild(&mut self) {
-        let mut icon_themes: Vec<Arc<IconTheme>> = IconTheme::bundled().into_iter().map(Arc::new).collect();
-        for (id, manifest) in self.active_manifests() {
-            let folder = self.store.dir().map(|dir| dir.join(id));
-            for contribution in manifest.icon_themes() {
-                let root = match &folder {
-                    Some(folder) => icon_theme::IconRoot::Folder(folder),
-                    None => icon_theme::IconRoot::Embedded,
-                };
-                icon_themes.push(Arc::new(IconTheme::from_contribution(id, contribution, root, false)));
-            }
-        }
-        self.icon_themes = icon_themes;
-
         // Languages are known before their tools are installed, so every catalog language maps
         // files unless the user turned its extension off.
         let mut languages = Vec::new();
@@ -473,14 +457,6 @@ impl Extensions {
         self.store.records().filter(|(id, _)| self.hosted_agent(id, cx).is_none()).count() + agents + models
     }
 
-    pub fn icon_themes(&self) -> &[Arc<IconTheme>] {
-        &self.icon_themes
-    }
-
-    pub fn icon_theme(&self, id: &str) -> Option<&Arc<IconTheme>> {
-        self.icon_themes.iter().find(|theme| theme.id == id)
-    }
-
     pub fn languages(&self) -> Arc<[LanguageDefinition]> {
         self.languages.clone()
     }
@@ -509,28 +485,6 @@ impl Extensions {
                 Some(registry.themes().iter().map(move |theme| (id.clone(), theme.clone())).collect::<Vec<_>>())
             })
             .flatten()
-            .collect()
-    }
-
-    /// Every file icon theme the catalog offers that is not installed yet, each with the
-    /// extension that carries it. As with the colour themes, the icons are in the manifest --
-    /// inline SVG -- so the picker can draw the theme's own icons before anything is downloaded.
-    pub fn catalog_icon_themes(&self, settings: &settings::Settings, cx: &App) -> Vec<(String, Arc<IconTheme>)> {
-        self.catalog
-            .entries()
-            .iter()
-            .filter(|entry| entry.kind == ExtensionKind::IconTheme)
-            .filter(|entry| !self.status(&entry.manifest.id, settings, cx).installed)
-            .flat_map(|entry| {
-                let id = entry.manifest.id.clone();
-                entry
-                    .manifest
-                    .icon_themes()
-                    .map(|contribution| {
-                        (id.clone(), Arc::new(IconTheme::from_contribution(&id, contribution, icon_theme::IconRoot::Embedded, false)))
-                    })
-                    .collect::<Vec<_>>()
-            })
             .collect()
     }
 
@@ -833,7 +787,7 @@ pub fn install(id: &str, cx: &mut App) -> Task<Result<()>> {
     })
 }
 
-/// Removes `id` and its files; a theme or icon theme in use falls back to the default.
+/// Removes `id` and its files; a theme in use falls back to the default.
 #[cfg(not(target_family = "wasm"))]
 pub fn uninstall(id: &str, cx: &mut App) -> Task<Result<()>> {
     let id = id.to_string();
@@ -1042,21 +996,11 @@ pub fn dismiss_error(id: &str, cx: &mut App) {
     });
 }
 
-/// When the theme or icon theme in use goes away, the defaults take over.
+/// When the theme in use goes away, the default takes over.
 fn fall_back_from(manifest: &ExtensionManifest, cx: &mut App) {
     let current = settings::get(cx);
-    let defaults = settings::Settings::default();
-    let theme_gone = manifest.themes().any(|theme| theme.id == current.theme);
-    let icon_theme_gone = manifest.icon_themes().any(|theme| theme.id == current.icon_theme);
-    if theme_gone || icon_theme_gone {
-        settings::update(cx, |settings| {
-            if theme_gone {
-                settings.theme = defaults.theme.clone();
-            }
-            if icon_theme_gone {
-                settings.icon_theme = defaults.icon_theme.clone();
-            }
-        });
+    if manifest.themes().any(|theme| theme.id == current.theme) {
+        settings::update(cx, |settings| settings.theme = settings::Settings::default().theme);
     }
 }
 
@@ -1107,36 +1051,12 @@ fn refresh_themes(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Picks the icon theme the file tree draws with.
-pub fn set_icon_theme(id: &str, cx: &mut App) {
-    let id = id.to_string();
-    settings::update(cx, |settings| settings.icon_theme = id);
-    cx.refresh_windows();
-}
-
-/// Draws with icon theme `id` until the preview ends (`None`), without saving it.
-pub fn preview_icon_theme(id: Option<&str>, cx: &mut App) {
-    cx.update_global::<Extensions, _>(|extensions, _| extensions.previewed_icon_theme = id.map(str::to_string));
-    cx.refresh_windows();
-}
-
-/// The id of the icon theme in use (or being previewed).
-pub fn active_icon_theme_id(cx: &App) -> String {
-    cx.try_global::<Extensions>()
-        .and_then(|extensions| extensions.previewed_icon_theme.clone())
-        .or_else(|| cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).icon_theme.clone()))
-        .unwrap_or_else(|| DEFAULT_ICON_THEME.to_string())
-}
-
-/// The icon for a file tree entry from the icon theme in use, on the active theme's
-/// appearance. `None` when the theme is not available (its extension was removed); draw the
-/// built-in icon then.
+/// The icon for a file or folder, on the active theme's appearance. `None` before the
+/// extensions are loaded; draw the built-in icon then.
 pub fn icon_for(name: &str, is_dir: bool, expanded: bool, cx: &App) -> Option<ImageSource> {
     let extensions = cx.try_global::<Extensions>()?;
-    let id = active_icon_theme_id(cx);
-    let theme = extensions.icon_theme(&id).or_else(|| extensions.icon_theme(DEFAULT_ICON_THEME))?;
     let dark = cx.try_global::<GlobalTheme>().is_none_or(|theme| theme.0.appearance.is_dark());
-    theme.icon(name, is_dir, expanded, dark)
+    extensions.icon_theme.icon(name, is_dir, expanded, dark)
 }
 
 /// The icon theme's picture for a file or folder, sized for a row. `None` when the theme has
@@ -1710,14 +1630,6 @@ mod tests {
                 icon_for("main.rs", false, false, cx),
                 Some(ImageSource::Resource(gpui::Resource::Embedded(path))) if path.as_ref() == "file-icons/lang-rust-color.svg"
             ));
-            set_icon_theme("pierre-icons-minimal", cx);
-            assert!(matches!(
-                icon_for("main.rs", false, false, cx),
-                Some(ImageSource::Resource(gpui::Resource::Embedded(path))) if path.as_ref() == "file-icons/file-duo.svg"
-            ));
-            // An icon theme that is gone falls back to the default.
-            set_icon_theme("material", cx);
-            assert!(icon_for("main.rs", false, false, cx).is_some());
         });
     }
 

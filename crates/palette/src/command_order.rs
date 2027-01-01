@@ -41,7 +41,6 @@ pub const COMMAND_ORDER: &[&str] = &[
     "help.openOnboarding",
     "preferences.openSettingsJson",
     "preferences.colorTheme",
-    "preferences.iconTheme",
     "settings.toggleVimMode",
     "editor.toggleWordWrap",
     "editor.toggleLineNumbers",

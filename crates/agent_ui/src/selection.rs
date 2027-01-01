@@ -193,17 +193,17 @@ pub(crate) fn draggable(container: Div, path: SpanPath, layout: TextLayout, cx: 
         .cursor(gpui::CursorStyle::IBeam)
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 let offset = offset_at(&pressed, event.position);
-                this.select_text(path.clone(), offset, SelectPhase::Start { extend: event.modifiers.shift, clicks: event.click_count }, cx);
+                this.select_text(path.clone(), offset, SelectPhase::Start { extend: event.modifiers.shift, clicks: event.click_count }, window, cx);
             }),
         )
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
             if event.pressed_button != Some(MouseButton::Left) {
                 return;
             }
             let offset = offset_at(&dragged, event.position);
-            this.select_text(drag_path.clone(), offset, SelectPhase::Drag, cx);
+            this.select_text(drag_path.clone(), offset, SelectPhase::Drag, window, cx);
         }))
         .on_mouse_down(
             MouseButton::Right,
@@ -301,6 +301,7 @@ fn floor_char(text: &str, mut offset: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Focusable as _;
 
     fn point(path: &[u32], offset: usize) -> TextPoint {
         TextPoint { span: SpanPath(path.to_vec()), offset }
@@ -387,5 +388,160 @@ mod tests {
         // Back to the left: from the start of "hello" to the end of "world".
         selection.drag_to(point(&[1, 0], 2), &drawn);
         assert_eq!((selection.anchor.clone(), selection.head.clone()), (point(&[1, 0], 11), point(&[1, 0], 0)));
+    }
+
+    /// A session nested under a workbench-like root, with a focusable surface of its own beside
+    /// it: the focus can sit outside the chat, as it does in the editor or the file tree.
+    struct CopyRoot {
+        session: gpui::Entity<SessionView>,
+        outside: gpui::FocusHandle,
+    }
+
+    impl gpui::Render for CopyRoot {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            gpui::div().size_full().key_context("OutsideSession").track_focus(&self.outside).child(self.session.clone())
+        }
+    }
+
+    fn copy_app(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            ui::load_fonts(cx).unwrap();
+            settings::init(cx, settings::Settings::default(), None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+            ui::init(cx);
+            // No installed extensions and no CDN, as the snapshot scenes: the bundled catalog alone.
+            extensions::init_with(cx, None, None);
+            bind_keys(cx);
+        });
+    }
+
+    /// The copy keystroke `bind_keys` registers on this platform, so the tests press the same
+    /// key the binding hears on Linux and Windows as on macOS.
+    fn copy_key(cx: &mut gpui::TestAppContext) -> &'static str {
+        cx.update(|cx| {
+            if cfg!(target_os = "macos") || (cfg!(target_family = "wasm") && cx.platform_info().os == gpui::OperatingSystem::Mac) { "cmd-c" } else { "ctrl-c" }
+        })
+    }
+
+    fn select_all_key(cx: &mut gpui::TestAppContext) -> &'static str {
+        cx.update(|cx| {
+            if cfg!(target_os = "macos") || (cfg!(target_family = "wasm") && cx.platform_info().os == gpui::OperatingSystem::Mac) { "cmd-a" } else { "ctrl-a" }
+        })
+    }
+
+    fn drawn_selection(session: &mut SessionView) {
+        session.drawn_runs.borrow_mut().entry(0).or_default().insert(SpanPath::entry(0), SharedString::from("hello world"));
+        session.text_selection = Some(TextSelection {
+            anchor: TextPoint { span: SpanPath::entry(0), offset: 0 },
+            head: TextPoint { span: SpanPath::entry(0), offset: 11 },
+            selecting: false,
+            unit: None,
+        });
+    }
+
+    #[gpui::test]
+    fn cmd_c_copies_the_transcript_selection(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let info = crate::SessionInfo { id: "copy-focused".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let (session, cx) = cx.add_window_view(|window, cx| SessionView::new(info, window, cx));
+        session.update_in(cx, |session, _, _| drawn_selection(session));
+        cx.update(|window, cx| {
+            let focus = session.read(cx).composer.focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        let copy = copy_key(cx);
+        cx.simulate_keystrokes(copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
+    }
+
+    #[gpui::test]
+    fn pressing_the_transcript_takes_the_keyboard_so_cmd_c_copies(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let info = crate::SessionInfo { id: "copy-outside".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let session = cx.new(|cx| SessionView::new(info, window, cx));
+            CopyRoot { session, outside: cx.focus_handle() }
+        });
+        // The focus starts outside the chat, as it does in the editor or the tree.
+        cx.update(|window, cx| {
+            let outside = root.read(cx).outside.clone();
+            window.focus(&outside, cx);
+        });
+        let session = cx.read(|cx| root.read(cx).session.clone());
+        // Pressing the transcript starts a selection and takes the keyboard for the chat.
+        session.update_in(cx, |session, window, cx| {
+            session.drawn_runs.borrow_mut().entry(0).or_default().insert(SpanPath::entry(0), SharedString::from("hello world"));
+            session.select_text(SpanPath::entry(0), 0, SelectPhase::Start { extend: false, clicks: 1 }, window, cx);
+            session.select_text(SpanPath::entry(0), 11, SelectPhase::Drag, window, cx);
+        });
+        cx.update(|window, cx| {
+            let composer = session.read(cx).composer.focus_handle(cx);
+            assert!(composer.is_focused(window), "pressing the transcript should focus the chat");
+        });
+        let copy = copy_key(cx);
+        cx.simulate_keystrokes(copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
+    }
+
+    #[gpui::test]
+    fn a_draft_selection_does_not_steal_the_transcript_copy(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let info = crate::SessionInfo { id: "copy-draft".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let (session, cx) = cx.add_window_view(|window, cx| SessionView::new(info, window, cx));
+        session.update_in(cx, |session, window, cx| {
+            drawn_selection(session);
+            session.composer.update(cx, |composer, cx| composer.set_text("draft text", cx));
+            let focus = session.composer.focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        // The whole draft is selected, as Cmd-A in the composer leaves it.
+        let select_all = select_all_key(cx);
+        cx.simulate_keystrokes(select_all);
+        assert!(cx.read(|cx| session.read(cx).composer.read(cx).has_selection()), "Cmd-A should leave the draft selected");
+        // Pressing the transcript starts a selection of its own and takes the keyboard; the
+        // draft selection must collapse so it cannot claim Cmd-C ahead of the transcript.
+        session.update_in(cx, |session, window, cx| {
+            session.select_text(SpanPath::entry(0), 0, SelectPhase::Start { extend: false, clicks: 1 }, window, cx);
+            session.select_text(SpanPath::entry(0), 11, SelectPhase::Drag, window, cx);
+        });
+        assert!(!cx.read(|cx| session.read(cx).composer.read(cx).has_selection()), "starting a transcript selection should collapse the draft selection");
+        let copy = copy_key(cx);
+        cx.simulate_keystrokes(copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
+    }
+
+    #[gpui::test]
+    fn letting_go_of_a_selection_keeps_the_keyboard_for_copy(cx: &mut gpui::TestAppContext) {
+        copy_app(cx);
+        let info = crate::SessionInfo { id: "copy-release".into(), title: String::new(), agent: "athas".into(), cwd: None };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let session = cx.new(|cx| SessionView::new(info, window, cx));
+            CopyRoot { session, outside: cx.focus_handle() }
+        });
+        cx.update(|window, cx| {
+            let outside = root.read(cx).outside.clone();
+            window.focus(&outside, cx);
+        });
+        let session = cx.read(|cx| root.read(cx).session.clone());
+        // A drag in progress, then the pointer lets go: the redraw and the quote card run, and
+        // the deferred focus must still leave the chat holding the keyboard for Cmd-C.
+        session.update_in(cx, |session, window, cx| {
+            session.drawn_runs.borrow_mut().entry(0).or_default().insert(SpanPath::entry(0), SharedString::from("hello world"));
+            session.text_selection = Some(TextSelection {
+                anchor: TextPoint { span: SpanPath::entry(0), offset: 0 },
+                head: TextPoint { span: SpanPath::entry(0), offset: 11 },
+                selecting: true,
+                unit: None,
+            });
+            session.finish_text_selection(gpui::point(gpui::px(10.), gpui::px(10.)), window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let composer = session.read(cx).composer.focus_handle(cx);
+            assert!(composer.is_focused(window), "letting go of a selection should leave the chat focused");
+        });
+        let copy = copy_key(cx);
+        cx.simulate_keystrokes(copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some("hello world".to_string()));
     }
 }

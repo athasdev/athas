@@ -47,7 +47,6 @@ outline_panel.workspace = true
 account.workspace = true
 collaboration.workspace = true
 git_diff.workspace = true
-# On the web its calls go to the workspace server (`athas_web` installs the relay).
 github_panel.workspace = true
 # Native pages on the desktop, frames over the canvas on the web.
 browser_view.workspace = true
@@ -61,6 +60,8 @@ previews.workspace = true
 dirs = "6"
 # New Project clones with the same git command the old app ran.
 version_control.workspace = true
+# The process tree under Athas, opened from Quick Open.
+resource_manager.workspace = true
 
 # On the web the Docker view runs on the workspace server (`relay`).
 [target.'cfg(target_family = "wasm")'.dependencies]

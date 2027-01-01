@@ -4,6 +4,7 @@
 //!
 //! Drawn after Athas's `components/chat/agent-edits-review.tsx`.
 
+use ui::CardFill as _;
 use ui::WithScrollbar as _;
 use std::{
     collections::HashSet,
@@ -191,7 +192,7 @@ impl ReviewView {
             .when_some(bg, |this, bg| this.bg(bg))
             .text_color(fg)
             .whitespace_nowrap()
-            .child(div().w(px(40.)).flex_none().pr(px(8.)).text_right().text_color(colors.subtle_foreground).child(number))
+            .child(div().w(px(40.)).flex_none().pr(metrics::space_md()).text_right().text_color(colors.subtle_foreground).child(number))
             .child(div().w(px(14.)).flex_none().text_color(colors.subtle_foreground).child(sign))
             .child(div().flex_none().child(line.text.replace('\t', "    ")))
             .into_any_element()
@@ -226,9 +227,9 @@ impl ReviewView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .h(ui::metrics::list_row())
-                    .px(px(8.))
+                    .px(metrics::space_md())
                     .bg(colors.raised)
                     .border_b_1()
                     .border_color(colors.border)
@@ -270,7 +271,7 @@ impl ReviewView {
                     .id(("hunk-lines", id))
                     .flex()
                     .overflow_x_scroll()
-                    .py(px(4.))
+                    .py(metrics::space_sm())
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_caption())
                     .line_height(px(17.))
@@ -295,19 +296,19 @@ impl ReviewView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .h(px(30.))
                     .child(
                         div()
                             .id(("review-file", index))
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .flex_1()
                             .min_w_0()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -322,7 +323,7 @@ impl ReviewView {
                             .when(file.created, |this| {
                                 this.child(
                                     div()
-                                        .px(px(4.))
+                                        .px(metrics::space_sm())
                                         .rounded(metrics::radius())
                                         .bg(colors.success_soft)
                                         .text_size(typography::text_caption())
@@ -333,7 +334,7 @@ impl ReviewView {
                             .child(
                                 div()
                                     .flex()
-                                    .gap(px(4.))
+                                    .gap(metrics::space_sm())
                                     .text_size(typography::text_caption())
                                     .child(div().text_color(colors.git_added).child(format!("+{}", file.added)))
                                     .child(div().text_color(colors.git_deleted).child(format!("−{}", file.removed))),
@@ -409,7 +410,7 @@ impl Render for ReviewView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .scrollbar(window, cx)
-                .child(div().w_full().flex().justify_center().px(px(16.)).py(px(12.)).child(div().w_full().max_w(px(900.)).flex().flex_col().gap(px(16.)).children(files)))
+                .child(div().w_full().flex().justify_center().px(metrics::space_xl()).py(metrics::space_lg()).child(div().w_full().max_w(px(900.)).flex().flex_col().gap(metrics::space_xl()).children(files)))
                 .into_any_element()
         };
         div()
@@ -425,13 +426,13 @@ impl Render for ReviewView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)
             .child(
                 pane_header(cx)
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(Icon::new(IconName::GitDiff).size(IconSize::Small).color(colors.muted_foreground))
                     .child(div().font_weight(typography::MEDIUM).flex_none().child("Review changes"))
                     .child(div().min_w_0().whitespace_nowrap().truncate().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(self.title.clone()))
@@ -441,7 +442,7 @@ impl Render for ReviewView {
                             div()
                                 .flex()
                                 .flex_none()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .text_size(typography::text_sm())
                                 .text_color(colors.subtle_foreground)
                                 .child(format!("{count} {}", if count == 1 { "file" } else { "files" }))
@@ -469,9 +470,9 @@ impl Render for ReviewView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .px(metrics::pane_inset())
-                        .py(px(6.))
+                        .py(metrics::space())
                         .bg(colors.warning_soft)
                         .text_size(typography::text_sm())
                         .text_color(colors.foreground)

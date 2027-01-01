@@ -223,7 +223,7 @@ impl Renderer {
             BlockKind::List { start, items } => self.list(*start, items, cx),
             BlockKind::Table { alignments, header, rows } => self.table(alignments, header, rows, cx),
             BlockKind::Image { src, alt, width } => self.image(src, alt, *width, cx),
-            BlockKind::Rule => div().my(px(6.)).h(px(1.)).bg(colors.divider).into_any_element(),
+            BlockKind::Rule => div().my(metrics::space()).h(px(1.)).bg(colors.divider).into_any_element(),
         };
         body
     }
@@ -268,7 +268,7 @@ impl Renderer {
             // A block parent stretches the text to its own width, leaving nothing to scroll; as a
             // flex item the text keeps its full line width.
             .when(self.style.code_scrolls, |this| this.flex().overflow_x_scroll().whitespace_nowrap())
-            .px(px(12.))
+            .px(metrics::space_lg())
             .py(px(10.))
             .rounded(metrics::radius_md())
             .bg(colors.field)
@@ -283,7 +283,7 @@ impl Renderer {
             .right(px(4.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .invisible()
             .group_hover(group.clone(), |style| style.visible())
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -339,8 +339,8 @@ impl Renderer {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .pl(px(12.))
+            .gap(metrics::space_md())
+            .pl(metrics::space_lg())
             .border_l_2()
             .border_color(accent)
             .when(callout.is_none(), |this| this.text_color(colors.muted_foreground))
@@ -348,7 +348,7 @@ impl Renderer {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(accent)
                     .child(Icon::new(icon).size(IconSize::Small).color(accent))
@@ -363,7 +363,7 @@ impl Renderer {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .children(items.iter().enumerate().map(|(index, item)| {
                 let marker = match (item.checked, start) {
                     (Some(checked), _) => self.task_box(checked, item.check_source.clone(), cx),
@@ -373,7 +373,7 @@ impl Renderer {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(
                         div()
                             .flex()
@@ -389,7 +389,7 @@ impl Renderer {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap(metrics::space_sm())
                             .flex_1()
                             .min_w_0()
                             .when(item.checked == Some(true), |this| this.text_color(colors.muted_foreground))
@@ -428,7 +428,7 @@ impl Renderer {
                 .flex_1()
                 .min_w(px(60.))
                 .px(px(10.))
-                .py(px(4.))
+                .py(metrics::space_sm())
                 .when(align == Align::Center, |this| this.justify_center())
                 .when(align == Align::Right, |this| this.justify_end())
                 .child(self.inline(inline, head.then_some(FontWeight::SEMIBOLD), cx))
@@ -463,7 +463,7 @@ impl Renderer {
             return div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .text_color(colors.subtle_foreground)
                 .child(Icon::new(IconName::Image).size(IconSize::Small).color(colors.subtle_foreground))
                 .child(SharedString::from(if alt.is_empty() { src.to_string() } else { alt.to_string() }))

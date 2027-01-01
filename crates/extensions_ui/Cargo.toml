@@ -21,7 +21,6 @@ futures.workspace = true
 serde_json.workspace = true
 lsp_client.workspace = true
 notifications.workspace = true
-palette.workspace = true
 settings.workspace = true
 telemetry.workspace = true
 theme.workspace = true
@@ -32,6 +31,7 @@ workbench_api.workspace = true
 ai_providers.workspace = true
 
 [dev-dependencies]
+palette.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true

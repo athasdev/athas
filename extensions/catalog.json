@@ -1035,6 +1035,43 @@
    "monochromeIcon": false
   },
   {
+   "path": "blood",
+   "manifest": {
+    "$schema": "https://athas.dev/schemas/extension.json",
+    "id": "athas.blood",
+    "name": "Blood",
+    "displayName": "Blood",
+    "version": "1.0.0",
+    "description": "Blood language support with LSP",
+    "publisher": "Athas",
+    "categories": [
+     "Language"
+    ],
+    "languages": [
+     {
+      "id": "blood",
+      "extensions": [
+       ".blood"
+      ],
+      "aliases": [
+       "Blood"
+      ]
+     }
+    ],
+    "capabilities": {
+     "lsp": {
+      "name": "blood",
+      "runtime": "system",
+      "args": [
+       "lsp"
+      ]
+     }
+    }
+   },
+   "icon": "extensions/icons/athas.blood.svg",
+   "monochromeIcon": false
+  },
+  {
    "path": "c",
    "manifest": {
     "$schema": "https://athas.dev/schemas/extension.json",
@@ -2088,94 +2125,6 @@
     }
    },
    "icon": "extensions/icons/athas.html.svg",
-   "monochromeIcon": false
-  },
-  {
-   "path": "icon-theme/material",
-   "manifest": {
-    "$schema": "https://athas.dev/schemas/extension.json",
-    "id": "athas.icon-theme.material",
-    "name": "material-icons",
-    "displayName": "Material Icons",
-    "version": "2.4.0",
-    "description": "Material Design file icons for Athas.",
-    "publisher": "Athas",
-    "categories": [
-     "Icon Theme"
-    ],
-    "activationEvents": [
-     "onIconTheme:material"
-    ],
-    "license": "MIT",
-    "repository": {
-     "type": "git",
-     "url": "https://github.com/PKief/vscode-material-icon-theme"
-    },
-    "icons": [
-     {
-      "id": "material",
-      "name": "Material Icons",
-      "description": "Material Design file icons.",
-      "preview": {
-       "fileName": "index.ts",
-       "kind": "file"
-      },
-      "defaultFile": "file",
-      "defaultFolder": "folder",
-      "defaultFolderOpen": "folderOpen"
-     }
-    ],
-    "installation": {
-     "downloadUrl": "https://athas.dev/extensions/packages/icon-theme/material/athas.icon-theme.material.tar.gz",
-     "size": 531519,
-     "checksum": "d708c01ec254d9e7d7613d682f958ac4ec59eb7f64212aae6bc19ac0e57daae7"
-    }
-   },
-   "icon": "extensions/icons/athas.icon-theme.material.svg",
-   "monochromeIcon": false
-  },
-  {
-   "path": "icon-theme/symbols",
-   "manifest": {
-    "$schema": "https://athas.dev/schemas/extension.json",
-    "id": "athas.icon-theme.symbols",
-    "name": "symbols-icons",
-    "displayName": "Symbols Icons",
-    "version": "0.0.25",
-    "description": "A simple, modern file icon theme for Athas.",
-    "publisher": "Miguel Solorio",
-    "categories": [
-     "Icon Theme"
-    ],
-    "activationEvents": [
-     "onIconTheme:symbols"
-    ],
-    "license": "MIT",
-    "repository": {
-     "type": "git",
-     "url": "https://github.com/miguelsolorio/vscode-symbols"
-    },
-    "icons": [
-     {
-      "id": "symbols",
-      "name": "Symbols Icons",
-      "description": "Modern file and folder icons from the Symbols icon theme.",
-      "preview": {
-       "fileName": "index.ts",
-       "kind": "file"
-      },
-      "defaultFile": "document",
-      "defaultFolder": "folder",
-      "defaultFolderOpen": "folder-open"
-     }
-    ],
-    "installation": {
-     "downloadUrl": "https://athas.dev/extensions/packages/icon-theme/symbols/athas.icon-theme.symbols.tar.gz",
-     "size": 4759935,
-     "checksum": "2c4c3431090536fde236edc746f8dd221b7b7ffde05b13304ff410e6e2425740"
-    }
-   },
-   "icon": "extensions/icons/athas.icon-theme.symbols.svg",
    "monochromeIcon": false
   },
   {

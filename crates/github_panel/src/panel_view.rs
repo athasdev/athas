@@ -78,22 +78,6 @@ impl Section {
 }
 
 impl GitHubPanel {
-    pub(crate) fn render_header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                Button::icon("github-refresh", IconName::ArrowClockwise)
-                    .size(ButtonSize::Small)
-                    .plane(Plane::Page)
-                    .tooltip("Refresh")
-                    .disabled(self.is_loading())
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .into_any_element()
-    }
-
     /// GitHub actions, the button that sits against the tool's name.
     pub(crate) fn render_more_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let menu_open = menus::is_open(&self.open_menu, "github-actions");
@@ -110,10 +94,13 @@ impl GitHubPanel {
     }
 
     fn actions_menu(&self, cx: &Context<Self>) -> Vec<MenuEntry> {
-        let mut entries = vec![menus::item("Refresh", cx, |this, _, cx| this.refresh(cx)).icon(IconName::ArrowClockwise).into()];
+        let section = self.section;
+        let mut entries: Vec<MenuEntry> = vec![
+            menus::item("Open GitHub Page", cx, move |this, _, cx| this.open_page(section, cx)).icon(IconName::BrandGithub).into(),
+            MenuEntry::Separator,
+        ];
         if let Some(repo) = self.repository() {
             let url = repo.slug.url();
-            entries.push(MenuEntry::Separator);
             entries.push(menus::link("Open repository on GitHub", url.clone()).icon(IconName::OpenExternal).into());
             entries.push(menus::link("New pull request on GitHub", format!("{url}/compare")).icon(IconName::GitPullRequest).into());
             entries.push(menus::link("New issue on GitHub", format!("{url}/issues/new")).icon(IconName::ChatBubbleText).into());
@@ -190,9 +177,9 @@ impl GitHubPanel {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .h(px(32.))
-            .px(px(8.))
+            .px(metrics::space_md())
             .child(
                 ui::Tabs::new("github-tabs", triggers, active.map_or("", Section::id))
                     .size(ui::TabsSize::Small)
@@ -220,10 +207,10 @@ impl GitHubPanel {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .gap(px(2.))
-            .px(px(8.))
-            .pt(px(2.))
-            .pb(px(12.))
+            .gap(metrics::space_xs())
+            .px(metrics::space_md())
+            .pt(metrics::space_xs())
+            .pb(metrics::space_lg())
             .children(rows);
         div()
             .flex()
@@ -235,29 +222,22 @@ impl GitHubPanel {
             .child(ui::with_scrollbar_on(column, ui::Scrollbar::new("github-list-scrollbar", &self.list_scroll).flush(), ui::Plane::Page))
     }
 
-    /// The rows under the list: releases and deployments, each opening its command surface
-    /// where the Source Control sidebar's stashes open theirs.
+    /// The rows under the list: runs, releases and deployments, each opening the GitHub page on
+    /// its tab.
     fn render_footer(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows: Vec<AnyElement> = Vec::new();
-        let open_section = self.open_footer_section();
         for section in self.sections.iter().copied().filter(|section| section.in_footer()) {
             let item = ui::SidebarListItem::new(SharedString::from(format!("github-footer-{}", section.id())), section.title())
                 .leading(Icon::new(section.icon()).size(IconSize::XSmall).color(colors.subtle_foreground))
                 .trailing(self.section_count(section).to_string())
-                .active(open_section == Some(section))
-                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                    // Clicking the row that is already open closes the column, as the Source
-                    // Control footer's rows do.
-                    let next = (panel.open_footer_section() != Some(section)).then_some(section);
-                    panel.open_section(next, cx);
-                }));
-            rows.push(div().flex_none().px(px(8.)).child(item).into_any_element());
+                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.open_page(section, cx)));
+            rows.push(div().flex_none().px(metrics::space_md()).child(item).into_any_element());
         }
-        div().flex().flex_col().flex_none().gap(px(2.)).py(px(4.)).children(rows)
+        div().flex().flex_col().flex_none().gap(metrics::space_xs()).py(metrics::space_sm()).children(rows)
     }
 
     /// What a section's row counts: everything loaded for it.
-    fn section_count(&self, section: Section) -> usize {
+    pub fn section_count(&self, section: Section) -> usize {
         match section {
             Section::PullRequests => self.pulls.len(),
             Section::Issues => self.issues.len(),
@@ -278,7 +258,7 @@ impl GitHubPanel {
             Section::Releases => Some(("New release", "github-release", "new")),
             Section::Deployments => None,
         });
-        div().flex().items_center().gap(px(2.)).children(create.map(|(label, kind, id)| {
+        div().flex().items_center().gap(metrics::space_xs()).children(create.map(|(label, kind, id)| {
             Button::icon(SharedString::from(format!("github-create-{}", section.id())), IconName::Plus)
                 .size(ButtonSize::XSmall)
                 .tooltip(label)
@@ -289,24 +269,17 @@ impl GitHubPanel {
     /// The header before there are sections to switch between (signed out, still checking):
     /// the tool's name, so the sidebar's tools all start the same way.
     fn render_title_only(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = self.render_header_buttons(cx);
         let more = self.render_more_button(cx);
-        ui::PanelHeader::new("GitHub").flush().more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().more(more)
     }
 
     /// The header once there is a repository: the repository and its branch stand in for the
-    /// tool's name, and Filter sits with Refresh, so the list starts one row down instead of
-    /// three.
+    /// tool's name and Filter sits beside them, so the list starts one row down instead of three.
+    /// There is no Refresh: the lists re-read themselves (`GitHubPanel::auto_refresh`).
     fn render_header(&mut self, colors: &ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let selector = self.render_repo_selector(colors, cx);
         let more = self.render_more_button(cx);
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(self.render_filter_button(cx))
-            .child(self.render_header_buttons(cx));
-        ui::PanelHeader::new("GitHub").flush().title(selector).more(more).trailing(actions)
+        ui::PanelHeader::new("GitHub").flush().title(selector).more(more).trailing(self.render_filter_button(cx))
     }
 
     /// One Filter for the list: what pull requests and issues to show, and -- once something is
@@ -363,9 +336,9 @@ impl GitHubPanel {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .h(metrics::chrome_control())
-            .px(px(4.))
+            .px(metrics::space_sm())
             .rounded(metrics::radius_md())
             .hover(move |style| style.bg(accent))
             .when(menus::is_open(&self.open_menu, "github-repo"), |this| this.bg(accent))
@@ -564,6 +537,11 @@ impl GitHubPanel {
     }
 
     fn render_pr_row(&self, pr: &PullRequest, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        self.pr_row(pr, false, colors, cx)
+    }
+
+    /// A pull request's row, in the sidebar or (`in_page`) on the GitHub page.
+    pub(crate) fn pr_row(&self, pr: &PullRequest, in_page: bool, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let now = Utc::now();
         let status = model::PrStatus::of(&pr.state, pr.is_draft, None);
         let mut badges = vec![(status.label().into(), status.tone())];
@@ -603,6 +581,10 @@ impl GitHubPanel {
         row.secondary = Some(format!("#{} · {}", pr.number, pr.author.login).into());
         row.meta = Some(div().child(model::sidebar_time(&pr.updated_at, now)).into_any_element());
         row.selected = self.selected == Some((Section::PullRequests, pr.number));
+        row.in_content = in_page;
+        if in_page {
+            row.secondary = Some(format!("#{} · {} · {}", pr.number, pr.author.login, pr.head_ref).into());
+        }
         let (number, title) = (pr.number, pr.title.clone());
         row.action = Some(self.new_window_action("github-pr", number, title.clone(), cx));
         let menu_pr = pr.clone();
@@ -699,6 +681,11 @@ impl GitHubPanel {
     }
 
     fn render_issue_row(&self, issue: &IssueListItem, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
+        self.issue_row(issue, false, colors, cx)
+    }
+
+    /// An issue's row, in the sidebar or (`in_page`) on the GitHub page.
+    pub(crate) fn issue_row(&self, issue: &IssueListItem, in_page: bool, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let now = Utc::now();
         let open = model::issue_is_open(&issue.state);
         let labels_text = if issue.labels.is_empty() { "None".to_string() } else { issue.labels.iter().map(|label| label.name.as_str()).collect::<Vec<_>>().join(", ") };
@@ -721,8 +708,9 @@ impl GitHubPanel {
         });
         let mut row = Row::new(SharedString::from(format!("github-issue-{}", issue.number)), widgets::avatar(&issue.author.login, 18.), issue.title.clone());
         row.secondary = Some(format!("#{} · {}", issue.number, issue.author.login).into());
-        row.meta = Some(div().flex().items_center().gap(px(6.)).child(div().flex().gap(px(2.)).children(dots)).child(model::sidebar_time(&issue.updated_at, now)).into_any_element());
+        row.meta = Some(div().flex().items_center().gap(metrics::space()).child(div().flex().gap(metrics::space_xs()).children(dots)).child(model::sidebar_time(&issue.updated_at, now)).into_any_element());
         row.selected = self.selected == Some((Section::Issues, issue.number));
+        row.in_content = in_page;
         let (number, title, url, copy_title) = (issue.number, issue.title.clone(), issue.url.clone(), issue.title.clone());
         row.action = Some(self.new_window_action("github-issue", number, title.clone(), cx));
         let dragged = ui::DraggedResource::new("github-issue", number.to_string(), title.clone(), format!("#{number} {title}"), IconName::CircleDot);
@@ -935,17 +923,17 @@ impl GitHubPanel {
         };
         let theme = cx.theme().clone();
         Some(
-            div().flex_none().px(px(8.)).pb(px(8.)).child(
+            div().flex_none().px(metrics::space_md()).pb(metrics::space_md()).child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
-                    .p(px(8.))
+                    .gap(metrics::space_md())
+                    .p(metrics::space_md())
                     .rounded(metrics::radius_lg())
                     .bg(colors.raised)
                     .shadow(theme.shadows.raised.clone())
                     .text_size(typography::text_sm())
-                    .child(div().pt(px(2.)).child(Icon::new(icon).size(IconSize::XSmall).color(tone)))
+                    .child(div().pt(metrics::space_xs()).child(Icon::new(icon).size(IconSize::XSmall).color(tone)))
                     .child(div().flex_1().min_w_0().text_color(colors.foreground).child(notice.message.clone()))
                     .child(Button::icon("github-notice-close", IconName::X).size(ButtonSize::XSmall).tooltip("Dismiss").on_click(cx.listener(|this, _, _, cx| {
                         this.notice = None;

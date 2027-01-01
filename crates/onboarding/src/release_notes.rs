@@ -213,12 +213,12 @@ pub fn render(markdown: &str, cx: &App) -> AnyElement {
             match block {
                 Block::Heading(level, spans) => {
                     let size = if level == 1 { typography::text_lg() } else { typography::text_base() };
-                    div().pt(px(6.)).child(inline(id, &spans, size, typography::SEMIBOLD, foreground, link)).into_any_element()
+                    div().pt(ui::metrics::space()).child(inline(id, &spans, size, typography::SEMIBOLD, foreground, link)).into_any_element()
                 }
                 Block::Paragraph(spans) => inline(id, &spans, typography::text_sm(), FontWeight::NORMAL, muted, link),
                 Block::Item(spans) => div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .child(div().flex_none().text_size(typography::text_sm()).text_color(muted).child("•"))
                     .child(div().flex_1().min_w_0().child(inline(id, &spans, typography::text_sm(), FontWeight::NORMAL, muted, link)))
                     .into_any_element(),
@@ -227,7 +227,7 @@ pub fn render(markdown: &str, cx: &App) -> AnyElement {
                     .flex()
                     .overflow_x_scroll()
                     .whitespace_nowrap()
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .py(px(10.))
                     .rounded(ui::metrics::radius_md())
                     .bg(code_background)

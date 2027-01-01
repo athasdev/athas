@@ -133,14 +133,14 @@ impl TeamView {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(ui::metrics::space_xs())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .pb(px(4.))
+                    .gap(ui::metrics::space())
+                    .px(ui::metrics::space())
+                    .pb(ui::metrics::space_sm())
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.muted_foreground)
@@ -279,7 +279,7 @@ impl TeamView {
                     .in_content()
                     .leading(Avatar::person(&Person::new(member.name.clone()).email(member.email.clone()).user_id(member.user_id.unwrap_or_default()), cx))
                     .description(member.email.clone())
-                    .trailing(div().flex().items_center().gap(px(6.)).children(trailing))
+                    .trailing(div().flex().items_center().gap(ui::metrics::space()).children(trailing))
                     .into_any_element()
             })
             .collect();
@@ -362,12 +362,12 @@ impl TeamView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(12.))
-            .pb(px(16.))
-            .gap(px(16.))
-            .children(self.error.clone().map(|error| div().px(px(6.)).child(widgets::error_text(error, cx))))
+            .px(ui::metrics::space_lg())
+            .pb(ui::metrics::space_xl())
+            .gap(ui::metrics::space_xl())
+            .children(self.error.clone().map(|error| div().px(ui::metrics::space()).child(widgets::error_text(error, cx))))
             .when(sections.is_empty(), |this| {
-                this.child(div().px(px(6.)).py(px(8.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Nothing here yet"))
+                this.child(div().px(ui::metrics::space()).py(ui::metrics::space_md()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Nothing here yet"))
             })
             .children(sections)
             .scrollbar(window, cx)
@@ -437,12 +437,7 @@ impl Render for TeamView {
                                         .tooltip("Manage Team on the Web")
                                         .on_click(move |_, _, cx| cx.open_outbound(&dashboard)),
                                 )
-                                .child(
-                                    Button::icon("team-refresh", IconName::ArrowClockwise)
-                                        .size(ButtonSize::Small)
-                                        .tooltip("Refresh")
-                                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                                ),
+
                         )
                     }),
             )

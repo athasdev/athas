@@ -74,71 +74,15 @@ impl TeamSettings {
     }
 
     fn section(title: impl Into<SharedString>, actions: Option<AnyElement>, description: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child(title.into()))
-                            .children(description.map(|description| div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description))),
-                    )
-                    .children(actions),
-            )
-            .child(
-                ui::Card::new().variant(ui::CardVariant::Subtle).layout(ui::CardLayout::Flush)
-                    .children(rows.into_iter().enumerate().map(|(index, row)| {
-                        div()
-                            .relative()
-                            .when(index > 0, |this| this.child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider)))
-                            .child(row)
-                    })),
-            )
-            .into_any_element()
+        account::widgets::section_with(Some(title.into()), description.map(SharedString::from), actions, rows, cx)
     }
 
     fn row(label: &'static str, description: Option<String>, control: impl IntoElement, cx: &App) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(24.))
-            .min_h(px(44.))
-            .py(px(10.))
-            .px(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(label))
-                    .children(description.map(|description| div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description))),
-            )
-            .child(div().flex_none().child(control))
-            .into_any_element()
+        account::widgets::row(label, description.map(SharedString::from), control, cx)
     }
 
-    fn empty(message: &'static str, cx: &App) -> AnyElement {
-        div()
-            .py(px(20.))
-            .text_center()
-            .text_size(typography::text_sm())
-            .text_color(cx.theme().colors.muted_foreground)
-            .child(message)
-            .into_any_element()
+    fn empty(message: &'static str, _cx: &App) -> AnyElement {
+        div().py(metrics::space_xl()).flex().justify_center().child(ui::EmptyState::new("").message(message)).into_any_element()
     }
 
     fn collaboration(&self, collaboration: &account::api::Collaboration, cx: &App) -> AnyElement {
@@ -155,7 +99,7 @@ impl TeamSettings {
         let collaboration_url = account::urls(cx).collaboration();
         let actions = div()
             .flex()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .child(Button::new("team-open", "Open Team").variant(ButtonVariant::Ghost).leading_icon(IconName::Users).on_click(|_, window, cx| {
                 if let Some(action) = cx.try_global::<keymap::CommandRegistry>().and_then(|registry| registry.action("team.open")) {
                     window.dispatch_action(action, cx);
@@ -180,7 +124,7 @@ impl TeamSettings {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .child(Badge::new(format!("{} sessions", collaboration.presence.len())))
                         .child(
                             Button::new("team-stop-following", "Stop Following")
@@ -232,14 +176,14 @@ impl TeamSettings {
         let allowlist = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .px(px(12.))
+            .gap(metrics::space_lg())
+            .px(metrics::space_lg())
             .py(px(10.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child("Approved integration IDs"))
                     .child(self.allowlist.clone())
                     .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("One per line, or comma-separated.")),
@@ -249,11 +193,11 @@ impl TeamSettings {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(
                         div()
                             .flex()
-                            .gap(px(4.))
+                            .gap(metrics::space_sm())
                             .text_size(typography::text_sm())
                             .text_color(colors.subtle_foreground)
                             .child("Parsed entries:")
@@ -262,7 +206,7 @@ impl TeamSettings {
                     .child(
                         div()
                             .flex()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .child(Button::new("enterprise-allowlist-clear", "Clear").variant(ButtonVariant::Outline).disabled(!editable).on_click(cx.listener(
                                 |this, _, _, cx| this.allowlist.update(cx, |area, cx| area.set_text("", cx)),
                             )))
@@ -296,15 +240,15 @@ impl Render for TeamSettings {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
-                .child(div().px(px(12.)).text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(cx.theme().colors.muted_foreground).child("Workspaces"))
+                .gap(metrics::space_md())
+                .child(div().px(metrics::space_lg()).text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(cx.theme().colors.muted_foreground).child("Workspaces"))
                 .child(self.workspaces.clone())
                 .into_any_element(),
         );
         if let Some(enterprise) = subscription.as_ref().map(|subscription| subscription.enterprise.clone()).filter(|enterprise| enterprise.has_access) {
             sections.extend(self.enterprise(&enterprise, cx));
         }
-        div().flex().flex_col().gap(px(24.)).children(sections)
+        div().flex().flex_col().gap(metrics::space_2xl()).children(sections)
     }
 }
 

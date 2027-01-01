@@ -60,6 +60,7 @@ use repo::{RepoError, Repository};
 pub use draft::{DraftGenerator, DraftRequest, set_draft_generator};
 pub use inbox::watch_notifications;
 pub use watcher::watch_actions;
+pub use section_panel::SectionBody;
 
 gpui::actions!(github, [NewRelease, RefreshGitHub, CheckAuthentication, ConnectAccount]);
 
@@ -139,8 +140,8 @@ pub enum GitHubEvent {
     OpenFile(PathBuf),
     /// Open a pull request, issue or run in a window of its own (`openGitHubContentInNewWindow`).
     OpenInNewWindow { kind: String, id: String, title: String },
-    /// Show one of the footer's lists in the secondary column, or close the column when `None`.
-    OpenSection(Option<Section>),
+    /// Open the GitHub page on this section.
+    OpenPage(Section),
 }
 
 /// The kinds of centre views GitHub opens.
@@ -148,8 +149,9 @@ pub const RESOURCE_KINDS: &[&str] = &["github-pr", "github-issue", "github-run",
 
 /// How often an open list with running workflows is re-read.
 const ACTIVE_POLL: Duration = Duration::from_secs(15);
-/// A list older than this is re-read when the window comes back to the front.
-const STALE_AFTER: Duration = Duration::from_secs(60);
+/// A list older than this is re-read: on the next poll while the window is in front, or when the
+/// window comes back to the front.
+const STALE_AFTER: Duration = Duration::from_secs(45);
 /// Releases come 20 to a page.
 const RELEASE_PAGE: usize = 20;
 
@@ -165,8 +167,8 @@ pub enum Section {
 impl Section {
     pub const ALL: [Section; 5] = [Section::PullRequests, Section::Issues, Section::Actions, Section::Releases, Section::Deployments];
 
-    /// Whether the section sits in the sidebar's footer, as a row that opens its panel beside
-    /// the sidebar, instead of folding open in the list. What the sidebar is read for is the
+    /// Whether the section sits in the sidebar's footer, as a row that opens the GitHub page on
+    /// it, instead of being a tab of the sidebar's list. What the sidebar is read for is the
     /// work in flight -- pull requests and issues -- so the list keeps those two and everything
     /// else is a row under them: runs, then releases and deployments, as the Source Control
     /// sidebar's stashes are.
@@ -174,17 +176,8 @@ impl Section {
         matches!(self, Section::Actions | Section::Releases | Section::Deployments)
     }
 
-    /// The section's id in `githubSidebarSectionOrder`.
-    /// The footer row that opens it, for the row to light up while its panel is open.
-    pub fn row_id(self) -> &'static str {
-        match self {
-            Section::Actions => "github-footer-actions",
-            Section::Releases => "github-footer-releases",
-            _ => "github-footer-deployments",
-        }
-    }
-
-    pub(crate) fn id(self) -> &'static str {
+    /// The section's id in `githubSidebarSectionOrder`, and its tab's on the GitHub page.
+    pub fn id(self) -> &'static str {
         match self {
             Section::PullRequests => "pull-requests",
             Section::Issues => "issues",
@@ -267,8 +260,6 @@ pub(crate) struct Notice {
 
 /// The sidebar view: the project's pull requests, issues, workflow runs, releases and deployments.
 pub struct GitHubPanel {
-    /// The footer list the secondary column shows, so its row reads as pressed while it is open.
-    open_footer_section: Option<Section>,
     root: PathBuf,
     /// A repository picked with Browse Repository; detection runs from here instead of the root.
     manual_root: Option<PathBuf>,
@@ -335,8 +326,8 @@ impl GitHubPanel {
             }),
             cx.observe_global::<settings::SettingsStore>(|this, cx| this.apply_sections(cx)),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && this.loaded_at.is_some_and(|at| at.elapsed() > STALE_AFTER) {
-                    this.load_section(this.section, cx);
+                if window.is_window_active() {
+                    this.auto_refresh(cx);
                 }
             }),
         ];
@@ -344,6 +335,9 @@ impl GitHubPanel {
             loop {
                 cx.background_executor().timer(ACTIVE_POLL).await;
                 let polled = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.auto_refresh(cx);
+                    }
                     let runs_active = this.runs.items.as_ref().is_some_and(|runs| {
                         runs.iter().any(|run| model::run_state(run.status.as_deref(), run.conclusion.as_deref()).is_active)
                     });
@@ -364,7 +358,6 @@ impl GitHubPanel {
             }
         });
         let mut panel = Self {
-            open_footer_section: None,
             root,
             manual_root: None,
             selecting_repo: false,
@@ -458,37 +451,50 @@ impl GitHubPanel {
 
     /// The tool's buttons in the sidebar's tool row.
     pub fn render_header_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        use gpui::{IntoElement as _, ParentElement as _, Styled as _};
-        let more = self.render_more_button(cx);
-        gpui::div().flex().items_center().gap(ui::scale::px(2.)).child(self.render_header_buttons(cx)).child(more).into_any_element()
+        self.render_more_button(cx)
     }
 
-    /// Which footer list the secondary column is showing, if it is showing one of ours.
-    pub fn open_footer_section(&self) -> Option<Section> {
-        self.open_footer_section
+    /// Asks the workbench for the GitHub page, on `section`.
+    pub fn open_page(&mut self, section: Section, cx: &mut Context<Self>) {
+        cx.emit(GitHubEvent::OpenPage(section));
     }
 
-    /// Follows the secondary column: the workbench calls this when the column closes or shows
-    /// something else, so a footer row never reads as pressed over a column that moved on.
-    pub fn open_section(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
-        if self.open_footer_section == section {
-            return;
+    /// The GitHub page is showing `section`: it is kept fresh from now on, and a list nobody
+    /// has asked GitHub for yet is fetched now.
+    pub fn show_page_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.open_sections.insert(section);
+        let (empty, loading) = match section {
+            Section::PullRequests => (self.pulls.items.is_none(), self.pulls.loading),
+            Section::Issues => (self.issues.items.is_none(), self.issues.loading),
+            Section::Actions => (self.runs.items.is_none(), self.runs.loading),
+            Section::Releases => (self.releases.items.is_none(), self.releases.loading),
+            Section::Deployments => (self.deployments.items.is_none(), self.deployments.loading),
+        };
+        if empty && !loading {
+            self.load_section(section, cx);
         }
-        self.open_footer_section = section;
-        // A list nobody has asked GitHub for yet is fetched the moment it is opened.
-        if let Some(section) = section {
-            let empty = match section {
-                Section::Actions => self.runs.items.is_none(),
-                Section::Releases => self.releases.items.is_none(),
-                Section::Deployments => self.deployments.items.is_none(),
-                _ => false,
-            };
-            if empty {
-                self.load_section(section, cx);
-            }
-        }
-        cx.emit(GitHubEvent::OpenSection(section));
+    }
+
+    /// Asks GitHub for `section` again, for the page's Refresh button.
+    pub fn reload_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.load_section(section, cx);
         cx.notify();
+    }
+
+    /// Whether `section` is being fetched.
+    pub fn section_loading(&self, section: Section) -> bool {
+        match section {
+            Section::PullRequests => self.pulls.loading,
+            Section::Issues => self.issues.loading,
+            Section::Actions => self.runs.loading,
+            Section::Releases => self.releases.loading,
+            Section::Deployments => self.deployments.loading,
+        }
+    }
+
+    /// The repository the panel follows, as `owner/name`, once it is known.
+    pub fn repository_name(&self) -> Option<String> {
+        self.repository().map(|repo| format!("{}/{}", repo.slug.owner, repo.slug.name))
     }
 
     pub(crate) fn repository(&self) -> Option<&Repository> {
@@ -638,6 +644,32 @@ impl GitHubPanel {
         .detach();
     }
 
+    /// What stands in for a Refresh button: while the window is in front, a list older than
+    /// `STALE_AFTER` or one whose last read failed is read again, and a GitHub that could not be
+    /// reached is asked again. Lists keep their rows while they reload, so this shows nothing.
+    pub(crate) fn auto_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.is_loading() {
+            return;
+        }
+        match &self.auth {
+            Auth::Unavailable(_) => self.check_auth(false, cx),
+            Auth::Authenticated(_) if self.repository().is_some() => {
+                let stale = self.loaded_at.is_some_and(|at| at.elapsed() > STALE_AFTER);
+                let failed = self.open_sections.iter().any(|section| match section {
+                    Section::PullRequests => self.pulls.error.is_some(),
+                    Section::Issues => self.issues.error.is_some(),
+                    Section::Actions => self.runs.error.is_some(),
+                    Section::Releases => self.releases.error.is_some(),
+                    Section::Deployments => self.deployments.error.is_some(),
+                });
+                if stale || failed {
+                    self.refresh(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         match (&self.repo, &self.auth) {
             (RepoState::Missing(_), _) => self.detect_repository(cx),
@@ -753,8 +785,8 @@ impl GitHubPanel {
         .detach();
     }
 
-    /// Shows one of the list's tabs. Only the tab in front is loaded and kept fresh: the
-    /// sections the footer opens keep theirs, as they are a column of their own.
+    /// Shows one of the list's tabs. Only the tab in front is loaded and kept fresh, with the
+    /// footer's sections, which the GitHub page shows.
     pub(crate) fn show_list_section(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.section == section && self.open_sections.contains(&section) {
             return;

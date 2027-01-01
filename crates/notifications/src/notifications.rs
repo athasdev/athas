@@ -410,7 +410,7 @@ fn os_notify_with_sound(title: &str, _subtitle: Option<&str>, body: &str, _sound
 
 #[cfg(all(unix, not(target_os = "macos"), not(target_family = "wasm")))]
 fn os_notify(title: &str, body: &str) -> bool {
-    std::process::Command::new("notify-send").args(["--app-name=Athas", title, body]).spawn().is_ok()
+    std::process::Command::new("notify-send").args(["--app-name=Athas", "--", title, body]).spawn().is_ok()
 }
 
 /// A toast through the WinRT notification API in PowerShell, under PowerShell's own app id (an
@@ -469,9 +469,9 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
         .relative()
         .flex()
         .items_start()
-        .gap(px(6.))
+        .gap(ui::metrics::space())
         .w(px(356.))
-        .p(px(16.))
+        .p(ui::metrics::space_xl())
         .rounded(ui::metrics::radius_xl())
         .bg(colors.overlay)
         .shadow(theme.shadows.popover.clone())
@@ -498,8 +498,8 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
-                            .pt(px(8.))
+                            .gap(ui::metrics::space())
+                            .pt(ui::metrics::space_md())
                             .children(notification.action.as_ref().map(|action| button("toast-action", action, ButtonVariant::Accent)))
                             .children(notification.secondary_action.as_ref().map(|action| button("toast-secondary-action", action, ButtonVariant::Outline)))
                             .children(notification.tertiary_action.as_ref().map(|action| button("toast-tertiary-action", action, ButtonVariant::Ghost))),
@@ -508,20 +508,12 @@ pub fn render_toast(notification: &Notification, on_close: impl Fn(&mut Window, 
         )
         .child(
             div()
-                .id("toast-close")
                 .absolute()
-                .top(px(8.))
-                .right(px(8.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(18.))
-                .rounded(ui::metrics::radius_md())
+                .top(ui::metrics::space_md())
+                .right(ui::metrics::space_md())
                 .invisible()
                 .group_hover(group, |style| style.visible())
-                .hover(|style| style.bg(colors.accent))
-                .child(Icon::new(IconName::X).size(IconSize::Small).color(colors.subtle_foreground))
-                .on_click(move |_, window, cx| close(window, cx)),
+                .child(ui::Button::icon("toast-close", IconName::X).size(ui::ButtonSize::XSmall).tooltip("Dismiss").on_click(move |_, window, cx| close(window, cx))),
         )
         .into_any_element()
 }

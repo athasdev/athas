@@ -7,6 +7,7 @@
 mod model;
 mod references;
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::{
     collections::{HashMap, HashSet},
@@ -733,14 +734,14 @@ impl DiagnosticsPanel {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .children(group.severity.map(|severity| severity_icon(severity, cx)))
             .child(div().min_w_0().truncate().child(group.label.clone()))
             .child(Badge::new(group.items.len().to_string()));
         div()
-            .px(px(8.))
+            .px(metrics::space_md())
             .pt(px(if index == 0 { 8. } else { 6. }))
-            .pb(px(2.))
+            .pb(metrics::space_xs())
             .child(AccordionTrigger::new(SharedString::from(format!("problems-group-{id}")), label).open(open).on_toggle(move |open, _, cx| {
                 let id = id.clone();
                 this.update(cx, |this, cx| {
@@ -772,7 +773,7 @@ impl DiagnosticsPanel {
             if wrap { line.whitespace_normal().child(content) } else { line.truncate().child(content) }
         };
         div()
-            .px(px(8.))
+            .px(metrics::space_md())
             .py(px(1.))
             .child(
                 div()
@@ -780,23 +781,23 @@ impl DiagnosticsPanel {
                     .on_drag(ui::DraggedEntry::file(&problem.path).at(problem.line() as u32, Some(problem.column() as u32)), ui::DraggedEntry::preview)
                     .flex()
                     .items_start()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     // 1px less than the 8/6 padding for the keyboard ring's border.
-                    .px(px(6.))
-                    .py(px(4.))
+                    .px(metrics::space())
+                    .py(metrics::space_sm())
                     .rounded(metrics::radius_md())
                     .text_size(typography::text_sm())
                     .border_1()
                     .border_color(if cursor { ring } else { gpui::transparent_black() })
                     .map(|this| ui::sidebar_row(this, selected, false, cx))
-                    .child(div().pt(px(2.)).flex_none().child(severity_icon(diagnostic.severity, cx)))
+                    .child(div().pt(metrics::space_xs()).flex_none().child(severity_icon(diagnostic.severity, cx)))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .child(text(summary, colors.foreground))
                             .children(description.map(|description| text(description, colors.muted_foreground)))
                             .child(
@@ -805,7 +806,7 @@ impl DiagnosticsPanel {
                                     .flex_wrap()
                                     .min_w_0()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(metrics::space())
                                     .text_color(colors.subtle_foreground)
                                     .child(div().min_w_0().truncate().child(model::navigator_path(&problem.path, self.project_root.as_deref())))
                                     .children(diagnostic.source.clone().map(|source| div().flex_none().child(source)))
@@ -846,7 +847,7 @@ impl DiagnosticsPanel {
             .min_w_0()
             .h(px(24.))
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .child(Icon::new(IconName::Search).size(IconSize::Medium).color(colors.subtle_foreground))
             .child(div().flex_1().min_w_0().child(self.search.clone()))
             .when(!self.narrowing.query.is_empty(), |this| {
@@ -899,7 +900,7 @@ impl Render for DiagnosticsPanel {
                 .flex()
                 .flex_1()
                 .justify_center()
-                .py(px(24.))
+                .py(metrics::space_2xl())
                 .child(EmptyState::new("No problems detected").icon(IconName::Check).message("Diagnostics will appear here when a language service finds an issue."))
                 .into_any_element()
         } else if self.problems.is_empty() {
@@ -938,7 +939,7 @@ impl Render for DiagnosticsPanel {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(cx.theme().colors.background)
+            .card_fill(cx)
             .child(header)
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .children(self.open_menu.as_ref().map(|menu| menu.render()))

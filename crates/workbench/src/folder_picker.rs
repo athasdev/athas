@@ -162,9 +162,9 @@ impl Render for FolderPicker {
         let toolbar = div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap(ui::metrics::space())
+            .px(ui::metrics::space_lg())
+            .py(ui::metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .child(Button::icon("folder-picker-home", IconName::House).tooltip("Home").on_click(cx.listener(|this, _, _, cx| {
@@ -189,7 +189,7 @@ impl Render for FolderPicker {
             .flex()
             .items_center()
             .min_h(px(32.))
-            .px(px(12.))
+            .px(ui::metrics::space_lg())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_sm())
@@ -201,7 +201,7 @@ impl Render for FolderPicker {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .px(px(24.))
+                .px(ui::metrics::space_2xl())
                 .child(EmptyState::new("Unable to read this folder.").icon(IconName::Warning).message(self.current.clone()))
                 .into_any_element(),
             Listing::Loading => div()
@@ -226,8 +226,8 @@ impl Render for FolderPicker {
                 .id("folder-picker-list")
                 .max_h(px(320.))
                 .overflow_y_scroll()
-                .py(px(4.))
-                .px(px(4.))
+                .py(ui::metrics::space_sm())
+                .px(ui::metrics::space_sm())
                 .children(folders.iter().enumerate().map(|(index, (path, name))| {
                     let path = path.clone();
                     SidebarListItem::new(("folder-picker-entry", index), name.clone())

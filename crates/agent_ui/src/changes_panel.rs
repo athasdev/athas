@@ -7,6 +7,7 @@
 //! first edit against what the last one left, the same reading the Changes rows count their
 //! `+`/`-` from.
 
+use ui::CardFill as _;
 use std::path::Path;
 
 use gpui::{AnyElement, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -103,7 +104,6 @@ impl SessionView {
             SidePane::Changes(changes) => return self.render_changes_detail(&changes, cx),
             SidePane::Resource(resource, view) => (resource, view),
         };
-        let colors = cx.theme().colors.clone();
         let mut header = self.tools_header(resource.title(), cx);
         if let SideResource::Server(url) = &resource {
             if let Some(source) = self.dev_servers.sources.get(url).cloned() {
@@ -126,7 +126,7 @@ impl SessionView {
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
-            .bg(colors.background)
+            .card_fill(cx)
             .child(header)
             .child(div().flex().flex_1().min_h_0().min_w_0().overflow_hidden().child(view))
             .into_any_element()
@@ -258,7 +258,7 @@ impl SessionView {
             .size_full()
             .min_h_0()
             .min_w_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .child(header)
             .child(
                 div()
@@ -380,6 +380,8 @@ impl SessionView {
         let click = path.clone();
         div()
             .id(("changes-file-strip", index))
+            .role(gpui::Role::Button)
+            .aria_label(SharedString::from(name.to_string()))
             .on_drag(ui::DraggedEntry::file(&path), ui::DraggedEntry::preview)
             .flex()
             .min_w_full()

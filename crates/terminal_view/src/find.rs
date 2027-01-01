@@ -193,10 +193,10 @@ impl TerminalView {
                 .top(px(8.))
                 .right(px(8.))
                 .w(px(320.))
-                .p(px(8.))
+                .p(ui::metrics::space_md())
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(ui::metrics::space())
                 .rounded(ui::metrics::radius_lg())
                 .bg(colors.overlay)
                 .shadow(theme.shadows.popover.clone())
@@ -216,7 +216,7 @@ impl TerminalView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(ui::metrics::space())
                         .child(div().relative().flex().items_center().flex_1().min_w_0().child(input).children(
                             clear.map(|clear| div().absolute().right(px(4.)).top_0().bottom_0().flex().items_center().child(clear)),
                         ))
@@ -231,12 +231,12 @@ impl TerminalView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(ui::metrics::space_md())
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap(ui::metrics::space_sm())
                                 .child(toggle("terminal-find-case", IconName::CaseSensitive, "Match case", options.case_sensitive, |options| {
                                     options.case_sensitive = !options.case_sensitive
                                 }))
@@ -251,7 +251,7 @@ impl TerminalView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap(ui::metrics::space_sm())
                                 .child(step("terminal-find-previous", IconName::ChevronUp, "Previous match", -1))
                                 .child(step("terminal-find-next", IconName::ChevronDown, "Next match", 1)),
                         ),

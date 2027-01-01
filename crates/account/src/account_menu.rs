@@ -340,12 +340,15 @@ impl AccountMenu {
         let item = std::cell::RefCell::new(Some(item));
         div()
             .id(id)
+            .role(gpui::Role::MenuItem)
+            .aria_label(label.clone())
+            .when(submenu, |this| this.aria_expanded(self.submenu_open))
             .relative()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .h(metrics::list_row())
-            .px(px(8.))
+            .px(metrics::space_md())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .text_color(text)
@@ -425,12 +428,12 @@ impl AccountMenu {
                     anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
                         div()
                             .occlude()
-                            .ml(px(8.))
+                            .ml(metrics::space_md())
                             .mt(px(-4.))
                             .flex()
                             .flex_col()
                             .min_w(px(176.))
-                            .p(px(4.))
+                            .p(metrics::space_sm())
                             .rounded(metrics::radius_lg())
                             .bg(colors.overlay)
                             .shadow(theme.shadows.popover.clone())
@@ -461,9 +464,9 @@ impl AccountMenu {
             return Some(
                 div()
                     .flex()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .py(px(6.))
+                    .gap(metrics::space_md())
+                    .px(metrics::space_md())
+                    .py(metrics::space())
                     .text_size(typography::text_caption())
                     .text_color(colors.warning)
                     .child(Icon::new(IconName::CloudWarning).size(IconSize::Small).color(colors.warning))
@@ -478,14 +481,14 @@ impl AccountMenu {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(6.))
+                .gap(metrics::space_md())
+                .px(metrics::space_md())
+                .py(metrics::space())
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .child(Avatar::new(&name).size(px(32.)).image(avatar))
                         .child(
                             div()
@@ -502,7 +505,7 @@ impl AccountMenu {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .child(
                             div()
                                 .flex()
@@ -533,14 +536,14 @@ impl Render for AccountMenu {
         let mut index_of_item = 0;
         for (index, (label, items)) in sections.into_iter().enumerate() {
             if index > 0 || has_header {
-                rows.push(div().my(px(4.)).mx(px(-4.)).h(px(1.)).bg(colors.divider).into_any_element());
+                rows.push(div().my(metrics::space_sm()).mx(px(-4.)).h(px(1.)).bg(colors.divider).into_any_element());
             }
             if let Some(label) = label {
                 rows.push(
                     div()
-                        .px(px(8.))
-                        .pt(px(6.))
-                        .pb(px(2.))
+                        .px(metrics::space_md())
+                        .pt(metrics::space())
+                        .pb(metrics::space_xs())
                         .text_size(typography::text_caption())
                         .font_weight(typography::MEDIUM)
                         .text_color(colors.subtle_foreground)
@@ -556,6 +559,7 @@ impl Render for AccountMenu {
 
         div()
             .id("account-menu")
+            .role(gpui::Role::Menu)
             .occlude()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
@@ -572,7 +576,7 @@ impl Render for AccountMenu {
             .flex_col()
             .when(header.is_some(), |this| this.w(px(288.)))
             .when(header.is_none(), |this| this.min_w(px(200.)).max_w(px(288.)))
-            .p(px(4.))
+            .p(metrics::space_sm())
             .rounded(metrics::radius_lg())
             .bg(colors.overlay)
             .shadow(theme.shadows.popover.clone())

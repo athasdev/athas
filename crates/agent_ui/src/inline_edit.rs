@@ -353,7 +353,7 @@ impl InlineEditPrompt {
                 div()
                     .flex()
                     .min_w_full()
-                    .px(px(8.))
+                    .px(metrics::space_md())
                     .when_some(bg, |this, bg| this.bg(bg))
                     .text_color(fg)
                     .whitespace_nowrap()
@@ -361,7 +361,7 @@ impl InlineEditPrompt {
                     .child(div().flex_none().child(styled_code_line(&text, &spans, &theme)))
                     .into_any_element()
             }
-            DiffRow::Skipped(count) => div().px(px(8.)).text_color(colors.subtle_foreground).child(format!("⋯ {count} unchanged")).into_any_element(),
+            DiffRow::Skipped(count) => div().px(metrics::space_md()).text_color(colors.subtle_foreground).child(format!("⋯ {count} unchanged")).into_any_element(),
             }
         });
         div()
@@ -370,16 +370,16 @@ impl InlineEditPrompt {
             // Sideways too: the preview is code, and a line that runs past the card is read by
             // scrolling to it, not by guessing at what the edge cut off.
             .overflow_scroll()
-            .scrollbar(window, cx)
+            .scrollbar_on(ui::Plane::Overlay, window, cx)
             .rounded(metrics::radius_md())
             .border_1()
             .border_color(cx.theme().colors.border)
-            .py(px(4.))
+            .py(metrics::space_sm())
             .font_family(typography::MONO_FONT)
             .text_size(typography::text_caption())
             .line_height(px(17.))
             .child(div().flex().flex_col().flex_none().min_w_full().children(lines))
-            .when(hidden > 0, |this| this.child(div().px(px(8.)).text_color(cx.theme().colors.subtle_foreground).child(format!("{hidden} more lines"))))
+            .when(hidden > 0, |this| this.child(div().px(metrics::space_md()).text_color(cx.theme().colors.subtle_foreground).child(format!("{hidden} more lines"))))
     }
 }
 
@@ -484,7 +484,7 @@ impl Render for InlineEditPrompt {
                     Some(
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(div().text_color(colors.git_added).child(format!("+{added}")))
                             .child(div().text_color(colors.git_deleted).child(format!("−{removed}")))
                             .into_any_element(),
@@ -497,7 +497,7 @@ impl Render for InlineEditPrompt {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .text_color(colors.destructive)
                         .child(Icon::new(IconName::WarningCircle).size(IconSize::XSmall).color(colors.destructive))
                         .child(error.clone())
@@ -558,8 +558,8 @@ impl Render for InlineEditPrompt {
             .w(px(520.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(8.))
+            .gap(metrics::space_md())
+            .p(metrics::space_md())
             .rounded(metrics::radius_lg())
             .border_1()
             .border_color(colors.border)
@@ -574,7 +574,7 @@ impl Render for InlineEditPrompt {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .child(div().min_w_0().max_w(px(200.)).child(model_picker))
                     .children(status)
                     .child(div().flex_1())

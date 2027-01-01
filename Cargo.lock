@@ -736,48 +736,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "athas_web"
-version = "0.1.0"
-dependencies = [
- "account",
- "agent_ui",
- "anyhow",
- "athas_server",
- "browser_view",
- "collaboration",
- "docker_view",
- "editor",
- "extensions",
- "extensions_ui",
- "file_tree",
- "futures",
- "git_diff",
- "git_panel",
- "github",
- "github_panel",
- "gpui-pre",
- "gpui-pre-platform",
- "js-sys",
- "lsp_client",
- "notifications",
- "search_panel",
- "serde",
- "serde_json",
- "settings",
- "settings_ui",
- "tempfile",
- "terminal_view",
- "theme",
- "ui",
- "wasm-bindgen",
- "web-sys",
- "web_protocol",
- "workbench",
- "workbench_api",
- "workspace",
-]
-
-[[package]]
 name = "atk"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7937,6 +7895,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "resource_manager"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "sysinfo",
+ "theme",
+ "ui",
+]
+
+[[package]]
 name = "resvg"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11771,6 +11739,7 @@ dependencies = [
  "paths",
  "previews",
  "remote",
+ "resource_manager",
  "run_actions",
  "search_panel",
  "serde_json",

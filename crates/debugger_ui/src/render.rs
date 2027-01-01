@@ -1,6 +1,7 @@
 //! Drawing the view, after `debugger-view.tsx`: a segmented bar (Call Stack, Variables, Watch,
 //! Console, Breakpoints with counts) over a configuration column and the selected panel.
 
+use ui::CardFill as _;
 use std::path::Path;
 
 use dap::{Breakpoint, BreakpointField, DebugSession, OutputCategory, SessionStatus};
@@ -66,12 +67,12 @@ fn row(id: impl Into<ElementId>, depth: usize, colors: &ThemeColors) -> gpui::St
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .h(row_height())
         .min_w_0()
-        .mx(px(4.))
+        .mx(metrics::space_sm())
         .pl(px(4. + depth as f32 * INDENT))
-        .pr(px(6.))
+        .pr(metrics::space())
         .rounded(metrics::radius_md())
         .text_size(typography::text_sm())
         .text_color(colors.muted_foreground)
@@ -90,13 +91,13 @@ fn chevron(expanded: bool, visible: bool, colors: &ThemeColors) -> impl IntoElem
 
 /// `EmptyState layout="sidebar"`: a quiet line at the top of the panel (`px-3 py-6`).
 fn empty(text: &'static str, colors: &ThemeColors) -> AnyElement {
-    div().px(px(12.)).pt(px(38.)).pb(px(24.)).text_size(typography::text_sm()).text_color(colors.muted_foreground).child(text).into_any_element()
+    div().px(metrics::space_lg()).pt(px(38.)).pb(metrics::space_2xl()).text_size(typography::text_sm()).text_color(colors.muted_foreground).child(text).into_any_element()
 }
 
 fn quiet(text: impl Into<SharedString>, colors: &ThemeColors) -> AnyElement {
     div()
-        .px(px(8.))
-        .py(px(4.))
+        .px(metrics::space_md())
+        .py(metrics::space_sm())
         .text_size(typography::text_sm())
         .text_color(colors.subtle_foreground)
         .child(text.into())
@@ -153,8 +154,8 @@ impl DebuggerView {
         } else {
             div()
                 .min_h(px(32.))
-                .px(px(8.))
-                .py(px(6.))
+                .px(metrics::space_md())
+                .py(metrics::space())
                 .rounded(metrics::radius_lg())
                 .bg(colors.surface)
                 .truncate()
@@ -175,19 +176,19 @@ impl DebuggerView {
                 .flex_none()
                 .border_t_1()
                 .border_color(colors.divider)
-                .px(px(12.))
-                .py(px(8.))
+                .px(metrics::space_lg())
+                .py(metrics::space_md())
                 .text_size(typography::text_sm())
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .child(div().flex_none().size(px(7.)).rounded_full().bg(dot))
                         .child(div().min_w_0().truncate().font_weight(typography::MEDIUM).child(session.config().name.clone()))
                         .when(session.status() == SessionStatus::Stopped, |this| this.child(Badge::new("Paused").tone(ui::Tone::Warning))),
                 )
-                .child(div().mt(px(4.)).text_color(colors.subtle_foreground).child(text))
+                .child(div().mt(metrics::space_sm()).text_color(colors.subtle_foreground).child(text))
         });
         let ended = session.filter(|session| session.status() == SessionStatus::Ended).and_then(|session| {
             let reason = session.ended_reason().unwrap_or("ended");
@@ -198,23 +199,23 @@ impl DebuggerView {
                 .flex_none()
                 .border_t_1()
                 .border_color(colors.divider)
-                .px(px(12.))
-                .py(px(8.))
+                .px(metrics::space_lg())
+                .py(metrics::space_md())
                 .text_size(typography::text_sm())
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .child(div().flex_none().size(px(7.)).rounded_full().bg(colors.success))
                         .child(div().min_w_0().truncate().font_weight(typography::MEDIUM).child(command.name.clone())),
                 )
-                .child(div().mt(px(4.)).truncate().font_family(typography::MONO_FONT).text_color(colors.subtle_foreground).child(command.command.clone()))
+                .child(div().mt(metrics::space_sm()).truncate().font_family(typography::MONO_FONT).text_color(colors.subtle_foreground).child(command.command.clone()))
         });
         let alert = self.notice.clone().or(ended).map(|notice| {
             div()
                 .px(px(10.))
-                .py(px(8.))
+                .py(metrics::space_md())
                 .rounded(metrics::radius_lg())
                 .bg(colors.destructive_soft)
                 .text_size(typography::text_sm())
@@ -236,10 +237,10 @@ impl DebuggerView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .p(px(12.))
+                    .gap(metrics::space_lg())
+                    .p(metrics::space_lg())
                     .child(
-                        div().flex().flex_col().gap(px(6.)).child(label("Configuration")).child(
+                        div().flex().flex_col().gap(metrics::space()).child(label("Configuration")).child(
                             div().flex().child(
                                 Button::new("debug-config", config_label)
                                     .trailing_icon(IconName::ChevronDown)
@@ -249,12 +250,12 @@ impl DebuggerView {
                             ),
                         ),
                     )
-                    .child(div().flex().flex_col().gap(px(6.)).child(label("Command")).child(command))
+                    .child(div().flex().flex_col().gap(metrics::space()).child(label("Command")).child(command))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(
                                 control("debug-start", IconName::Play, "Start debugging", "F5", can_start && !active)
                                     .variant(ButtonVariant::Accent)
@@ -307,11 +308,11 @@ impl DebuggerView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .border_t_1()
                     .border_color(colors.divider)
-                    .px(px(12.))
-                    .py(px(8.))
+                    .px(metrics::space_lg())
+                    .py(metrics::space_md())
                     .text_size(typography::text_sm())
                     .text_color(colors.subtle_foreground)
                     .child(Icon::new(IconName::FolderOpen).size(IconSize::XSmall).color(colors.subtle_foreground))
@@ -336,27 +337,17 @@ impl DebuggerView {
             Panel::Console => output,
             Panel::Breakpoints => breakpoints + exception_filters,
         };
-        let tabs = Panel::ALL.into_iter().map(|panel| {
-            let active = panel == self.panel;
-            let text = if active { colors.foreground } else { colors.subtle_foreground };
-            let hover_text = colors.foreground;
-            div()
-                .id(ElementId::Name(format!("debug-panel-{}", panel.label()).into()))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .h(metrics::chrome_control())
-                .px(px(12.))
-                .rounded_full()
-                .whitespace_nowrap()
-                .text_color(text)
-                .when(active, |this| this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone()))
-                .when(!active, |this| this.hover(move |style| style.text_color(hover_text)))
-                .child(panel.label())
-                .child(Badge::new(count(panel).to_string()))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_panel(panel, cx)))
-        });
+        let tabs = ui::Tabs::new(
+            "debug-panels",
+            Panel::ALL.into_iter().map(|panel| ui::TabsTrigger::new(panel.label(), panel.label()).count(count(panel))).collect(),
+            self.panel.label(),
+        )
+        .natural()
+        .on_change(cx.listener(|this, value: &gpui::SharedString, _, cx| {
+            if let Some(panel) = Panel::ALL.into_iter().find(|panel| panel.label() == value.as_ref()) {
+                this.set_panel(panel, cx);
+            }
+        }));
         let any_enabled = self.store.read(cx).files().any(|(_, breakpoints)| breakpoints.iter().any(|breakpoint| breakpoint.enabled));
         let status_badge = session.map(|session| match session.status() {
             SessionStatus::Starting => Badge::new("Starting").tone(ui::Tone::Info),
@@ -372,19 +363,7 @@ impl DebuggerView {
             .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, window, cx| this.show_bar_menu(event, window, cx)))
             .child(Icon::new(IconName::Bug).size(IconSize::Small).color(colors.subtle_foreground))
             .child(
-                div().flex().flex_1().min_w_0().overflow_hidden().child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(2.))
-                        .p(px(2.))
-                        .rounded_full()
-                        .bg(colors.segment_track)
-                        .font_weight(typography::MEDIUM)
-                        .text_size(typography::text_chrome())
-                        .children(tabs),
-                ),
+                div().flex().flex_1().min_w_0().overflow_hidden().child(tabs),
             )
             .children(status_badge)
             .when(self.panel == Panel::Console && output > 0, |this| {
@@ -526,7 +505,7 @@ impl DebuggerView {
                     .child(div().flex_none().text_color(colors.subtle_foreground).child("="))
                     .map(|this| match editing {
                         Some(edit) => this.child(
-                            div().flex_1().min_w_0().px(px(4.)).rounded(metrics::radius()).bg(colors.field).border_1().border_color(colors.focus_ring).child(edit.input.clone()),
+                            div().flex_1().min_w_0().px(metrics::space_sm()).rounded(metrics::radius()).bg(colors.field).border_1().border_color(colors.focus_ring).child(edit.input.clone()),
                         ),
                         None => this.child(div().flex_1().min_w_0().truncate().text_color(value_color).child(value)),
                     })
@@ -561,26 +540,20 @@ impl DebuggerView {
     fn render_watches(&self, session: Option<&DebugSession>, cx: &Context<Self>) -> Vec<AnyElement> {
         let colors = cx.theme().colors.clone();
         let has_text = !self.watch_input.read(cx).text().trim().is_empty();
-        let can_refresh = session.is_some_and(|session| session.status() == SessionStatus::Stopped) && !self.watches.is_empty();
         let mut rows = vec![
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .p(px(8.))
+                .gap(metrics::space())
+                .p(metrics::space_md())
                 .child(div().flex_1().min_w_0().child(self.watch_input.clone()))
                 .child(Button::icon("debug-watch-add", IconName::Plus).tooltip("Add watch").disabled(!has_text).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     let expression = this.watch_input.read(cx).text().to_string();
                     this.watch_input.update(cx, |input, cx| input.set_text("", cx));
                     this.add_watch(expression, cx);
                 })))
-                .child(
-                    Button::icon("debug-watch-refresh", IconName::ArrowsClockwise)
-                        .variant(ButtonVariant::Ghost)
-                        .tooltip("Refresh watches")
-                        .disabled(!can_refresh)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.evaluate_watches(cx))),
-                )
+                // No Refresh: watches are read again at every stop, frame change, variable set
+                // and console evaluation.
                 .into_any_element(),
         ];
         for watch in &self.watches {
@@ -702,9 +675,9 @@ impl DebuggerView {
             .flex()
             .flex_col()
             .min_w_0()
-            .mx(px(4.))
-            .pl(px(2.))
-            .pr(px(4.))
+            .mx(metrics::space_sm())
+            .pl(metrics::space_xs())
+            .pr(metrics::space_sm())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .hover(|style| style.bg(colors.accent))
@@ -713,7 +686,7 @@ impl DebuggerView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .h(row_height())
                     .min_w_0()
                     .child(dot)
@@ -737,10 +710,10 @@ impl DebuggerView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .mb(px(4.))
-                        .ml(px(16.))
-                        .px(px(6.))
+                        .gap(metrics::space())
+                        .mb(metrics::space_sm())
+                        .ml(metrics::space_xl())
+                        .px(metrics::space())
                         .h(row_height())
                         .rounded(metrics::radius_md())
                         .bg(colors.field)
@@ -753,8 +726,8 @@ impl DebuggerView {
             .when(editing.is_none() && !detail.is_empty(), |this| {
                 this.child(
                     div()
-                        .ml(px(16.))
-                        .mb(px(4.))
+                        .ml(metrics::space_xl())
+                        .mb(metrics::space_sm())
                         .truncate()
                         .font_family(typography::MONO_FONT)
                         .text_color(if unverified { colors.warning } else { colors.muted_foreground })
@@ -828,8 +801,8 @@ impl DebuggerView {
                         };
                         div()
                             .id(ElementId::NamedInteger("debug-console-line".into(), index as u64))
-                            .px(px(12.))
-                            .py(px(4.))
+                            .px(metrics::space_lg())
+                            .py(metrics::space_sm())
                             .text_color(color)
                             .child(format!("{prefix}{}", line.text.trim_end()))
                             .into_any_element()
@@ -850,7 +823,7 @@ impl DebuggerView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .scrollbar_with(&self.console_scroll)
-                    .py(px(4.))
+                    .py(metrics::space_sm())
                     .font_family(typography::MONO_FONT)
                     .text_size(typography::text_sm())
                     .when(lines.is_empty(), |this| this.font_family(typography::ui_font()).child(empty(EMPTY_CONSOLE, &colors)))
@@ -863,7 +836,7 @@ impl DebuggerView {
                         .flex_none()
                         .items_center()
                         .h(px(30.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .border_t_1()
                         .border_color(colors.divider)
                         .text_size(typography::text_sm())
@@ -901,7 +874,7 @@ impl Render for DebuggerView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .scrollbar_with(&self.panel_scroll)
-                    .py(px(4.))
+                    .py(metrics::space_sm())
                     .gap(px(1.))
                     .children(rows)
                     .into_any_element()
@@ -923,7 +896,7 @@ impl Render for DebuggerView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .text_color(colors.foreground)
             .font_family(typography::ui_font())
             .child(bar)

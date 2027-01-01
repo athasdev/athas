@@ -1,32 +1,17 @@
 //! Renders the extension manager to a PNG with the GPU but without a window.
 //!
-//! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg]`
+//! `cargo run -p extensions_ui --example extensions_snapshot -- out.png [dark|light] [scene] [arg] [width] [height]`
 //! Scenes: `catalog` (default), `category <kind>`, `search <query>`, `detail <extension id>`,
-//! `managed <agent extension id>` (update available), `icons` (the icon theme picker), `boat` (Boat's page signed in, with sandboxes, snapshots and
+//! `managed <agent extension id>` (update available), `boat` (Boat's page signed in, with sandboxes, snapshots and
 //! a question open under a row), `boat empty` and `boat create`. A few data-only extensions are installed into a temporary
 //! folder first, so badges and the installed state show.
 
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use extensions_ui::{ExtensionsView, IconThemePickerDelegate};
-use gpui::{AppContext, Context, Entity, HeadlessAppContext, IntoElement, Render, Window, div, prelude::*, px, size};
-use palette::Picker;
-use theme::{ActiveTheme, Appearance};
-
-struct PickerScene {
-    picker: Entity<Picker<IconThemePickerDelegate>>,
-}
-
-impl Render for PickerScene {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let height = window.viewport_size().height;
-        div()
-            .size_full()
-            .bg(cx.theme().colors.surface)
-            .child(palette::modal_layer(self.picker.clone(), height, cx, |_, _| {}))
-    }
-}
+use extensions_ui::ExtensionsView;
+use gpui::{AppContext, HeadlessAppContext, px, size};
+use theme::Appearance;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -85,14 +70,8 @@ fn main() -> Result<()> {
     // Set after the installs, so the tools of the installed languages are only checked.
     cx.update(|cx| extensions::set_tool_data_dir(Some(tools.path().to_path_buf()), cx));
 
-    let window: gpui::AnyWindowHandle = if scene == "icons" {
-        cx.open_window(size(px(900.), px(560.)), |window, cx| {
-            let picker = cx.new(|cx| Picker::new(IconThemePickerDelegate::new(cx), window, cx));
-            cx.new(|_| PickerScene { picker })
-        })?
-        .into()
-    } else {
-        let handle = cx.open_window(size(px(1100.), px(760.)), |window, cx| cx.new(|cx| ExtensionsView::new(window, cx)))?;
+    let window: gpui::AnyWindowHandle = {
+        let handle = cx.open_window(size(px(side(4, 1100.)), px(side(5, 760.))), |window, cx| cx.new(|cx| ExtensionsView::new(window, cx)))?;
         cx.update(|cx| {
             handle
                 .update(cx, |view, window, cx| match scene.as_str() {
@@ -125,6 +104,11 @@ fn main() -> Result<()> {
     image.save(&out).with_context(|| format!("writing {out}"))?;
     println!("{out} {}x{}", image.width(), image.height());
     Ok(())
+}
+
+/// The window's width or height, from the argument at `index`.
+fn side(index: usize, fallback: f32) -> f32 {
+    std::env::args().nth(index + 1).and_then(|side| side.parse().ok()).unwrap_or(fallback)
 }
 
 /// Runs the app until `task` finishes.

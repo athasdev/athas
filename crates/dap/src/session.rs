@@ -116,6 +116,8 @@ pub enum SessionEvent {
     /// The program paused; `position` is the selected frame's line.
     Stopped { position: Option<ExecutionPosition> },
     Output,
+    /// A console expression came back: it may have changed what watches read.
+    ConsoleEvaluated,
     Ended,
 }
 
@@ -581,9 +583,21 @@ impl DebugSession {
             let Some(stream) = stream else { continue };
             let tx = tx.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(stream).lines() {
-                    let Ok(line) = line else { break };
-                    if tx.unbounded_send((category, line + "\n")).is_err() {
+                // Bytes, not `lines()`: one byte that is not UTF-8 would end the loop, and a pipe
+                // nobody drains blocks the program once it fills.
+                let mut reader = BufReader::new(stream);
+                let mut buffer = Vec::new();
+                loop {
+                    buffer.clear();
+                    match reader.read_until(b'\n', &mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    let mut line = String::from_utf8_lossy(&buffer).into_owned();
+                    if !line.ends_with('\n') {
+                        line.push('\n');
+                    }
+                    if tx.unbounded_send((category, line)).is_err() {
                         break;
                     }
                 }
@@ -842,9 +856,12 @@ impl DebugSession {
         let evaluation = self.evaluate(expression, "repl", cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = evaluation.await;
-            this.update(cx, |this, cx| match result {
-                Ok(result) => this.push_output(OutputCategory::Result, result.result, cx),
-                Err(error) => this.push_output(OutputCategory::Error, error.to_string(), cx),
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(result) => this.push_output(OutputCategory::Result, result.result, cx),
+                    Err(error) => this.push_output(OutputCategory::Error, error.to_string(), cx),
+                }
+                cx.emit(SessionEvent::ConsoleEvaluated);
             })
             .ok();
         }).detach();

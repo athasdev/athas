@@ -298,9 +298,9 @@ impl ProviderKeyDialog {
                     .children(ui::inspect::mark(ui::inspect::Role::Row, || provider.name.into()))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .h(ui::metrics::list_row())
-                    .px(px(8.))
+                    .px(ui::metrics::space_md())
                     .rounded(ui::metrics::radius_md())
                     .text_size(typography::text_sm())
                     .when(selected, |this| this.bg(colors.selected))
@@ -324,11 +324,11 @@ impl ProviderKeyDialog {
             .flex_none()
             .overflow_y_scroll()
             .scrollbar_on(ui::Plane::Overlay, window, cx)
-            .p(px(4.))
+            .p(ui::metrics::space_sm())
             .flex()
             .flex_col()
             .gap(px(1.))
-            .when(rows.is_empty(), |this| this.child(div().p(px(8.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No providers found")))
+            .when(rows.is_empty(), |this| this.child(div().p(ui::metrics::space_md()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No providers found")))
             .children(rows)
             .into_any_element()
     }
@@ -336,20 +336,20 @@ impl ProviderKeyDialog {
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let Some(provider) = self.selected.and_then(|id| self.providers.iter().copied().find(|provider| provider.id == id)) else {
-            return div().flex_1().p(px(12.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Select a provider").into_any_element();
+            return div().flex_1().p(ui::metrics::space_lg()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Select a provider").into_any_element();
         };
         let has_key = self.has_key(provider.id);
         let typed = self.key.read(cx).text().trim().to_string();
         let validating = self.status == Status::Validating;
         let status: Option<AnyElement> = match &self.status {
             Status::Saved => Some(
-                div().flex().items_center().gap(px(6.)).text_color(colors.success).child(Icon::new(IconName::CheckCircle).size(IconSize::Small).color(colors.success)).child("API key saved.").into_any_element(),
+                div().flex().items_center().gap(ui::metrics::space()).text_color(colors.success).child(Icon::new(IconName::CheckCircle).size(IconSize::Small).color(colors.success)).child("API key saved.").into_any_element(),
             ),
             Status::Invalid(message) => Some(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(ui::metrics::space())
                     .text_color(colors.destructive)
                     .child(Icon::new(IconName::WarningCircle).size(IconSize::Small).color(colors.destructive))
                     .child(message.clone())
@@ -362,16 +362,16 @@ impl ProviderKeyDialog {
             .min_w_0()
             .border_l_1()
             .border_color(colors.divider)
-            .p(px(12.))
+            .p(ui::metrics::space_lg())
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(ui::metrics::space_lg())
             .text_size(typography::text_sm())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .child(crate::model_vendor::provider_mark(provider.id, px(16.), colors.subtle_foreground))
                     .child(
                         div()
@@ -389,8 +389,8 @@ impl ProviderKeyDialog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
-                    .pt(px(4.))
+                    .gap(ui::metrics::space_md())
+                    .pt(ui::metrics::space_sm())
                     .child(match provider.key_url {
                         Some(url) => div()
                             .id("key-dashboard")
@@ -405,7 +405,7 @@ impl ProviderKeyDialog {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(ui::metrics::space())
                             .when(has_key, |this| {
                                 this.child(
                                     Button::new("key-remove", "Remove")
@@ -443,7 +443,7 @@ impl Render for ProviderKeyDialog {
                     view.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
                 }
             })
-            .child(div().p(px(8.)).border_b_1().border_color(cx.theme().colors.divider).child(self.search.clone()))
+            .child(div().p(ui::metrics::space_md()).border_b_1().border_color(cx.theme().colors.divider).child(self.search.clone()))
             .child(div().flex().h(px(340.)).child(list).child(detail))
     }
 }

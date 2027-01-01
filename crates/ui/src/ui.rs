@@ -75,13 +75,13 @@ pub use menu::{CloseSubmenu, Menu, MenuAction, MenuEntry, MenuItem, MenuMeter, M
 pub use message::{Attachment, AttachmentState, Message, ResourceSection, ResourceSummary, message_action};
 pub use number_input::{NumberInput, NumberInputEvent};
 pub use occlusion::occluder;
-pub use pane::{PaneTitle, PanelHeader, framed_pane, island, overlay_surface, pane_actions, pane_header, shell};
+pub use pane::{CardFill, PaneTitle, PanelHeader, framed_pane, glass_light, island, overlay_surface, pane_actions, pane_header, shell};
 pub use popover::{Popover, PopoverHeader, anchored_overlay};
 pub use progress::{Progress, ProgressCircle, ProgressTone, ToggleGroup, ToggleOption};
 pub use questionnaire::{Questionnaire, QuestionnaireChoice, QuestionnaireEvent, QuestionnaireQuestion};
 pub use resource_drag::{DraggedResource, DraggedResourcePreview, WORKTREE_KIND};
 pub use scroll_area::{AlwaysShowScrollbars, ScrollArea, Scrollbar, WithScrollbar, with_scrollbar, with_scrollbar_on};
-pub use scroll_fade::{FadePlane, edge_fades, faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll, plane_color};
+pub use scroll_fade::{FadePlane, edge_fades, faded_list_scroll, faded_scroll, faded_scroll_x, faded_uniform_scroll, plane_color, see_through, side_fade_opacity};
 pub use select::{Select, SelectEvent, SelectOption, SelectSearch, SelectVariant, SelectWidth, trigger_inset};
 pub use step_slider::{StepSlider, StepSliderStep};
 pub use surfaces::{

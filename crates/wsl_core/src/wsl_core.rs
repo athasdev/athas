@@ -845,10 +845,12 @@ fn parse_verbose_distribution_list(output: &str) -> Vec<WslDistribution> {
 }
 
 fn parse_directory_entries(distro: &str, bytes: &[u8]) -> Result<Vec<WslFileEntry>, String> {
-   let fields = bytes
-      .split(|byte| *byte == 0)
-      .filter(|field| !field.is_empty())
-      .collect::<Vec<_>>();
+   // Every entry is five NUL-ended fields, and the last (the link target) is empty for anything
+   // that is not a link: keep the empty fields, or the groups of five slide along the entries.
+   let mut fields = bytes.split(|byte| *byte == 0).collect::<Vec<_>>();
+   if fields.last().is_some_and(|field| field.is_empty()) {
+      fields.pop();
+   }
    let mut entries = Vec::new();
 
    for chunk in fields.chunks(5) {
@@ -929,6 +931,16 @@ pub fn path_buf_for_display(path: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
    use super::*;
+
+   #[test]
+   fn directory_entries_keep_their_empty_link_targets() {
+      let bytes = b"a\0/r/a\0f\03\0\0dir\0/r/dir\0d\00\0\0ln\0/r/ln\0l\01\0a\0";
+      let entries = parse_directory_entries("Ubuntu", bytes).unwrap();
+      let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+      assert_eq!(names, ["dir", "a", "ln"]);
+      assert!(entries[0].is_dir && !entries[1].is_dir);
+      assert_eq!(entries[2].target.as_deref(), Some("a"));
+   }
 
    #[test]
    fn parses_wsl_uri_root_and_nested_paths() {

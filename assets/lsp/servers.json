@@ -24,6 +24,14 @@
       "server": "bash-language-server"
     },
     {
+      "id": "blood",
+      "extensions": [
+        "blood"
+      ],
+      "filenames": [],
+      "server": "blood"
+    },
+    {
       "id": "c",
       "extensions": [
         "c",
@@ -463,6 +471,19 @@
       "initializationOptions": null,
       "rootMarkers": [
         "package.json"
+      ]
+    },
+    "blood": {
+      "runtime": "system",
+      "command": "blood",
+      "package": null,
+      "args": [
+        "lsp"
+      ],
+      "initializationOptions": null,
+      "rootMarkers": [
+        "workspace.blood",
+        "package.blood"
       ]
     },
     "clangd": {

@@ -8,6 +8,7 @@
 //! It is its own view, so the workbench can open it in a tab beside the editor; the editor also
 //! shows it in place of the text, or next to it, as the preview mode asks.
 
+use ui::CardFill as _;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -1129,10 +1130,10 @@ impl MarkdownPreview {
                 .top(px(8.))
                 .right(px(8.))
                 .w(px(320.))
-                .p(px(8.))
+                .p(metrics::space_md())
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .rounded(metrics::radius_lg())
                 .bg(colors.overlay)
                 .shadow(theme.shadows.popover.clone())
@@ -1140,7 +1141,7 @@ impl MarkdownPreview {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .child(div().flex_1().min_w_0().child(find.input.clone()))
                         .children(label.map(|label| div().flex_none().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(label)))
                         .child(Button::icon("markdown-find-close", IconName::X).variant(ButtonVariant::Ghost).tooltip("Close search").on_click(
@@ -1154,7 +1155,7 @@ impl MarkdownPreview {
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .child(
                             Button::icon("markdown-find-previous", IconName::ArrowUp)
                                 .variant(ButtonVariant::Ghost)
@@ -1204,7 +1205,7 @@ impl MarkdownPreview {
             .items_center()
             .justify_end()
             .gap(px(1.))
-            .pr(px(4.))
+            .pr(metrics::space_sm())
             .children(fold.map(|start| {
                 button(("markdown-block-fold", index), if shut { IconName::ChevronRight } else { IconName::ChevronDown })
                     .when(!shut, |this| this.invisible().group_hover(hidden.clone(), |style| style.visible()))
@@ -1344,15 +1345,15 @@ impl MarkdownPreview {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(metrics::space_xs())
             .mt(look.top)
             .pl(look.indent)
             .text_size(look.size)
             .line_height(look.leading)
             .font_weight(look.weight)
-            .when(look.rule, |this| this.pb(px(6.)).border_b_1().border_color(colors.border))
-            .when(look.boxed, |this| this.px(px(12.)).py(px(10.)).rounded(metrics::radius_md()).bg(colors.field))
-            .when(look.quoted, |this| this.pl(px(12.)).border_l_2().border_color(colors.border).text_color(colors.muted_foreground))
+            .when(look.rule, |this| this.pb(metrics::space()).border_b_1().border_color(colors.border))
+            .when(look.boxed, |this| this.px(metrics::space_lg()).py(px(10.)).rounded(metrics::radius_md()).bg(colors.field))
+            .when(look.quoted, |this| this.pl(metrics::space_lg()).border_l_2().border_color(colors.border).text_color(colors.muted_foreground))
             .capture_key_down(cx.listener(Self::block_key))
             .children(bar.map(|bar| div().flex().justify_end().child(bar)))
             .child(field.update(cx, |field, cx| field.bare(cx).into_any_element()))
@@ -1584,7 +1585,7 @@ impl Render for MarkdownPreview {
                     .id("markdown-preview")
                     .size_full()
                     .overflow_y_scroll()
-                    .bg(colors.background)
+                    .card_fill(cx)
                     .text_color(colors.foreground)
                     .font_family(typography::ui_font())
                     .text_size(px(14.))

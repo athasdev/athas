@@ -78,16 +78,6 @@
       "size": 12823,
       "checksum": "feb3113b3a424834d6951abd3ec49a5b147bce25f029d8df70d4cedbdf725daf"
     },
-    "athas.icon-theme.material": {
-      "downloadUrl": "https://athas.dev/extensions/packages/icon-theme/material/athas.icon-theme.material.tar.gz",
-      "size": 531519,
-      "checksum": "d708c01ec254d9e7d7613d682f958ac4ec59eb7f64212aae6bc19ac0e57daae7"
-    },
-    "athas.icon-theme.symbols": {
-      "downloadUrl": "https://athas.dev/extensions/packages/icon-theme/symbols/athas.icon-theme.symbols.tar.gz",
-      "size": 4759935,
-      "checksum": "2c4c3431090536fde236edc746f8dd221b7b7ffde05b13304ff410e6e2425740"
-    },
     "athas.sentry": {
       "downloadUrl": "https://athas.dev/extensions/packages/integration/sentry/athas.sentry.tar.gz",
       "size": 10775,

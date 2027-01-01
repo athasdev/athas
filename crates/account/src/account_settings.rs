@@ -64,7 +64,7 @@ impl AccountSettings {
                     Some(user.email.clone().into()),
                     div()
                         .flex()
-                        .gap(px(6.))
+                        .gap(ui::metrics::space())
                         .child(Button::new("account-dashboard", "Dashboard").variant(ButtonVariant::Outline).on_click(move |_, _, cx| cx.open_outbound(&dashboard)))
                         .child(Button::new("account-sign-out", "Sign Out").variant(ButtonVariant::Outline).on_click(move |_, _, cx| update(cx, |store, cx| store.sign_out(cx)))),
                     cx,
@@ -82,7 +82,7 @@ impl AccountSettings {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(ui::metrics::space_md())
                         .child(widgets::badge(store.plan_label(), paid.then(|| cx.theme().colors.primary), cx))
                         .child(
                             Button::new("account-plan", if paid { "Manage Plan" } else { "Upgrade" })
@@ -120,7 +120,7 @@ impl AccountSettings {
                     Some(description),
                     div()
                         .flex()
-                        .gap(px(6.))
+                        .gap(ui::metrics::space())
                         .when(unverified, |this| {
                             this.child(
                                 Button::new("account-retry", "Retry")
@@ -186,7 +186,7 @@ impl AccountSettings {
         let controls = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .when(enabled, |this| {
                 this.child(
                     Button::new("account-sync-now", if syncing { "Syncing..." } else { "Sync Now" })
@@ -226,12 +226,12 @@ impl Render for AccountSettings {
             sections.push(self.sync_section(allowed, cx));
         }
         if let Some(error) = error {
-            sections.push(div().px(px(12.)).child(widgets::error_text(error, cx)).into_any_element());
+            sections.push(div().px(ui::metrics::space_lg()).child(widgets::error_text(error, cx)).into_any_element());
         }
         div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(ui::metrics::space_2xl())
             .font_family(typography::ui_font())
             .children(sections)
             .into_any_element()

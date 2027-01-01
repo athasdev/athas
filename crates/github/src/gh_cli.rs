@@ -7,8 +7,9 @@
 use exec_path::{find_executable, probe_command, user_shell_path};
 use std::{process::Command, time::Duration};
 
-/// `gh auth token` reads a local keyring entry; it never blocks on the network.
-const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+/// `gh auth token` reads a local keyring entry; it never blocks on the network, but the keychain
+/// can take a few seconds to answer on a busy machine, and a timeout reads as being signed out.
+const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn gh_command() -> Option<Command> {
    let binary = find_executable("gh")?;

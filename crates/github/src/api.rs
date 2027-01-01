@@ -44,10 +44,23 @@ const USER_AGENT_VALUE: &str = "Athas";
 const GITHUB_REQUEST_INTERVAL: Duration = if cfg!(test) {
    Duration::ZERO
 } else {
-   Duration::from_millis(200)
+   Duration::from_millis(50)
 };
 
 static GITHUB_REQUEST_GATE: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
+
+/// One client for the whole process, so its pool keeps the connection to GitHub open between
+/// calls. A client per call paid DNS, TCP and a TLS handshake every time (0.1 to 1.4 s each) and
+/// started a runtime thread of its own.
+static GITHUB_CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
+   Client::builder()
+      .timeout(Duration::from_secs(30))
+      .connect_timeout(Duration::from_secs(10))
+      .pool_idle_timeout(Duration::from_secs(90))
+      .user_agent(USER_AGENT_VALUE)
+      .build()
+      .map_err(|e| format!("Failed to create GitHub API client: {e}"))
+});
 
 #[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -340,11 +353,7 @@ struct RestWorkflowStep {
 
 impl GitHubApi {
    fn new(github_token: Option<String>) -> Result<Self, String> {
-      let client = Client::builder()
-         .timeout(Duration::from_secs(30))
-         .user_agent(USER_AGENT_VALUE)
-         .build()
-         .map_err(|e| format!("Failed to create GitHub API client: {e}"))?;
+      let client = GITHUB_CLIENT.clone()?;
 
       let (api_base, uploads_base) = api_bases();
       Ok(Self {
@@ -543,9 +552,33 @@ fn send_github_request(request: RequestBuilder) -> Result<Response, String> {
    *next_allowed_request_at = Instant::now() + GITHUB_REQUEST_INTERVAL;
    drop(next_allowed_request_at);
 
-   let response = request
-      .send()
-      .map_err(|e| format!("Failed to call GitHub API: {e}"))?;
+   // A dropped connection or a gateway hiccup is not an answer from GitHub: try once more before
+   // showing it. Only requests whose body can be replayed are retried.
+   // A request that may have reached GitHub is retried only when repeating it is harmless (a
+   // read); a comment or a merge is retried only when the connection never opened.
+   let idempotent = request
+      .try_clone()
+      .and_then(|clone| clone.build().ok())
+      .is_some_and(|built| built.method() == reqwest::Method::GET);
+   let retry = request.try_clone();
+   let response = match (request.send(), retry) {
+      (Ok(response), Some(retry)) if idempotent && is_transient_status(response.status()) => {
+         log::debug!("GitHub answered {}, retrying once", response.status());
+         thread::sleep(GITHUB_RETRY_DELAY);
+         retry.send()
+      }
+      (Err(error), Some(retry)) if error.is_connect() || (idempotent && is_transient_send_error(&error)) => {
+         log::debug!("GitHub request failed, retrying once: {}", error_chain(&error));
+         thread::sleep(GITHUB_RETRY_DELAY);
+         retry.send()
+      }
+      (result, _) => result,
+   }
+   .map_err(|e| {
+      let message = format!("Failed to call GitHub API: {}", error_chain(&e));
+      log::warn!("{message}");
+      message
+   })?;
 
    if response.status().is_success() {
       return Ok(response);
@@ -606,6 +639,36 @@ fn send_github_request(request: RequestBuilder) -> Result<Response, String> {
    Err(format!(
       "GitHub API request failed ({status}): {parsed_message}"
    ))
+}
+
+const GITHUB_RETRY_DELAY: Duration = if cfg!(test) {
+   Duration::ZERO
+} else {
+   Duration::from_millis(400)
+};
+
+fn is_transient_status(status: reqwest::StatusCode) -> bool {
+   matches!(status.as_u16(), 502..=504)
+}
+
+fn is_transient_send_error(error: &reqwest::Error) -> bool {
+   error.is_connect() || error.is_timeout() || error.is_request()
+}
+
+/// The error with its causes: reqwest's own message is only "error sending request for url",
+/// which says nothing about whether the connection was refused, reset or timed out.
+fn error_chain(error: &dyn std::error::Error) -> String {
+   let mut message = error.to_string();
+   let mut source = error.source();
+   while let Some(cause) = source {
+      let cause_text = cause.to_string();
+      if !message.contains(&cause_text) {
+         message.push_str(": ");
+         message.push_str(&cause_text);
+      }
+      source = cause.source();
+   }
+   message
 }
 
 fn parse_github_error_message(body: &str) -> Option<String> {
@@ -1116,15 +1179,32 @@ fn pr_details_from_current_rest(
    pr: RestPullRequest,
 ) -> Result<PullRequestDetails, String> {
    let head_sha = pr.head.as_ref().and_then(|head| head.sha.clone());
-   let commits: Vec<serde_json::Value> =
-      api.get_json(&repo_path(slug, &format!("pulls/{pr_number}/commits")))?;
+   // Four independent reads: side by side they cost one round trip instead of four.
+   let (commits, review_requests, status_checks, reviews) = thread::scope(|scope| {
+      let commits = scope.spawn(|| {
+         api.get_json::<Vec<serde_json::Value>>(&repo_path(
+            slug,
+            &format!("pulls/{pr_number}/commits"),
+         ))
+      });
+      let review_requests =
+         scope.spawn(|| get_review_requests(api, slug, pr_number).unwrap_or_default());
+      let status_checks = scope.spawn(|| {
+         head_sha
+            .as_deref()
+            .map(|sha| get_status_checks(api, slug, sha).unwrap_or_default())
+            .unwrap_or_default()
+      });
+      let reviews = scope.spawn(|| get_reviews(api, slug, pr_number).unwrap_or_default());
+      let joined = |error| format!("GitHub request thread failed: {error:?}");
+      Ok::<_, String>((
+         commits.join().map_err(joined)??,
+         review_requests.join().map_err(joined)?,
+         status_checks.join().map_err(joined)?,
+         reviews.join().map_err(joined)?,
+      ))
+   })?;
    let commits = commits.into_iter().map(commit_value_from_rest).collect();
-   let review_requests = get_review_requests(api, slug, pr_number).unwrap_or_default();
-   let status_checks = head_sha
-      .as_deref()
-      .map(|sha| get_status_checks(api, slug, sha).unwrap_or_default())
-      .unwrap_or_default();
-   let reviews = get_reviews(api, slug, pr_number).unwrap_or_default();
 
    Ok(pr_details_from_rest(
       pr,
@@ -1994,6 +2074,30 @@ pub fn github_get_pr_changes(
    let api = GitHubApi::new_authenticated(github_token)?;
    let pr: RestPullRequest = api.get_json(&repo_path(&slug, &format!("pulls/{pr_number}")))?;
    pr.additions.zip(pr.deletions).ok_or_else(|| "Missing pull request line counts".into())
+}
+
+/// Whether `user` wrote the pull request, is assigned to it or is asked to review it. One read:
+/// the pull request carries its assignees and requested reviewers itself, so this skips the
+/// commits, checks and reviews `github_get_pr_details` adds.
+pub fn github_pr_involves_user(
+   repo_path_value: String,
+   pr_number: i64,
+   user: &str,
+   github_token: Option<String>,
+) -> Result<bool, String> {
+   #[derive(Deserialize)]
+   struct People {
+      user: Option<RestUser>,
+      assignees: Option<Vec<RestUser>>,
+      requested_reviewers: Option<Vec<RestUser>>,
+   }
+   let slug = resolve_repo_slug(&repo_path_value)?;
+   let api = GitHubApi::new_authenticated(github_token)?;
+   let pr: People = api.get_json(&repo_path(&slug, &format!("pulls/{pr_number}")))?;
+   let is_user = |person: &RestUser| person.login.eq_ignore_ascii_case(user);
+   Ok(pr.user.as_ref().is_some_and(is_user)
+      || pr.assignees.unwrap_or_default().iter().any(is_user)
+      || pr.requested_reviewers.unwrap_or_default().iter().any(is_user))
 }
 
 pub fn github_get_pr_details(

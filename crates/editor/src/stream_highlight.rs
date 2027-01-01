@@ -130,6 +130,12 @@ const ZIG_TYPES: &[&str] = &[
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "isize", "usize", "f16", "f32", "f64", "f80", "f128", "bool", "void", "noreturn", "type",
     "anyerror", "anyopaque", "comptime_int", "comptime_float",
 ];
+const BLOOD_KEYWORDS: &[&str] = &[
+    "namespace", "pub", "priv", "fn", "struct", "enum", "trait", "impl", "service", "layer", "bundle", "type", "test", "prop", "const", "let", "mut", "move",
+    "view", "linear", "shareable", "extern", "default", "dyn", "if", "else", "match", "loop", "while", "for", "in", "continue", "return", "break", "try",
+    "catch", "defer", "errdefer", "provide", "requires", "ensures", "needs", "fails", "where", "from", "is", "assert", "fail", "quote", "self",
+];
+const BLOOD_TYPES: &[&str] = &["bool", "str", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64"];
 const SOLIDITY_KEYWORDS: &[&str] = &[
     "pragma", "solidity", "import", "contract", "interface", "library", "abstract", "is", "function", "modifier", "event", "emit", "struct", "enum", "mapping",
     "public", "private", "internal", "external", "pure", "view", "payable", "constant", "immutable", "virtual", "override", "returns", "return", "if", "else",
@@ -292,6 +298,7 @@ const SYNTAXES: &[(&str, StreamSyntax)] = &[
     ("Dart", StreamSyntax { keywords: DART_KEYWORDS, types: DART_TYPES, annotation: Some('@'), ..BASE }),
     ("PHP", StreamSyntax { line_comments: &["//", "#"], keywords: PHP_KEYWORDS, sigils: &['$'], ..BASE }),
     ("Zig", StreamSyntax { block_comment: None, keywords: ZIG_KEYWORDS, types: ZIG_TYPES, constants: &["true", "false", "null", "undefined"], annotation: Some('@'), ..BASE }),
+    ("Blood", StreamSyntax { block_comment: None, keywords: BLOOD_KEYWORDS, types: BLOOD_TYPES, constants: &["true", "false"], annotation: Some('@'), ..BASE }),
     ("Solidity", StreamSyntax { keywords: SOLIDITY_KEYWORDS, types: SOLIDITY_TYPES, ..BASE }),
     ("Protocol Buffers", StreamSyntax { keywords: PROTO_KEYWORDS, types: PROTO_TYPES, ..BASE }),
     ("Groovy", StreamSyntax { keywords: GROOVY_KEYWORDS, annotation: Some('@'), ..BASE }),
@@ -533,6 +540,29 @@ mod tests {
                 ("String", SyntaxKind::Type),
                 ("=", SyntaxKind::Operator),
                 ("\"x\\\"y\"", SyntaxKind::String),
+            ]
+        );
+    }
+
+    #[test]
+    fn blood() {
+        assert_eq!(
+            kinds("Blood", "@derive(Copy)\npub fn size(n: u64) -> str needs { Io } { \"a /* b\" } // c"),
+            vec![
+                ("@derive", SyntaxKind::Attribute),
+                ("Copy", SyntaxKind::Type),
+                ("pub", SyntaxKind::Keyword),
+                ("fn", SyntaxKind::Keyword),
+                ("size", SyntaxKind::Function),
+                (":", SyntaxKind::Operator),
+                ("u64", SyntaxKind::Type),
+                ("-", SyntaxKind::Operator),
+                (">", SyntaxKind::Operator),
+                ("str", SyntaxKind::Type),
+                ("needs", SyntaxKind::Keyword),
+                ("Io", SyntaxKind::Type),
+                ("\"a /* b\"", SyntaxKind::String),
+                ("// c", SyntaxKind::Comment),
             ]
         );
     }

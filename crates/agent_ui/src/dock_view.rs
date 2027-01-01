@@ -759,7 +759,7 @@ impl SessionDockView {
                     .px(metrics::chrome_padding_inline())
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .h(px(18.))
                     .text_size(typography::text_caption())
                     .text_color(colors.subtle_foreground)
@@ -777,7 +777,7 @@ impl SessionDockView {
             .children(ui::disclosure(
                 SharedString::from(format!("side-box-body-{id}")),
                 expanded,
-                div().flex().flex_col().min_w_0().gap(px(2.)).pt(px(8.)).children(rows),
+                div().flex().flex_col().min_w_0().gap(metrics::space_xs()).pt(metrics::space_md()).children(rows),
                 window,
                 cx,
             ))
@@ -881,7 +881,7 @@ fn row_parts(leading: Option<AnyElement>, label: impl Into<SharedString>, detail
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().child(label.into()))
@@ -901,7 +901,7 @@ fn diff_stats(additions: usize, deletions: usize, show_zero: bool, cx: &App) -> 
     let colors = &cx.theme().colors;
     div()
         .flex()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .text_size(typography::text_caption())
         .when(show_zero || additions > 0, |this| this.child(div().text_color(colors.git_added).child(format!("+{additions}"))))
         .when(show_zero || deletions > 0, |this| this.child(div().text_color(colors.git_deleted).child(format!("−{deletions}"))))
@@ -1145,7 +1145,7 @@ impl Render for SessionDockView {
             let change_reading = (!changes.files.is_empty()).then(|| {
                 div()
                     .id("side-changes-total")
-                    .px(px(4.))
+                    .px(metrics::space_sm())
                     .mr(px(-4.))
                     .rounded(ui::metrics::radius_md())
                     .hover(|style| style.bg(colors.accent))
@@ -1184,7 +1184,7 @@ impl Render for SessionDockView {
                         .px(metrics::chrome_padding_inline())
                         .gap(metrics::chrome_gap())
                         .min_w_0()
-                        .py(px(2.))
+                        .py(metrics::space_xs())
                         .text_size(typography::text_sm())
                         .text_color(if done { colors.subtle_foreground } else if running { colors.foreground } else { colors.muted_foreground })
                         .child(div().mt(metrics::space_xs()).flex().flex_none().size(IconSize::XSmall.pixels()).items_center().justify_center().child(mark))
@@ -1279,7 +1279,7 @@ impl Render for SessionDockView {
             let manage = div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .child(reading(connectors.len().to_string(), cx))
                 .child(
                     Button::icon("manage-connectors", IconName::Settings)
@@ -1309,8 +1309,8 @@ impl Render for SessionDockView {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .scrollbar(window, cx)
-            .py(px(4.))
+            .scrollbar_on(ui::Plane::Page, window, cx)
+            .py(metrics::space_sm())
             .font_family(typography::ui_font())
             .text_size(typography::text_sm())
             .text_color(colors.foreground)

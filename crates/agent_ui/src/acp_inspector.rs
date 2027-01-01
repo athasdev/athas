@@ -3,6 +3,7 @@
 //!
 //! Ported from Athas's `features/ai/acp-inspector`.
 
+use ui::CardFill as _;
 use std::{collections::HashSet, time::Duration};
 
 use ui::WithScrollbar as _;
@@ -183,9 +184,9 @@ impl AcpInspectorView {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .h(px(28.))
-            .px(px(12.))
+            .px(ui::metrics::space_lg())
             .border_b_1()
             .border_color(colors.border)
             .text_size(typography::text_caption())
@@ -227,9 +228,9 @@ impl AcpInspectorView {
                     .id(SharedString::from(format!("acp-row-{}", message.key)))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .h(ui::metrics::list_row())
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .text_size(typography::text_sm())
                     .when(open, |row| row.bg(colors.selected))
                     .hover(|row| row.bg(colors.accent))
@@ -240,7 +241,7 @@ impl AcpInspectorView {
                         cell(64.)
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(ui::metrics::space_sm())
                             .text_color(colors.muted_foreground)
                             .child(Icon::new(direction_icon).size(IconSize::XSmall).color(colors.subtle_foreground))
                             .child(message.direction.label()),
@@ -266,15 +267,15 @@ impl AcpInspectorView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .pl(px(34.))
-            .pr(px(12.))
+            .pr(ui::metrics::space_lg())
             .pb(px(10.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(ui::metrics::space_sm())
                     .child(
                         Button::new(SharedString::from(format!("acp-copy-{}", message.key)), "Copy")
                             .variant(ButtonVariant::Ghost)
@@ -323,7 +324,7 @@ impl AcpInspectorView {
             .min_h_0()
             .overflow_y_scroll()
             .scrollbar(window, cx)
-            .child(div().flex().flex_col().gap(px(24.)).px(px(16.)).py(px(16.)).max_w(px(860.)).children(sections))
+            .child(div().flex().flex_col().gap(ui::metrics::space_2xl()).px(ui::metrics::space_xl()).py(ui::metrics::space_xl()).max_w(px(860.)).children(sections))
             .into_any_element()
     }
 }
@@ -333,7 +334,7 @@ fn json_block(text: String, cx: &App) -> impl IntoElement {
     div()
         .w_full()
         .px(px(10.))
-        .py(px(8.))
+        .py(ui::metrics::space_md())
         .rounded(ui::metrics::radius_md())
         .bg(colors.surface)
         .border_1()
@@ -382,7 +383,7 @@ impl Render for AcpInspectorView {
         let filter = self.filter(cx);
         let copy_all = traffic::format_messages(&traffic::filter(&self.messages, &filter));
         let header = pane_header(cx)
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .child(Icon::new(IconName::ArrowsLeftRight).size(IconSize::Small).color(colors.muted_foreground))
             .child(div().font_weight(typography::MEDIUM).child("ACP Inspector"))
             .children(process.as_ref().map(|process| Badge::new(if process.running { "Running" } else { "Stopped" }).tone(if process.running { Tone::Success } else { Tone::Neutral })))
@@ -448,7 +449,7 @@ impl Render for AcpInspectorView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)
@@ -487,9 +488,9 @@ impl Render for AcpInspectorView {
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(6.))
+            .gap(ui::metrics::space_md())
+            .px(ui::metrics::space_lg())
+            .py(ui::metrics::space())
             .border_b_1()
             .border_color(colors.border)
             .child(tabs_strip)

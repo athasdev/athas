@@ -3,8 +3,7 @@
 
 mod activity_bar;
 mod agent_hooks;
-mod archived_sessions;
-pub(crate) mod secondary;
+mod pages;
 pub mod agent_usage;
 mod centre;
 mod centre_views;
@@ -29,6 +28,7 @@ mod dock;
 // The session browser's controls wait for the browser tab to take the session's servers.
 #[allow(dead_code)]
 mod session_browser;
+mod session_history;
 mod session_folders;
 mod shortcuts_dialog;
 mod folder_picker;
@@ -38,7 +38,6 @@ mod project_picker;
 mod remote_projects;
 mod sidebar;
 mod title;
-mod web_chrome;
 mod window_menu;
 mod windows;
 
@@ -55,7 +54,6 @@ pub use project_picker::ProjectPickerStep;
 pub fn workbench_traffic_lights() -> gpui::Point<gpui::Pixels> {
     ui::metrics::workbench_traffic_lights()
 }
-pub use web_chrome::{BranchList, OpenGithubRepository, RepositoryEntry, RepositoryGate, WebChrome, set_web_chrome};
 pub use windows::{
     MergeAllWindows, MoveTabToNewWindow, NewWindow, NewWindowRequest, NewWindowTab, ShowAllWindowTabs,
     ShowNextWindowTab, ShowPreviousWindowTab, TABBING_IDENTIFIER, WindowLabel, WindowSetup, WindowTab,
@@ -120,7 +118,6 @@ actions!(
         SplitRight,
         SplitDown,
         ShowExtensions,
-        SelectIconTheme,
         ShowDebugger,
         DebugStart,
         DebugStop,
@@ -211,7 +208,6 @@ const COMMANDS: fn(&mut App) = |cx| {
     keymap::register(cx, "file.saveAll", SaveAll);
     keymap::register(cx, "view.showIntegrations", ShowExtensions);
     keymap::register(cx, "ai.openCustomize", ShowExtensions);
-    keymap::register(cx, "preferences.iconTheme", SelectIconTheme);
     keymap::register(cx, "workbench.splitEditorRight", SplitRight);
     keymap::register(cx, "workbench.splitEditorDown", SplitDown);
     keymap::register(cx, "workbench.nextTab", NextTab);
@@ -333,6 +329,7 @@ pub fn reload_keymap(cx: &mut App) {
 /// Applies the theme the settings ask for: the light or dark one of the system's appearance
 /// while syncing with the system, otherwise the chosen theme.
 pub fn apply_theme(appearance: Appearance, cx: &mut App) {
+    sync_glass(cx);
     let settings = settings::get(cx);
     let id = if settings.sync_system_theme {
         match appearance {
@@ -347,6 +344,37 @@ pub fn apply_theme(appearance: Appearance, cx: &mut App) {
     let target = theme::registry(cx).get(&id).map_or(appearance, |theme| theme.appearance);
     // Includes the themes installed extensions contribute.
     extensions::init_theme(cx, Some(&id), target, accent);
+}
+
+/// Glass as the settings and the system ask for it: the Interface Style setting, unless the
+/// system asks to reduce transparency, on macOS. True when it changed.
+///
+/// Windows has the material too, but its acrylic is what brought older integrated graphics
+/// down every launch after the first (#854), so it stays opaque there.
+pub fn sync_glass(cx: &mut App) -> bool {
+    let requested = cx.try_global::<settings::SettingsStore>().is_some_and(|_| settings::get(cx).window_transparency);
+    let on = requested && cfg!(target_os = "macos") && !theme::accessibility(cx).reduce_transparency;
+    theme::set_glass(cx, on)
+}
+
+/// The window's material: the desktop blurred through it with glass on, else opaque.
+pub fn background_appearance(cx: &App) -> gpui::WindowBackgroundAppearance {
+    if theme::glass(cx) { gpui::WindowBackgroundAppearance::Blurred } else { gpui::WindowBackgroundAppearance::Opaque }
+}
+
+/// Gives every open window the material glass asks for, after glass turned on or off.
+fn sync_window_materials(cx: &mut App) {
+    cx.defer(|cx| {
+        let appearance = background_appearance(cx);
+        for handle in cx.windows() {
+            if let Some(workbench) = handle.downcast::<Workbench>() {
+                workbench.update(cx, |_, window, _| window.set_background_appearance(appearance)).ok();
+            } else if let Some(detached) = handle.downcast::<crate::detached::DetachedWindow>() {
+                detached.update(cx, |this, window, cx| window.set_background_appearance(this.background(cx))).ok();
+            }
+        }
+        cx.refresh_windows();
+    });
 }
 
 pub fn apply_ui_settings(cx: &mut App) {
@@ -420,15 +448,10 @@ fn export_file_name(title: &str) -> String {
     let stem = stem.trim().trim_matches('-').trim();
     if stem.is_empty() { "conversation.md".to_string() } else { format!("{stem}.md") }
 }
-/// How wide the secondary column opens beside the sidebar.
-const SECONDARY_WIDTH: f32 = 320.;
-const SECONDARY_MIN_WIDTH: f32 = 260.;
-const SECONDARY_MAX_WIDTH: f32 = 560.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     Sidebar { start_x: Pixels, start_width: f32 },
-    Secondary { start_x: Pixels, start_width: f32 },
     BottomPane { start_y: Pixels, start_height: f32 },
     Split { split: u64, horizontal: bool, start: Pixels, start_ratio: f32 },
 }
@@ -453,6 +476,13 @@ pub struct Workbench {
     sidebar_overlay_open: bool,
     /// Where the floating title controls end, so a header under them makes room.
     title_leading_end: Rc<Cell<Pixels>>,
+    /// The centre card's left and right edges in the last frame, where the title bar's tab
+    /// strip starts and ends.
+    centre_edges: Rc<Cell<(Pixels, Pixels)>>,
+    /// Set while this frame draws the single editor group's tabs in the title bar.
+    tabs_in_title: Cell<bool>,
+    /// The tabs and actions `render_group` built for the title bar this frame.
+    title_strip: std::cell::RefCell<Option<(gpui::AnyElement, gpui::AnyElement)>>,
     /// Where the title row's update control ends, so its menu hangs from that edge.
     title_trailing_end: Rc<Cell<Pixels>>,
     centre_maximized: bool,
@@ -468,7 +498,6 @@ pub struct Workbench {
     settings_motion: ui::Transition,
     settings_previous_focus: Option<FocusHandle>,
     /// Archived Sessions: what is ticked there.
-    pub(crate) archived_selected: std::collections::HashSet<SessionId>,
     /// The Git panel, its events and the observer that publishes its repository
     /// (`workbench_api::git_repository`).
     git_panel: Option<(Entity<GitPanel>, [Subscription; 2])>,
@@ -533,11 +562,10 @@ pub struct Workbench {
     /// Where and when a press outside closed the account menu: the press on its trigger closes it
     /// first, and the click after it must not open it again.
     account_menu_pressed: Option<(Point<Pixels>, web_time::Instant)>,
-    /// The one secondary column beside the sidebar: one of the lists the sidebar's footer opens.
-    /// One slot, so opening one puts the last away.
-    pub(crate) secondary: Option<crate::secondary::Secondary>,
-    /// Where the secondary column's list has scrolled, so its clipped edge can fade.
-    pub(crate) secondary_scroll: gpui::ScrollHandle,
+    /// The tab the GitHub page shows, which the sidebar's rows pick when they open it.
+    pub(crate) github_page_section: github_panel::Section,
+    /// The tab the Source Control page shows.
+    pub(crate) git_page_section: git_panel::GitSection,
     /// What the next team session tab opens to do: a review or a hand-off.
     pending_team_send: Option<collaboration::SendTo>,
     /// Terminals on their way into an editor tab, by the tab's id: one dragged out of the bottom
@@ -654,11 +682,17 @@ impl Workbench {
         // Another window of the tab group may have changed while this one was behind it.
         windows::set_front_window(window.window_handle().window_id(), cx);
         windows::set_toast_window(window.window_handle().window_id(), cx);
+        window.set_background_appearance(background_appearance(cx));
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 if theme::refresh_accessibility(cx) {
                     let appearance = if this.follow_system_appearance { appearance_of(window.appearance()) } else { cx.theme().appearance };
+                    let glass_before = theme::glass(cx);
                     apply_theme(appearance, cx);
+                    // Reduce transparency turned on or off in System Settings.
+                    if theme::glass(cx) != glass_before {
+                        sync_window_materials(cx);
+                    }
                     cx.refresh_windows();
                 }
                 windows::set_front_window(window.window_handle().window_id(), cx);
@@ -731,7 +765,11 @@ impl Workbench {
                 cx.theme().appearance
             };
             let before = cx.theme().id.clone();
+            let glass_before = theme::glass(cx);
             apply_theme(appearance, cx);
+            if theme::glass(cx) != glass_before {
+                sync_window_materials(cx);
+            }
             apply_ui_settings(cx);
             if !this.tool_available(this.state.layout.sidebar_view, cx) {
                 this.state.layout.sidebar_view = SidebarView::Files;
@@ -769,6 +807,9 @@ impl Workbench {
             should_move_window: false,
             sidebar_overlay_open: false,
             title_leading_end: Rc::new(Cell::new(px(0.))),
+            centre_edges: Rc::new(Cell::new((px(0.), px(0.)))),
+            tabs_in_title: Cell::new(false),
+            title_strip: Default::default(),
             title_trailing_end: Rc::new(Cell::new(px(0.))),
             centre_maximized: false,
             sidebar_motion: ui::Transition::new(sidebar_visible),
@@ -779,7 +820,6 @@ impl Workbench {
             settings_open: false,
             settings_motion: ui::Transition::new(false),
             settings_previous_focus: None,
-            archived_selected: Default::default(),
             git_panel: None,
             terminal: None,
             parked_terminals: HashMap::new(),
@@ -813,8 +853,8 @@ impl Workbench {
             account_menu: None,
             sign_in_dismissed: false,
             account_menu_pressed: None,
-            secondary: None,
-            secondary_scroll: gpui::ScrollHandle::new(),
+            github_page_section: github_panel::Section::PullRequests,
+            git_page_section: git_panel::GitSection::History,
             pending_team_send: None,
             pending_terminals: HashMap::new(),
             next_terminal_tab: 0,
@@ -1072,11 +1112,7 @@ impl Workbench {
                     let path = path.to_string_lossy().into_owned();
                     this.update_state(cx, |state| state.open_file(&path));
                 }
-                FileTreeEvent::Moved { from, to } => {
-                    this.relocate_bookmarks(from, to, cx);
-                    let (from, to) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
-                    this.update_state(cx, |state| state.relocate_paths(&from, &to));
-                }
+                FileTreeEvent::Moved { from, to } => this.files_moved(from, to, cx),
                 FileTreeEvent::Deleted(paths) => {
                     this.mark_bookmarks_missing(paths, cx);
                     this.update_state(cx, |state| {
@@ -1128,7 +1164,8 @@ impl Workbench {
         if stale_github || root.is_none() {
             self.github_panel = None;
         }
-        if self.github_panel.is_none() && view == SidebarView::GitHub && let Some(root) = root.clone() {
+        let github_wanted = view == SidebarView::GitHub || self.page_is_open(crate::pages::GITHUB_KIND);
+        if self.github_panel.is_none() && github_wanted && let Some(root) = root.clone() {
             let github = cx.new(|cx| github_panel::GitHubPanel::new(root, window, cx));
             let subscription = cx.subscribe(&github, |this, _, event: &github_panel::GitHubEvent, cx| match event {
                 github_panel::GitHubEvent::OpenResource { kind, id, title } => {
@@ -1139,11 +1176,7 @@ impl Workbench {
                     this.update_state(cx, |state| state.open_file(&path));
                 }
                 github_panel::GitHubEvent::OpenInNewWindow { kind, id, title } => this.open_resource_in_detached_window(kind, id, title, cx),
-                // The footer rows drive the column the sessions and Source Control footers drive.
-                github_panel::GitHubEvent::OpenSection(section) => {
-                    this.secondary = section.map(crate::secondary::Secondary::GitHub);
-                    cx.notify();
-                }
+                github_panel::GitHubEvent::OpenPage(section) => this.open_github_page(*section, cx),
             });
             self.github_panel = Some((github, subscription));
         }
@@ -1171,7 +1204,8 @@ impl Workbench {
             workbench_api::set_git_repository(cx, None);
         }
         let auto_fetch = settings::get(cx).git_auto_fetch_interval > 0.;
-        if self.git_panel.is_none() && (view == SidebarView::Git || (auto_fetch && root.is_some())) {
+        let git_wanted = view == SidebarView::Git || (root.is_some() && (auto_fetch || self.page_is_open(crate::pages::SOURCE_CONTROL_KIND)));
+        if self.git_panel.is_none() && git_wanted {
             let git = cx.new(|cx| match root.as_deref().and_then(remote_projects::git_discovery) {
                 Some(discover) => GitPanel::with_discovery(git_root, discover, window, cx),
                 None => GitPanel::new(git_root, window, cx),
@@ -1181,11 +1215,7 @@ impl Workbench {
                     let path = path.to_string_lossy().into_owned();
                     this.update_state(cx, |state| state.open_file(&path));
                 }
-                // The footer rows drive the column the sessions footer drives.
-                GitPanelEvent::OpenSection(section) => {
-                    this.secondary = section.map(crate::secondary::Secondary::Git);
-                    cx.notify();
-                }
+                GitPanelEvent::OpenPage(section) => this.open_source_control_page(*section, cx),
                 GitPanelEvent::ShowDialog(dialog) => this.open_modal(dialog.clone(), window, cx),
             });
             // The selected repository, for views that follow it (`context-references.ts`).
@@ -1383,12 +1413,7 @@ impl Workbench {
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         if Self::is_narrow(window) {
-            if self.secondary.is_some() {
-                self.close_secondary(window, cx);
-                self.sidebar_overlay_open = true;
-            } else {
-                self.sidebar_overlay_open = !self.sidebar_overlay_open;
-            }
+            self.sidebar_overlay_open = !self.sidebar_overlay_open;
             cx.notify();
         } else {
             self.update_state(cx, |state| state.layout.sidebar_visible = !state.layout.sidebar_visible);
@@ -1402,9 +1427,6 @@ impl Workbench {
             return;
         }
         let narrow = Self::is_narrow(window);
-        if narrow && self.secondary.is_some() {
-            self.close_secondary(window, cx);
-        }
         let shown = if narrow { self.sidebar_overlay_open } else { self.state.layout.sidebar_visible };
         if shown && self.state.layout.sidebar_view == view {
             if narrow {
@@ -1431,9 +1453,9 @@ impl Workbench {
     fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_settings(window, cx);
         self.update_state(cx, |state| {
-            let shown = state.layout.bottom_pane_visible && state.layout.bottom_tab == workspace::BottomTab::Terminal;
-            state.layout.bottom_pane_visible = !shown;
-            state.layout.bottom_tab = workspace::BottomTab::Terminal;
+            let (visible, tab) = crate::activity_bar::terminal_toggle(state.layout.bottom_pane_visible, state.layout.bottom_tab);
+            state.layout.bottom_pane_visible = visible;
+            state.layout.bottom_tab = tab;
         });
         if self.state.layout.bottom_pane_visible {
             // A pane that opens takes the keyboard; the panel passes it to the terminal in front.
@@ -1858,10 +1880,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether an overlay over the workbench holds the keyboard: a modal, a menu, the account
-    /// menu or the secondary column. Views built underneath must not take it from them.
+    /// Whether an overlay over the workbench holds the keyboard: a modal, a menu or the account
+    /// menu. Views built underneath must not take it from them.
     pub(crate) fn overlay_has_focus(&self) -> bool {
-        self.settings_open || self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some() || self.secondary.is_some()
+        self.settings_open || self.modal.is_some() || self.open_menu.is_some() || self.account_menu.is_some()
     }
 
     /// Remembers where the keyboard is before an overlay takes it, unless an overlay already has
@@ -1917,97 +1939,14 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn close_secondary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.secondary = None;
-        self.clear_git_section(cx);
-        let _ = window;
-        cx.notify();
-    }
-
-    /// The Git panel draws its own footer, so it keeps its own note of which list is open to
-    /// light the row. This puts it out when the column shows something else or closes.
-    pub(crate) fn clear_git_section(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.secondary, Some(crate::secondary::Secondary::Git(_)))
-            && let Some((git, _)) = self.git_panel.as_ref()
-        {
-            git.clone().update(cx, |panel, cx| panel.open_section(None, cx));
-        }
-        if !matches!(self.secondary, Some(crate::secondary::Secondary::GitHub(_)))
-            && let Some((github, _)) = self.github_panel.as_ref()
-        {
-            github.clone().update(cx, |panel, cx| panel.open_section(None, cx));
-        }
-    }
-
-    /// The secondary column beside the sidebar, with a resize edge as the sidebar has.
-    fn render_secondary_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let panel = self.render_secondary_panel(cx)?;
-        let resizing = matches!(self.drag, Some(Drag::Secondary { .. }));
-        let line = if resizing { cx.theme().colors.primary } else { cx.theme().colors.border_strong };
-        // Like the sidebar, the column sits on the window plane beside the rail: the centre's
-        // border divides them, so the resize edge draws no line of its own.
-        let hairline = gpui::transparent_black();
-        Some(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .h_full()
-                .w(px(self.state.layout.secondary_width.clamp(SECONDARY_MIN_WIDTH, SECONDARY_MAX_WIDTH)))
-                .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(panel))
-                .child(resize_edge(
-                    true,
-                    hairline,
-                    div()
-                        .id("secondary-resize")
-                        .flex()
-                        .justify_center()
-                        .cursor_col_resize()
-                        .group("secondary-resize")
-                        .child(
-                            div()
-                                .w(px(1.))
-                                .h_full()
-                                .when(resizing, |this| this.bg(line))
-                                .group_hover("secondary-resize", move |style| style.bg(line)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.drag = Some(Drag::Secondary { start_x: event.position.x, start_width: this.state.layout.secondary_width });
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        )
-                        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                            if event.click_count() == 2 {
-                                this.update_state(cx, |state| state.layout.secondary_width = SECONDARY_WIDTH);
-                            }
-                        })),
-                )),
-        )
-    }
-
-    /// In a narrow window the secondary column floats over the centre, as the sidebar does. It
-    /// keeps its own width: the two are different tools, not two halves of one.
-    fn render_secondary_overlay(&self, narrow: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if !narrow {
-            return None;
-        }
-        let panel = self.render_secondary_panel(cx)?;
-        let dismiss = cx.listener(|this: &mut Self, _, window, cx| this.close_secondary(window, cx));
-        Some(crate::sidebar::narrow_overlay("secondary-backdrop", px(SECONDARY_WIDTH), dismiss, panel, cx))
-    }
-
     /// "Editor: 110%" at the top right for a moment after a zoom level changes.
     fn render_zoom_badge(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let levels = (ui::scale::zoom(), settings::get(cx).terminal_font_size as f32);
         if levels != self.zoom_seen {
-            let (label, level) = if levels.0 != self.zoom_seen.0 {
-                ("Zoom", levels.0)
+            let label = if levels.0 != self.zoom_seen.0 {
+                format!("Zoom: {}%", (levels.0 * 100.).round())
             } else {
-                // The terminal's keys change its font size, not a zoom level: show the size.
-                ("Terminal", levels.1 / 100.)
+                format!("Terminal: {} px", levels.1)
             };
             self.zoom_seen = levels;
             let hide = cx.spawn(async move |this, cx| {
@@ -2018,7 +1957,7 @@ impl Workbench {
                 })
                 .ok();
             });
-            self.zoom_badge = Some((format!("{label}: {}%", (level * 100.).round()).into(), hide));
+            self.zoom_badge = Some((label.into(), hide));
         }
         let (text, _) = self.zoom_badge.as_ref()?;
         let theme = cx.theme();
@@ -2028,8 +1967,8 @@ impl Workbench {
                     .absolute()
                     .top(px(16.))
                     .right(px(16.))
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px(metrics::space_md())
+                    .py(metrics::space_sm())
                     .rounded(metrics::radius_md())
                     .bg(theme.colors.overlay)
                     .shadow(theme.shadows.popover.clone())
@@ -2414,10 +2353,6 @@ impl Workbench {
 
     /// The account menu, floating from the avatar at the foot of the activity bar.
     fn toggle_account_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(chrome) = web_chrome::web_chrome(cx) {
-            self.toggle_web_account_menu(&chrome, window, cx);
-            return;
-        }
         if self.account_menu.take().is_some() {
             cx.notify();
             return;
@@ -2532,11 +2467,31 @@ impl Workbench {
         });
     }
 
+    /// Files are saved at once. Untitled documents then ask for a path one after another, oldest
+    /// first, until one is cancelled.
     fn save_all(&mut self, _: &SaveAll, _: &mut Window, cx: &mut Context<Self>) {
         let editors: Vec<_> = self.centre_views.values().filter_map(|view| view.editor.clone()).collect();
+        let mut untitled = std::collections::BTreeMap::new();
         for editor in editors {
-            editor.update(cx, |editor, cx| editor.save_if_dirty(cx));
+            let read = editor.read(cx);
+            if !read.is_untitled() {
+                editor.update(cx, |editor, cx| editor.save_if_dirty(cx));
+            } else if read.is_dirty() {
+                // By path: a document open in two splits asks once.
+                untitled.insert(read.path().to_path_buf(), editor);
+            }
         }
+        if untitled.is_empty() {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            for editor in untitled.into_values() {
+                if !editor.update(cx, |editor, cx| editor.ask_where_to_save(cx)).await {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn has_modal(&self) -> bool {
@@ -2668,26 +2623,37 @@ impl Workbench {
             entries.push(tool("Memory", ui::IconName::Brain, agent_ui::memory::RESOURCE_KIND, "Memory"));
             entries.push(tool("Skills", ui::IconName::BookOpen, agent_ui::skills::RESOURCE_KIND, "Skills"));
         }
-        // History is quick open's Agents section: every chat is already listed there, under the
-        // search that finds them, so there is no second list of chats to keep in step with it.
-        {
-            entries.push(
-                MenuItem::new("History")
-                    .icon(ui::IconName::History)
-                    .on_select({
-                        let weak = weak.clone();
-                        move |window, cx| {
-                            weak.update(cx, |this, cx| this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)).ok();
-                        }
-                    })
-                    .into(),
-            );
-        }
+        // History opens a tab of its own: every session, with the archived ones on a second
+        // shelf of the same page, so the menu needs no separate Archived row.
         entries.push(
-            MenuItem::new("Archived")
-                .icon(ui::IconName::Archive)
-                .on_select(move |window, cx| {
-                    weak.update(cx, |this, cx| this.toggle_secondary(crate::secondary::Secondary::Archived, window, cx)).ok();
+            MenuItem::new("History")
+                .icon(ui::IconName::History)
+                .on_select({
+                    let weak = weak.clone();
+                    move |_, cx| {
+                        weak.update(cx, |this, cx| this.open_session_history(false, cx)).ok();
+                    }
+                })
+                .into(),
+        );
+        // Your machines and your accounts, each a page in the centre.
+        #[cfg(not(target_family = "wasm"))]
+        entries.push(
+            MenuItem::new("Devices")
+                .icon(ui::IconName::Laptop)
+                .on_select({
+                    let weak = weak.clone();
+                    move |_, cx| {
+                        weak.update(cx, |this, cx| this.open_page(crate::pages::DEVICES_KIND, "Devices", cx)).ok();
+                    }
+                })
+                .into(),
+        );
+        entries.push(
+            MenuItem::new("Accounts")
+                .icon(ui::IconName::UserCircle)
+                .on_select(move |_, cx| {
+                    weak.update(cx, |this, cx| this.open_accounts_page(cx)).ok();
                 })
                 .into(),
         );
@@ -2906,17 +2872,7 @@ impl Workbench {
             format!("Delete \u{201c}{title}\u{201d}? This cannot be undone."),
             ui::ConfirmOptions { confirm_label: "Delete".into(), destructive: true, ..Default::default() },
             move |_, cx| {
-                let id = id.clone();
-                weak.update(cx, |this, cx| {
-                    let key = crate::centre_views::tab_key(&TabItem::Session { id: id.clone() });
-                    if let Some(session) = this.centre_views.get(&key).and_then(|view| view.session.clone()) {
-                        session.update(cx, |session, cx| session.close_agent_session(cx));
-                    }
-                    agent_ui::review::Store::global().forget(&id.0);
-                    this.update_state(cx, |state| state.delete_session(&id));
-                    agent_ui::persistence::delete_saved_session(&id.0, cx);
-                })
-                .ok();
+                weak.update(cx, |this, cx| this.delete_sessions(std::slice::from_ref(&id), cx)).ok();
             },
             cx,
         );
@@ -2957,18 +2913,14 @@ impl Workbench {
             return;
         }
         let viewport = window.viewport_size();
+        // On the right a column grows as its edge moves left.
+        let direction = if settings::sidebar_on_right(cx) { -1. } else { 1. };
         match drag {
             Drag::Sidebar { start_x, start_width } => {
                 let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control()).max(200.);
-                let width = (start_width + f32::from(event.position.x - start_x))
+                let width = (start_width + direction * f32::from(event.position.x - start_x))
                     .clamp(f32::from(metrics::sidebar_min_width()), max);
                 self.state.layout.sidebar_width = width;
-            }
-            Drag::Secondary { start_x, start_width } => {
-                let sidebar = if self.state.layout.sidebar_visible { self.state.layout.sidebar_width } else { 0. };
-                let max = f32::from(viewport.width - metrics::min_centre_width() - metrics::rail_control() - px(sidebar)).max(SECONDARY_MIN_WIDTH);
-                let width = (start_width + f32::from(event.position.x - start_x)).clamp(SECONDARY_MIN_WIDTH, max.min(SECONDARY_MAX_WIDTH));
-                self.state.layout.secondary_width = width;
             }
             Drag::Split { split, horizontal, start, start_ratio } => {
                 let size = self.split_sizes.borrow().get(&split).copied().unwrap_or(px(0.));
@@ -3001,6 +2953,9 @@ impl Workbench {
         self.sidebar_motion.frame(sidebar_open, window);
         self.bottom_motion.frame(self.state.layout.bottom_pane_visible && !self.centre_maximized, window);
         let sidebar_column = sidebar_open || self.sidebar_motion.visible();
+        // The sidebar's side: on the right the rail, the sidebar and the secondary column are
+        // mirrored, each row reversed rather than built a second time.
+        let right = settings::sidebar_on_right(cx);
         let window_tabs = self.window_tabs(window, cx);
         // With window tabs, the traffic lights sit in the tab row above the workbench.
         let traffic_lights = self.platform.has_traffic_lights() && !window.is_fullscreen() && window_tabs.is_empty();
@@ -3008,23 +2963,91 @@ impl Workbench {
         // The window chrome frames the workbench: a title strip the whole way across, then the
         // activity bar beside the shell. The window controls live in the strip, so no pane has to
         // keep a row clear for them.
+        // The chrome panels (the sidebar) sit on the window plane beside
+        // the rail, with no surface of their own: the rail, the sidebar and the title strip read
+        // as one page. Only the centre is a panel, and its border is what divides the two.
+        //
+        // With one editor group, its tabs stand in the title bar over the centre card, as a
+        // browser's stand over the page: the card loses its top edge and the strip draws the line
+        // the tab in front opens into. The card is built first so the strip can be had from it.
+        let bottom_full_screen = self.bottom_full_screen && self.state.layout.bottom_pane_visible;
+        let tabs_in_title = !bottom_full_screen && self.state.centre_panes().is_some_and(|panes| panes.groups.len() == 1);
+        self.tabs_in_title.set(tabs_in_title);
+        *self.title_strip.borrow_mut() = None;
+        let border = gpui::px(settings::get(cx).shell_border_width as f32);
+        let edges = self.centre_edges.clone();
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                // The card's outer edges: the measure lies inside its border.
+                let measured = (bounds.left() - border, bounds.right() + border);
+                if edges.get() != measured {
+                    edges.set(measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let centre = self.render_centre(window, cx).into_any_element();
+        let centre_card = ui::shell(cx, border).relative().child(centre).child(measure);
+        self.tabs_in_title.set(false);
+        let title_strip = self.title_strip.borrow_mut().take();
+
+        let leading = self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx);
+        // The controls stand in the band a title-bar tab fills -- from its top down to the card's
+        // line, which the tab's foot covers -- so they centre with the tabs and the window buttons.
+        let band = |row: gpui::Div| row.h(metrics::chrome_tab()).flex().items_center().gap(metrics::chrome_gap());
         let title_row = div()
             .id("title-row")
+            .relative()
             .h(metrics::pane_header())
             .w_full()
             .flex_none()
             .flex()
-            .items_center()
+            .items_start()
+            .pt(metrics::title_row_top() + border)
             .pr(metrics::workbench_gap())
-            .child(self.render_title_leading(sidebar_column, traffic_lights, window_tabs.is_empty() && self.platform != Platform::Web, window, cx))
-            .child(div().flex_1().min_w_0())
-            .children(self.render_title_trailing(cx))
-            .children(self.render_title_sign_in(cx))
-            .children(self.render_window_controls(window, cx));
+            .child(leading);
+        // The strip is laid over the title row and the card's top edge, after both, so the tab in
+        // front paints over the card's line and opens into it. It starts past the card's rounded
+        // corner, so the curve at the first tab's foot never meets the corner's.
+        let (title_row, title_strip) = match title_strip {
+            Some((tabs, actions)) => {
+                let (left, _) = self.centre_edges.get();
+                let start = (left + metrics::island_radius()).max(self.title_leading_end.get());
+                let height = metrics::pane_header();
+                let strip = div()
+                    .absolute()
+                    .top_0()
+                    .left(start)
+                    .right_0()
+                    .h(height + border)
+                    .pr(metrics::workbench_gap())
+                    .flex()
+                    .items_start()
+                    .gap(metrics::chrome_gap())
+                    .child(div().flex().flex_1().min_w_0().h_full().child(tabs))
+                    .child(
+                        band(div().mt(metrics::title_row_top() + border))
+                            .child(actions)
+                            .children(self.render_title_trailing(cx))
+                            .children(self.render_title_sign_in(cx))
+                            .children(self.render_window_controls(window, cx)),
+                    );
+                (title_row, Some(strip))
+            }
+            None => (
+                title_row.child(div().flex_1().min_w_0()).child(
+                    band(div())
+                        .children(self.render_title_trailing(cx))
+                        .children(self.render_title_sign_in(cx))
+                        .children(self.render_window_controls(window, cx)),
+                ),
+                None,
+            ),
+        };
         let title_row = self.drag_region(title_row, cx);
-        // The sidebar is a panel of its own beside the centre, keeping the chrome's fill; the
-        // secondary column still sits on the window plane.
-        let centre_card = ui::shell(cx, gpui::px(settings::get(cx).shell_border_width as f32)).child(self.render_centre(window, cx));
         let shell = div()
             .relative()
             .flex()
@@ -3032,10 +3055,10 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .when(right, |this| this.flex_row_reverse())
             .when(sidebar_column, |this| this.child(self.render_sidebar_column(window, cx)))
-            .when(!narrow && !pane_fullscreen, |this| this.children(self.render_secondary_column(cx)))
             .child(centre_card)
-            .when(!pane_fullscreen && !sidebar_column && narrow && self.sidebar_overlay_open && self.secondary.is_none(), |shell| {
+            .when(!pane_fullscreen && (sidebar_column || (narrow && self.sidebar_overlay_open)), |shell| {
                 let line = cx.theme().colors.divider;
                 let clear = gpui::Hsla { a: 0., ..line };
                 let fade = |angle| div().w_full().h(gpui::relative(0.16)).bg(gpui::linear_gradient(
@@ -3044,7 +3067,8 @@ impl Workbench {
                 shell.child(
                     div()
                         .absolute()
-                        .left(metrics::workbench_gap() * -0.5)
+                        .when(right, |this| this.right(metrics::workbench_gap() * -0.5))
+                        .when(!right, |this| this.left(metrics::workbench_gap() * -0.5))
                         .top_0()
                         .bottom_0()
                         .w(gpui::px(1.))
@@ -3056,8 +3080,7 @@ impl Workbench {
                         .child(fade(0.)),
                 )
             })
-            .children(self.render_sidebar_overlay(narrow, window, cx))
-            .children(self.render_secondary_overlay(narrow, cx));
+            .children(self.render_sidebar_overlay(narrow, window, cx));
         let body = div()
             .relative()
             .flex()
@@ -3069,6 +3092,7 @@ impl Workbench {
             .px(metrics::workbench_gap())
             .pb(metrics::workbench_gap())
             .gap(metrics::workbench_gap())
+            .when(right, |this| this.flex_row_reverse())
             .when(!pane_fullscreen, |this| this.child(self.render_activity_bar(window, cx)))
             .child(shell);
 
@@ -3080,22 +3104,20 @@ impl Workbench {
             .flex_1()
             .min_h_0()
             .children(window_tab_row)
-            .child(title_row)
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(title_row)
+                    .child(body)
+                    .children(title_strip),
+            )
     }
 
     fn render_settings_drawer(&self, amount: f32, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let inset = if self.platform.has_traffic_lights() && !window.is_fullscreen() {
-            metrics::traffic_lights_inset()
-        } else {
-            metrics::space_lg()
-        };
-        let back = ui::Button::new("settings-back", "Back to workspace")
-            .leading_icon(ui::IconName::ArrowLeft)
-            .variant(ui::ButtonVariant::Chrome)
-            .size(ui::ButtonSize::Medium)
-            .tooltip("Close Settings")
-            .on_click(cx.listener(|this, _, window, cx| this.dismiss_settings(window, cx)));
         let title = div()
             .id("settings-title")
             .absolute()
@@ -3104,9 +3126,9 @@ impl Workbench {
             .h(metrics::pane_header())
             .flex()
             .items_center()
-            .pl(inset)
+            // Level with the window buttons, on the title row's centre line.
+            .pt(metrics::title_row_top())
             .pr(metrics::workbench_gap())
-            .child(over_drag_region(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())).child(back))
             .child(div().flex_1())
             .children(self.render_window_controls(window, cx));
         div()
@@ -3119,7 +3141,6 @@ impl Workbench {
             .size_full()
             .opacity(amount)
             .occlude()
-            .bg(cx.theme().colors.background)
             .children(self.settings_panel.as_ref().map(|(view, _)| view.clone()))
             .child(self.drag_region(title, cx))
     }
@@ -3148,7 +3169,7 @@ impl Render for Workbench {
             self.settings_motion = ui::Transition::new(self.settings_open);
         }
         let amount = self.settings_motion.frame(self.settings_open, window);
-        let workspace = (amount < 1.).then(|| self.render_workspace(window, cx));
+        let workspace = (amount < 1.).then(|| self.render_workspace(window, cx).opacity(1. - amount));
         let drawer = (self.settings_open || amount > 0.).then(|| self.render_settings_drawer(amount, window, cx));
 
         let root = div()
@@ -3237,9 +3258,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowOutline, _, cx| {
                 this.update_state(cx, |state| state.open_resource("outline", "", "Outline"))
             }))
-            .on_action(cx.listener(|this, _: &ShowSessionHistory, window, cx| {
-                this.quick_open_at(Some(palette::QuickOpenSection::Agents), window, cx)
-            }))
+            .on_action(cx.listener(|this, _: &ShowSessionHistory, _, cx| this.open_session_history(false, cx)))
             .on_action(cx.listener(|this, _: &ShowMemory, _, cx| {
                 let root = this.active_root();
                 this.update_state(cx, |state| state.open_resource(agent_ui::memory::RESOURCE_KIND, &root, "Memory"))
@@ -3274,7 +3293,6 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &collaboration::HandOffSession, _, cx| this.send_session_to_team(collaboration::SendTo::HandOff, cx)))
             .on_action(cx.listener(|this, _: &collaboration::RequestReview, _, cx| this.send_session_to_team(collaboration::SendTo::Review, cx)))
             .on_action(cx.listener(|this, _: &ToggleAccountMenu, window, cx| this.toggle_account_menu(window, cx)))
-            .on_action(cx.listener(Self::open_github_repository))
             .on_action(cx.listener(|this, _: &ShowDebugger, window, cx| this.show_debugger_pane(true, window, cx)))
             .on_action(cx.listener(|this, _: &DebugStart, window, cx| {
                 if let Some(debugger) = this.ensure_debugger(window, cx) {
@@ -3297,7 +3315,6 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowExtensions, _, cx| {
                 this.update_state(cx, |state| state.open_resource("extensions", "", "Integrations"))
             }))
-            .on_action(cx.listener(Self::select_icon_theme))
             .on_action(cx.listener(|this, _: &SplitRight, _, cx| {
                 this.update_state(cx, |state| {
                     state.split_pane(workspace::SplitAxis::Horizontal);
@@ -3346,18 +3363,21 @@ impl Render for Workbench {
                 }
             })
             .overflow_hidden()
-            .bg(theme.colors.surface)
+            .bg(theme.colors.window)
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(theme.colors.foreground)
             .when(dragging, |this| this.cursor_col_resize())
+            // First, so it lies under everything: the light along the glass.
+            .children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx))
             .children(workspace)
             .children(drawer)
             .children(self.account_menu.as_ref().map(|(menu, _)| {
+                let (position, anchor) = crate::activity_bar::account_menu_anchor(window, cx);
                 gpui::deferred(
                     gpui::anchored()
-                        .position(gpui::point(metrics::workbench_gap() + metrics::rail_control() + px(4.), window.viewport_size().height - px(12.)))
-                        .anchor(Anchor::BottomLeft)
+                        .position(position)
+                        .anchor(anchor)
                         .snap_to_window_with_margin(px(8.))
                         .child(menu.clone()),
                 )
@@ -3563,7 +3583,7 @@ pub(crate) fn toast_stack(window: &Window, workbench: bool, cx: &mut App) -> Opt
         )
     };
     let stack = if expanded {
-        div().flex().flex_col().gap(px(8.)).children(toasts.iter().map(|item| toast(item, cx)).collect::<Vec<_>>()).into_any_element()
+        div().flex().flex_col().gap(metrics::space_md()).children(toasts.iter().map(|item| toast(item, cx)).collect::<Vec<_>>()).into_any_element()
     } else {
         let newest = toasts.last()?;
         let behind = toasts.len().saturating_sub(1).min(2);
@@ -3651,5 +3671,57 @@ mod tests {
         // offering `...md` in the save panel.
         assert_eq!(export_file_name(".."), "conversation.md");
         assert_eq!(export_file_name("../../etc/passwd"), "etc-passwd.md");
+    }
+
+    #[gpui::test]
+    async fn save_all_asks_where_untitled_documents_go(cx: &mut gpui::TestAppContext) {
+        use super::{SaveAll, Workbench};
+
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            settings::init(cx, settings::Settings::default(), None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+        });
+        let dir = std::env::temp_dir().join(format!("athas-save-all-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workbench, cx) = cx.add_window_view(|window, cx| Workbench::with_state(Default::default(), None, window, cx));
+        workbench.update(cx, |workbench, cx| {
+            workbench.update_state(cx, |state| {
+                state.open_project(&dir.to_string_lossy());
+            })
+        });
+        let mut open = |text: &str| {
+            let path = editor::new_untitled_path().to_string_lossy().into_owned();
+            workbench.update_in(cx, |workbench, window, cx| {
+                workbench.update_state(cx, |state| state.open_file(&path));
+                workbench.sync_centre_views(window, cx);
+            });
+            cx.run_until_parked();
+            let editor = workbench.read_with(cx, |workbench, _| workbench.active_editor()).expect("the document's editor");
+            editor.update(cx, |editor, cx| editor.replace_text(text, cx));
+            editor
+        };
+        let (first, second) = (open("first"), open("second"));
+
+        workbench.update_in(cx, |workbench, window, cx| workbench.save_all(&SaveAll, window, cx));
+        cx.run_until_parked();
+        assert!(first.read_with(cx, |editor, _| editor.is_dirty()), "nothing is saved before a path is chosen");
+
+        let saved = dir.join("first.md");
+        cx.simulate_new_path_selection(|_| Some(saved.clone()));
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if saved.exists() && cx.did_prompt_for_new_path() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "first");
+
+        // Cancelled: the document stays unsaved, so closing it still asks.
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        assert!(second.read_with(cx, |editor, _| editor.is_dirty() && editor.is_untitled()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

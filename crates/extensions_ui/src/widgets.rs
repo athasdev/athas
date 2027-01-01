@@ -2,7 +2,7 @@
 
 use extensions::{CatalogEntry, ExtensionKind, ExtensionStatus, Operation};
 use ui::scale::px;
-use gpui::{AnyElement, IntoElement, Pixels, div, prelude::*, relative};
+use gpui::{AnyElement, IntoElement, Pixels, div, prelude::*};
 use theme::ThemeColors;
 use ui::{Icon, IconName, IconSize, metrics};
 
@@ -106,14 +106,10 @@ pub(crate) fn status_badge(status: &ExtensionStatus, colors: &ThemeColors) -> Op
 }
 
 /// A thin bar filled to `fraction`.
-pub(crate) fn progress_bar(fraction: f32, width: Pixels, colors: &ThemeColors) -> impl IntoElement {
-    div()
-        .flex_none()
-        .w(width)
-        .h(px(4.))
-        .rounded_full()
-        .bg(colors.segment_track)
-        .child(div().h_full().rounded_full().bg(colors.primary).w(relative(fraction.clamp(0.04, 1.))))
+pub(crate) fn progress_bar(fraction: f32, width: Pixels, _colors: &ThemeColors) -> impl IntoElement {
+    // The app's `Progress`, at a width of the row's choosing; a sliver shows from the start, so
+    // a download that has begun never reads as one that has not.
+    div().flex_none().w(width).child(ui::Progress::new(fraction.clamp(0.04, 1.) * 100.))
 }
 
 pub(crate) fn operation_label(operation: Operation) -> String {

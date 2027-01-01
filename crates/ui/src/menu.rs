@@ -1043,6 +1043,7 @@ impl Render for Menu {
                     }),
                 &self.scroll,
                 colors.overlay,
+                cx,
             ).child(crate::Scrollbar::new("menu-scrollbar", &self.scroll)))
             .child(
                 canvas(

@@ -142,7 +142,7 @@ impl Editor {
                 .items_center()
                 .h(px(24.))
                 .w(px(220.))
-                .px(px(8.))
+                .px(ui::metrics::space_md())
                 .rounded(ui::metrics::radius_md())
                 .bg(colors.field)
                 .child(input)
@@ -151,7 +151,7 @@ impl Editor {
         let find_row = div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(ui::metrics::space_sm())
             .child(icon_button(
                 "find-toggle-replace",
                 if replace_open { IconName::ChevronDown } else { IconName::ChevronRight },
@@ -168,7 +168,7 @@ impl Editor {
             .child(
                 div()
                     .min_w(px(64.))
-                    .px(px(4.))
+                    .px(ui::metrics::space_sm())
                     .text_size(typography::text_caption())
                     .text_color(if find.error || (find.matches.is_empty() && !count.is_empty()) { colors.destructive } else { colors.subtle_foreground })
                     .child(count),
@@ -181,8 +181,8 @@ impl Editor {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .pl(px(24.))
+                .gap(ui::metrics::space_sm())
+                .pl(ui::metrics::space_2xl())
                 .child(field(find.replace.clone()))
                 .child(
                     Button::new("replace-one", "Replace").size(ButtonSize::XSmall).on_click({
@@ -207,8 +207,8 @@ impl Editor {
                 .right(px(20.))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
-                .p(px(4.))
+                .gap(ui::metrics::space_sm())
+                .p(ui::metrics::space_sm())
                 .rounded(ui::metrics::island_radius())
                 .bg(colors.overlay)
                 .shadow(theme.shadows.popover.clone())

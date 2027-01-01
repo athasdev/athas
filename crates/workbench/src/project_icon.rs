@@ -10,7 +10,7 @@ use gpui::{
     Pixels, ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
 };
 use theme::ActiveTheme;
-use ui::{Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent, typography};
+use ui::{Icon, IconName, IconSize, InputAppearance, TextInput, TextInputEvent};
 use workspace::{
     ProjectId,
     project_icons::{self, ProjectIconCategory, ProjectIconFile},
@@ -205,23 +205,16 @@ impl Render for ProjectIconPicker {
             (ProjectIconCategory::Emojis, "Emojis"),
             (ProjectIconCategory::Icons, "Icons"),
         ];
-        let tab_bar = div().flex().flex_none().gap(px(2.)).px(px(8.)).pt(px(8.)).children(tabs.into_iter().enumerate().map(|(index, (category, label))| {
-            let active = self.category == category;
-            div()
-                .id(("icon-tab", index))
-                .px(px(12.))
-                .h(ui::metrics::chrome_control())
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(typography::text_chrome())
-                .font_weight(typography::MEDIUM)
-                .text_color(if active { colors.foreground } else { colors.subtle_foreground })
-                .when(active, |this| this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone()))
-                .when(!active, |this| this.hover(|style| style.text_color(colors.foreground)))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
-                .child(label)
-        }));
+        let active = tabs.iter().position(|(category, _)| *category == self.category).unwrap_or(0);
+        let tab_bar = div().flex().flex_none().px(ui::metrics::space_md()).pt(ui::metrics::space_md()).child(
+            ui::Tabs::new("icon-tabs", tabs.iter().enumerate().map(|(index, (_, label))| ui::TabsTrigger::new(SharedString::from(index.to_string()), *label)).collect(), SharedString::from(active.to_string()))
+                .natural()
+                .on_change(cx.listener(move |this, value: &SharedString, _, cx| {
+                    if let Some((category, _)) = value.parse::<usize>().ok().and_then(|index| tabs.get(index)) {
+                        this.set_category(*category, cx);
+                    }
+                })),
+        );
 
         let empty: Option<SharedString> = if self.category == ProjectIconCategory::Files && self.loading {
             Some("Scanning for icons…".into())

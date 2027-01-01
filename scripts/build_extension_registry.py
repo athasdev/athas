@@ -16,8 +16,10 @@ CDN_BASE_URL = "https://athas.dev/extensions"
 def index_entry(manifest: dict, path: str, has_icon: bool) -> dict:
     """What the website lists (`mapRegistryEntry`): the manifest, flattened."""
     category = manifest["categories"][0]
-    categories = {"Agent": "Agents", "Sandbox": "Sandboxes", "Integration": "Apps", "Language": "Languages",
-                  "Skill": "Skills", "Icon Theme": "Icon Themes", "Theme": "Themes"}
+    # A category the website does not know is listed there under Languages, so a new one goes into
+    # its `normalizeCategory` first. "AI" is what the local models' manifests say.
+    categories = {"AI": "Models", "Agent": "Agents", "Sandbox": "Sandboxes", "Integration": "Apps", "Language": "Languages",
+                  "Skill": "Skills", "Theme": "Themes"}
     entry = {
         "id": manifest["id"],
         "name": manifest.get("displayName", manifest["name"]),
@@ -96,7 +98,7 @@ def main() -> int:
             for key in ("downloads", "rating", "appearancePreviews", "size"):
                 if key in old and old["version"] == row["version"]:
                     row[key] = old[key]
-        index.extend(row for row in previous.values() if row.get("distribution") == "built-in" and row["category"] in ("Themes", "Icon Themes"))
+        index.extend(row for row in previous.values() if row.get("distribution") == "built-in" and row["category"] == "Themes")
     manifests_file.write_text(json.dumps(dict(sorted(manifests.items())), indent=1, ensure_ascii=False) + "\n")
     index.sort(key=lambda entry: entry.get("id", ""))
     index_file.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n")

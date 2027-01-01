@@ -3,10 +3,7 @@
 
 use std::path::PathBuf;
 
-use ui::scale::px;
 use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div,};
-use theme::ActiveTheme;
-use ui::typography;
 use util::search_match::matches_search_query;
 
 /// A changed file of the repository, `path` relative to its root.
@@ -159,22 +156,12 @@ pub(crate) fn substring_positions(text: &str, query: &str) -> Vec<usize> {
 }
 
 /// Small pills at a row's end (`CommandItemBadge`).
-pub(crate) fn badges(labels: Vec<SharedString>, selected: bool, cx: &App) -> AnyElement {
-    let colors = &cx.theme().colors;
+pub(crate) fn badges(labels: Vec<SharedString>, selected: bool, _cx: &App) -> AnyElement {
     div()
         .flex()
         .items_center()
-        .gap(px(4.))
-        .children(labels.into_iter().map(|label| {
-            div()
-                .flex_none()
-                .px(px(6.))
-                .rounded_full()
-                .bg(if selected { colors.primary_foreground.opacity(0.2) } else { colors.accent })
-                .text_size(typography::text_caption())
-                .text_color(if selected { colors.primary_foreground } else { colors.muted_foreground })
-                .child(label)
-        }))
+        .gap(ui::metrics::space_sm())
+        .children(labels.into_iter().map(|label| ui::Badge::new(label).on_primary(selected)))
         .into_any_element()
 }
 

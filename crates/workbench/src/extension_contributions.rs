@@ -167,7 +167,7 @@ impl Workbench {
                     .filled_when_active()
                     .active(shown.as_deref() == Some(view.id.as_str()))
                     .tooltip(view.title.clone())
-                    .tooltip_side(ui::TooltipSide::Right)
+                    .tooltip_side(crate::activity_bar::rail_tooltip_side(cx))
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle_extension_view(id.clone(), window, cx)))
                     .into_any_element()
             })

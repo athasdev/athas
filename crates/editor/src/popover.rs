@@ -171,7 +171,7 @@ impl Editor {
             if !hover.diagnostics.is_empty() {
                 content = content.child(div().h(px(1.)).bg(theme.colors.border));
             }
-            content = content.child(div().flex().flex_col().gap(px(8.)).px(px(10.)).py(px(8.)).children(popover_markdown(&hover.blocks, cx)));
+            content = content.child(div().flex().flex_col().gap(ui::metrics::space_md()).px(px(10.)).py(ui::metrics::space_md()).children(popover_markdown(&hover.blocks, cx)));
         }
         Some(deferred(anchored().anchor(Anchor::BottomLeft).attach(bounds, Anchor::TopLeft).snap_to_window_with_margin(px(POPOVER_WINDOW_MARGIN)).child(content)).with_priority(1).into_any_element())
     }
@@ -190,9 +190,9 @@ impl Editor {
                 .id(("completion", position))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .h(menu_row_height())
-                .px(px(8.))
+                .px(ui::metrics::space_md())
                 .rounded(ui::metrics::radius_md())
                 .when(selected, |row| row.bg(colors.selected))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, _, cx| {
@@ -222,7 +222,7 @@ impl Editor {
         let docs_room = room - list_width - px(4.);
         let docs_beside = docs_room >= px(240.);
         let docs_width = if docs_beside { px(340.).min(docs_room) } else { list_width };
-        let list = card(theme).id("editor-completions").occlude().w(list_width).p(px(4.)).children(rows);
+        let list = card(theme).id("editor-completions").occlude().w(list_width).p(ui::metrics::space_sm()).children(rows);
         let selected = menu.matches.get(menu.selected).map(|index| &menu.items[*index]);
         let docs = selected.and_then(|item| {
             let mut blocks = Vec::new();
@@ -241,12 +241,12 @@ impl Editor {
                     .overflow_y_scroll()
                     .scrollbar_on(ui::Plane::Overlay, window, cx)
                     .px(px(10.))
-                    .py(px(8.))
-                    .gap(px(6.))
+                    .py(ui::metrics::space_md())
+                    .gap(ui::metrics::space())
                     .children(popover_markdown(&blocks, cx))
             })
         });
-        let menu = div().flex().when(!docs_beside, |menu| menu.flex_col()).items_start().gap(px(4.)).child(list).children(docs);
+        let menu = div().flex().when(!docs_beside, |menu| menu.flex_col()).items_start().gap(ui::metrics::space_sm()).child(list).children(docs);
         Some(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(-30.), px(2.))).snap_to_window_with_margin(px(POPOVER_WINDOW_MARGIN)).child(menu)).with_priority(2).into_any_element())
     }
 
@@ -263,9 +263,9 @@ impl Editor {
                 .id(("code-action", index))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .h(menu_row_height())
-                .px(px(8.))
+                .px(ui::metrics::space_md())
                 .rounded(ui::metrics::radius_md())
                 .when(index == menu.selected, |row| row.bg(colors.selected))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |editor, _, window, cx| {
@@ -277,7 +277,7 @@ impl Editor {
                 .children(kind.map(|kind| div().flex_none().text_color(colors.subtle_foreground).text_size(typography::text_caption()).child(kind)))
         });
         let rows: Vec<_> = rows.collect();
-        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).p(px(4.)).children(rows);
+        let list = card(theme).id("editor-code-actions").occlude().min_w(px(240.)).max_w(px(480.)).max_h(px(320.)).overflow_y_scroll().scrollbar_on(ui::Plane::Overlay, window, cx).p(ui::metrics::space_sm()).children(rows);
         Some(deferred(anchored().anchor(Anchor::TopLeft).attach(bounds, Anchor::BottomLeft).offset(point(px(0.), px(2.))).child(list)).with_priority(2).into_any_element())
     }
 
@@ -336,12 +336,12 @@ impl Editor {
             .overflow_y_scroll()
             .scrollbar_on(ui::Plane::Overlay, window, cx)
             .px(px(10.))
-            .py(px(6.))
-            .gap(px(6.))
+            .py(ui::metrics::space())
+            .gap(ui::metrics::space())
             .child(
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .children(counter.map(|counter| div().flex_none().text_color(theme.colors.subtle_foreground).child(counter)))
                     .child(div().min_w_0().child(StyledText::new(signature.label.clone()).with_runs(runs))),
             )
@@ -354,16 +354,16 @@ fn diagnostic_row(diagnostic: &DiagnosticSpan, theme: &Theme) -> impl IntoElemen
     let color = severity_color(diagnostic.severity, theme);
     div()
         .flex()
-        .gap(px(8.))
+        .gap(ui::metrics::space_md())
         .px(px(10.))
-        .py(px(8.))
-        .child(div().flex_none().pt(px(2.)).child(Icon::new(severity_icon(diagnostic.severity)).size(IconSize::XSmall).color(color)))
+        .py(ui::metrics::space_md())
+        .child(div().flex_none().pt(ui::metrics::space_xs()).child(Icon::new(severity_icon(diagnostic.severity)).size(IconSize::XSmall).color(color)))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(ui::metrics::space_xs())
                 .child(div().whitespace_normal().child(diagnostic.message.clone()))
                 .children(diagnostic.origin.clone().map(|origin| div().text_size(typography::text_caption()).text_color(theme.colors.subtle_foreground).child(origin))),
         )

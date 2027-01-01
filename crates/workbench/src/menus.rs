@@ -39,7 +39,6 @@ pub fn app_menus(cx: &App) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("Settings…", OpenSettings),
         MenuItem::action("Color Theme…", SelectTheme),
-        MenuItem::action("Icon Theme…", SelectIconTheme),
         MenuItem::action("Extensions", ShowExtensions),
         MenuItem::separator(),
         MenuItem::os_submenu("Services", SystemMenuType::Services),

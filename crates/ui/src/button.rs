@@ -99,6 +99,7 @@ pub struct Button {
     secondary_label: Option<SharedString>,
     forced_hover: bool,
     on_click: Option<ClickHandler>,
+    split: Option<(ElementId, SharedString, ClickHandler)>,
 }
 
 impl Button {
@@ -150,6 +151,7 @@ impl Button {
             secondary_label: None,
             forced_hover: false,
             on_click: None,
+            split: None,
         }
     }
 
@@ -308,6 +310,15 @@ impl Button {
         self.on_click = Some(Rc::new(handler));
         self
     }
+
+    /// A split button: a chevron joined to the button's end, behind a hairline, that opens the
+    /// action's other choices. It stays live while the button itself is disabled (a menu can
+    /// offer what the plain press cannot), so the disabled half dims its label, not its fill,
+    /// and the two read as one block.
+    pub fn split(mut self, id: impl Into<ElementId>, tooltip: impl Into<SharedString>, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.split = Some((id.into(), tooltip.into(), Rc::new(handler)));
+        self
+    }
 }
 
 /// What one rung of the control ladder is made of: the height, what it holds and how it rounds.
@@ -373,7 +384,9 @@ impl RenderOnce for Button {
             // The window tab's look, Athas's trigger style: a soft track on hover, a raised knob
             // while active (the sidebar toggle, the project switcher, the rail).
             ButtonVariant::Ghost => (transparent, colors.subtle_foreground, colors.segment_track, colors.foreground),
-            ButtonVariant::Chrome => (transparent, colors.subtle_foreground, colors.accent, colors.foreground),
+            // The muted ink, not the subtle one: the chrome is the glass pane, which is solved to
+            // keep the foreground and the muted ink readable over the desktop and nothing fainter.
+            ButtonVariant::Chrome => (transparent, colors.muted_foreground, colors.accent, colors.foreground),
         };
         let mut shadow = (self.variant == ButtonVariant::Outline).then(|| shadows.raised.clone());
 
@@ -466,6 +479,8 @@ impl RenderOnce for Button {
 
         if !self.disabled {
             button = button.hover(move |style| style.bg(hover_bg).text_color(hover_fg));
+        } else if self.split.is_some() {
+            button = button.text_color(fg.opacity(0.5));
         } else {
             button = button.opacity(0.5);
         }
@@ -513,6 +528,36 @@ impl RenderOnce for Button {
             });
         }
 
-        button.children(mark)
+        let button = button.children(mark);
+        let Some((split_id, split_tooltip, split_handler)) = self.split else {
+            return button.into_any_element();
+        };
+        // GPUI clips to a rectangle, so a rounded parent would not round the filled halves:
+        // each half rounds its own outer corners.
+        let chevron = div()
+            .id(split_id)
+            .role(gpui::Role::Button)
+            .aria_label(split_tooltip.clone())
+            .group(BUTTON_GROUP)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(spec.height)
+            .px(spec.gap)
+            .bg(bg)
+            .border_l_1()
+            .border_color(fg.opacity(0.2))
+            .rounded_r(spec.radius)
+            .hover(move |style| style.bg(hover_bg))
+            .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(fg))
+            .on_click(move |event, window, cx| split_handler(event, window, cx))
+            .anchored_tooltip(move || Tooltip::new(split_tooltip.clone()));
+        div()
+            .flex()
+            .flex_none()
+            .child(button.rounded_r(px(0.)))
+            .child(chevron)
+            .into_any_element()
     }
 }

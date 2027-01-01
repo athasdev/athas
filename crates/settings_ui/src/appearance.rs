@@ -1,6 +1,6 @@
 //! The appearance picker at the top of Appearance > Theme, also the welcome's first step
-//! (`appearance/appearance-choices.tsx`, `theme-previews.tsx`): the color scheme as a
-//! segmented control, and the themes as a tight grid of swatches, each drawn in the
+//! (`appearance/appearance-choices.tsx`, `theme-previews.tsx`): the color scheme and, where the
+//! platform has the material, the interface style as segmented controls, and the themes as a tight grid of swatches, each drawn in the
 //! theme's own editor colors.
 
 use std::cell::RefCell;
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ui::scale::px;
-use gpui::{AnyElement, App, HighlightStyle, ScrollHandle, SharedString, StyledText, div, prelude::*,};
+use gpui::{AnyElement, App, Hsla, ScrollHandle, SharedString, div, prelude::*};
 use theme::{ActiveTheme, Theme};
 use ui::{Icon, IconName, IconSize, Tabs, TabsTrigger, metrics, typography};
 
@@ -72,22 +72,6 @@ fn set_scheme(scheme: Scheme, cx: &mut App) {
 
 const SWATCH_WIDTH: f32 = 148.;
 
-pub(super) fn code_sample(theme: &Theme) -> StyledText {
-    let colors = &theme.colors;
-    let mut text = String::new();
-    let mut highlights = Vec::new();
-    for (word, token) in [
-        ("let ", "keyword"), ("name", "variable"), (" = ", "operator"),
-        ("read", "function"), ("(", "punctuation"), ("\"file\"", "string"), (");", "punctuation"),
-    ] {
-        let start = text.len();
-        text.push_str(word);
-        let color = colors.syntax.get(token).copied().unwrap_or(colors.foreground);
-        highlights.push((start..text.len(), HighlightStyle { color: Some(color), ..Default::default() }));
-    }
-    StyledText::new(text).with_highlights(highlights)
-}
-
 fn editor_preview(theme: &Theme) -> gpui::Div {
     let colors = &theme.colors;
     let syntax = |key: &str| colors.syntax.get(key).copied().unwrap_or(colors.foreground);
@@ -121,7 +105,7 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
         .aria_selected(active)
         .flex_none()
         .w(px(SWATCH_WIDTH))
-        .p(px(2.))
+        .p(metrics::space_xs())
         .rounded(metrics::radius_lg() + px(2.))
         .border_1()
         .border_color(if active { app.primary } else { gpui::transparent_black() })
@@ -132,7 +116,7 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
                 .flex_col()
                 .gap(metrics::space())
                 .px(metrics::space())
-                .py(px(6.))
+                .py(metrics::space())
                 .rounded(metrics::radius_lg())
                 .overflow_hidden()
                 .bg(colors.background)
@@ -144,7 +128,7 @@ fn theme_swatch(theme: &Theme, key: &'static str, active: bool, install: Option<
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(4.))
+                        .gap(metrics::space_sm())
                         .h(px(14.))
                         .text_size(typography::text_caption())
                         .text_color(colors.foreground)
@@ -192,7 +176,7 @@ thread_local! {
 ///
 /// One row, scrolled sideways: there are more themes than fit, and dumping them all as a grid
 /// pushed everything else on the page off the screen.
-fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark: bool, cx: &App) -> AnyElement {
+fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark: bool, plane: Hsla, cx: &App) -> AnyElement {
     let value = settings::saved(cx).get(key).and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default();
     let muted = cx.theme().colors.muted_foreground;
     let mut entries: Vec<(Arc<Theme>, Option<String>)> =
@@ -228,8 +212,9 @@ fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark
         .min_w_0()
         .w_full()
         .items_center()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&scroll)
         .children(swatches);
     div()
@@ -249,12 +234,16 @@ fn theme_grid(caption: Option<(IconName, &'static str)>, key: &'static str, dark
                 .child(Icon::new(icon).size(IconSize::Custom(px(13.))).color(muted))
                 .child(label)
         }))
-        .child(ui::faded_scroll_x(strip, &scroll, ui::plane_color(ui::Plane::Content, cx)).flex_1().min_w_0())
+        .child(ui::faded_scroll_x(strip, &scroll, plane).flex_1().min_w_0())
         .into_any_element()
 }
 
-/// The block at the top of Appearance > Theme, and the welcome's first step.
+/// The welcome's first step sits directly on the content plane.
 pub fn theme_choices(cx: &App) -> AnyElement {
+    theme_choices_on(cx.theme().colors.background, cx)
+}
+
+pub(super) fn theme_choices_on(plane: Hsla, cx: &App) -> AnyElement {
     let settings = settings::saved(cx).clone();
     let scheme = current_scheme(cx);
 
@@ -278,12 +267,69 @@ pub fn theme_choices(cx: &App) -> AnyElement {
         }
     });
 
-    let mut rows = vec![schemes.into_any_element()];
+    let mut top = div().flex().flex_wrap().items_center().justify_between().gap(metrics::space_sm()).child(schemes);
+    // Glass needs the blurred window material, which only macOS draws reliably: Windows' acrylic
+    // brought older integrated graphics down (#854).
+    if cfg!(target_os = "macos") {
+        let styles = Tabs::new(
+            "appearance-style",
+            vec![TabsTrigger::new("classic", "Classic"), TabsTrigger::new("glass", "Glass")],
+            if settings.window_transparency { "glass" } else { "classic" },
+        )
+        .size(ui::TabsSize::Medium)
+        .wrap()
+        .on_change(|value, _, cx| {
+            let glass = value.as_ref() == "glass";
+            settings::update(cx, |settings| settings.window_transparency = glass);
+        });
+        top = top.child(styles);
+    }
+    let mut rows = vec![top.into_any_element()];
     if settings.sync_system_theme {
-        rows.push(theme_grid(Some((IconName::Sun, "Light")), "autoThemeLight", false, cx));
-        rows.push(theme_grid(Some((IconName::Moon, "Dark")), "autoThemeDark", true, cx));
+        rows.push(theme_grid(Some((IconName::Sun, "Light")), "autoThemeLight", false, plane, cx));
+        rows.push(theme_grid(Some((IconName::Moon, "Dark")), "autoThemeDark", true, plane, cx));
     } else {
-        rows.push(theme_grid(None, "theme", is_dark(&settings.theme, cx), cx));
+        rows.push(theme_grid(None, "theme", is_dark(&settings.theme, cx), plane, cx));
     }
     div().flex().flex_col().gap(metrics::space_md()).p(metrics::space_md()).children(rows).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, size};
+
+    #[gpui::test]
+    fn theme_strip_and_page_scroll_independently(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            settings::init(cx, settings::Settings { sync_system_theme: true, ..Default::default() }, None);
+            extensions::init_with(cx, None, None);
+            theme::init(cx, None, theme::Appearance::Dark, false);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| crate::SettingsView::new(Some("appearance"), window, cx));
+        cx.simulate_resize(size(px(900.), px(540.)));
+        cx.run_until_parked();
+        let page = view.read_with(cx, |view, _| view.scroll.clone());
+        let strip = STRIPS.with(|strips| strips.borrow()["autoThemeDark"].0.clone());
+        let position = strip.bounds().center();
+        cx.simulate_mouse_move(position, None, Default::default());
+        let scroll = |x, y| ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            modifiers: Default::default(),
+            touch_phase: TouchPhase::Started,
+            source: ScrollSource::Pointer,
+        };
+
+        let start = strip.offset().x;
+        cx.simulate_event(scroll(-48., 0.));
+        assert!(strip.offset().x < start);
+        assert_eq!(page.offset().y, px(0.));
+        cx.simulate_event(scroll(-24., -2.));
+        assert_eq!(page.offset().y, px(0.));
+        let horizontal = strip.offset().x;
+        cx.simulate_event(scroll(0., -48.));
+        assert!(page.offset().y < px(0.));
+        assert_eq!(strip.offset().x, horizontal);
+    }
 }

@@ -248,6 +248,8 @@ fn maps_http_failures_to_actionable_errors() {
             403,
             json!({ "message": "Abuse detection mechanism triggered" }),
          ),
+         // A gateway error is retried once, so it takes two answers to surface.
+         MockResponse::json(503, json!({})).header("retry-after", "5"),
          MockResponse::json(503, json!({})).header("retry-after", "5"),
          MockResponse::json(
             403,
@@ -282,6 +284,20 @@ fn maps_http_failures_to_actionable_errors() {
          "{error}"
       );
    }
+}
+
+#[test]
+fn retries_a_read_once_after_a_gateway_error() {
+   let mock = MockGitHub::start();
+   mock.on(
+      "GET",
+      "/user",
+      vec![
+         MockResponse::json(502, json!({})),
+         MockResponse::json(200, json!({ "login": "octocat" })),
+      ],
+   );
+   assert_eq!(github_get_current_user(token()).unwrap(), "octocat");
 }
 
 #[test]

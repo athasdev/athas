@@ -50,6 +50,7 @@ regex = "1.10"
 ropey = { version = "1.6", default-features = false }
 sha2 = "0.10"
 specta = "=2.0.0-rc.25"
+sysinfo = { version = "0.31", default-features = false }
 tar = "0.4"
 tempfile = "3.20.0"
 tungstenite = "0.27"
@@ -71,7 +72,6 @@ agent_ui = { path = "crates/agent_ui" }
 ai_mcp = { path = "crates/ai_mcp" }
 ai_providers = { path = "crates/ai_providers" }
 ai_tools = { path = "crates/ai_tools" }
-athas_server = { path = "crates/athas_server" }
 bookmarks = { path = "crates/bookmarks" }
 browser = { path = "crates/browser" }
 browser_view = { path = "crates/browser_view" }
@@ -109,6 +109,7 @@ platform = { path = "crates/platform" }
 previews = { path = "crates/previews" }
 project = { path = "crates/project" }
 remote = { path = "crates/remote" }
+resource_manager = { path = "crates/resource_manager" }
 run_actions = { path = "crates/run_actions" }
 runtime = { path = "crates/runtime" }
 sandbox = { path = "crates/sandbox" }
@@ -198,7 +199,6 @@ debug = false
 strip = "debuginfo"
 incremental = false
 
-# The web build (`scripts/build-web.sh --release`): small over fast.
 [profile.web-release]
 inherits = "release"
 codegen-units = 16

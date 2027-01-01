@@ -720,9 +720,6 @@ impl Panes {
 pub struct Layout {
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
-    /// The secondary column beside the sidebar, while a list is open in it.
-    #[serde(alias = "inbox_width")]
-    pub secondary_width: f32,
     pub sidebar_view: SidebarView,
     pub dock_hidden: bool,
     pub dock_width: f32,
@@ -779,7 +776,6 @@ impl Default for Layout {
         Self {
             sidebar_visible: true,
             sidebar_width: 220.,
-            secondary_width: 320.,
             sidebar_view: SidebarView::Agents,
             dock_hidden: false,
             dock_width: 420.,
@@ -2442,6 +2438,21 @@ mod tests {
         }
         assert_eq!(state.editor_views.len(), MAX_EDITOR_VIEWS);
         assert!(!state.editor_views.contains_key("/p/a.rs"));
+    }
+
+    #[test]
+    fn opening_a_tool_again_brings_its_tab_forward_from_a_session() {
+        let mut state = WorkspaceState::default();
+        let project = state.open_project("/work/app");
+        let session = state.new_session(Some(project.clone()), "athas");
+        state.open_session(&session);
+        state.open_resource("resources", "athas", "Resource Manager");
+        state.open_session(&session);
+        assert!(matches!(state.focus, Some(Owner::Session(_))));
+        state.open_resource("resources", "athas", "Resource Manager");
+        let panes = state.tab_sets.get(&Owner::Project(project).key()).unwrap();
+        let set = panes.active_set();
+        assert!(matches!(set.active.and_then(|i| set.tabs.get(i)), Some(TabItem::Resource { kind, .. }) if kind == "resources"));
     }
 
     #[test]

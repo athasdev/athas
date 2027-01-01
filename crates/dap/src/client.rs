@@ -322,7 +322,7 @@ fn error_message(response: &Value, body: &Value) -> String {
         let mut text = format.to_string();
         if let Some(variables) = error.get("variables").and_then(Value::as_object) {
             for (name, value) in variables {
-                text = text.replace(&format!("{{{name}}}"), value.as_str().unwrap_or_default());
+                text = text.replace(&format!("{{{name}}}"), &value.as_str().map(String::from).unwrap_or_else(|| value.to_string()));
             }
         }
         return text;

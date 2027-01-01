@@ -92,8 +92,8 @@ impl Render for ShortcutsDialog {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().pb(px(4.)).text_size(typography::text_caption()).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(*title))
+                .gap(ui::metrics::space_xs())
+                .child(div().pb(ui::metrics::space_sm()).text_size(typography::text_caption()).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(*title))
                 .children(rows.iter().filter_map(|command| {
                     let keys = shortcut(command, cx)?;
                     let label = keymap::command_info(cx, command)?.title;
@@ -102,7 +102,7 @@ impl Render for ShortcutsDialog {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.))
+                            .gap(ui::metrics::space_lg())
                             .h(px(26.))
                             .text_size(typography::text_sm())
                             .text_color(colors.foreground)
@@ -141,8 +141,8 @@ impl Render for ShortcutsDialog {
                         div()
                             .flex()
                             .gap(px(32.))
-                            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(16.)).children(left))
-                            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(16.)).children(right)),
+                            .child(div().flex().flex_col().flex_1().min_w_0().gap(ui::metrics::space_xl()).children(left))
+                            .child(div().flex().flex_col().flex_1().min_w_0().gap(ui::metrics::space_xl()).children(right)),
                     ),
             )
     }

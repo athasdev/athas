@@ -117,7 +117,7 @@ impl PickerDelegate for OutlinePickerDelegate {
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(ui::metrics::space())
             .h(px(28.))
             .pl(px(8. + row.depth as f32 * 14.))
             .pr(px(10.))
@@ -169,19 +169,11 @@ impl PickerDelegate for OutlinePickerDelegate {
     }
 
     fn leading_element(&self, _: &mut Window, cx: &mut Context<Picker<Self>>) -> Option<AnyElement> {
-        let colors = cx.theme().colors.clone();
         let on_back = self.on_back.clone();
         Some(
-            div()
-                .id("outline-command-back")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(24.))
-                .rounded_full()
-                .hover(|style| style.bg(colors.accent))
-                .child(Icon::new(IconName::ArrowLeft).size(IconSize::Small).color(colors.subtle_foreground))
+            ui::Button::icon("outline-command-back", IconName::ArrowLeft)
+                .size(ui::ButtonSize::Small)
+                .tooltip("Back")
                 .on_click(cx.listener(move |picker, _, window, cx| {
                     picker.dismiss(window, cx);
                     on_back(window, cx);
@@ -195,7 +187,7 @@ impl PickerDelegate for OutlinePickerDelegate {
         vec![
             div()
                 .flex_none()
-                .px(px(6.))
+                .px(ui::metrics::space())
                 .rounded_full()
                 .bg(colors.accent)
                 .text_size(typography::text_caption())

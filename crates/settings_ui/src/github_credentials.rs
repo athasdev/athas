@@ -35,13 +35,21 @@ impl GitHubCredentials {
                 this.load(cx);
             }
         });
+        // No Refresh or Re-read buttons: coming back to the window (after `gh auth login` in a
+        // terminal, say) reads the credential again, `gh`'s token included.
+        let focus = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() && !this.loading && !this.saving {
+                github::invalidate_gh_cli_token_cache();
+                this.load(cx);
+            }
+        });
         let mut credentials = Self {
             status: None,
             loading: false,
             saving: false,
             token,
             source: settings::get(cx).github_token_source.clone(),
-            _subscriptions: vec![typed, preference],
+            _subscriptions: vec![typed, preference, focus],
         };
         credentials.load(cx);
         credentials
@@ -114,7 +122,7 @@ impl GitHubCredentials {
     /// The description of one of the section's rows.
     pub fn description(&self, label: &str) -> Option<String> {
         match label {
-            "Active Credential" if self.loading => None,
+            "Active Credential" if self.loading && self.status.is_none() => None,
             "Active Credential" => Some(match &self.status {
                 Some(Err(error)) => error.clone(),
                 Some(Ok(status)) if status.source.is_some() && status.login.is_some() => status.login.clone().unwrap_or_default(),
@@ -134,15 +142,14 @@ impl GitHubCredentials {
             "Active Credential" => div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .map(|this| match self.status() {
-                    _ if self.loading => this.child(Badge::new("Checking credential")),
+                    _ if self.loading && self.status.is_none() => this.child(Badge::new("Checking credential")),
                     Some(status) if status.login.is_some() => {
                         this.children(status.source.map(|source| Badge::new(github_panel::auth::source_label(source))))
                     }
                     _ => this,
                 })
-                .child(Button::new("github-credential-refresh", "Refresh").variant(ButtonVariant::Outline).on_click(cx.listener(|this, _, _, cx| this.load(cx))))
                 .into_any_element(),
             "Personal Access Token" => {
                 let saved = self.status().is_some_and(|status| status.has_personal_access_token);
@@ -154,7 +161,7 @@ impl GitHubCredentials {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .child(div().w(px(256.)).child(self.token.clone()))
                     .child(
                         Button::new("github-pat-save", if self.saving { "Saving…" } else { "Save" })
@@ -173,13 +180,6 @@ impl GitHubCredentials {
                     })
                     .into_any_element()
             }
-            "GitHub CLI" if self.status().is_some_and(|status| status.gh_cli_installed) => Button::new("github-gh-refresh", "Re-read token")
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    github::invalidate_gh_cli_token_cache();
-                    this.load(cx);
-                }))
-                .into_any_element(),
             _ => div().into_any_element(),
         }
     }

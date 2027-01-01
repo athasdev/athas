@@ -20,6 +20,9 @@ use serde_json::Value;
 pub use jsonc::parse_jsonc;
 pub use schema::SETTING_DEFS;
 
+pub const DEFAULT_UI_FONT_SIZE: f64 = 15.0;
+pub const DEFAULT_TERMINAL_FONT_SIZE: f64 = 15.0;
+
 /// Build output, dependency and tool folders the Git repository scan skips by default.
 pub const DEFAULT_REPOSITORY_SCAN_EXCLUDE: &[&str] = &[
     "node_modules", "bin", "obj", "target", "vendor", "build", "dist", "out", "coverage", ".next", ".nuxt", ".turbo", ".yarn", ".pnpm",
@@ -201,8 +204,6 @@ pub struct Settings {
     /// Turns off transitions and animations even when the OS does not ask for reduced motion.
     #[serde(rename = "theme")]
     pub theme: String,
-    #[serde(rename = "iconTheme")]
-    pub icon_theme: String,
     #[serde(rename = "syncSystemTheme")]
     pub sync_system_theme: bool,
     #[serde(rename = "autoThemeLight")]
@@ -215,6 +216,9 @@ pub struct Settings {
     pub native_menu_bar: bool,
     #[serde(rename = "compactMenuBar")]
     pub compact_menu_bar: bool,
+    /// Glass: the window's chrome shows the desktop blurred through it.
+    #[serde(rename = "windowTransparency")]
+    pub window_transparency: bool,
     #[serde(rename = "openFoldersInNewWindow")]
     pub open_folders_in_new_window: bool,
     #[serde(rename = "aiProviderId")]
@@ -281,6 +285,9 @@ pub struct Settings {
     pub sidebar_width: f64,
     #[serde(rename = "sidebarHoverStyle")]
     pub sidebar_hover_style: String,
+    /// The side of the window the sidebar and its activity rail stand on: `left` or `right`.
+    #[serde(rename = "sidebarPosition")]
+    pub sidebar_position: String,
     #[serde(rename = "showGitHubPullRequests")]
     pub show_github_pull_requests: bool,
     #[serde(rename = "showGitHubIssues")]
@@ -337,7 +344,7 @@ pub struct Settings {
     pub enterprise_allowed_extension_ids: Vec<String>,
     #[serde(rename = "lastSettingsTab")]
     pub last_settings_tab: String,
-    /// One of: all, core, language, theme, icon-theme, snippet, ai, integration, skill, agent.
+    /// One of: all, core, language, theme, snippet, ai, integration, skill, agent.
     #[serde(rename = "extensionsActiveTab")]
     pub extensions_active_tab: String,
     #[serde(rename = "maxOpenTabs")]
@@ -354,8 +361,6 @@ pub struct Settings {
     pub hide_root_folder_in_file_tree: bool,
     #[serde(rename = "autoRevealActiveFileInFileTree")]
     pub auto_reveal_active_file_in_file_tree: bool,
-    #[serde(rename = "showFileIconsInFileTree")]
-    pub show_file_icons_in_file_tree: bool,
     #[serde(rename = "showFolderArrowsInFileTree")]
     pub show_folder_arrows_in_file_tree: bool,
     #[serde(rename = "showIndentGuidesInFileTree")]
@@ -439,7 +444,7 @@ impl Default for Settings {
             auto_check_for_updates: true,
             confirm_quit_with_running_agents: true,
             font_family: "Geist Mono".into(),
-            font_size: 14.0,
+            font_size: 15.0,
             editor_line_height: 1.4,
             tab_size: 2.0,
             word_wrap: false,
@@ -467,7 +472,7 @@ impl Default for Settings {
             editor_rulers: Vec::new(),
             editor_multi_cursor_modifier: "alt".into(),
             terminal_font_family: "Geist Mono".into(),
-            terminal_font_size: 14.0,
+            terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
             terminal_line_height: 1.0,
             terminal_letter_spacing: 0.0,
             terminal_scrollback: 10000.0,
@@ -489,18 +494,18 @@ impl Default for Settings {
             terminal_default_profile_id: "".into(),
             ui_font_family: "Geist".into(),
             system_accent_color: true,
-            ui_font_size: 13.0,
+            ui_font_size: DEFAULT_UI_FONT_SIZE,
             zoom_level: 100.0,
             shell_border_width: 1.0,
             show_tab_icons: true,
             tab_close_button_visibility: "active".into(),
             theme: "athas-dark".into(),
-            icon_theme: "pierre-icons-complete".into(),
             sync_system_theme: true,
             auto_theme_light: "athas-light".into(),
             auto_theme_dark: "athas-dark".into(),
             native_menu_bar: false,
             compact_menu_bar: true,
+            window_transparency: false,
             open_folders_in_new_window: true,
             ai_provider_id: "athas".into(),
             ai_model_id: "auto".into(),
@@ -530,6 +535,7 @@ impl Default for Settings {
             litellm_base_url: "http://localhost:4000".into(),
             sidebar_width: 220.0,
             sidebar_hover_style: "fill".into(),
+            sidebar_position: "left".into(),
             show_github_pull_requests: true,
             show_github_issues: true,
             show_github_actions: true,
@@ -564,7 +570,6 @@ impl Default for Settings {
             compact_folders_in_file_tree: false,
             hide_root_folder_in_file_tree: false,
             auto_reveal_active_file_in_file_tree: true,
-            show_file_icons_in_file_tree: true,
             show_folder_arrows_in_file_tree: false,
             show_indent_guides_in_file_tree: true,
             confirmbefore_file_delete: true,
@@ -999,6 +1004,12 @@ pub fn sidebar_fills_on_hover(cx: &App) -> bool {
     cx.try_global::<SettingsStore>().is_none_or(|store| store.effective.sidebar_hover_style == "fill")
 }
 
+/// Whether the sidebar, its activity rail and the secondary column stand on the window's right,
+/// mirrored, rather than on its left. Falls back to the left without a store, as above.
+pub fn sidebar_on_right(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>().is_some_and(|store| store.effective.sidebar_position == "right")
+}
+
 /// `editorCursorStyle` and `editorCursorBlinking` for the caret `ui` draws, read the same
 /// forgiving way as [`sidebar_fills_on_hover`]: a field can be drawn before the store exists.
 pub fn cursor_style(cx: &App) -> &str {
@@ -1140,6 +1151,9 @@ mod tests {
     #[test]
     fn defaults_match_the_web_workbench() {
         let settings = Settings::default();
+        assert_eq!(settings.font_size, 15.0);
+        assert_eq!(settings.ui_font_size, 15.0);
+        assert_eq!(settings.terminal_font_size, 15.0);
         assert_eq!(settings.tab_size, 2.0);
         assert_eq!(settings.theme, "athas-dark");
         assert!(settings.sync_system_theme);

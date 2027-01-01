@@ -9,7 +9,6 @@ pub mod tunnel;
 use std::{collections::BTreeMap, time::Duration};
 
 use account::{AccountEvent, AccountStore, ApiError, Method};
-use ui::scale::px;
 use ui::OpenOutbound;
 use gpui::{
     App, AppContext, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Global, SharedString, Subscription, Task, Window,
@@ -343,9 +342,9 @@ impl ShareLocalServerDialog {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap(metrics::space_md())
+            .px(metrics::space_lg())
+            .py(metrics::space_md())
             .rounded(metrics::radius_lg())
             .bg(colors.surface)
             .child(
@@ -354,12 +353,12 @@ impl ShareLocalServerDialog {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .text_size(typography::text_sm())
                             .child(div().truncate().child(host.clone()))
                             .children(status.map(|status| Badge::new(status.label()).tone(tone(status)))),
@@ -417,7 +416,7 @@ impl Render for ShareLocalServerDialog {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .child(div().text_size(typography::text_sm()).child(
                             "Preview links are part of Athas Pro. Share a dev server running on your computer, or an app a cloud agent is running, with a temporary link.",
                         ))
@@ -457,15 +456,15 @@ impl Render for ShareLocalServerDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(metrics::space_xl())
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
-                            .child(Field::new().label("Port on localhost").control(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(self.port.clone())).child(share_button)).description(description))
+                            .gap(metrics::space_md())
+                            .child(Field::new().label("Port on localhost").control(div().flex().items_center().gap(metrics::space_md()).child(div().flex_1().child(self.port.clone())).child(share_button)).description(description))
                             .children(detected.filter(|ports| !ports.is_empty()).map(|ports| {
-                                div().flex().flex_wrap().gap(px(6.)).children(ports.into_iter().map(|value| {
+                                div().flex().flex_wrap().gap(metrics::space()).children(ports.into_iter().map(|value| {
                                     Button::new(SharedString::from(format!("preview-port-{value}")), value.to_string())
                                         .size(ButtonSize::Small)
                                         .active(port == Some(value))
@@ -481,7 +480,7 @@ impl Render for ShareLocalServerDialog {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .child(div().font_weight(typography::MEDIUM).text_size(typography::text_sm()).child("Active previews"))
                                 .children(items),
                         )

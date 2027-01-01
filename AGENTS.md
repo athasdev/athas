@@ -1,6 +1,6 @@
 # Athas: working rules
 
-Athas is a native Rust app built on GPUI (desktop + wasm). Work happens on the `gpui` branch;
+Athas is a native Rust app built on GPUI for desktop. Work happens on the `gpui` branch;
 `main` still holds the old React/TypeScript/Tauri app, kept for reference.
 
 - `crates/`: the app, every crate of it, in one workspace with one `Cargo.lock`.
@@ -48,8 +48,6 @@ Run the slower checks once per batch, not after every edit:
 - A look at the change when it is visual: `athas-cli dev screenshot` of the running window (see
   the dev bridge below), or a headless snapshot (`cargo run -p ai_snapshot -- out.png dark session
   1280 820`, or `athas_snapshot`) for a state with fixture data. Look at the PNG.
-- The wasm check (`cargo check --target wasm32-unknown-unknown -p athas_web`) only before
-  handing off a larger change.
 
 Batch the user's feedback: do every item of a message before the watcher's rebuild settles, so
 the user sees one new window rather than one per edit.
@@ -137,6 +135,12 @@ colour behind it: `Plane::Content` (the default) for the editor and document are
 `Plane::Page` for the sidebar and the panels on the chrome, `Plane::Overlay` for menus,
 popovers, dialogs and the command surface. The wrong plane shows as a grey band at the edge.
 
+With glass on, `Plane::Page` is a see-through tint, and a fade of it laid over the same tint
+doubles into a dark stripe with a hard edge. So over a see-through plane a vertical edge draws a
+hairline in the divider colour instead, and `faded_scroll_x` paints nothing: the strip fades its
+items with `ui::side_fade_opacity` (see the centre's tabs). The helpers decide this themselves;
+do not paint a gradient of `colors.window` or `colors.surface` by hand.
+
 `ui::faded_scroll`, `faded_list_scroll` and `faded_uniform_scroll` wrap an element that already
 has its bar elsewhere; `faded_scroll_x` is the sideways one, for a strip of tabs. Reading the
 offset needs a `ScrollHandle`, so a surface with nowhere to keep one keeps it on its view (see
@@ -198,6 +202,9 @@ and copying the gallery is how a surface ends up looking like the rest of the ap
   field, a badge, a document tab.
 - A hand-rolled version of something `ui` has is a bug even when it looks right: it will not
   follow the next theme, token or shape change.
+- A view that fills a workbench card (a tab's page, a session, a tool) fills itself with
+  `.card_fill(cx)` (`ui::CardFill`), never `.bg(colors.background)`. GPUI clips children to a
+  square, so a square fill shows past the card's rounded corner, an opaque corner over glass.
 
 ## GPUI re-entrancy (this crashed the app several times)
 

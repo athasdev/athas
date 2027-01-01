@@ -119,7 +119,7 @@ impl DetachedContent {
     }
 
     pub fn on_window_plane(&self) -> bool {
-        matches!(self, Self::Session(_))
+        matches!(self, Self::Session(_) | Self::Settings)
     }
 
     /// One window per session: asking again focuses the window it already has.
@@ -345,7 +345,9 @@ impl DetachedWindow {
         };
         window.focus(&focus, cx);
         window.set_window_title(&content.window_title());
-        subscriptions.push(cx.observe_global_in::<settings::SettingsStore>(window, |_, _, cx| {
+        window.set_background_appearance(Self::material(&content, cx));
+        subscriptions.push(cx.observe_global_in::<settings::SettingsStore>(window, |this, window, cx| {
+            window.set_background_appearance(this.background(cx));
             ui::scale::set_zoom(ui::scale::from_setting(settings::get(cx).zoom_level), cx);
             cx.notify();
         }));
@@ -407,6 +409,15 @@ impl DetachedWindow {
         self.platform = platform;
     }
 
+    /// Sessions and the Settings sidebar share the workbench's window material.
+    fn material(content: &DetachedContent, cx: &App) -> gpui::WindowBackgroundAppearance {
+        if content.on_window_plane() { crate::background_appearance(cx) } else { gpui::WindowBackgroundAppearance::Opaque }
+    }
+
+    pub(crate) fn background(&self, cx: &App) -> gpui::WindowBackgroundAppearance {
+        Self::material(&self.content, cx)
+    }
+
     fn render_title_bar(&self, maximized: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let mac = self.platform == Platform::Mac;
@@ -414,6 +425,8 @@ impl DetachedWindow {
             let hover = if area == WindowControlArea::Close { colors.destructive } else { colors.accent };
             div()
                 .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(label)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -471,7 +484,7 @@ impl DetachedWindow {
                     .items_center()
                     .justify_center()
                     .px(px(84.))
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .children(icon.map(|icon| Icon::new(icon).size(IconSize::Small).color(colors.muted_foreground)))
                     .child(
                         div()
@@ -522,7 +535,7 @@ impl Render for DetachedWindow {
         let plane = self.content.on_window_plane();
         let overlay = self.content.overlays_title_bar();
         let body = div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden();
-        let body = if plane {
+        let body = if plane && !overlay {
             body.px(metrics::workbench_gap()).pb(metrics::workbench_gap()).child(ui::island(cx).flex_1().child(self.view.clone()))
         } else {
             body.child(self.view.clone())
@@ -535,10 +548,11 @@ impl Render for DetachedWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(if plane { colors.surface } else { colors.background })
+            .bg(if plane { colors.window } else { colors.background })
             .font_family(typography::ui(cx).family)
             .text_size(typography::ui(cx).base())
             .text_color(colors.foreground)
+            .when(plane, |this| this.children(ui::glass_light(!(window.is_fullscreen() || window.is_maximized()), cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             // The macOS menu bar answers Cmd-W before the window does, and File > Close Tab is
             // what it runs. A window with one view has no tabs, so closing the tab closes it.
@@ -803,7 +817,7 @@ mod tests {
         assert_eq!(DetachedContent::Session(session.clone()).window_title(), "Agents - Athas");
         assert_eq!(DetachedContent::Session(session.clone()).title(), "New session");
         assert!(DetachedContent::Session(session.clone()).on_window_plane());
-        assert!(!DetachedContent::Settings.on_window_plane());
+        assert!(DetachedContent::Settings.on_window_plane());
         assert_eq!(DetachedContent::Session(session).key().as_deref(), Some("session:s1"));
         assert_eq!(DetachedContent::Terminal { cwd: None }.key(), None);
         let pr = DetachedContent::Resource { kind: "github-pr".into(), id: "41".into(), title: String::new(), root: "/repo".into() };

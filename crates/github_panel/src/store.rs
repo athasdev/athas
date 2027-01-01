@@ -44,7 +44,9 @@ pub fn auth(cx: &App) -> Option<Auth> {
 /// Finds and checks the token on the background executor. `force` checks again even when an
 /// answer is known.
 pub fn check_auth(force: bool, cx: &mut App) -> Task<Auth> {
-    if !force && let Some(auth) = auth(cx).filter(|auth| *auth != Auth::Checking) {
+    // "Unavailable" is a failed attempt to reach GitHub, not an answer: kept, one dropped
+    // connection at start-up failed every page until someone pressed Try again.
+    if !force && let Some(auth) = auth(cx).filter(|auth| *auth != Auth::Checking && !matches!(auth, Auth::Unavailable(_))) {
         return Task::ready(auth);
     }
     let preference = crate::gh::TokenSourcePreference::from_setting(
@@ -65,6 +67,27 @@ pub fn auth_message(auth: &Auth) -> String {
         Auth::Missing { rejected: true, .. } => "GitHub rejected the token. Run `gh auth login` again, or set GITHUB_TOKEN.".to_string(),
         _ => "GitHub is not authenticated. Run `gh auth login` in a terminal, or set GITHUB_TOKEN.".to_string(),
     }
+}
+
+/// How often an open pull request or issue page is read again while an Athas window is in front.
+pub const PAGE_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Calls `tick` every `every` while an Athas window is in front, for a view that keeps itself
+/// current instead of offering a Refresh button. The task ends with the view.
+pub fn every<V: 'static>(cx: &mut Context<V>, every: std::time::Duration, tick: fn(&mut V, &mut Context<V>)) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(every).await;
+            let alive = this.update(cx, |this, cx| {
+                if cx.active_window().is_some() {
+                    tick(this, cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
 }
 
 /// Runs `fetch` with the token on the background executor, then hands its result to `apply`.

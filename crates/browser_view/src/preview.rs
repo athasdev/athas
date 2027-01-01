@@ -6,6 +6,7 @@
 //! Ported from Athas's `editor/components/html/html-preview.tsx` and `svg/svg-preview.tsx`; the
 //! markdown and CSV kinds reuse `editor::MarkdownPreview` and `viewer::FileViewer`.
 
+use ui::CardFill as _;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -386,8 +387,8 @@ impl PreviewView {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .px(px(6.))
-                    .pb(px(6.))
+                    .px(ui::metrics::space())
+                    .pb(ui::metrics::space())
                     .child(
                         div()
                             .id("preview-slot")
@@ -429,7 +430,7 @@ impl PreviewView {
                     .items_center()
                     .justify_center()
                     .overflow_scroll()
-                    .p(px(16.))
+                    .p(ui::metrics::space_xl())
                     .bg(colors.background)
                     .children(image)
                     .into_any_element()
@@ -442,7 +443,6 @@ impl PreviewView {
 
 impl Render for PreviewView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors.clone();
         div()
             .id("file-preview")
             .key_context("Browser")
@@ -451,7 +451,7 @@ impl Render for PreviewView {
             .flex()
             .flex_col()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .when(self.kind != PreviewKind::Csv, |this| this.child(self.render_header(cx)))
             .child(self.render_body(cx))
     }

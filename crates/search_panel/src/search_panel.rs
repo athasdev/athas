@@ -9,6 +9,7 @@ mod remote;
 mod replace;
 mod sessions;
 pub use sessions::SearchSession;
+use ui::CardFill as _;
 use sessions::Scope;
 
 use std::{
@@ -770,7 +771,7 @@ impl SearchView {
                     .flex_none()
                     .max_w(px(280.))
                     .truncate()
-                    .px(px(4.))
+                    .px(metrics::space_sm())
                     .text_size(typography::text_chrome())
                     .text_color(if warning { colors.warning } else { colors.subtle_foreground })
                     .child(status)
@@ -787,14 +788,14 @@ impl SearchView {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(6.))
-            .px(px(8.))
-            .pb(px(8.))
+            .gap(metrics::space())
+            .px(metrics::space_md())
+            .pb(metrics::space_md())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(div().flex_1().min_w_0().child(self.replace_input.clone()))
                     .child(
                         Button::new("search-replace", "Replace")
@@ -814,7 +815,7 @@ impl SearchView {
             .child(
                 div()
                     .flex()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(div().flex_1().min_w_0().child(self.include_input.clone()))
                     .child(div().flex_1().min_w_0().child(self.exclude_input.clone())),
             )
@@ -828,10 +829,10 @@ impl SearchView {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .min_h(px(32.))
-                .px(px(12.))
-                .py(px(4.))
+                .px(metrics::space_lg())
+                .py(metrics::space_sm())
                 .bg(background)
                 .text_size(typography::text_sm())
         };
@@ -890,7 +891,7 @@ impl SearchView {
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let centred = |state: EmptyState| div().flex().flex_1().items_center().justify_center().child(state).into_any_element();
         // A quiet line near the top, as the original's `EmptyState layout="sidebar"`.
-        let top = |state: EmptyState| div().flex().flex_1().justify_center().py(px(24.)).child(state).into_any_element();
+        let top = |state: EmptyState| div().flex().flex_1().justify_center().py(metrics::space_2xl()).child(state).into_any_element();
         if self.show_recent(cx) {
             return self.recent_results(cx);
         }
@@ -981,7 +982,7 @@ impl SearchView {
             .whitespace_nowrap();
         match line {
             ExcerptLine::Gap => base
-                .child(div().flex_none().w(px(56.)).pr(px(12.)).text_right().text_color(colors.subtle_foreground).child("..."))
+                .child(div().flex_none().w(px(56.)).pr(metrics::space_lg()).text_right().text_color(colors.subtle_foreground).child("..."))
                 .into_any_element(),
             ExcerptLine::Line { number, text, ranges, found } => {
                 let row = found.map(|found| Row::Match(file_index, found));
@@ -1002,7 +1003,7 @@ impl SearchView {
                         div()
                             .flex_none()
                             .w(px(56.))
-                            .pr(px(12.))
+                            .pr(metrics::space_lg())
                             .text_right()
                             .text_color(if found.is_some() { colors.muted_foreground } else { colors.subtle_foreground })
                             .child(number.to_string()),
@@ -1036,7 +1037,7 @@ impl SearchView {
             .items_center()
             .justify_center()
             .h(row_height())
-            .my(px(8.))
+            .my(metrics::space_md())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .text_color(colors.subtle_foreground)
@@ -1187,7 +1188,7 @@ impl Render for SearchView {
             // the view growing past the tab and the navigator covering the results' right edge.
             .min_w_0()
             .overflow_hidden()
-            .bg(colors.background)
+            .card_fill(cx)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_toolbar(cx))
             .children(ui::disclosure("search-filters", self.details_visible && self.scope != Scope::Sessions, self.render_details(cx).into_any_element(), window, cx))
@@ -1202,7 +1203,7 @@ impl Render for SearchView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .pt(px(4.))
+                    .pt(metrics::space_sm())
                     .children(self.session_results(cx))
                     .when(self.show_files(cx), |area| area.child(self.render_body(cx))),
             )
