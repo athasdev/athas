@@ -32,6 +32,7 @@ image = { workspace = true, features = ["png"] }
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["default"] }
 objc2-foundation = { workspace = true, features = ["default"] }
+gpui_apple = { workspace = true, features = ["font-kit"] }
 
 [lints]
 workspace = true

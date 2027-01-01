@@ -535,3 +535,132 @@ pub fn tab_drop_target<T: 'static>(after: bool, color: gpui::Hsla, accepts: impl
         .border_color(gpui::transparent_black())
         .drag_over::<T>(move |style, dragged, _, _| if accepts(dragged) { style.border_color(color) } else { style })
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod chrome_foot_curve_tests {
+    //! Headless pixel regressions for the active title-bar tab's foot curve: it must flare into the
+    //! card uncut, stay clipped sideways by the strip, and fade with the tab entry. A deferred draw
+    //! (escapes the clip, ignores ancestor opacity) fails both.
+    use crate::{Tab, metrics};
+    use gpui::{
+        App, AppContext, HeadlessAppContext, InteractiveElement, ParentElement, Render, ScrollHandle,
+        StatefulInteractiveElement, Styled, Window, div, point, px, size,
+    };
+    use std::sync::Arc;
+    use theme::Appearance;
+
+    struct FootScene {
+        scroll: ScrollHandle,
+        opacity: f32,
+    }
+
+    impl Render for FootScene {
+        fn render(&mut self, _: &mut Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            // Bright plane so the content-coloured curve stands out; strip laid out as the workbench's.
+            div().size_full().bg(gpui::rgb(0xFFFFFF)).child(
+                div()
+                    .h(metrics::pane_header() + px(2.))
+                    .w(px(300.))
+                    .ml(px(20.))
+                    .child(
+                        div()
+                            .id("foot-scroll")
+                            .flex()
+                            .h_full()
+                            .w_full()
+                            .self_start()
+                            .items_end()
+                            .px(metrics::chrome_tab_radius())
+                            .pb(px(1.))
+                            .overflow_x_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div().opacity(self.opacity).child(
+                                    Tab::new("foot-tab", "Session").chrome(true).active(true),
+                                ),
+                            )
+                            // Trailing tabs make the strip scrollable past the active tab's foot.
+                            .children((0..4).map(|i| {
+                                Tab::new(gpui::ElementId::Name(format!("tail-{i}").into()), "Another session")
+                                    .chrome(true)
+                            })),
+                    ),
+            )
+        }
+    }
+
+    fn capture(opacity: f32, scroll_x: f32) -> image::RgbaImage {
+        // AppleTextSystem + Metal headless renderer build off the main thread (MacPlatform cannot).
+        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(crate::Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
+        cx.update(|cx| {
+            crate::load_fonts(cx).unwrap();
+            crate::init(cx);
+            theme::init(cx, None, Appearance::Dark, false);
+        });
+        let scroll = ScrollHandle::new();
+        let window = cx
+            .open_window(size(px(400.), px(400.)), |_, cx| {
+                cx.new(|_| FootScene { scroll: scroll.clone(), opacity })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        scroll.set_offset(point(px(-scroll_x), px(0.)));
+        cx.update_window(window.into(), |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+        cx.capture_screenshot(window.into()).unwrap()
+    }
+
+    /// Whether any pixel in the box is dark (the content-coloured curve/tab over the bright plane).
+    fn has_dark(img: &image::RgbaImage, x0: u32, x1: u32, y0: u32, y1: u32) -> bool {
+        (y0..y1).any(|y| (x0..x1).any(|x| {
+            let p = img.get_pixel(x, y);
+            p[0] < 100 && p[1] < 100 && p[2] < 100
+        }))
+    }
+
+    #[test]
+    fn foot_curve_fades_with_the_tab_entry() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|h| h.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        // Left of the tab body (left edge at 28 logical): curve only. A deferred draw paints it
+        // opaque at both opacities, making the frames identical here.
+        let full = capture(1.0, 0.0);
+        let faded = capture(0.5, 0.0);
+        let s = full.width() / 400; // headless capture scale
+        let region = |img: &image::RgbaImage| -> Vec<[u8; 4]> {
+            (24 * s..42 * s).flat_map(|y| (20 * s..28 * s).map(move |x| img.get_pixel(x, y).0)).collect()
+        };
+        assert!(has_dark(&full, 20 * s, 28 * s, 24 * s, 42 * s), "the foot curve did not render at full opacity");
+        assert_ne!(region(&full), region(&faded), "the foot curve ignored the tab's entry opacity (deferred?)");
+    }
+
+    #[test]
+    fn foot_curve_stays_clipped_sideways_when_scrolled_past_the_edge() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|h| h.into_inner());
+        crate::scale::set_zoom_for_test(1.0);
+        // Scroll the active tab's foot past the strip's leading edge (x=20 logical); the clip must
+        // still bound it.
+        let scrolled = capture(1.0, 12.0);
+        let s = scrolled.width() / 400;
+        assert!(!has_dark(&scrolled, 4 * s, 20 * s, 24 * s, 38 * s), "the foot curve painted outside the strip's horizontal clip (deferred?)");
+    }
+
+    #[test]
+    fn foot_curve_stays_on_the_card_edge_at_zoom() {
+        let _held = crate::scale::TEST_LOCK.lock().unwrap_or_else(|h| h.into_inner());
+        crate::scale::set_zoom_for_test(3.0);
+        let img = capture(1.0, 0.0);
+        crate::scale::set_zoom_for_test(1.0);
+        // The clearance is an unscaled pixel, so the flare must still reach the card edge at 300%.
+        // Zoom-scaled padding would lift the tab short of it, leaving a white seam.
+        let s = img.width() / 400;
+        let z = 3.0;
+        let tab_left = (20.0 + 8.0 * z) as u32;
+        let edge = (40.0 * z + 1.0) as u32;
+        assert!(has_dark(&img, 20 * s, tab_left * s, (edge - 1) * s, (edge + 1) * s),
+            "the foot curve lifted off the card edge at 300% zoom (scaled padding?)");
+    }
+}

@@ -10100,6 +10100,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "image",
  "include_dir",
