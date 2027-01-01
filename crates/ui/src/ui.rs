@@ -25,7 +25,6 @@ mod list;
 mod loading;
 mod menu;
 mod message;
-pub mod native_glass;
 mod native_menu;
 pub mod metrics;
 pub mod occlusion;

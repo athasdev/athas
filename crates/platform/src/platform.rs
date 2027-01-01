@@ -178,7 +178,6 @@ impl Primary {
             windows::open_new(request, cx).detach();
         });
         workbench::set_detached_opener(cx, windows::open_detached);
-        ui::native_glass::enable(cx);
         cx.observe_global::<gpui::SystemWindowTabController>(windows::schedule_save).detach();
         let restoring = windows::restore_all(cx);
         cx.spawn(async move |cx| {

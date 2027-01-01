@@ -43,7 +43,7 @@ mod windows;
 
 pub use close_guard::CloseIntent;
 pub use detached::{
-    DetachedContent, DetachedSession, DetachedWindow, NewExtensionsWindow, NewTerminalWindow,
+    DetachedContent, DetachedSession, DetachedWindow, NewExtensionsWindow, NewSettingsWindow, NewTerminalWindow,
     detached_traffic_lights, open_detached, recall_session, session_is_detached, set_detached_opener,
 };
 #[cfg(target_family = "wasm")]
@@ -3241,6 +3241,7 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::new_terminal_window))
+            .on_action(cx.listener(Self::new_settings_window))
             .on_action(cx.listener(Self::new_extensions_window))
             .on_action(cx.listener(Self::select_theme))
             .on_action(cx.listener(|this, _: &ShowAgents, window, cx| this.show_sidebar_view(SidebarView::Agents, window, cx)))

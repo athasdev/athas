@@ -1518,6 +1518,13 @@
   "icon": "ArrowsOut"
  },
  {
+  "id": "window.newSettingsWindow",
+  "title": "Window: New Settings Window",
+  "category": "Window",
+  "description": "Open settings in its own window",
+  "icon": "ArrowsOut"
+ },
+ {
   "id": "window.newTerminalWindow",
   "title": "Window: New Terminal Window",
   "category": "Window",

@@ -198,10 +198,6 @@ pub enum SettingsPresentation {
 pub struct SettingsView {
     page: &'static str,
     presentation: SettingsPresentation,
-    /// The Liquid Glass under the window's sidebar, where the system has it.
-    glass: Rc<std::cell::RefCell<ui::native_glass::NativeGlass>>,
-    /// The page the window is titled after.
-    titled: Option<&'static str>,
     search: Entity<TextInput>,
     query: SharedString,
     fields: HashMap<&'static str, (Entity<TextInput>, Subscription)>,
@@ -502,22 +498,8 @@ fn home_dir() -> std::path::PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(Into::into).unwrap_or_default()
 }
 
-/// The header of the Settings window: the page's title, level with the window buttons, over the
-/// page that scrolls under it. The window moves by it.
-pub fn header_height() -> Pixels { px(52.) }
-
-/// How far the Settings window's sidebar floats in from the window's edges.
-pub fn sidebar_inset() -> Pixels { px(8.) }
-
-/// The Settings window's sidebar, with the room around it.
-fn window_sidebar_width() -> Pixels { px(232.) }
-
-/// The floating sidebar's corner: the window's own, less the room between the two, so both turn
-/// around one centre.
-fn sidebar_radius() -> Pixels { px(18.) }
-
-/// How wide a page is in the Settings window.
-const WINDOW_PAGE_WIDTH: f32 = 720.;
+/// The space a standalone Settings window leaves at its top for the traffic lights and dragging.
+fn standalone_top() -> gpui::Pixels { px(40.) }
 
 /// How wide a page is allowed to get. A row is a label at one edge and its control at the other,
 /// so a window dragged out to 2000px would leave them an arm's length apart; the page keeps to a
@@ -581,8 +563,6 @@ impl SettingsView {
         Self {
             page: page.or(remembered).unwrap_or("general"),
             presentation: SettingsPresentation::default(),
-            glass: Rc::default(),
-            titled: None,
             search,
             query: SharedString::default(),
             fields: HashMap::new(),
@@ -1136,7 +1116,7 @@ impl SettingsView {
                                 .on_click(Self::dispatch_by_name("platform::DownloadUpdate")),
                         )
                         .into_any_element(),
-                    None => Button::new("settings-update-check", if status.checking { "Checking..." } else { "Check for Updates" })
+                    None => Button::new("settings-update-check", if status.checking { "Checking..." } else { "Check for updates" })
                         .variant(ButtonVariant::Outline)
                         .disabled(busy)
                         .on_click(Self::dispatch_by_name("platform::CheckForUpdates"))
@@ -1175,19 +1155,19 @@ impl SettingsView {
                     )
                     .into_any_element()
             }
-            ("general", "Import From Another Editor") => Button::new("settings-import-editor", "Import…")
+            ("general", "Import From Another Editor") => Button::new("settings-import-editor", "Import")
                 .variant(ButtonVariant::Outline)
                 .on_click(cx.listener(|this, _, window, cx| this.open_importer(window, cx)))
                 .into_any_element(),
-            ("general", "Report a Bug") => Button::new("settings-report-bug", "Report…")
+            ("general", "Report a Bug") => Button::new("settings-report-bug", "Report")
                 .variant(ButtonVariant::Outline)
                 .on_click(cx.listener(|this, _, window, cx| this.open_report_bug(window, cx)))
                 .into_any_element(),
-            ("advanced", "Export Settings") => Button::new("settings-export", "Export…")
+            ("advanced", "Export Settings") => Button::new("settings-export", "Export")
                 .variant(ButtonVariant::Outline)
                 .on_click(cx.listener(|this, _, _, cx| this.export_settings(cx)))
                 .into_any_element(),
-            ("advanced", "Import Settings") => Button::new("settings-import", "Import…")
+            ("advanced", "Import Settings") => Button::new("settings-import", "Import")
                 .variant(ButtonVariant::Outline)
                 .on_click(cx.listener(|this, _, _, cx| this.import_settings(cx)))
                 .into_any_element(),
@@ -1201,13 +1181,13 @@ impl SettingsView {
                 .items_center()
                 .gap(metrics::space_md())
                 .child(
-                    Button::new("custom-theme-create", "Create…")
+                    Button::new("custom-theme-create", "Create")
                         .variant(ButtonVariant::Outline)
                         .leading_icon(IconName::FilePlus)
                         .on_click(cx.listener(|this, _, window, cx| this.open_theme_creator(window, cx))),
                 )
                 .child(
-                    Button::new("custom-theme-import", "Import…")
+                    Button::new("custom-theme-import", "Import")
                         .variant(ButtonVariant::Outline)
                         .leading_icon(IconName::Upload)
                         .on_click(cx.listener(|this, _, _, cx| this.import_theme(cx))),
@@ -1438,7 +1418,7 @@ impl SettingsView {
             })
             .when(flashing, |this| this.bg(colors.primary_soft))
             .when(!first, |this| {
-                this.child(div().absolute().top_0().left(metrics::space_lg()).right(metrics::space_lg()).h(px(1.)).bg(colors.divider))
+                this.child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
             })
             .when(tracked, |this| {
                 this.child(
@@ -1542,7 +1522,7 @@ impl SettingsView {
                 .relative()
                 .px(metrics::space_lg())
                 .py(px(10.))
-                .child(div().absolute().top_0().left(metrics::space_lg()).right(metrics::space_lg()).h(px(1.)).bg(colors.divider))
+                .child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
                 .child(
                     ui::Alert::new()
                         .tone(ui::Tone::Warning)
@@ -1798,7 +1778,7 @@ impl SettingsView {
                     .pt(px(if position == 0 { 2. } else { 10. }))
                     .pb(metrics::space_xs())
                     .text_size(typography::text_caption())
-                    .text_color(if self.presentation == SettingsPresentation::Window { colors.muted_foreground } else { colors.subtle_foreground })
+                    .text_color(colors.subtle_foreground)
                     .child(place)
                     .into_any_element(),
             );
@@ -1864,9 +1844,7 @@ impl SettingsView {
                 if group != previous && let Some(group) = group {
                     previous = Some(group);
                     nav.push(div().px(metrics::space()).pt(if nav.is_empty() { metrics::space_xs() } else { metrics::space_md() })
-                        .pb(metrics::space_xs()).text_size(typography::text_caption()).text_color(if in_window { colors.muted_foreground } else { colors.subtle_foreground }).child(group).into_any_element());
-                } else if id == "advanced" && in_window {
-                    nav.push(div().flex_none().h(metrics::space_md()).into_any_element());
+                        .pb(metrics::space_xs()).text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(group).into_any_element());
                 } else if id == "advanced" {
                     nav.push(div().flex_none().my(metrics::space()).h(px(1.)).bg(colors.divider).into_any_element());
                 }
@@ -1874,7 +1852,7 @@ impl SettingsView {
                 let active = self.page == id;
                 nav.push(SidebarListItem::new(("settings-page", id.as_ptr() as usize), title)
                     .in_content()
-                    .leading(Icon::new(page_icon(id)).size(IconSize::Small).filled(active).color(if in_window { colors.primary } else if active { colors.foreground } else { colors.subtle_foreground.opacity(0.8) }))
+                    .leading(Icon::new(page_icon(id)).size(IconSize::Small).filled(active).color(if active { colors.foreground } else { colors.subtle_foreground.opacity(0.8) }))
                     .active(active)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.set_page(id, cx);
@@ -1910,12 +1888,7 @@ impl SettingsView {
                 }))
         });
 
-        let floating = in_window && !narrow;
-        if !floating {
-            self.glass.borrow_mut().lay(None, window);
-        }
         div()
-            .relative()
             .flex()
             .flex_col()
             .flex_none()
@@ -1923,9 +1896,7 @@ impl SettingsView {
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(narrow, |this| this.w_full())
-            .when(narrow && in_window, |this| this.bg(colors.background))
-            .when(!narrow, |this| this.w(if in_window { window_sidebar_width() } else { metrics::sidebar_default_width() }).h_full())
-            .when(floating, |this| this.p(sidebar_inset()).overflow_hidden().children(self.render_floating_sidebar(cx)))
+            .when(!narrow, |this| this.w(if in_window { px(208.) } else { metrics::sidebar_default_width() }).h_full())
             .child(
                 div()
                     .flex()
@@ -1934,7 +1905,7 @@ impl SettingsView {
                     .min_h_0()
                     .px(if in_window { metrics::space_md() } else { metrics::space_lg() })
                     .pb(metrics::space_lg())
-                    .pt(if floating { header_height() - sidebar_inset() } else if in_window { header_height() } else { metrics::pane_header() + metrics::space_md() })
+                    .pt(if in_window { standalone_top() } else { metrics::pane_header() + metrics::space_md() })
                     .gap(metrics::space_lg())
                     .when(!in_window, |this| this.child(
                         Button::new("settings-back", "Back to workspace")
@@ -1973,57 +1944,6 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// What the window's sidebar stands on: one pane floating over the window, of Liquid Glass
-    /// where the system has it, of the blurred window under a tint where glass is on without it,
-    /// and of the sidebar's own colour otherwise. The page's colour is painted around the pane and
-    /// never under it, which is what lets the glass show.
-    fn render_floating_sidebar(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let colors = &theme.colors;
-        let (inset, radius) = (sidebar_inset(), sidebar_radius());
-        let liquid = ui::native_glass::available(cx);
-        let dark = theme.appearance.is_dark();
-        let glass = self.glass.clone();
-        // A frame whose inner corners are the pane's. It runs past the column, which cuts it off
-        // square, so only the inner edge is ever seen.
-        let reach = px(40.);
-        let around = div()
-            .absolute()
-            .top(inset - reach)
-            .bottom(inset - reach)
-            .left(inset - reach)
-            .right(inset - reach)
-            .rounded(radius + reach)
-            .border(reach)
-            .border_color(colors.background);
-        let pane = div()
-            .absolute()
-            .top(inset)
-            .bottom(inset)
-            .left(inset)
-            .right(inset)
-            .rounded(radius)
-            // The tint the theme solved for its text to read over any wallpaper, which the glass
-            // alone does not promise over a white window.
-            .bg(colors.window)
-            // The system draws the light along its own glass.
-            .when(!liquid, |this| this.border_1().border_color(colors.divider))
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let pane = liquid.then_some(ui::native_glass::Pane { bounds, radius, dark });
-                        if !glass.borrow().is_at(pane) {
-                            // AppKit's views are not moved in the middle of a frame.
-                            window.defer(cx, move |window, _| glass.borrow_mut().lay(pane, window));
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .size_full(),
-            );
-        vec![around.into_any_element(), pane.into_any_element()]
-    }
-
     /// The page itself: its toolbar over its scrolling rows and views, and whatever it has opened
     /// over them (a select's menu, Create Theme, Report a Bug, a font picker).
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2035,8 +1955,8 @@ impl SettingsView {
         let in_window = self.presentation == SettingsPresentation::Window;
         let viewport = window.viewport_size();
         let narrow = viewport.width <= px(680.);
-        let width = if narrow { viewport.width } else if in_window { viewport.width - window_sidebar_width() } else { viewport.width - metrics::sidebar_default_width() };
-        self.stacked = width - px(48.) <= px(if in_window { 560. } else { 640. });
+        let width = if narrow { viewport.width } else if in_window { viewport.width - px(208.) } else { viewport.width - metrics::sidebar_default_width() };
+        self.stacked = width - px(48.) <= px(640.);
 
         let importing = self.importer.as_ref().map(|(importer, _)| importer.clone());
         let table_page = importing.is_none() && self.page == "keyboard" && self.keybindings.as_ref().is_some_and(|editor| editor.read(cx).is_editing());
@@ -2120,7 +2040,7 @@ impl SettingsView {
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(!in_window, |this| this.pt(if narrow { metrics::space_lg() } else { metrics::pane_header() + metrics::space_md() }))
-            .when(importing.is_some() && !in_window, |this| {
+            .when(importing.is_some(), |this| {
                 this.child(
                     div()
                         .flex()
@@ -2133,18 +2053,7 @@ impl SettingsView {
                         .child("Import"),
                 )
             })
-            .when(in_window && !narrow, |this| this.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(header_height())
-                    .px(metrics::space_2xl())
-                    .child(
-                        div().w_full().max_w(px(WINDOW_PAGE_WIDTH)).mx_auto().px(metrics::space_lg()).text_size(typography::text_title())
-                            .font_weight(gpui::FontWeight::SEMIBOLD).child(if importing.is_some() { "Import" } else { page_title(self.page) }),
-                    ),
-            ))
+            .when(in_window, |this| this.pt(standalone_top()))
             .when(!in_window && !narrow && importing.is_none(), |this| this.child(
                 div()
                     .flex_none()
@@ -2177,7 +2086,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(if in_window { WINDOW_PAGE_WIDTH } else { PAGE_WIDTH }))
+                                    .max_w(px(PAGE_WIDTH))
                                     .mx_auto()
                                     .flex()
                                     .flex_col()
@@ -2228,13 +2137,6 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let in_window = self.presentation == SettingsPresentation::Window;
         let narrow = window.viewport_size().width <= px(680.);
-        if in_window {
-            self.settle_page(cx);
-            if self.titled != Some(self.page) {
-                self.titled = Some(self.page);
-                window.set_window_title(page_title(self.page));
-            }
-        }
         div()
             .id("settings")
             .relative()
