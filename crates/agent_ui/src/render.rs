@@ -901,39 +901,19 @@ impl SessionView {
                 .enumerate()
                 .map(|(chip, action)| {
                     let prompt = action.prompt.clone();
-                    let copy = action.prompt.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(
-                            Button::new(("follow-up", chip), action.label.clone())
-                                .leading_icon(action.icon_name())
-                                .variant(ButtonVariant::Default)
-                                .size(ButtonSize::Small)
-                                .tooltip(action.prompt.clone())
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(prompt.clone(), cx))),
-                        )
-                        .child(
-                            div()
-                                .id(("follow-up-copy", chip))
-                                .debug_selector(move || format!("follow-up-copy-{chip}"))
-                                .child(
-                                    Button::icon(("copy-follow-up", chip), IconName::Copy)
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::XSmall)
-                                        .tooltip("Copy prompt")
-                                        .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))),
-                                ),
-                        )
+                    Button::new(("follow-up", chip), action.label.clone())
+                        .leading_icon(action.icon_name())
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Small)
+                        .tooltip(action.prompt.clone())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send(prompt.clone(), cx)))
                         .into_any_element()
                 })
                 .collect();
-            if !follow_ups.is_empty() {
-                let actions = follow_ups.clone();
+            // One suggestion is its own "all".
+            if follow_ups.len() > 1 {
                 chips.push(
                     div()
-                        .id("follow-up-all")
                         .debug_selector(|| "follow-up-all".to_string())
                         .child(
                             Button::new("do-all-follow-ups", "Do them all")
@@ -941,7 +921,7 @@ impl SessionView {
                                 .variant(ButtonVariant::Default)
                                 .size(ButtonSize::Small)
                                 .tooltip("Send every suggested prompt as one message")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send_all_follow_ups(&actions, cx))),
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.send_all_follow_ups(&follow_ups, cx))),
                         )
                         .into_any_element(),
                 );
