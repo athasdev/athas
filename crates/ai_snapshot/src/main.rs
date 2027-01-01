@@ -353,6 +353,9 @@ fn main() -> Result<()> {
         cx.update_window(window.into(), |_, window, _| window.refresh())?;
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(80));
+        // The headless executor keeps its own clock, which animations read: without moving it on,
+        // an arriving card stays at its first, transparent frame (see `athas_snapshot`).
+        cx.advance_clock(std::time::Duration::from_millis(80));
     }
     // `ATHAS_SNAPSHOT_SCROLL=x,y:dy[:times]` turns the wheel over a point, so a list can be
     // scrolled without a mouse (negative `dy` scrolls down, as the wheel reports it).
