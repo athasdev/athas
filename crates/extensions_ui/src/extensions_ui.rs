@@ -1,11 +1,10 @@
 //! The extension manager (`src/extensions/ui/components/extensions-view.tsx`): the catalog
 //! by category with search, each extension's page, install, update, uninstall, enable and
-//! disable with progress and errors; and the icon theme picker.
+//! disable with progress and errors.
 
 mod detail;
 mod extension_dialog;
 mod extension_view;
-mod icon_theme_picker;
 mod install_prompt;
 mod local_models;
 #[cfg(not(target_family = "wasm"))]
@@ -15,6 +14,7 @@ mod tool_watch;
 pub mod ui_extensions;
 mod widgets;
 
+use ui::CardFill as _;
 use extensions::sandboxes::{Account, SandboxInventory};
 use extensions::{CatalogEntry, CatalogSource, ExtensionKind, ExtensionStatus, Extensions};
 use ui::scale::px;
@@ -30,9 +30,11 @@ use ui::{
 
 pub use extension_dialog::ExtensionDialog;
 pub use extension_view::{ExtensionView, Surface as ExtensionViewSurface};
-pub use icon_theme_picker::IconThemePickerDelegate;
 pub use install_prompt::prompt_for_path as prompt_install_for_path;
 use widgets::{extension_icon, operation_label};
+
+/// How often an open integration page re-lists its running sandboxes while the window is in front.
+const SANDBOX_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
 actions!(extensions_ui, [Back, FocusSearch]);
 
@@ -57,8 +59,6 @@ pub enum ExtensionsViewEvent {
     TitleChanged(SharedString),
     /// Open the colour theme picker, after a theme extension was installed.
     SelectTheme,
-    /// Open the icon theme picker.
-    SelectIconTheme,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -252,6 +252,28 @@ impl ExtensionsView {
             }),
             cx.observe_global::<settings::SettingsStore>(|_, cx| cx.notify()),
         ];
+        // No Refresh or Check Again buttons on an integration's page: coming back to the window
+        // checks its tools, machine and sandboxes again, and running sandboxes are re-listed every
+        // 30 seconds while the page is in front.
+        subscriptions.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() {
+                this.follow_selected(true, cx);
+            }
+        }));
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SANDBOX_POLL).await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.follow_selected(false, cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         extensions::local_models::refresh(cx);
         if matches!(extensions::get(cx).catalog_source(), CatalogSource::Empty | CatalogSource::Cached) {
             extensions::refresh_catalog(cx).detach();
@@ -335,7 +357,7 @@ impl ExtensionsView {
         cx.notify();
     }
 
-    /// Shows one category of the catalog (`language`, `theme`, `icon-theme`, … or `all`).
+    /// Shows one category of the catalog (`language`, `theme`, … or `all`).
     pub fn show_category(&mut self, category: &str, cx: &mut Context<Self>) {
         self.back(cx);
         self.search.update(cx, |input, cx| input.set_text("", cx));
@@ -609,6 +631,31 @@ impl ExtensionsView {
 
     pub(crate) fn checking_key(&self) -> bool {
         self.checking_key
+    }
+
+    /// Reads the open integration's live state again: its sandboxes always, and with `everything`
+    /// its tools and (for a model) this machine too.
+    fn follow_selected(&mut self, everything: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else { return };
+        let Some(entry) = extensions::get(cx).entry(&id) else { return };
+        let providers: Vec<String> = entry.manifest.sandbox_providers().map(|provider| provider.id.clone()).collect();
+        let is_model = entry.kind == ExtensionKind::Model;
+        let native_agent = entry.native_agent().is_some();
+        for provider in providers {
+            self.refresh_sandboxes(&provider, cx);
+        }
+        // Every poll while Ollama is missing or stopped, so installing or starting it shows up.
+        let ollama_down = !cfg!(target_family = "wasm") && is_model && local_models::ollama_is_down(cx);
+        if is_model && (everything || ollama_down) {
+            extensions::local_models::refresh(cx);
+        }
+        if everything {
+            extensions::refresh_tool_status(&id, cx).detach();
+            // A native agent's CLI may have been installed in a terminal meanwhile.
+            if native_agent && let Some(refresh) = cx.try_global::<extensions::AgentHost>().map(|host| host.refresh.clone()) {
+                refresh(cx);
+            }
+        }
     }
 
     pub(crate) fn refresh_sandboxes(&mut self, provider: &str, cx: &mut Context<Self>) {
@@ -947,10 +994,10 @@ impl ExtensionsView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .mb(px(12.))
+                .gap(metrics::space_md())
+                .mb(metrics::space_lg())
                 .px(px(10.))
-                .py(px(6.))
+                .py(metrics::space())
                 .rounded(metrics::radius_md())
                 .bg(colors.warning_soft)
                 .text_size(typography::text_sm())
@@ -1208,15 +1255,16 @@ fn client_for(provider: &str, key: &str) -> Option<Box<dyn sandbox::Provider>> {
     }
 }
 
-/// What the Integrations page may list: everything in the catalog but the themes, colour and
-/// icon. A theme is picked by looking at it -- in Settings > Appearance, where each is drawn in
-/// its own colours or its own icons and installs when it is chosen. Listed here as well it was a
-/// second, worse way to the same thing: a row of text for something nobody picks by its name.
+/// What the Integrations page may list: everything in the catalog but the themes. A colour
+/// theme is picked by looking at it -- in Settings > Appearance, where each is drawn in its own
+/// colours and installs when it is chosen. Listed here as well it was a second, worse way to the
+/// same thing: a row of text for something nobody picks by its name. Icon themes are still in the
+/// published catalog, but Athas draws its own file icons and does not offer them.
 fn catalog_entries(cx: &App) -> Vec<CatalogEntry> {
     extensions::get(cx).entries().into_iter().filter(|entry| !is_theme(entry.kind)).collect()
 }
 
-/// The kinds Settings picks and the catalog therefore does not list.
+/// The kinds the Integrations page does not list.
 fn is_theme(kind: ExtensionKind) -> bool {
     matches!(kind, ExtensionKind::Theme | ExtensionKind::IconTheme)
 }
@@ -1327,7 +1375,7 @@ impl Render for ExtensionsView {
             // default `flex-shrink`) is squeezed into the page instead of scrolling it.
             // On its own it is a centre tab beside the editors, so it stands on the same ground
             // they do. `surface` is the chrome's colour and left a seam down the tab strip.
-            .when(!self.embedded(), |this| this.min_h_0().size_full().bg(colors.background))
+            .when(!self.embedded(), |this| this.min_h_0().size_full().card_fill(cx))
             .when(self.embedded(), |this| this.w_full().flex_none())
             .text_color(colors.foreground)
             .font_family(typography::ui_font())

@@ -1,3 +1,4 @@
+use ui::CardFill as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 #[cfg(any(test, not(target_family = "wasm")))]
 use serde_json::Value;
@@ -372,7 +373,7 @@ impl SessionView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .child(header)
             .child(div().id("subagent-transcript").flex_1().min_h_0().min_w_0().overflow_y_scroll().child(body).scrollbar_with(&self.changes_scroll))
             .into_any_element()

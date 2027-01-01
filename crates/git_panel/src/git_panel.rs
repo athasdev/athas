@@ -134,8 +134,8 @@ pub enum GitCommand {
 pub enum GitPanelEvent {
     /// Open the file at this path in the centre.
     OpenFile(PathBuf),
-    /// Show this list in the secondary column, or close the column when it is `None`.
-    OpenSection(Option<GitSection>),
+    /// Open the Source Control page on this list.
+    OpenPage(GitSection),
     /// Ask this over the whole window.
     ShowDialog(Entity<ui::AlertDialog>),
 }
@@ -155,9 +155,8 @@ enum Reload {
     Full,
 }
 
-/// The lists the Source Control sidebar's footer opens in the secondary column: History, then
-/// the three that used to open a command surface. Changes is not among them -- it is the panel
-/// itself, always open, so it needs no row to unfold it.
+/// The tabs of the Source Control page: History, then the three that used to open a command
+/// surface. Changes is not among them -- it is the sidebar itself, always open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GitSection {
     History,
@@ -167,15 +166,7 @@ pub enum GitSection {
 }
 
 impl GitSection {
-    /// The footer row that opens it, so the row reads as pressed while it is open.
-    pub fn row_id(self) -> &'static str {
-        match self {
-            GitSection::History => "git-history",
-            GitSection::Stashes => "git-stashes",
-            GitSection::Remotes => "git-remotes",
-            GitSection::Tags => "git-tags",
-        }
-    }
+    pub const ALL: [GitSection; 4] = [GitSection::History, GitSection::Stashes, GitSection::Remotes, GitSection::Tags];
 
     /// The name under `hiddenGitSidebarItems`, and the one a snapshot asks for.
     pub fn key(self) -> &'static str {
@@ -384,9 +375,6 @@ pub struct GitPanel {
     open_commit_totals: Option<CommitTotals>,
     reloading: bool,
     queued_reload: Option<Reload>,
-    /// Which of the footer's lists is open in the secondary column, for its row to read as
-    /// pressed. The column itself is the workbench's; this follows it.
-    open_section: Option<GitSection>,
     /// Whether the filter field over Changes is showing. It lives behind a button: the field was
     /// a row of its own under a heading that is always open now, and a filter you are not using
     /// should not cost a row.
@@ -586,7 +574,6 @@ impl GitPanel {
             open_commit_totals: None,
             reloading: false,
             queued_reload: None,
-            open_section: None,
             filter_open: false,
             history_filter_open: false,
             collapsed_folders: HashSet::new(),
@@ -616,8 +603,8 @@ impl GitPanel {
             branch_name_input,
             draft_first,
             draft_second,
-            repositories: Vec::new(),
             history_filter_input,
+            repositories: Vec::new(),
             width: Default::default(),
             _subscriptions: subscriptions,
             _poll: poll,
@@ -762,10 +749,11 @@ impl GitPanel {
         &self.root
     }
 
-    /// Opens one of the footer's lists by name, for headless snapshots. Other names are ignored.
+    /// Opens the Source Control page on one of its lists by name, for headless snapshots.
+    /// Other names are ignored.
     pub fn open_tab(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(section) = GitSection::from_key(name) else { return };
-        self.open_section(Some(section), cx);
+        self.open_page(section, cx);
     }
 
     /// The tool's buttons at the end of the sidebar's top row.
@@ -2269,15 +2257,9 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// Follows the secondary column: the workbench calls this when the column closes or shows
-    /// something else, so a footer row never reads as pressed over a column that moved on.
-    pub fn open_section(&mut self, section: Option<GitSection>, cx: &mut Context<Self>) {
-        if self.open_section == section {
-            return;
-        }
-        self.open_section = section;
-        cx.emit(GitPanelEvent::OpenSection(section));
-        cx.notify();
+    /// Asks the workbench for the Source Control page, on `section`.
+    pub fn open_page(&mut self, section: GitSection, cx: &mut Context<Self>) {
+        cx.emit(GitPanelEvent::OpenPage(section));
     }
 
     /// Shows one of the panel's two lists. Switching away from History closes its search, so
@@ -2295,7 +2277,7 @@ impl GitPanel {
         self.history_filter_open || !self.history_filter_input.read(cx).text().trim().is_empty()
     }
 
-    /// The History panel's search button, the twin of the Changes filter.
+    /// The History tab's search button, the twin of the Changes filter.
     pub(crate) fn toggle_history_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history_filter_open = !self.history_filter_is_open(cx);
         match self.history_filter_open {
@@ -2564,19 +2546,19 @@ impl GitPanel {
                 .disabled(busy)
                 .into(),
             MenuEntry::Separator,
-            // The three that used to be rows under the file list. They open beside the sidebar,
-            // as History does.
+            // The three that used to be rows under the file list. Each opens the Source Control
+            // page on its tab.
             self.section_item(GitSection::Remotes, ui::IconName::Globe, cx),
             self.section_item(GitSection::Tags, ui::IconName::Tag, cx),
             self.section_item(GitSection::Stashes, ui::IconName::Stack, cx),
         ]
     }
 
-    /// A menu entry that opens one of the footer's lists in the secondary column.
+    /// A menu entry that opens the Source Control page on one of its lists.
     fn section_item(&self, section: GitSection, icon: ui::IconName, cx: &Context<Self>) -> MenuEntry {
         self.item(section.title(), cx, move |this, _, cx| {
             this.open_menu = None;
-            this.open_section(Some(section), cx);
+            this.open_page(section, cx);
         })
         .icon(icon)
         .into()

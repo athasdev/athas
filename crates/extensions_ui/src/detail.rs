@@ -7,18 +7,14 @@ use extensions::{
 };
 use ui::scale::px;
 use ui::OpenOutbound;
-use gpui::{AnyElement, ClickEvent, Context, Hsla, SharedString, div, img, prelude::*,};
+use gpui::{AnyElement, ClickEvent, Context, Hsla, SharedString, div, prelude::*,};
 use theme::{ActiveTheme, ThemeColors};
 use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, Switch, WithScrollbar, metrics, pane_header, typography};
 
 use crate::{
-    ExtensionsView, ExtensionsViewEvent,
+    ExtensionsView,
     widgets::{extension_icon, format_size, operation_label, progress_bar, status_badge},
 };
-
-/// Files the icon theme preview shows.
-const ICON_PREVIEW: &[(&str, bool)] =
-    &[("src", true), ("main.rs", false), ("index.ts", false), ("package.json", false), ("README.md", false), ("Dockerfile", false)];
 
 pub(crate) fn render(
     view: &mut ExtensionsView,
@@ -92,29 +88,14 @@ pub(crate) fn render(
     let mut sections = if kind == extensions::ExtensionKind::Model {
         vec![
             section("Sizes", crate::local_models::render_sizes(entry, colors, cx), colors),
-            section_with_action("This Machine", crate::local_models::render_system(colors, cx), Some(
-                Button::new("models-recheck", "Check again")
-                    .leading_icon(IconName::ArrowClockwise)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Small)
-                    .on_click(|_: &ClickEvent, _, cx| extensions::local_models::refresh(cx))
-                    .into_any_element(),
-            ), colors),
+            section("This Machine", crate::local_models::render_system(colors, cx), colors),
         ]
     } else {
-        vec![section("What’s included", render_contributions(entry, colors, cx), colors)]
+        vec![section("What’s included", render_contributions(entry, colors), colors)]
     };
     if let Some(sandboxes) = render_running_sandboxes(view, entry, &status, colors, cx) {
-        let provider = entry.manifest.sandbox_providers().next().map(|provider| provider.id.clone());
-        let refresh = provider.map(|provider| {
-            Button::new("sandboxes-refresh", "Refresh")
-                .leading_icon(IconName::ArrowClockwise)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Small)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.refresh_sandboxes(&provider, cx)))
-                .into_any_element()
-        });
-        sections.insert(0, section_with_action("Sandboxes", sandboxes, refresh, colors));
+        // Re-listed on its own (`ExtensionsView::follow_selected`), so no Refresh.
+        sections.insert(0, section("Sandboxes", sandboxes, colors));
         if let Some(snapshots) = render_saved_snapshots(view, entry, colors, cx) {
             sections.insert(1, section("Saved Snapshots", snapshots, colors));
         }
@@ -163,7 +144,7 @@ pub(crate) fn render(
 
     // As a page of Settings the page scrolls the extension; on its own the view does.
     if embedded {
-        return div().flex().flex_col().w_full().gap(px(12.)).child(breadcrumb).child(body).into_any_element();
+        return div().flex().flex_col().w_full().gap(metrics::space_lg()).child(breadcrumb).child(body).into_any_element();
     }
     div()
         .flex()
@@ -227,14 +208,8 @@ fn render_actions(
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Small)
                     .on_click(move |_: &ClickEvent, _, cx| cx.open_outbound(guide)))
-                .child(Button::new("native-detect", "Check again")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Small)
-                    .on_click(move |_: &ClickEvent, _, cx| {
-                        if let Some(refresh) = cx.try_global::<extensions::AgentHost>().map(|host| host.refresh.clone()) {
-                            refresh(cx);
-                        }
-                    }))
+                // No Check Again: coming back to the window looks for the CLI again
+                // (`ExtensionsView::follow_selected`).
                 .into_any_element();
         }
         if let Some(reason) = &status.unavailable {
@@ -332,27 +307,6 @@ fn render_actions(
                     .into_any_element(),
             );
         }
-        if let Some(icon_theme) = manifest.icon_themes().next() {
-            let active = extensions::active_icon_theme_id(cx);
-            let in_use = manifest.icon_themes().any(|theme| theme.id == active);
-            let icon_theme_id = icon_theme.id.clone();
-            let several = manifest.icon_themes().count() > 1;
-            actions.push(
-                Button::new("extension-use-icons", if in_use { "Icons in Use" } else { "Use Icons" })
-                    .leading_icon(IconName::Files)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Small)
-                    .disabled(in_use && !several)
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        if several {
-                            cx.emit(ExtensionsViewEvent::SelectIconTheme);
-                        } else {
-                            extensions::set_icon_theme(&icon_theme_id, cx);
-                        }
-                    }))
-                    .into_any_element(),
-            );
-        }
         // A sandbox provider is installed the moment its manifest is: the provider itself is
         // built into Athas. What is still missing is the key, so that is the action an installed
         // one offers. Making the key is a trip to the provider's dashboard.
@@ -416,8 +370,8 @@ fn render_actions(
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .ml(px(4.))
+            .gap(metrics::space_md())
+            .ml(metrics::space_sm())
             .text_size(typography::text_sm())
             .text_color(colors.muted_foreground)
             .child(Switch::new("extension-enabled", enabled).label("Enable extension").on_change(move |enabled, _, cx| {
@@ -445,9 +399,9 @@ fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Co
     div()
         .flex()
         .items_start()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(8.))
+        .gap(metrics::space_md())
+        .px(metrics::space_lg())
+        .py(metrics::space_md())
         .rounded(metrics::radius_lg())
         .bg(colors.destructive_soft)
         .child(div().pt(px(1.)).child(Icon::new(IconName::WarningCircle).size(IconSize::Small).color(colors.destructive)))
@@ -457,7 +411,7 @@ fn render_error(id: &str, error: SharedString, colors: &ThemeColors, cx: &mut Co
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .text_size(typography::text_sm())
                 .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(heading))
                 .child(div().text_color(colors.muted_foreground).child(error)),
@@ -479,7 +433,7 @@ fn section_with_action(title: &'static str, body: AnyElement, action: Option<Any
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(metrics::space_md())
         .child(
             div()
                 .flex()
@@ -555,7 +509,7 @@ fn render_sandbox_keys(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .child(div().w(px(260.)).child(view.key_field()))
                 .child(
                     Button::new(("sandbox-key-save", index), "Save")
@@ -629,7 +583,7 @@ fn render_sandbox_keys(
         let name = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child(provider.name.clone())
             .when(matches!(saved, Some(Some(_))), |this| {
                 this.child(Icon::new(IconName::CheckCircle).size(IconSize::XSmall).color(colors.success))
@@ -638,9 +592,9 @@ fn render_sandbox_keys(
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap(metrics::space_lg())
+            .px(metrics::space_lg())
+            .py(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_sm())
@@ -650,7 +604,7 @@ fn render_sandbox_keys(
                     .flex_col()
                     .flex_1()
                     .min_w(px(200.))
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(div().text_color(colors.foreground).child(name))
                     .child(div().text_color(colors.muted_foreground).child(detail))
                     .children(signing_in.and_then(|signing| signing.code.clone().map(|code| (code, signing.copied))).map(|(code, copied)| {
@@ -671,8 +625,8 @@ fn render_sandbox_keys(
     });
     let error = view.key_error().map(|message| {
         div()
-            .px(px(12.))
-            .py(px(8.))
+            .px(metrics::space_lg())
+            .py(metrics::space_md())
             .text_size(typography::text_sm())
             .text_color(colors.destructive)
             .border_b_1()
@@ -719,9 +673,9 @@ fn render_running_sandboxes(
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap(metrics::space_lg())
+            .px(metrics::space_lg())
+            .py(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_sm())
@@ -801,12 +755,12 @@ fn render_running_sandboxes(
                 .flex_col()
                 .flex_1()
                 .min_w(px(200.))
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .child(mono(sandbox.id.clone(), colors))
                         .child(div().text_color(colors.muted_foreground).child(state)),
                 )
@@ -875,9 +829,9 @@ fn render_saved_snapshots(view: &ExtensionsView, entry: &CatalogEntry, colors: &
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap(metrics::space_lg())
+            .px(metrics::space_lg())
+            .py(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .text_size(typography::text_sm())
@@ -904,7 +858,7 @@ fn render_saved_snapshots(view: &ExtensionsView, entry: &CatalogEntry, colors: &
                 .flex_col()
                 .flex_1()
                 .min_w(px(200.))
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(mono(snapshot.name.clone(), colors))
                 .child(div().text_color(colors.subtle_foreground).child(detail))
                 .into_any_element(),
@@ -959,9 +913,9 @@ fn time_left(ends_at: &str) -> Option<String> {
 fn item(label: impl Into<SharedString>, value: impl IntoElement, detail: Option<SharedString>, colors: &ThemeColors) -> AnyElement {
     div()
         .flex()
-        .gap(px(12.))
-        .px(px(12.))
-        .py(px(8.))
+        .gap(metrics::space_lg())
+        .px(metrics::space_lg())
+        .py(metrics::space_md())
         .border_b_1()
         .border_color(colors.divider)
         .text_size(typography::text_sm())
@@ -972,7 +926,7 @@ fn item(label: impl Into<SharedString>, value: impl IntoElement, detail: Option<
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .text_color(colors.foreground)
                 .child(value)
                 .children(detail.map(|detail| div().text_color(colors.muted_foreground).child(detail))),
@@ -1013,7 +967,7 @@ fn swatch(color: Option<&String>) -> Option<AnyElement> {
     Some(div().size(px(14.)).rounded_full().bg(color).border_1().border_color(gpui::black().opacity(0.15)).into_any_element())
 }
 
-fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Context<ExtensionsView>) -> AnyElement {
+fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors) -> AnyElement {
     let manifest = &entry.manifest;
     let mut items = Vec::new();
 
@@ -1031,31 +985,11 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
         let swatches = div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .children(["background", "surface", "foreground", "primary"].into_iter().filter_map(|key| swatch(theme.colors.get(key))))
-            .child(div().pl(px(4.)).child(theme.name.clone()));
+            .child(div().pl(metrics::space_sm()).child(theme.name.clone()));
         let appearance = if theme.appearance == "light" { "Light" } else { "Dark" };
         items.push(item("Colour theme", swatches, Some(theme.description.clone().map_or(appearance.into(), |description| format!("{appearance} · {description}").into())), colors));
-    }
-    let dark = cx.theme().appearance.is_dark();
-    for contribution in manifest.icon_themes() {
-        let loaded = extensions::get(cx).icon_theme(&contribution.id).cloned();
-        let value = div().flex().flex_col().gap(px(6.)).child(contribution.name.clone()).children(loaded.map(|theme| {
-            div().flex().items_center().gap(px(12.)).children(ICON_PREVIEW.iter().filter_map(|(name, is_dir)| {
-                let source = theme.icon(name, *is_dir, false, dark)?;
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .text_size(typography::text_caption())
-                        .text_color(colors.muted_foreground)
-                        .child(img(source).size(px(16.)))
-                        .child(name.to_string()),
-                )
-            }))
-        }));
-        items.push(item("Icon theme", value, contribution.description.clone().map(Into::into), colors));
     }
     for server in manifest.mcp_servers() {
         let (transport, target) = match &server.config {
@@ -1073,7 +1007,7 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
         }
         items.push(item(
             format!("MCP server ({transport})"),
-            div().flex().flex_col().gap(px(2.)).child(server.name.clone()).child(mono(target.trim().to_string(), colors)),
+            div().flex().flex_col().gap(metrics::space_xs()).child(server.name.clone()).child(mono(target.trim().to_string(), colors)),
             (!detail.is_empty()).then(|| detail.into()),
             colors,
         ));
@@ -1087,7 +1021,7 @@ fn render_contributions(entry: &CatalogEntry, colors: &ThemeColors, cx: &mut Con
             .map(|package| format!("Catalog package · {package}"));
         items.push(item(
             if entry.native_agent().is_some() { "Native agent" } else { "ACP agent" },
-            div().flex().flex_col().gap(px(2.)).child(agent.name.clone()).child(mono(agent.binary_name.clone(), colors)),
+            div().flex().flex_col().gap(metrics::space_xs()).child(agent.name.clone()).child(mono(agent.binary_name.clone(), colors)),
             install.map(Into::into),
             colors,
         ));
@@ -1116,9 +1050,9 @@ fn render_tool_issue(kind: ToolKind, message: SharedString, colors: &ThemeColors
     div()
         .flex()
         .items_start()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(8.))
+        .gap(metrics::space_md())
+        .px(metrics::space_lg())
+        .py(metrics::space_md())
         .rounded(metrics::radius_lg())
         .bg(colors.destructive_soft)
         .child(div().pt(px(1.)).child(Icon::new(IconName::WarningCircle).size(IconSize::Small).color(colors.destructive)))
@@ -1128,7 +1062,7 @@ fn render_tool_issue(kind: ToolKind, message: SharedString, colors: &ThemeColors
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .text_size(typography::text_sm())
                 .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(format!("The {} could not be installed", kind.label().to_lowercase())))
                 .child(div().text_color(colors.muted_foreground).child(message)),
@@ -1136,25 +1070,19 @@ fn render_tool_issue(kind: ToolKind, message: SharedString, colors: &ThemeColors
         .into_any_element()
 }
 
-/// Install, reinstall or check the tools again, unless they are installing.
+/// Install or reinstall the tools, unless they are installing. They are checked again on their
+/// own when the window comes back to the front.
 fn tools_action(id: &str, statuses: &ToolStatuses, cx: &mut Context<ExtensionsView>) -> Option<AnyElement> {
     if statuses.is_installing() {
         return None;
     }
     let all_installed = statuses.iter().all(|(_, state)| *state == ToolState::Installed);
     let install_id = id.to_string();
-    let check_id = id.to_string();
     Some(
         div()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .child(
-                Button::icon("extension-tools-check", IconName::ArrowClockwise)
-                    .size(ButtonSize::Small)
-                    .tooltip("Check Again")
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| extensions::refresh_tool_status(&check_id, cx).detach())),
-            )
+            .gap(metrics::space_sm())
             .child(
                 Button::new("extension-tools-install", if all_installed { "Reinstall Tools" } else { "Install Tools" })
                     .leading_icon(IconName::Download)
@@ -1173,7 +1101,7 @@ fn render_tools(manifest: &ExtensionManifest, statuses: &ToolStatuses, colors: &
             ToolState::Installing(fraction) => div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .text_size(typography::text_caption())
                 .text_color(colors.muted_foreground)
                 .child(progress_bar(*fraction, px(96.), colors))
@@ -1194,7 +1122,7 @@ fn render_tools(manifest: &ExtensionManifest, statuses: &ToolStatuses, colors: &
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(div().min_w_0().truncate().child(tool_line(tool)))
                 .child(div().flex_none().child(state_element)),
             detail,

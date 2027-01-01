@@ -615,7 +615,7 @@ fn field_set(legend: &str, description: &str, cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(metrics::space_md())
         // `FieldLegend` with its `FieldDescription` right under it.
         .child(
             div()
@@ -627,17 +627,17 @@ fn field_set(legend: &str, description: &str, cx: &App) -> gpui::Div {
 }
 
 fn field(name: &str, input: impl IntoElement, cx: &App) -> impl IntoElement {
-    div().flex().flex_col().gap(px(6.)).flex_1().min_w_0().child(label(name, cx)).child(input)
+    div().flex().flex_col().gap(metrics::space()).flex_1().min_w_0().child(label(name, cx)).child(input)
 }
 
 /// A field whose label says it may be left blank, as the original's `(optional)`.
 fn optional_field(name: &str, input: impl IntoElement, cx: &App) -> impl IntoElement {
     let label = div()
         .flex()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .child(label(name, cx))
         .child(div().text_size(typography::text_sm()).text_color(cx.theme().colors.subtle_foreground).child("(optional)"));
-    div().flex().flex_col().gap(px(6.)).flex_1().min_w_0().child(label).child(input)
+    div().flex().flex_col().gap(metrics::space()).flex_1().min_w_0().child(label).child(input)
 }
 
 impl ConnectionsView {
@@ -649,15 +649,15 @@ impl ConnectionsView {
         let has_saved = rows.iter().any(|row| matches!(row, Row::Saved(_)));
         let section = |title: &str| {
             div()
-                .px(px(6.))
-                .pt(px(8.))
-                .pb(px(2.))
+                .px(metrics::space())
+                .pt(metrics::space_md())
+                .pb(metrics::space_xs())
                 .text_size(typography::text_caption())
                 .font_weight(typography::MEDIUM)
                 .text_color(colors.subtle_foreground)
                 .child(title.to_string())
         };
-        let mut list = div().id("connection-rows").flex().flex_col().max_h(px(320.)).overflow_y_scroll().px(px(10.)).pb(px(8.));
+        let mut list = div().id("connection-rows").flex().flex_col().max_h(px(320.)).overflow_y_scroll().px(px(10.)).pb(metrics::space_md());
         if has_saved {
             list = list.child(section("Saved"));
         }
@@ -677,7 +677,7 @@ impl ConnectionsView {
                         .hover_trailing(
                             div()
                                 .flex()
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .child(Button::icon(SharedString::from(format!("edit-{index}")), IconName::Pencil).size(ButtonSize::Small).tooltip("Edit").on_click(
                                     cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
@@ -706,9 +706,9 @@ impl ConnectionsView {
             } else {
                 "No connections match."
             };
-            list = list.child(div().py(px(16.)).flex().justify_center().text_color(colors.subtle_foreground).child(message));
+            list = list.child(div().py(metrics::space_xl()).flex().justify_center().text_color(colors.subtle_foreground).child(message));
         }
-        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.filter.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx))
+        div().flex().flex_col().child(div().px(metrics::space_xl()).pb(metrics::space()).child(self.filter.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx))
     }
 
     fn render_form(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -744,26 +744,26 @@ impl ConnectionsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .px(px(16.))
-            .pb(px(12.))
+            .gap(metrics::space_xl())
+            .px(metrics::space_xl())
+            .pb(metrics::space_lg())
             .child(
                 field_set("Connection", "Name the workspace and enter a host, IP address, or SSH config alias.", cx).child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .child(
                             div()
                                 .flex()
-                                .gap(px(12.))
+                                .gap(metrics::space_lg())
                                 .child(div().flex_1().min_w_0().child(field("Connection name", self.form.name.clone(), cx)))
                                 .child(div().flex_none().w(px(192.)).child(field("Workspace access", accesses, cx))),
                         )
                         .child(
                             div()
                                 .flex()
-                                .gap(px(12.))
+                                .gap(metrics::space_lg())
                                 .child(div().flex_1().min_w_0().child(field("Host", self.form.host.clone(), cx)))
                                 .child(div().w(px(96.)).child(field("Port", self.form.port.clone(), cx))),
                         ),
@@ -774,7 +774,7 @@ impl ConnectionsView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(metrics::space_lg())
                         .child(optional_field("Username", self.form.username.clone(), cx))
                         .child(optional_field("Private key", key, cx))
                         .child(optional_field("Password", password, cx))
@@ -798,7 +798,7 @@ impl ConnectionsView {
                     Ok(message) => (IconName::CheckCircle, colors.success, message),
                     Err(message) => (IconName::WarningCircle, colors.destructive, message),
                 };
-                div().flex().items_center().gap(px(6.)).text_color(color).child(Icon::new(icon).size(IconSize::XSmall).color(color)).child(div().min_w_0().child(message))
+                div().flex().items_center().gap(metrics::space()).text_color(color).child(Icon::new(icon).size(IconSize::XSmall).color(color)).child(div().min_w_0().child(message))
             }))
     }
 
@@ -806,15 +806,15 @@ impl ConnectionsView {
         let colors = &cx.theme().colors;
         div()
             .flex()
-            .gap(px(12.))
-            .px(px(16.))
-            .pb(px(12.))
-            .child(div().pt(px(2.)).child(Icon::new(icon).size(IconSize::Medium).color(colors.subtle_foreground)))
+            .gap(metrics::space_lg())
+            .px(metrics::space_xl())
+            .pb(metrics::space_lg())
+            .child(div().pt(metrics::space_xs()).child(Icon::new(icon).size(IconSize::Medium).color(colors.subtle_foreground)))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .flex_1()
                     .min_w_0()
                     .child(div().font_weight(typography::MEDIUM).child(title))
@@ -825,10 +825,10 @@ impl ConnectionsView {
     fn render_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors.clone();
         let Stage::Browse { path, folders, .. } = &self.stage else { return div().into_any_element() };
-        let mut list = div().id("folder-rows").flex().flex_col().h(px(280.)).overflow_y_scroll().px(px(10.)).pb(px(8.));
+        let mut list = div().id("folder-rows").flex().flex_col().h(px(280.)).overflow_y_scroll().px(px(10.)).pb(metrics::space_md());
         match folders {
             None => {
-                list = list.child(ui::quiet_note("Loading…", cx).py(px(16.)).flex().justify_center());
+                list = list.child(ui::quiet_note("Loading…", cx).py(metrics::space_xl()).flex().justify_center());
             }
             Some(folders) => {
                 let selected = self.selected;
@@ -858,11 +858,11 @@ impl ConnectionsView {
                     );
                 }
                 if folders.is_empty() {
-                    list = list.child(div().py(px(16.)).flex().justify_center().text_color(colors.subtle_foreground).child("No folders here"));
+                    list = list.child(div().py(metrics::space_xl()).flex().justify_center().text_color(colors.subtle_foreground).child("No folders here"));
                 }
             }
         }
-        div().flex().flex_col().child(div().px(px(16.)).pb(px(6.)).child(self.folder_input.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx)).into_any_element()
+        div().flex().flex_col().child(div().px(metrics::space_xl()).pb(metrics::space()).child(self.folder_input.clone())).child(list.scrollbar_on(ui::Plane::Overlay, window, cx)).into_any_element()
     }
 }
 
@@ -896,12 +896,12 @@ impl Render for ConnectionsView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child("Verify this fingerprint with the server's administrator before trusting it. Athas saves it to ~/.ssh/athas_known_hosts.")
                     .child(
                         div()
                             .px(px(10.))
-                            .py(px(8.))
+                            .py(metrics::space_md())
                             .rounded(metrics::radius_lg())
                             .bg(colors.raised)
                             .font_family(typography::MONO_FONT)
@@ -919,9 +919,9 @@ impl Render for ConnectionsView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .pb(px(12.))
+                    .gap(metrics::space_lg())
+                    .px(metrics::space_xl())
+                    .pb(metrics::space_lg())
                     .child(
                         div()
                             .text_size(typography::text_sm())
@@ -938,7 +938,7 @@ impl Render for ConnectionsView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .child(Switch::new("remember-prompt", remember).on_change(remember_toggle(cx)))
                             .child(div().text_color(colors.muted_foreground).child("Store password securely for future connections")),
                     )
@@ -947,7 +947,7 @@ impl Render for ConnectionsView {
             Stage::Browse { .. } => self.render_browser(window, cx).into_any_element(),
         };
 
-        let footer = div().flex().items_center().gap(px(8.)).px(px(16.)).py(px(12.)).border_t_1().border_color(colors.divider);
+        let footer = div().flex().items_center().gap(metrics::space_md()).px(metrics::space_xl()).py(metrics::space_lg()).border_t_1().border_color(colors.divider);
         let footer = footer
             .children(self.error.clone().map(|error| {
                 div()
@@ -955,7 +955,7 @@ impl Render for ConnectionsView {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .text_color(colors.destructive)
                     .child(Icon::new(IconName::WarningCircle).size(IconSize::XSmall).color(colors.destructive))
                     .child(div().min_w_0().truncate().child(error))
@@ -1030,9 +1030,9 @@ impl Render for ConnectionsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .pt(px(12.))
+                    .gap(metrics::space_md())
+                    .px(metrics::space_xl())
+                    .pt(metrics::space_lg())
                     .pb(px(10.))
                     .when(back, |this| {
                         this.child(

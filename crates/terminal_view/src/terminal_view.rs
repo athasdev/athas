@@ -17,6 +17,7 @@ mod shell;
 mod terminal;
 mod view;
 
+use ui::CardFill as _;
 use ui::TooltipExt as _;
 use std::{
     cell::RefCell,
@@ -1404,7 +1405,7 @@ impl TerminalPanel {
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.set_zoom(|_| 1., cx)))
             .on_action(cx.listener(|this, _: &IncreaseFontSize, _, cx| this.change_font_size(|size| (size + 2.).clamp(8., 32.), cx)))
             .on_action(cx.listener(|this, _: &DecreaseFontSize, _, cx| this.change_font_size(|size| (size - 2.).clamp(8., 32.), cx)))
-            .on_action(cx.listener(|this, _: &ResetFontSize, _, cx| this.change_font_size(|_| 14., cx)))
+            .on_action(cx.listener(|this, _: &ResetFontSize, _, cx| this.change_font_size(|_| settings::DEFAULT_TERMINAL_FONT_SIZE, cx)))
     }
 
     /// Ctrl-Tab and Ctrl-PageDown (and their backwards halves) move between the terminal's own
@@ -1571,7 +1572,7 @@ impl TerminalPanel {
                 .items_center()
                 .h(metrics::tab())
                 .w(px(140.))
-                .px(px(8.))
+                .px(metrics::space_md())
                 .rounded(metrics::radius_md())
                 .bg(colors.selected)
                 .text_size(typography::text_chrome())
@@ -1685,7 +1686,7 @@ impl TerminalPanel {
                 .h_full()
                 .items_center()
                 .gap(metrics::chrome_gap())
-                .pr(px(2.))
+                .pr(metrics::space_xs())
                 .children(pinned.into_iter().map(|id| self.render_tab(id, tabs_focused, cx)))
         });
         div()
@@ -1705,44 +1706,24 @@ impl TerminalPanel {
             )
             .children(pinned)
             .child({
-                let offset = self.tab_scroll.offset().x;
-                let max = self.tab_scroll.max_offset().x;
-                let background = cx.theme().colors.background;
-                let fade = |left: bool| {
-                    let (from, to) = if left { (background, background.opacity(0.)) } else { (background.opacity(0.), background) };
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(24.))
-                        .when(left, |this| this.left_0())
-                        .when(!left, |this| this.right_0())
-                        .bg(gpui::linear_gradient(90., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.)))
-                };
-                div()
-                    .relative()
+                // The app's sideways fade, the one every strip of tabs has.
+                let strip = div()
+                    .id("terminal-tab-strip")
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .child(
-                        div()
-                            .id("terminal-tab-strip")
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .items_center()
-                            .gap(metrics::chrome_gap())
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll)
-                            .children(regular.into_iter().map(|id| self.render_tab(id, tabs_focused, cx).into_any_element()))
-                            .children(self.failed.as_ref().map(|failed| self.render_failed_tab(failed, cx))),
-                    )
+                    .gap(metrics::chrome_gap())
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
+                    .children(regular.into_iter().map(|id| self.render_tab(id, tabs_focused, cx).into_any_element()))
+                    .children(self.failed.as_ref().map(|failed| self.render_failed_tab(failed, cx)));
+                ui::faded_scroll_x(strip, &self.tab_scroll, ui::plane_color(ui::Plane::Content, cx))
+                    .flex_1()
+                    .h_full()
+                    .items_center()
                     .child(ui::drag_scroll(&self.tab_scroll, true))
-                    .when(offset < px(-1.), |this| this.child(fade(true)))
-                    .when(max > px(0.) && -offset < max - px(1.), |this| this.child(fade(false)))
             })
     }
 
@@ -2036,7 +2017,7 @@ impl Render for TerminalPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(cx.theme().colors.background);
+            .card_fill(cx);
         self.register_actions(root, cx)
             .when(!self.buffer, |this| this.child(pane_header(cx).child(self.render_tabs(self.tabs_focus.is_focused(window), cx)).child(self.render_actions(cx))))
             .child(body)

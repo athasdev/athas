@@ -237,7 +237,7 @@ impl OnboardingView {
                         .size_full()
                         .rounded_tl(metrics::radius_md())
                         .bg(background)
-                        .p(px(6.))
+                        .p(metrics::space())
                         .child(div().w(px(28.)).h(px(4.)).rounded_full().bg(foreground.opacity(0.4))),
                 )
         };
@@ -246,7 +246,7 @@ impl OnboardingView {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child(
                 div()
                     .flex()
@@ -348,10 +348,10 @@ impl OnboardingView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(24.))
+            .gap(metrics::space_2xl())
             .min_h(px(44.))
             .py(px(10.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .child(
                 div()
                     .flex()
@@ -360,7 +360,7 @@ impl OnboardingView {
                     // Without it the column keeps its text's full width, and a long description
                     // runs past the card instead of wrapping.
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(label))
                     .children(description.map(|description| {
                         div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(description)
@@ -413,9 +413,9 @@ impl OnboardingView {
                 let dark = cx.theme().appearance.is_dark();
                 let schemes = div()
                     .flex()
-                    .gap(px(16.))
-                    .px(px(12.))
-                    .py(px(12.))
+                    .gap(metrics::space_xl())
+                    .px(metrics::space_lg())
+                    .py(metrics::space_lg())
                     .child(self.scheme_choice("auto", "Auto", sync, cx))
                     .child(self.scheme_choice("light", "Light", !sync && !dark, cx))
                     .child(self.scheme_choice("dark", "Dark", !sync && dark, cx))
@@ -483,7 +483,7 @@ impl OnboardingView {
                         .child(preset_row)
                         .child(
                             div()
-                                .px(px(12.))
+                                .px(metrics::space_lg())
                                 .pb(px(10.))
                                 .text_size(typography::text_caption())
                                 .text_color(colors.subtle_foreground)
@@ -541,19 +541,8 @@ impl OnboardingView {
         let eyebrow = div()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded_full()
-                    .bg(colors.primary_soft)
-                    .text_size(typography::text_caption())
-                    .font_weight(typography::MEDIUM)
-                    .text_color(colors.primary)
-                    .child(format!("Athas {version}")),
-            )
+            .gap(metrics::space_md())
+            .child(ui::Badge::new(format!("Athas {version}")).tone(ui::Tone::Accent))
             .children(released.map(|date| {
                 div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(date)
             }));
@@ -580,7 +569,7 @@ impl OnboardingView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .py(px(40.))
                 .rounded(metrics::radius_lg())
                 .bg(colors.raised)
@@ -608,12 +597,12 @@ impl OnboardingView {
                     .max_w(px(720.))
                     .px(px(32.))
                     .py(px(48.))
-                    .gap(px(24.))
+                    .gap(metrics::space_2xl())
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .child(eyebrow)
                             .child(
                                 div()
@@ -628,7 +617,7 @@ impl OnboardingView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .child(
                                 Button::new("whats-new-release", "View on GitHub")
                                     .variant(ButtonVariant::Ghost)
@@ -668,7 +657,7 @@ impl Render for OnboardingView {
         let last = release.is_some() || self.step + 1 == STEPS.len();
         let body = if release.is_some() { self.render_release_notes(cx) } else { self.render_step(cx) };
         let dots = (release.is_none()).then(|| {
-            div().flex().gap(px(6.)).mb(px(8.)).children((0..STEPS.len()).map(|index| {
+            div().flex().gap(metrics::space()).mb(metrics::space_md()).children((0..STEPS.len()).map(|index| {
                 div().w(px(24.)).h(px(4.)).rounded_full().bg(if index <= self.step { colors.primary } else { colors.selected })
             }))
         });
@@ -725,7 +714,7 @@ impl Render for OnboardingView {
             .flex_col()
             .items_center()
             .justify_center()
-            .py(px(24.))
+            .py(metrics::space_2xl())
             .child(
                 div()
                     .flex()
@@ -741,7 +730,7 @@ impl Render for OnboardingView {
                             .flex_col()
                             .flex_none()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .px(px(32.))
                             .text_center()
                             .children(dots)
@@ -751,7 +740,7 @@ impl Render for OnboardingView {
                                     .flex()
                                     .flex_wrap()
                                     .justify_center()
-                                    .gap_x(px(8.))
+                                    .gap_x(metrics::space_md())
                                     .text_size(typography::text_sm())
                                     .text_color(colors.muted_foreground)
                                     .child(description)
@@ -759,7 +748,7 @@ impl Render for OnboardingView {
                             ),
                     )
                     .child(div().id("onboarding-body").flex_1().min_h_0().overflow_y_scroll().child(div().px(px(32.)).child(body)).scrollbar(window, cx))
-                    .child(div().flex().flex_none().justify_center().items_center().gap(px(8.)).px(px(32.)).children(buttons)),
+                    .child(div().flex().flex_none().justify_center().items_center().gap(metrics::space_md()).px(px(32.)).children(buttons)),
             )
             .children(self.open_menu.as_ref().map(|menu| menu.render()))
             .into_any_element()

@@ -1,3 +1,4 @@
+use ui::CardFill as _;
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
@@ -170,7 +171,7 @@ impl SessionView {
             .size_full()
             .min_h_0()
             .overflow_hidden()
-            .bg(cx.theme().colors.background)
+            .card_fill(cx)
             .child(header)
             .child(div().flex().flex_1().min_h_0().min_w_0().child(panel))
             .into_any_element()
@@ -358,7 +359,7 @@ impl SessionView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(cx.theme().colors.background)
+            .card_fill(cx)
             .text_size(typography::text_sm())
             .child(header.child(self.changes_close_button(cx)))
             .child(div().id("session-tool-body").flex_1().min_h_0().min_w_0().overflow_y_scroll().child(body).scrollbar_with(&self.changes_scroll))

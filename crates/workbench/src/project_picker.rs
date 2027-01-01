@@ -656,8 +656,8 @@ impl ProjectPicker {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .p(px(12.))
+            .gap(ui::metrics::space_xl())
+            .p(ui::metrics::space_lg())
             .when(self.source == NewProjectSource::Clone, |this| {
                 this.child(
                     Field::new()
@@ -738,9 +738,9 @@ impl Render for ProjectPicker {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .min_h(px(224.))
-                .px(px(24.))
+                .px(ui::metrics::space_2xl())
                 .text_size(typography::text_sm())
                 .text_color(colors.muted_foreground)
                 .child(if self.source == NewProjectSource::Clone { "Cloning repository…" } else { "Preparing project…" })
@@ -761,18 +761,10 @@ impl Render for ProjectPicker {
                                 .leading_icon(IconName::Plus)
                                 .on_click(cx.listener(|this, _, window, cx| this.show_step(Step::Source, window, cx))),
                         )
-                        .when(crate::web_chrome::web_chrome(cx).is_none(), |this| {
-                            this.child(Button::new("picker-add-remote", "Add Remote").leading_icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
-                                cx.emit(DismissEvent);
-                                this.workbench.update(cx, |workbench, cx| workbench.show_remote_form(window, cx)).ok();
-                            })))
-                        })
-                        .when(crate::web_chrome::web_chrome(cx).is_some(), |this| {
-                            this.child(Button::new("picker-github-repository", "GitHub Repository").leading_icon(IconName::Github).on_click(cx.listener(|_, _, window, cx| {
-                                cx.emit(DismissEvent);
-                                window.dispatch_action(Box::new(crate::web_chrome::OpenGithubRepository), cx);
-                            })))
-                        })
+                        .child(Button::new("picker-add-remote", "Add Remote").leading_icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
+                            cx.emit(DismissEvent);
+                            this.workbench.update(cx, |workbench, cx| workbench.show_remote_form(window, cx)).ok();
+                        })))
                         .when(missing, |this| {
                             this.child(Button::new("picker-remove-missing", "Remove Missing").leading_icon(IconName::X).on_click(cx.listener(|this, _, _, cx| {
                                 this.recents.retain(|recent| !recent.missing);

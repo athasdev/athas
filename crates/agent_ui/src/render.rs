@@ -3,6 +3,7 @@
 //!
 //! Drawn after Athas's `features/ai/components/{chat,messages,input}` and `src/ui/{bubble,marker}`.
 
+use ui::CardFill as _;
 use std::{path::PathBuf, rc::Rc};
 
 use ui::scale::px;
@@ -89,8 +90,8 @@ impl Render for SessionView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(12.))
-                .px(px(24.))
+                .gap(metrics::space_lg())
+                .px(metrics::space_2xl())
                 .child(busy_spinner("agent-loading", colors.subtle_foreground))
                 .child(
                     div()
@@ -167,6 +168,7 @@ impl Render for SessionView {
                             .size_full(),
                         &self.list,
                         ui::plane_color(ui::Plane::Content, cx),
+                        cx,
                     )
                     .flex_1()
                     .min_h_0()
@@ -179,14 +181,14 @@ impl Render for SessionView {
                         .flex()
                         .justify_center()
                         .px(px(CONTENT_PADDING))
-                        .pb(px(12.))
+                        .pb(metrics::space_lg())
                         .child(
                             div()
                                 .w_full()
                                 .max_w(px(CONTENT_WIDTH))
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 // Each of these is put up and taken away between turns, so each
                                 // arrives rather than appearing between two frames.
                                 .children(arriving("agent-state", self.render_agent_state(cx)))
@@ -252,7 +254,7 @@ impl Render for SessionView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_size(typography::text_base())
             .text_color(colors.foreground)
@@ -309,9 +311,9 @@ impl SessionView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .py(px(12.))
+                    .gap(metrics::space_md())
+                    .px(metrics::space_xl())
+                    .py(metrics::space_lg())
                     .rounded(metrics::radius_xl())
                     .border_1()
                     .border_color(colors.primary)
@@ -497,7 +499,7 @@ impl SessionView {
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.))
+                                .gap(metrics::space())
                                 .min_w_0()
                                 .children(steps)
                                 .scrollbar_with(&handle)
@@ -505,7 +507,7 @@ impl SessionView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(header)
                             .children(ui::disclosure_body(fold, amount, div().children(body), window, cx))
                             .into_any_element()
@@ -526,7 +528,7 @@ impl SessionView {
             .justify_center()
             .px(px(CONTENT_PADDING))
             .pt(top)
-            .when(last, |this| this.pb(px(16.)))
+            .when(last, |this| this.pb(metrics::space_xl()))
             .when_some(pinned_room, |this, room| this.min_h(room).items_start())
             .child({
                 let (active, matched) = self.message_match_state(index);
@@ -535,7 +537,7 @@ impl SessionView {
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
                     .min_w_0()
-                    .when(matched, |this| this.p(px(6.)).rounded(metrics::radius_lg()).border_1().border_color(if active { colors.primary } else { colors.border }))
+                    .when(matched, |this| this.p(metrics::space()).rounded(metrics::radius_lg()).border_1().border_color(if active { colors.primary } else { colors.border }))
                     .child(content)
             })
             .into_any_element()
@@ -689,25 +691,25 @@ impl SessionView {
         let card = div()
             .flex()
             .items_start()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .px(px(10.))
-            .py(px(8.))
+            .py(metrics::space_md())
             .rounded(metrics::radius_lg())
             .bg(colors.destructive_soft)
             .text_size(typography::text_sm())
             .line_height(px(19.))
-            .child(div().pt(px(2.)).child(Icon::new(IconName::WarningCircle).size(IconSize::Medium).color(colors.destructive)))
+            .child(div().pt(metrics::space_xs()).child(Icon::new(IconName::WarningCircle).size(IconSize::Medium).color(colors.destructive)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child(div().font_weight(typography::MEDIUM).text_color(colors.destructive).child(failure.title.clone()))
                             .children(failure.code.clone().map(|code| div().text_color(colors.subtle_foreground).child(code))),
                     )
@@ -715,14 +717,14 @@ impl SessionView {
                         let sel = self.selecting(cx);
                         this.child(div().text_color(colors.muted_foreground).child(selectable_text(&failure.message, SpanPath::entry(index).child(0), &sel, cx)))
                     })
-                    .when(!buttons.is_empty(), |this| this.child(div().mt(px(6.)).flex().flex_wrap().items_center().gap(px(6.)).children(buttons)))
-                    .children(failure.setup_hint.filter(|_| auth_choice.is_none()).map(|hint| div().mt(px(4.)).text_color(colors.muted_foreground).child(hint)))
-                    .children(auth_choice.map(|choice| div().mt(px(6.)).child(choice)))
+                    .when(!buttons.is_empty(), |this| this.child(div().mt(metrics::space()).flex().flex_wrap().items_center().gap(metrics::space()).children(buttons)))
+                    .children(failure.setup_hint.filter(|_| auth_choice.is_none()).map(|hint| div().mt(metrics::space_sm()).text_color(colors.muted_foreground).child(hint)))
+                    .children(auth_choice.map(|choice| div().mt(metrics::space()).child(choice)))
                     .children({
                         let amount = ui::disclosure_frame(("error-details", index), open, window, cx);
                         let body = (amount > 0.).then(|| {
                             let sel = self.selecting(cx);
-                            div().mt(px(6.)).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx))
+                            div().mt(metrics::space()).child(code_box(&details, SpanPath::entry(index).child(1), &sel, cx))
                         });
                         ui::disclosure_body(("error-details", index), amount, div().children(body), window, cx)
                     }),
@@ -812,16 +814,16 @@ impl SessionView {
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(4.))
-            .when(!thumbnails.is_empty(), |this| this.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(gpui::relative(0.85)).children(thumbnails)))
-            .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().justify_end().gap(px(4.)).max_w(gpui::relative(0.85)).children(chips)))
+            .gap(metrics::space_sm())
+            .when(!thumbnails.is_empty(), |this| this.child(div().flex().flex_wrap().justify_end().gap(metrics::space()).max_w(gpui::relative(0.85)).children(thumbnails)))
+            .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().justify_end().gap(metrics::space_sm()).max_w(gpui::relative(0.85)).children(chips)))
             .child(
                 div()
                     .id(("user-message", index))
                     .max_w(gpui::relative(0.85))
                     .min_w_0()
-                    .px(px(12.))
-                    .py(px(8.))
+                    .px(metrics::space_lg())
+                    .py(metrics::space_md())
                     .rounded(metrics::radius_lg())
                     .bg(colors.accent)
                     .text_color(colors.foreground)
@@ -829,7 +831,7 @@ impl SessionView {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .child(
                         crate::selection::draggable(div().min_w_0(), path, layout, cx)
                             .when(long && !open, |this| this.max_h(px(20. * PROMPT_LINES as f32)).overflow_hidden())
@@ -851,12 +853,12 @@ impl SessionView {
                         .flex()
                         .items_center()
                         .min_h(px(24.))
-                        .gap(px(2.))
+                        .gap(metrics::space_xs())
                         .text_size(typography::text_sm())
                         .text_color(colors.subtle_foreground)
                         .invisible()
                         .group_hover("user-turn", |style| style.visible())
-                        .children(sent_at.map(|time| div().px(px(4.)).child(time)))
+                        .children(sent_at.map(|time| div().px(metrics::space_sm()).child(time)))
                         .child(
                             Button::icon(("copy-prompt", index), IconName::Copy)
                                 .variant(ButtonVariant::Ghost)
@@ -985,7 +987,12 @@ impl SessionView {
                 .collect(),
             _ => Vec::new(),
         };
-        let reply_actions = (!running_last).then(|| self.render_reply_actions(index, &colors, cx)).flatten();
+        // One row per turn, under its last reply: a turn the agent writes as several messages
+        // between its tool calls is one answer, not one Copy and one timestamp per paragraph.
+        // While the turn is running its last reply is not known yet, and half a turn is not one
+        // to copy or fork from.
+        let turn_running = self.is_running() && self.current_turn.is_some_and(|start| index > start);
+        let reply_actions = (!running_last && !turn_running && self.ends_turn(index)).then(|| self.render_reply_actions(index, &colors, cx)).flatten();
         div()
             .id(("agent-message", index))
             .group(TURN_TAIL)
@@ -993,10 +1000,10 @@ impl SessionView {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .line_height(px(20.))
-            .when(!images.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(images)))
-            .when(!views.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(views)))
+            .when(!images.is_empty(), |this| this.child(div().flex().flex_wrap().gap(metrics::space()).children(images)))
+            .when(!views.is_empty(), |this| this.child(div().flex().flex_col().gap(metrics::space_md()).children(views)))
             .map(|this| match &plan {
                 Some(plan) => this.child(self.render_plan_block(index, plan, running_last, window, cx)),
                 None => {
@@ -1004,7 +1011,7 @@ impl SessionView {
                     this.children(render_blocks(&blocks, &SpanPath::entry(index).child(0), &sel, cx))
                 }
             })
-            .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
+            .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().gap(metrics::space()).children(chips)))
             // While the reply is still being written it has no row yet: the words under it keep
             // moving, and half a reply is not one to copy or fork from.
             .children(reply_actions)
@@ -1021,15 +1028,32 @@ impl SessionView {
         cx.emit(crate::SessionViewEvent::Fork { title, transcript: Box::new(transcript) });
     }
 
-    /// What one reply said, as Copy writes it out: its own words, without the follow-up block.
-    fn reply_text(&self, index: usize) -> String {
-        match self.transcript.entries.get(index) {
-            Some(Entry::Agent(message)) => crate::follow_ups::extract(&message.text).0.trim().to_string(),
-            _ => String::new(),
-        }
+    /// Whether the reply at `index` is the turn's last: no other reply follows it before the next
+    /// prompt.
+    fn ends_turn(&self, index: usize) -> bool {
+        !self.transcript.entries[index + 1..]
+            .iter()
+            .take_while(|entry| !matches!(entry, Entry::User(_)))
+            .any(|entry| matches!(entry, Entry::Agent(_)))
     }
 
-    /// The row under a reply, on hover: Copy, Fork chat from here, and when it arrived.
+    /// What the turn ending at `index` said, as Copy writes it out: every reply of it since the
+    /// prompt, in order, without the follow-up block.
+    fn reply_text(&self, index: usize) -> String {
+        let entries = &self.transcript.entries[..=index.min(self.transcript.entries.len().saturating_sub(1))];
+        let start = entries.iter().rposition(|entry| matches!(entry, Entry::User(_))).map_or(0, |user| user + 1);
+        entries[start..]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Agent(message) => Some(crate::follow_ups::extract(&message.text).0.trim().to_string()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// The row under a turn's last reply, on hover: Copy, Fork chat from here, and when it arrived.
     fn render_reply_actions(&self, index: usize, colors: &theme::ThemeColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.reply_text(index);
         if text.is_empty() {
@@ -1045,7 +1069,7 @@ impl SessionView {
                 .flex()
                 .items_center()
                 .min_h(px(24.))
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .text_size(typography::text_sm())
                 .text_color(colors.subtle_foreground)
                 .invisible()
@@ -1064,7 +1088,7 @@ impl SessionView {
                         .tooltip("Fork chat from here")
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.fork_from(index, cx))),
                 )
-                .children(at.map(|time| div().px(px(4.)).child(time)))
+                .children(at.map(|time| div().px(metrics::space_sm()).child(time)))
                 .into_any_element(),
         )
     }
@@ -1096,9 +1120,9 @@ impl SessionView {
                             .id(SharedString::from(key.clone()))
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .px(px(8.))
-                            .py(px(6.))
+                            .gap(metrics::space())
+                            .px(metrics::space_md())
+                            .py(metrics::space())
                             .rounded(metrics::radius_md())
                             .hover(|style| style.bg(colors.accent))
                             .child(Icon::new(icon).size(IconSize::Small).color(color))
@@ -1120,7 +1144,7 @@ impl SessionView {
                             div()
                                 .border_t_1()
                                 .border_color(colors.border)
-                                .px(px(12.))
+                                .px(metrics::space_lg())
                                 .py(px(10.))
                                 .text_size(typography::text_sm())
                                 .text_color(colors.muted_foreground)
@@ -1135,7 +1159,7 @@ impl SessionView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .when(!plan.before_plan.is_empty(), |this| this.children(render_blocks(&crate::markdown::parse(&plan.before_plan), &SpanPath::entry(index).child(1), &self.selecting(cx), cx)))
             .child(
                 div()
@@ -1149,18 +1173,18 @@ impl SessionView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .px(px(12.))
+                            .gap(metrics::space())
+                            .px(metrics::space_lg())
                             .pt(px(10.))
-                            .pb(px(6.))
+                            .pb(metrics::space())
                             .text_color(colors.primary)
                             .child(Icon::new(IconName::ListChecks).size(IconSize::Small).color(colors.primary))
                             .child(div().font_weight(FontWeight::MEDIUM).child(format!("Plan ({count} {})", if count == 1 { "step" } else { "steps" }))),
                     )
-                    .child(div().flex().flex_col().gap(px(6.)).px(px(12.)).pb(px(10.)).children(steps))
+                    .child(div().flex().flex_col().gap(metrics::space()).px(metrics::space_lg()).pb(px(10.)).children(steps))
                     .when_some(first.filter(|_| !streaming), |this, first| {
                         this.child(
-                            div().flex().px(px(12.)).py(px(8.)).border_t_1().border_color(colors.primary).child(
+                            div().flex().px(metrics::space_lg()).py(metrics::space_md()).border_t_1().border_color(colors.primary).child(
                                 Button::new(("execute-plan", index), "Execute Plan").variant(ButtonVariant::Accent).size(ButtonSize::Small).leading_icon(IconName::Play).on_click(cx.listener(
                                     move |this, _: &ClickEvent, _, cx| {
                                         this.executing_plans.insert(index);
@@ -1190,9 +1214,12 @@ impl SessionView {
             .child(
                 div()
                     .id(("thought", index))
+                    .role(gpui::Role::Button)
+                    .aria_label("Thinking")
+                    .aria_expanded(expanded)
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .h(px(24.))
                     .w_full()
                     .text_size(typography::text_sm())
@@ -1208,8 +1235,8 @@ impl SessionView {
                 let body = (amount > 0.).then(|| {
                     div()
                         .ml(px(20.))
-                        .mt(px(2.))
-                        .mb(px(6.))
+                        .mt(metrics::space_xs())
+                        .mb(metrics::space())
                         .text_size(typography::text_sm())
                         .line_height(px(19.))
                         .text_color(colors.muted_foreground)
@@ -1265,7 +1292,7 @@ impl SessionView {
                 div()
                     .flex()
                     .flex_none()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .text_size(typography::text_caption())
                     .child(div().text_color(colors.git_added).child(format!("+{}", summary.additions)))
                     .child(div().text_color(colors.git_deleted).child(format!("-{}", summary.deletions)))
@@ -1365,7 +1392,7 @@ impl SessionView {
                     .group("tool-row")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .min_h(px(24.))
                     .w_full()
                     .min_w_0()
@@ -1391,7 +1418,7 @@ impl SessionView {
                                 div()
                                     .flex()
                                     .items_baseline()
-                                    .gap(px(4.))
+                                    .gap(metrics::space_sm())
                                     .min_w_0()
                                     // A running step's text shimmers (`<Shimmer active={isRunning}>`).
                                     .child(
@@ -1474,13 +1501,13 @@ impl SessionView {
                     div()
                         .id(("tool-call-body", index))
                         .ml(px(20.))
-                        .mt(px(4.))
-                        .mb(px(8.))
+                        .mt(metrics::space_sm())
+                        .mb(metrics::space_md())
                         .when(capped, |this| this.max_h(px(TOOL_BODY_MAX_HEIGHT)))
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .min_w_0()
                         .children(body)
                         .scrollbar(window, cx)
@@ -1555,7 +1582,7 @@ impl SessionView {
                             .text_color(colors(cx).muted_foreground)
                             .flex()
                             .flex_col()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .children(render_blocks(&blocks, &path, &sel, cx))
                             .into_any_element(),
                     );
@@ -1662,10 +1689,10 @@ impl SessionView {
                     .id(gpui::ElementId::NamedInteger(format!("tool-location-{index}").into(), row_index as u64))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .h(px(22.))
                     .pl(px(6. + depth as f32 * 14.))
-                    .pr(px(6.))
+                    .pr(metrics::space())
                     .rounded(metrics::radius_md())
                     .text_color(colors.muted_foreground)
                     .child(icon)
@@ -1730,9 +1757,12 @@ impl SessionView {
                 this.child(
                     div()
                         .id(("diff-path", index * 100 + content_index))
+                        .role(gpui::Role::Button)
+                        .aria_label(SharedString::from(display.to_string()))
+                        .aria_expanded(!folded)
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .min_h(px(32.))
                         .px(px(10.))
                         .bg(colors.surface)
@@ -1777,7 +1807,7 @@ impl SessionView {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .min_w_0()
             .child(diff_box)
             .when(hidden > 0 && !folded, |this| {
@@ -1806,7 +1836,7 @@ impl SessionView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .h(px(34.))
                 .px(px(10.))
                 .rounded(metrics::radius_lg())
@@ -1849,7 +1879,7 @@ impl SessionView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .p(px(10.))
                     .rounded(metrics::radius_lg())
                     .bg(colors.warning_soft)
@@ -1859,7 +1889,7 @@ impl SessionView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .min_w_0()
                             .child(div().font_weight(typography::MEDIUM).child(title.clone()))
                             .child(div().text_color(colors.muted_foreground).child(hint.clone())),
@@ -1878,7 +1908,7 @@ impl SessionView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .h(px(24.))
                     .text_size(typography::text_sm())
                     .text_color(colors.subtle_foreground)
@@ -1894,7 +1924,7 @@ impl SessionView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .h(px(24.))
                         .text_size(typography::text_sm())
                         .text_color(colors.subtle_foreground)
@@ -1937,9 +1967,12 @@ impl SessionView {
                 .child(
                     div()
                         .id("plan-header")
+                        .role(gpui::Role::Button)
+                        .aria_label("Plan")
+                        .aria_expanded(!collapsed)
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .h(px(30.))
                         .px(px(10.))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1958,7 +1991,7 @@ impl SessionView {
                 .children({
                     let amount = ui::disclosure_frame("plan-box", !collapsed, window, cx);
                     let body = (amount > 0.).then(|| {
-                    div().flex().flex_col().gap(px(2.)).px(px(10.)).pb(px(8.)).children(self.transcript.plan.iter().map(
+                    div().flex().flex_col().gap(metrics::space_xs()).px(px(10.)).pb(metrics::space_md()).children(self.transcript.plan.iter().map(
                         |entry| {
                             let (icon, color, text) = match entry.status {
                                 PlanStatus::Completed => (IconName::CheckCircle, colors.success, colors.subtle_foreground),
@@ -1968,9 +2001,9 @@ impl SessionView {
                             div()
                                 .flex()
                                 .items_start()
-                                .gap(px(8.))
-                                .py(px(2.))
-                                .child(div().pt(px(2.)).child(Icon::new(icon).size(IconSize::XSmall).color(color)))
+                                .gap(metrics::space_md())
+                                .py(metrics::space_xs())
+                                .child(div().pt(metrics::space_xs()).child(Icon::new(icon).size(IconSize::XSmall).color(color)))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -2076,7 +2109,7 @@ impl SessionView {
                 .max_h(px(160.))
                 .overflow_hidden()
                 .px(px(10.))
-                .py(px(6.))
+                .py(metrics::space())
                 .rounded(metrics::radius_md())
                 .border_1()
                 .border_color(colors.border)
@@ -2095,7 +2128,7 @@ impl SessionView {
                 .scrollbar(window, cx)
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .children(diffs)
                 .children(preview.command.map(|command| block(command, true)))
                 .children(preview.text.map(|text| block(text, false)))
@@ -2107,9 +2140,9 @@ impl SessionView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .px(px(10.))
-            .py(px(6.))
+            .py(metrics::space())
             .rounded(metrics::radius_xl())
             .bg(colors.raised)
             .shadow(cx.theme().shadows.raised.clone())
@@ -2124,7 +2157,7 @@ impl SessionView {
                     .items_center()
                     .text_color(colors.foreground)
                     .child(div().flex_none().font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child("Permission"))
-                    .child(div().flex_none().px(px(6.)).text_color(colors.subtle_foreground).child("/"))
+                    .child(div().flex_none().px(metrics::space()).text_color(colors.subtle_foreground).child("/"))
                     .child(div().min_w_0().truncate().font_family(typography::MONO_FONT).child(if permission.title.is_empty() {
                         "The agent asks for permission".to_string()
                     } else {
@@ -2132,8 +2165,8 @@ impl SessionView {
                     })),
             )
             .when(queued > 0, |this| this.child(ui::Badge::new(format!("+{queued}"))))
-            .child(div().ml_auto().flex().flex_none().flex_wrap().justify_end().items_center().gap(px(4.)).children(options));
-        Some(div().w_full().flex().flex_col().gap(px(6.)).children(preview).child(bar).into_any_element())
+            .child(div().ml_auto().flex().flex_none().flex_wrap().justify_end().items_center().gap(metrics::space_sm()).children(options));
+        Some(div().w_full().flex().flex_col().gap(metrics::space()).children(preview).child(bar).into_any_element())
     }
 
     /// An agent's `elicitation/create`: a form stepped through one field at a time, or a link to
@@ -2200,15 +2233,15 @@ impl SessionView {
         let mut header = div()
             .flex()
             .items_start()
-            .gap(px(8.))
-            .child(div().pt(px(2.)).child(Icon::new(header_icon).size(IconSize::Small).color(colors.subtle_foreground)))
+            .gap(metrics::space_md())
+            .child(div().pt(metrics::space_xs()).child(Icon::new(header_icon).size(IconSize::Small).color(colors.subtle_foreground)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(if matches!(pending.elicitation.mode, Mode::Url { .. }) {
                         format!("{agent} asks you to open a link")
                     } else {
@@ -2238,7 +2271,7 @@ impl SessionView {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(colors.foreground).child(host.clone()))
                                 .child(div().text_size(typography::text_caption()).text_color(colors.muted_foreground).child(url.clone()))
                                 .into_any_element(),
@@ -2264,7 +2297,7 @@ impl SessionView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap(metrics::space_md())
                                 .when(pending.waiting, |this| {
                                     this.child(div().flex_1().text_color(colors.muted_foreground).child("Waiting for the agent to hear back…"))
                                 })
@@ -2293,7 +2326,7 @@ impl SessionView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .children(title.clone().map(|title| div().font_weight(FontWeight::MEDIUM).text_color(colors.foreground).child(title)))
                             .children(description.clone().map(|description| div().text_color(colors.muted_foreground).child(description)))
                             .into_any_element(),
@@ -2314,11 +2347,33 @@ impl SessionView {
                         div()
                             .flex()
                             .items_baseline()
-                            .gap(px(6.))
-                            .child(div().font_weight(FontWeight::MEDIUM).text_color(colors.foreground).child(question.title.clone()))
-                            .when(!question.required, |this| this.child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child("Optional")))
+                            .gap(metrics::space())
+                            // The prompt is a sentence, not a name: let it shrink below its
+                            // longest line so it wraps instead of painting past the card.
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(question.title.clone()),
+                            )
+                            .when(!question.required, |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(typography::text_caption())
+                                        .text_color(colors.subtle_foreground)
+                                        .child("Optional"),
+                                )
+                            })
                             .when(total > 1, |this| {
-                                this.child(div().flex_1()).child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(format!("{} of {total}", step + 1)))
+                                this.child(div().flex_1()).child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(typography::text_caption())
+                                        .text_color(colors.subtle_foreground)
+                                        .child(format!("{} of {total}", step + 1)),
+                                )
                             })
                             .into_any_element(),
                     );
@@ -2340,28 +2395,28 @@ impl SessionView {
                                 .id(("elicitation-option", index))
                                 .flex()
                                 .items_start()
-                                .gap(px(8.))
-                                .px(px(8.))
-                                .py(px(4.))
+                                .gap(metrics::space_md())
+                                .px(metrics::space_md())
+                                .py(metrics::space_sm())
                                 .rounded(metrics::radius_md())
                                 .when(chosen, |this| this.bg(colors.selected))
                                 .hover(|this| this.bg(colors.accent))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_elicitation_option(&name, &value, cx)))
-                                .child(div().pt(px(2.)).child(Icon::new(mark).size(IconSize::Small).color(if chosen { colors.primary } else { colors.subtle_foreground })))
+                                .child(div().pt(metrics::space_xs()).child(Icon::new(mark).size(IconSize::Small).color(if chosen { colors.primary } else { colors.subtle_foreground })))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.))
+                                        .gap(metrics::space_xs())
                                         .child(div().text_color(colors.foreground).child(option.label.clone()))
                                         .children(option.description.clone().map(|text| div().text_size(typography::text_caption()).text_color(colors.muted_foreground).child(text)))
                                         .children(option.preview.clone().map(|preview| {
                                             div()
-                                                .mt(px(2.))
-                                                .px(px(6.))
-                                                .py(px(4.))
+                                                .mt(metrics::space_xs())
+                                                .px(metrics::space())
+                                                .py(metrics::space_sm())
                                                 .rounded(metrics::radius_md())
                                                 .bg(colors.background)
                                                 .font_family(typography::MONO_FONT)
@@ -2370,7 +2425,7 @@ impl SessionView {
                                         })),
                                 )
                         });
-                        body.push(div().flex().flex_col().gap(px(2.)).children(rows).into_any_element());
+                        body.push(div().flex().flex_col().gap(metrics::space_xs()).children(rows).into_any_element());
                     }
                     if let Some(input) = pending.inputs.get(&question.name) {
                         body.push(input.clone().into_any_element());
@@ -2383,7 +2438,7 @@ impl SessionView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(metrics::space_sm())
                             .child(div().flex_1())
                             .when(step > 0, |this| {
                                 this.child(
@@ -2435,7 +2490,7 @@ impl SessionView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(metrics::space_lg())
                 .p(px(10.))
                 .rounded(metrics::radius_xl())
                 .bg(colors.raised)
@@ -2466,7 +2521,7 @@ impl SessionView {
                         .id(SharedString::from(format!("quote-attachment-{index}")))
                         .flex()
                         .items_start()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .w_full()
                         .child(
                             div()
@@ -2474,8 +2529,8 @@ impl SessionView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(4.))
-                                .child(crate::quote::quote_block(text, window, cx))
+                                .gap(metrics::space_sm())
+                                .child(crate::quote::quote_block(text, ui::Plane::Content, window, cx))
                                 .when(!reply.trim().is_empty(), |this| {
                                     this.child(div().text_size(typography::text_sm()).line_height(gpui::relative(typography::LEADING_ROW)).text_color(colors.foreground).child(reply.trim().to_string()))
                                 }),
@@ -2534,7 +2589,7 @@ impl SessionView {
                     chips.push(chip);
                 }
             }
-            return Some(div().flex().flex_wrap().items_center().gap(px(4.)).children(chips).children(clear_all).into_any_element());
+            return Some(div().flex().flex_wrap().items_center().gap(metrics::space_sm()).children(chips).children(clear_all).into_any_element());
         }
 
         let open = self.open_attachment_group.and_then(|kind| groups.iter().find(|group| group.kind == kind)).cloned();
@@ -2556,9 +2611,9 @@ impl SessionView {
                     .id(SharedString::from(format!("attachment-group-{kind:?}")))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .h(px(22.))
-                    .px(px(6.))
+                    .px(metrics::space())
                     .rounded(metrics::radius_md())
                     .text_size(typography::text_sm())
                     .text_color(if active { colors.foreground } else { colors.muted_foreground })
@@ -2588,7 +2643,7 @@ impl SessionView {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .p(px(4.))
+                .p(metrics::space_sm())
                 .rounded(metrics::radius_md())
                 .bg(colors.surface)
                 .child(
@@ -2596,7 +2651,7 @@ impl SessionView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .pl(px(4.))
+                        .pl(metrics::space_sm())
                         .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(group.label.clone()))
                         .child(
                             Button::new("clear-attachment-group", "Clear")
@@ -2614,9 +2669,9 @@ impl SessionView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .children(panel)
-                .child(div().flex().flex_wrap().items_center().gap(px(4.)).children(chips).children(clear_all))
+                .child(div().flex().flex_wrap().items_center().gap(metrics::space_sm()).children(chips).children(clear_all))
                 .into_any_element(),
         )
     }
@@ -2653,10 +2708,10 @@ impl SessionView {
                 .when_some(attachment_resource(attachment), |row, drag| row.on_drag(drag, |drag, _, _, cx| drag.preview(cx)))
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(metrics::space_sm())
                 .h(px(22.))
-                .pl(px(6.))
-                .pr(px(2.))
+                .pl(metrics::space())
+                .pr(metrics::space_xs())
                 .rounded(metrics::radius_md())
                 .bg(colors.accent)
                 .text_size(typography::text_sm())
@@ -2704,9 +2759,9 @@ impl SessionView {
                 .when_some(attachment_resource(attachment), |row, drag| row.on_drag(drag, |drag, _, _, cx| drag.preview(cx)))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(4.))
-                .py(px(2.))
+                .gap(metrics::space_md())
+                .px(metrics::space_sm())
+                .py(metrics::space_xs())
                 .rounded(metrics::radius_md())
                 .hover(|style| style.bg(colors.accent))
                 .child(media)
@@ -2852,8 +2907,8 @@ impl SessionView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .p(px(6.))
+            .gap(metrics::space())
+            .p(metrics::space())
             .rounded(metrics::radius_2xl())
             .bg(colors.raised)
             .shadow(cx.theme().shadows.raised.clone())
@@ -2874,7 +2929,7 @@ impl SessionView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(metrics::space())
                         .min_w_0()
                         .child(ui::Badge::new("Terminal").icon(IconName::Terminal).tone(ui::Tone::Accent))
                         .child(
@@ -2918,11 +2973,11 @@ impl SessionView {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(2.))
+                        .gap(metrics::space_xs())
                         .cursor_default()
                         .child(
                             div()
-                                .px(px(6.))
+                                .px(metrics::space())
                                 .min_w_0()
                                 .truncate()
                                 .text_size(typography::text_sm())
@@ -2950,7 +3005,7 @@ impl SessionView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .text_size(typography::text_sm())
                     .font_weight(typography::MEDIUM)
                     .text_color(colors.primary)
@@ -2968,7 +3023,7 @@ impl SessionView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(metrics::space())
             .when(!terminal_mode, |this| {
                 this.children(arriving("completion", self.render_completion(cx)))
                     .children(arriving("composer-notice", self.render_composer_notice(cx)))
@@ -3038,9 +3093,9 @@ impl SessionView {
                 .id(("completion", index))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .h(ui::metrics::list_row())
-                .px(px(8.))
+                .px(metrics::space_md())
                 .rounded(metrics::radius_md())
                 .when(selected, |this| this.bg(colors.selected))
                 .when(!selected, |this| this.hover(|style| style.bg(colors.accent)))
@@ -3054,7 +3109,7 @@ impl SessionView {
                 .child(div().flex_1().min_w_0().truncate().text_color(colors.subtle_foreground).child(detail))
                 .when_some(badge, |this, badge| {
                     this.child(
-                        div().flex_none().px(px(4.)).rounded(metrics::radius()).bg(colors.accent).text_size(typography::text_caption()).text_color(colors.muted_foreground).child(badge),
+                        div().flex_none().px(metrics::space_sm()).rounded(metrics::radius()).bg(colors.accent).text_size(typography::text_caption()).text_color(colors.muted_foreground).child(badge),
                     )
                 });
             div()
@@ -3062,7 +3117,7 @@ impl SessionView {
                 .flex_col()
                 .gap(px(1.))
                 .when_some(heading, |this, heading| {
-                    this.child(div().flex().items_center().h(px(22.)).px(px(8.)).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(heading))
+                    this.child(div().flex().items_center().h(px(22.)).px(metrics::space_md()).font_weight(typography::MEDIUM).text_color(colors.subtle_foreground).child(heading))
                 })
                 .child(row)
         });
@@ -3078,7 +3133,7 @@ impl SessionView {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .p(px(4.))
+                .p(metrics::space_sm())
                 .rounded(metrics::radius_xl())
                 .bg(colors.overlay)
                 .shadow(cx.theme().shadows.raised.clone())
@@ -3088,7 +3143,7 @@ impl SessionView {
                         .flex()
                         .items_center()
                         .h(px(22.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .text_size(typography::text_caption())
                         .text_color(colors.subtle_foreground)
                         .child(title)
@@ -3136,9 +3191,9 @@ impl SessionView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .min_h(px(26.))
-                .px(px(8.))
+                .px(metrics::space_md())
                 .child(Icon::new(IconName::Clock).size(IconSize::XSmall).color(colors.subtle_foreground))
                 .child(match editing {
                     Some(input) => div().flex_1().min_w_0().child(input).into_any_element(),
@@ -3152,7 +3207,7 @@ impl SessionView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .py(px(4.))
+                .py(metrics::space_sm())
                 .rounded(metrics::radius_xl())
                 .bg(colors.raised)
                 .shadow(cx.theme().shadows.raised.clone())
@@ -3162,7 +3217,7 @@ impl SessionView {
                         .flex()
                         .items_center()
                         .h(px(22.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .text_size(typography::text_caption())
                         .text_color(colors.subtle_foreground)
                         .child(format!("Queued ({})", self.queue.len()))
@@ -3501,7 +3556,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
         div()
             .w(px(40.))
             .flex_none()
-            .px(px(8.))
+            .px(metrics::space_md())
             .border_r_1()
             .border_color(colors.divider)
             .flex()
@@ -3516,7 +3571,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
             .h(px(DIFF_ROW_HEIGHT))
             .bg(colors.surface)
             .text_color(colors.subtle_foreground)
-            .child(div().w(px(100.)).flex_none().px(px(8.)).border_r_1().border_color(colors.divider).flex().justify_end().child("@@"))
+            .child(div().w(px(100.)).flex_none().px(metrics::space_md()).border_r_1().border_color(colors.divider).flex().justify_end().child("@@"))
             .child(div().flex_none().px(px(10.)).whitespace_nowrap().child(range.clone()))
             .into_any_element(),
         NumberedRow::Line { kind, text, old, new } => {
@@ -3535,7 +3590,7 @@ pub(crate) fn diff_row(row_index: usize, row: &crate::diff::NumberedRow, spans: 
                 .child(number(*old))
                 .child(number(*new))
                 .child(div().w(px(20.)).flex_none().flex().justify_center().text_color(marker_color).child(marker))
-                .child(div().flex_none().pl(px(2.)).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
+                .child(div().flex_none().pl(metrics::space_xs()).pr(px(10.)).whitespace_nowrap().text_color(colors.foreground).child(crate::inline_edit::styled_code_line(text, line_spans, theme)))
                 .into_any_element()
         }
     }
@@ -3665,10 +3720,10 @@ fn attachment_chip(icon: IconName, label: String, cx: &App) -> gpui::Div {
     div()
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .max_w(px(220.))
         .h(px(22.))
-        .px(px(6.))
+        .px(metrics::space())
         .rounded(metrics::radius_md())
         .bg(colors.accent)
         .text_size(typography::text_caption())
@@ -3726,12 +3781,12 @@ fn render_notice(kind: NoticeKind, text: &str, path: SpanPath, sel: &Selecting, 
     div()
         .flex()
         .items_start()
-        .gap(px(8.))
-        .py(px(2.))
+        .gap(metrics::space_md())
+        .py(metrics::space_xs())
         .text_size(typography::text_sm())
         .line_height(px(19.))
         .text_color(color)
-        .child(div().pt(px(2.)).child(Icon::new(icon).size(IconSize::Small).color(color)))
+        .child(div().pt(metrics::space_xs()).child(Icon::new(icon).size(IconSize::Small).color(color)))
         .child(selectable_text(text, path, sel, cx))
         .into_any_element()
 }
@@ -3749,7 +3804,7 @@ pub(crate) fn code_box(text: &str, path: SpanPath, sel: &Selecting, cx: &mut Con
         .w_full()
         .min_w_0()
         .px(px(10.))
-        .py(px(8.))
+        .py(metrics::space_md())
         .rounded(metrics::radius_lg())
         .bg(colors.field)
         .border_1()
@@ -3832,7 +3887,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                 _ => typography::text_base(),
             };
             div()
-                .pt(px(4.))
+                .pt(metrics::space_sm())
                 .text_size(size)
                 .font_weight(typography::SEMIBOLD)
                 .child(render_inline(text, path, sel, cx))
@@ -3867,7 +3922,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                         .items_center()
                         .h(px(26.))
                         .pl(px(10.))
-                        .pr(px(4.))
+                        .pr(metrics::space_sm())
                         .text_size(typography::text_caption())
                         .text_color(colors.subtle_foreground)
                         .child(div().flex_1().child(language.clone().unwrap_or_default()))
@@ -3886,7 +3941,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                         .flex()
                         .overflow_x_scroll()
                         .px(px(10.))
-                        .pb(px(8.))
+                        .pb(metrics::space_md())
                         .font_family(typography::MONO_FONT)
                         .text_size(typography::text_sm())
                         .line_height(px(19.))
@@ -3914,7 +3969,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
         Block::List { start, items } => div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .children(items.iter().enumerate().map(|(index, item)| {
                 let marker: AnyElement = match (item.checked, start) {
                     (Some(checked), _) => Icon::new(if checked { IconName::CheckCircle } else { IconName::CircleDotted })
@@ -3927,7 +3982,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .child(div().flex_none().min_w(px(16.)).flex().justify_end().pt(px(1.)).text_color(colors.subtle_foreground).child(marker))
                     .child(
                         div()
@@ -3935,7 +3990,7 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap(metrics::space_sm())
                             .children(render_blocks(&item.blocks, &path.child(index), sel, cx)),
                     )
             }))
@@ -3947,17 +4002,17 @@ fn render_block(block: &Block, path: &SpanPath, sel: &Selecting, cx: &mut Contex
             .text_color(colors.muted_foreground)
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(metrics::space())
             .children(render_blocks(blocks, path, sel, cx))
             .into_any_element(),
-        Block::Rule => div().h(px(1.)).my(px(4.)).bg(colors.divider).into_any_element(),
+        Block::Rule => div().h(px(1.)).my(metrics::space_sm()).bg(colors.divider).into_any_element(),
         Block::Table { header, rows } => {
             let cell = |text: &Inline, cell_path: SpanPath, bold: bool, cx: &mut Context<SessionView>| {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px(metrics::space_md())
+                    .py(metrics::space_sm())
                     .when(bold, |this| this.font_weight(typography::MEDIUM))
                     .child(render_inline(text, &cell_path, sel, cx))
             };
@@ -4255,9 +4310,9 @@ fn link_card(href: &str, root: Option<&std::path::Path>, details: Option<&GitHub
         div()
             .flex()
             .items_start()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .min_w_0()
-            .child(div().mt(px(2.)).flex_none().child(Icon::new(icon).size(IconSize::Small).color(icon_color)))
+            .child(div().mt(metrics::space_xs()).flex_none().child(Icon::new(icon).size(IconSize::Small).color(icon_color)))
             .child(
                 div()
                     .flex_1()
@@ -4265,8 +4320,8 @@ fn link_card(href: &str, root: Option<&std::path::Path>, details: Option<&GitHub
                     .flex()
                     .flex_col()
                     .child(div().font_weight(typography::MEDIUM).text_color(colors.foreground).child(title))
-                    .children(meta.map(|meta| div().mt(px(2.)).truncate().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(meta)))
-                    .child(div().mt(px(8.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(hint)),
+                    .children(meta.map(|meta| div().mt(metrics::space_xs()).truncate().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(meta)))
+                    .child(div().mt(metrics::space_md()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(hint)),
             ),
     )
 }

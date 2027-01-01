@@ -358,11 +358,25 @@ impl Element for FadeEdges {
             return;
         }
         let Some(plane) = self.plane.color(cx) else { return };
+        let line = crate::scroll_fade::edge_line(plane, cx);
         for (bounds, angle) in crate::scroll_fade::edge_bounds(viewport, self.source.offset(), self.source.max()) {
-            // Content masks are square, so a square fade would paint over the arc of a rounded
-            // panel's bottom border. Round it as the div fade in `scroll_fade` does.
-            let radius = if angle == 0. { crate::metrics::island_radius() } else { px(0.) };
-            let corners = gpui::Corners { top_left: px(0.), top_right: px(0.), bottom_right: radius, bottom_left: radius };
+            // Over glass, the hairline along the clipped edge: see `scroll_fade`.
+            if let Some(line) = line {
+                let top = angle != 0.;
+                let inset = crate::metrics::island_radius();
+                let y = if top { bounds.top() } else { bounds.bottom() - gpui::px(1.) };
+                let hairline = Bounds::new(gpui::point(bounds.left() + inset, y), gpui::size(bounds.size.width - inset * 2., gpui::px(1.)));
+                window.paint_quad(fill(hairline, line));
+                continue;
+            }
+            // Content masks are square, so a square fade would paint past the arc of a rounded
+            // card's corner. Round it as the div fade in `scroll_fade` does.
+            let radius = crate::metrics::island_radius();
+            let corners = if angle == 0. {
+                gpui::Corners { top_left: px(0.), top_right: px(0.), bottom_right: radius, bottom_left: radius }
+            } else {
+                gpui::Corners { top_left: radius, top_right: radius, bottom_right: px(0.), bottom_left: px(0.) }
+            };
             window.paint_quad(
                 fill(bounds, gpui::linear_gradient(angle, gpui::linear_color_stop(plane, 0.), gpui::linear_color_stop(Hsla { a: 0., ..plane }, 1.)))
                     .corner_radii(corners),
@@ -716,7 +730,7 @@ impl RenderOnce for ScrollArea {
             )
             // Whichever edge hides a row fades into the plane behind it, as every other
             // scrolling surface does; the wrapper here is already `relative`.
-            .children(self.plane.color(cx).map(|plane| crate::edge_fades(-handle.offset().y, handle.max_offset().y, plane)).unwrap_or_default())
+            .children(self.plane.color(cx).map(|plane| crate::edge_fades(-handle.offset().y, handle.max_offset().y, plane, cx)).unwrap_or_default())
             .child(Scrollbar::new("scrollbar", &handle).inside())
     }
 }

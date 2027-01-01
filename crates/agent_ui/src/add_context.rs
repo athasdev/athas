@@ -193,9 +193,11 @@ impl SessionView {
 
     pub(crate) fn open_add_context_menu(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.load_github_lists(cx);
-        self.skills = None;
-        self.load_skills(cx);
-        self.load_codex_skills(false, cx);
+        // Every opening reads the skills again behind the list already shown, so a skill added
+        // on disk turns up without a Refresh row.
+        self.reload_skills(cx);
+        let codex_loaded = self.codex_skills.as_ref().is_some_and(Result::is_ok);
+        self.load_codex_skills(codex_loaded, cx);
         let entries = self.add_context_entries(cx);
         self.show_menu(ADD_CONTEXT_MENU, entries, event, window, cx);
     }
@@ -287,25 +289,16 @@ impl SessionView {
             Some(Ok((_, errors))) if !errors.is_empty() => Some(errors.join("\n")),
             _ => None,
         };
-        if self.loading_skills.is_some() || self.loading_codex_skills.is_some() {
+        let loading = self.loading_skills.is_some() || self.loading_codex_skills.is_some();
+        if loading && rows.is_empty() {
             rows.push(MenuItem::new("Loading skills…").disabled(true).into());
         } else if let Some(error) = error {
             let view = cx.entity();
             rows.push(MenuItem::new("Retry loading Codex skills").icon(IconName::ArrowClockwise).tooltip(error)
                 .on_select(move |_, cx| view.update(cx, |this, cx| this.load_codex_skills(true, cx))).into());
         } else {
-            if rows.is_empty() {
+            if rows.is_empty() && !loading {
                 rows.push(MenuItem::new("No skills available").disabled(true).into());
-            }
-            if codex.is_some() {
-                let view = cx.entity();
-                rows.push(MenuEntry::Separator);
-                rows.push(MenuItem::new("Refresh skills").icon(IconName::ArrowClockwise).hidden_while_searching()
-                    .on_select(move |_, cx| view.update(cx, |this, cx| {
-                        this.skills = None;
-                        this.load_skills(cx);
-                        this.load_codex_skills(true, cx);
-                    })).into());
             }
         }
         let mut item = MenuItem::new("Skills").icon(IconName::BookOpen).searchable_submenu("Search skills…", "No matching skills").submenu(rows);

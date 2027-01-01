@@ -1133,13 +1133,6 @@
   "icon": "Palette"
  },
  {
-  "id": "preferences.iconTheme",
-  "title": "Preferences: Icons",
-  "category": "Theme",
-  "description": "Choose an icon theme",
-  "icon": "Grid"
- },
- {
   "id": "preferences.openSettingsJson",
   "title": "Preferences: Open Settings JSON file",
   "category": "Settings",

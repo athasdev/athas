@@ -13,10 +13,14 @@ use crate::{Icon, IconName, IconSize, Tooltip, metrics, typography};
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MouseHandler = Rc<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 
-/// An editor tab in a pane header: a pill that lifts while it is the one in front.
+/// An editor tab in a pane header: a pill that lifts while it is the one in front. With
+/// [`Tab::chrome`] it is a title-bar tab instead, as a browser draws them: the one in front is
+/// cut from the content below and opens into it, the others lie flat on the title bar.
 #[derive(IntoElement)]
 pub struct Tab {
     id: ElementId,
+    chrome: bool,
+    separator: bool,
     label: SharedString,
     detail: Option<SharedString>,
     icon: Option<IconName>,
@@ -41,6 +45,8 @@ impl Tab {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            chrome: false,
+            separator: false,
             label: label.into(),
             detail: None,
             icon: None,
@@ -60,6 +66,20 @@ impl Tab {
             on_secondary: None,
             on_middle: None,
         }
+    }
+
+    /// Draws the tab as a title-bar tab standing on the content below (see [`Tab`]). Put the
+    /// strip in a row as tall as `metrics::pane_header()`, its tabs at the bottom, over a line
+    /// in `divider` that the tab in front covers.
+    pub fn chrome(mut self, chrome: bool) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    /// A title-bar tab's thin rule at its end, between two tabs neither of which is in front.
+    pub fn separator(mut self, separator: bool) -> Self {
+        self.separator = separator;
+        self
     }
 
     /// The shortcut the close button's tooltip shows (`closeShortcut`).
@@ -165,12 +185,15 @@ impl Tab {
 }
 
 impl RenderOnce for Tab {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.chrome {
+            return self.render_chrome(window, cx).into_any_element();
+        }
         let mark = crate::inspect::mark(crate::inspect::Role::Tab, || self.label.clone());
         let theme = cx.theme();
         let colors = &theme.colors;
         let group = SharedString::from(format!("tab-{}", self.id));
-        let text = if self.active { colors.foreground } else { colors.subtle_foreground };
+        let text = if self.active { colors.foreground } else { colors.muted_foreground };
         let close_id = ElementId::Name(format!("{}-close", self.id).into());
         let hover_fg = colors.foreground;
         let hover_bg = colors.segment_track;
@@ -184,7 +207,7 @@ impl RenderOnce for Tab {
         // end as an extra-small ghost icon button (20px, subtle, a fill on hover) with 4px
         // between it and the label. Unsaved
         // changes show as an 8px primary dot after the label (`tab-bar-item.tsx`).
-        let subtle = colors.subtle_foreground;
+        let subtle = colors.muted_foreground;
         let close_group = group.clone();
         div()
             .id(self.id)
@@ -206,9 +229,13 @@ impl RenderOnce for Tab {
             .text_size(typography::text_chrome())
             .text_color(text)
             .when(self.active, |this| {
-                this.font_weight(typography::MEDIUM).bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone())
+                // No heavier weight in front: a wider label would resize the tab when picked.
+                this.bg(colors.segment_knob).shadow(theme.shadows.raised_inset.clone())
             })
-            .when(self.active && theme::accessibility(cx).differentiate_without_color, |this| this.border_1().border_color(colors.border_strong))
+            // With the outline on, every tab keeps room for it, so the picked one does not grow.
+            .when(theme::accessibility(cx).differentiate_without_color, |this| {
+                this.border_1().border_color(if self.active { colors.border_strong } else { gpui::transparent_black() })
+            })
             .when(!self.active, |this| this.hover(move |style| style.text_color(hover_fg).bg(hover_bg)))
             .when(forced, |this| this.bg(hover_bg))
             .children(self.leading)
@@ -271,6 +298,223 @@ impl RenderOnce for Tab {
             .when_some(self.on_click, |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
+            .when_some(self.on_secondary, |this, handler| {
+                this.on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| handler(event, window, cx))
+            })
+            .when_some(self.on_middle, |this, handler| {
+                this.on_mouse_down(gpui::MouseButton::Middle, move |event, window, cx| handler(event, window, cx))
+            })
+            .children(mark)
+            .into_any_element()
+    }
+}
+
+impl Tab {
+    /// The label, its detail, the dirty dot and the indicator, as both shapes lay them out.
+    fn label_row(&mut self, text: gpui::Hsla, cx: &App) -> Vec<gpui::AnyElement> {
+        let colors = &cx.theme().colors;
+        let mut row: Vec<gpui::AnyElement> = Vec::new();
+        row.extend(self.leading.take());
+        row.extend(self.icon.map(|icon| Icon::new(icon).size(IconSize::XSmall).color(text).into_any_element()));
+        let label = self.label.clone();
+        row.push(match self.detail.take() {
+            None => div().min_w_0().flex_1().truncate().when(self.preview, |this| this.italic()).child(label).into_any_element(),
+            Some(detail) => div()
+                .flex()
+                .items_baseline()
+                .gap(px(6.))
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .when(self.preview, |this| this.italic())
+                .child(div().flex_none().max_w_full().truncate().child(label))
+                .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::NORMAL).text_size(typography::text_caption()).text_color(text.opacity(0.6)).child(detail))
+                .into_any_element(),
+        });
+        if self.dirty {
+            row.push(div().flex_none().size(px(8.)).rounded_full().bg(colors.primary).into_any_element());
+        }
+        row.extend(self.indicator.take());
+        row
+    }
+
+    fn render_chrome(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mark = crate::inspect::mark(crate::inspect::Role::Tab, || self.label.clone());
+        let theme = cx.theme();
+        let colors = theme.colors.clone();
+        let border = theme::accessibility(cx).differentiate_without_color;
+        let group = SharedString::from(format!("tab-{}", self.id));
+        let radius = metrics::chrome_tab_radius();
+        let height = metrics::chrome_tab();
+        // The tab in front is the content's colour and is outlined like the content's card; the
+        // others lie on the title bar and only take a fill while hovered.
+        let content = colors.background;
+        let line = colors.divider;
+        // The tabs behind take the title bar's own ink, `ButtonVariant::Chrome`'s: the muted one,
+        // which the glass pane is solved to keep readable.
+        let text = if self.active { colors.foreground } else { colors.muted_foreground };
+        let forced = self.forced_hover && !self.active;
+        let show_close = self.show_close.unwrap_or(self.active) || self.forced_hover;
+        let hover_fg = colors.foreground;
+        // A hovered tab behind is a hovered chrome button: the same fill, height and capsule.
+        let hover_bg = colors.accent;
+        let close_hover = colors.foreground.opacity(0.12);
+        let subtle = colors.muted_foreground;
+        let close_id = ElementId::Name(format!("{}-close", self.id).into());
+        let close_group = group.clone();
+        let closable = self.closable;
+        let active = self.active;
+        let row = self.label_row(if forced { hover_fg } else { text }, cx);
+
+        let close = closable.then(|| {
+            div()
+                .id(close_id)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded_full()
+                .group("ui-tab-close")
+                .text_color(subtle)
+                .hover(move |style| style.bg(close_hover))
+                .when(!show_close, |this| this.invisible().group_hover(close_group, |style| style.visible()))
+                .child(if self.pinned {
+                    Icon::new(IconName::Pin).filled(true).size(IconSize::XSmall).color(colors.primary)
+                } else {
+                    Icon::new(IconName::X).size(IconSize::XSmall).color(subtle).group_hover_color("ui-tab-close", hover_fg)
+                })
+                .anchored_tooltip({
+                    let pinned = self.pinned;
+                    let shortcut = self.close_shortcut.clone();
+                    move || Tooltip::new(if pinned { "Unpin tab" } else { "Close" }).shortcut(shortcut.clone())
+                })
+                .when_some(self.on_close.clone(), |this, handler| {
+                    this.on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        handler(event, window, cx)
+                    })
+                })
+        });
+
+        // What the tab shows, the same for both states: a hovered tab behind gets its fill as a
+        // rounded plate inside the tab, as a browser's do, so it never touches the line below.
+        let face = div()
+            .flex()
+            .items_center()
+            .gap(metrics::chrome_gap())
+            .size_full()
+            .min_w_0()
+            .pl(px(10.))
+            .pr(if closable { px(6.) } else { px(10.) })
+            .children(row)
+            .children(close);
+        let plate = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .my((height - metrics::control_md()) / 2.)
+            .mx(px(2.))
+            .rounded(metrics::control_md() / 2.)
+            .when(!active, |this| this.group_hover(group.clone(), move |style| style.bg(hover_bg)))
+            .when(forced, |this| this.bg(hover_bg))
+            .child(face);
+
+        // The tab in front: an outlined top with rounded corners, and a foot as tall as the
+        // curve that covers the strip's line, flanked by two curves that turn the line up into
+        // the tab's sides.
+        // Each curve is the corner of the square outside a quarter circle centred on its top
+        // outer corner. It is drawn as a ring cut off by the square, not as a content-coloured
+        // square under a page-coloured one: with glass on the page is see-through, so a covering
+        // square showed the content's square through it.
+        let foot_curve = |left: bool| {
+            // Where the circle's centre is, from the square's left edge.
+            let centre = if left { px(0.) } else { radius };
+            div()
+                .absolute()
+                .bottom_0()
+                .size(radius)
+                .when(left, |this| this.left(-radius))
+                .when(!left, |this| this.right(-radius))
+                .overflow_hidden()
+                // The content fill: a ring from the curve out past the square's far corner.
+                .child(
+                    div()
+                        .absolute()
+                        .left(centre - radius * 2.)
+                        .top(-radius * 2.)
+                        .size(radius * 4.)
+                        .rounded(radius * 2.)
+                        .border(radius)
+                        .border_color(content),
+                )
+                // The strip's line, turning up into the tab's side along the curve.
+                .child(
+                    div()
+                        .absolute()
+                        .left(centre - radius - px(1.))
+                        .top(-radius - px(1.))
+                        .size(radius * 2. + px(2.))
+                        .rounded(radius + px(1.))
+                        .border_1()
+                        .border_color(line),
+                )
+        };
+
+        div()
+            .id(self.id)
+            .role(gpui::Role::Tab)
+            .aria_label(self.label.clone())
+            .aria_selected(active)
+            .group(group)
+            .relative()
+            .flex()
+            .flex_col()
+            .h(height)
+            .when(self.stretch, |this| this.flex_1().min_w_0())
+            .when(!self.stretch, |this| this.flex_none().min_w(px(96.)).max_w(px(220.)))
+            .text_size(typography::text_chrome())
+            .text_color(text)
+            // One weight for both states: a heavier label in front is wider, so picking a tab
+            // resized it and shifted every tab after it.
+            .when(!active, |this| this.hover(move |style| style.text_color(hover_fg)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .rounded_t(radius)
+                    // The outline is there in both states, clear behind: drawn only in front, it
+                    // made the picked tab 2px wider and shifted every tab after it.
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(gpui::transparent_black())
+                    .when(active, |this| this.bg(content).border_color(line))
+                    .when(active && border, |this| this.border_color(colors.border_strong))
+                    .child(plate),
+            )
+            .when(active, |this| {
+                // Covers the last `radius` of the sides as well as the line, so the sides end
+                // where the curves take over.
+                this.child(div().flex_none().h(radius).mt(-radius).bg(content))
+                    .child(foot_curve(true))
+                    .child(foot_curve(false))
+            })
+            // The rule between two tabs behind, which a hovered tab hides as a browser's does.
+            .when(self.separator && !active, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(-0.5))
+                        .top(px(10.))
+                        .bottom(px(10.))
+                        .w(px(1.))
+                        .bg(line),
+                )
+            })
+            .when_some(self.on_click, |this, handler| this.on_click(move |event, window, cx| handler(event, window, cx)))
             .when_some(self.on_secondary, |this, handler| {
                 this.on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| handler(event, window, cx))
             })

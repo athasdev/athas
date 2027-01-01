@@ -554,7 +554,7 @@ impl FileViewer {
         // `csv-preview.tsx`: Delimiter [select], Header On/Off, CSV and JSON copies.
         let toolbar = self
             .toolbar(Some(format!("{} columns", state.table.headers.len())), cx)
-            .child(div().mr(px(4.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Delimiter"))
+            .child(div().mr(metrics::space_sm()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Delimiter"))
             .children(state.delimiter_select.clone())
             .child(
                 Button::new("viewer-header-row", if state.has_header { "Header On" } else { "Header Off" })
@@ -716,15 +716,15 @@ impl FileViewer {
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .min_w_0()
                 .text_size(typography::text_sm())
                 .child(div().flex_none().text_color(colors.subtle_foreground).child(label))
                 .child(div().min_w_0().truncate().text_color(colors.foreground).child(value))
         };
-        let grid = |rows: Vec<gpui::Div>| div().grid().grid_cols(2).gap_x(px(24.)).gap_y(px(8.)).children(rows);
-        let heading = |title: &'static str| div().mb(px(12.)).text_size(typography::text_sm()).text_color(colors.foreground).child(title);
-        let section = || div().py(px(16.));
+        let grid = |rows: Vec<gpui::Div>| div().grid().grid_cols(2).gap_x(metrics::space_2xl()).gap_y(metrics::space_md()).children(rows);
+        let heading = |title: &'static str| div().mb(metrics::space_lg()).text_size(typography::text_sm()).text_color(colors.foreground).child(title);
+        let section = || div().py(metrics::space_xl());
         let information = section().child(heading("File Information")).child(grid(vec![
             info_row("Type", file_type.to_string()),
             info_row("Size", binary::format_size(state.bytes)),
@@ -735,10 +735,10 @@ impl FileViewer {
             let table = (!wasm.sections.is_empty()).then(|| {
                 let count = wasm.sections.len();
                 let cell = |text: String, end: bool| {
-                    div().flex_1().px(px(12.)).when(end, |this| this.flex_none().text_right()).child(text)
+                    div().flex_1().px(metrics::space_lg()).when(end, |this| this.flex_none().text_right()).child(text)
                 };
                 div()
-                    .mt(px(12.))
+                    .mt(metrics::space_lg())
                     .flex()
                     .flex_col()
                     .border_y_1()
@@ -761,12 +761,12 @@ impl FileViewer {
                             .id(("viewer-wasm-section", index))
                             .flex()
                             .items_center()
-                            .py(px(6.))
+                            .py(metrics::space())
                             .when(index + 1 < count, |this| this.border_b_1().border_color(colors.divider))
                             .when(index % 2 == 1, |this| this.bg(colors.background))
                             .hover(|style| style.bg(colors.accent))
-                            .child(div().flex_1().px(px(12.)).text_color(colors.foreground).child(wasm_section.name.clone()))
-                            .child(div().flex_none().px(px(12.)).text_right().text_color(colors.subtle_foreground).child(binary::format_size(wasm_section.size as u64)))
+                            .child(div().flex_1().px(metrics::space_lg()).text_color(colors.foreground).child(wasm_section.name.clone()))
+                            .child(div().flex_none().px(metrics::space_lg()).text_right().text_color(colors.subtle_foreground).child(binary::format_size(wasm_section.size as u64)))
                     }))
             });
             section()
@@ -807,7 +807,7 @@ impl FileViewer {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(16.))
+                    .px(metrics::space_xl())
                     .child(div().w_full().max_w(px(672.)).mx_auto().children(sections))
                     .scrollbar_with(&state.scroll),
             )
@@ -839,7 +839,7 @@ impl FileViewer {
         pane_header(cx)
             .h(metrics::content_header())
             .px(metrics::chrome_padding_inline())
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .child(div().min_w_0().overflow_hidden().text_size(typography::text_sm()).child(PathBreadcrumb::from_path("viewer-breadcrumb", &path)))
@@ -869,9 +869,9 @@ impl FileViewer {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .child(button("zoom-out", IconName::Minus, "Zoom out", Some(false), cx))
-            .child(div().min_w(px(50.)).px(px(8.)).text_center().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(percent(zoom)))
+            .child(div().min_w(px(50.)).px(metrics::space_md()).text_center().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(percent(zoom)))
             .child(button("zoom-in", IconName::Plus, "Zoom in", Some(true), cx))
             .child(button("zoom-reset", IconName::ArrowCounterClockwise, "Reset zoom", None, cx))
     }
@@ -883,15 +883,15 @@ impl FileViewer {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .h(px(26.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .border_t_1()
             .border_color(colors.divider)
             .text_size(typography::text_caption())
             .text_color(colors.subtle_foreground)
             .whitespace_nowrap()
-            .child(div().flex().flex_none().gap(px(12.)).children(info.start))
+            .child(div().flex().flex_none().gap(metrics::space_lg()).children(info.start))
             .child(div().flex_1().min_w_0())
             .children(info.end.map(|end| div().flex_none().truncate().child(end)))
             .children(self.notice.clone().map(|notice| {

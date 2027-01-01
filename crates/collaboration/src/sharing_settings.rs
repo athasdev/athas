@@ -3,7 +3,6 @@
 //! access editor (`share-access-dialog.tsx`) opens inline under its row.
 
 use account::{AccountStore, widgets};
-use ui::scale::px;
 use ui::OpenOutbound;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div,
@@ -140,15 +139,15 @@ impl SharingSettings {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .px(px(12.))
-            .py(px(12.))
+            .gap(ui::metrics::space_lg())
+            .px(ui::metrics::space_lg())
+            .py(ui::metrics::space_lg())
             .bg(colors.background)
             .children(fields)
             .child(
                 div()
                     .flex()
-                    .gap(px(6.))
+                    .gap(ui::metrics::space())
                     .child(
                         Button::new("access-save", "Save access")
                             .variant(ButtonVariant::Accent)
@@ -231,7 +230,7 @@ impl SharingSettings {
         div()
             .flex()
             .flex_col()
-            .child(widgets::row(item.title.clone(), Some(description), div().flex().flex_wrap().items_center().gap(px(6.)).children(controls), cx))
+            .child(widgets::row(item.title.clone(), Some(description), div().flex().flex_wrap().items_center().gap(ui::metrics::space()).children(controls), cx))
             .children(editor)
             .into_any_element()
     }
@@ -280,8 +279,8 @@ impl Render for SharingSettings {
         let rows: Vec<AnyElement> = match &self.options {
             None => vec![
                 div()
-                    .px(px(12.))
-                    .py(px(12.))
+                    .px(ui::metrics::space_lg())
+                    .py(ui::metrics::space_lg())
                     .flex()
                     .items_center()
                     .justify_between()
@@ -297,7 +296,7 @@ impl Render for SharingSettings {
                     .into_any_element(),
             ],
             Some(_) if items.is_empty() => {
-                vec![div().px(px(12.)).py(px(12.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No shared links").into_any_element()]
+                vec![div().px(ui::metrics::space_lg()).py(ui::metrics::space_lg()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No shared links").into_any_element()]
             }
             Some(_) => items.iter().enumerate().map(|(index, item)| self.render_item(index, item, cx)).collect(),
         };
@@ -305,12 +304,12 @@ impl Render for SharingSettings {
         div()
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(ui::metrics::space_2xl())
             .font_family(typography::ui_font())
             .child(cloud)
             .child(shared)
             .when(self.error.is_some() && self.options.is_some(), |this| {
-                this.child(div().px(px(12.)).child(widgets::error_text(self.error.clone().unwrap_or_default(), cx)))
+                this.child(div().px(ui::metrics::space_lg()).child(widgets::error_text(self.error.clone().unwrap_or_default(), cx)))
             })
             .into_any_element()
     }

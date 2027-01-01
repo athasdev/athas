@@ -588,7 +588,14 @@ impl SessionView {
     }
 
     pub(crate) fn load_skills(&mut self, cx: &mut Context<Self>) {
-        if self.skills.is_some() || self.loading_skills.is_some() {
+        if self.skills.is_none() {
+            self.reload_skills(cx);
+        }
+    }
+
+    /// Reads the skills again, keeping the ones already read on screen until the new list lands.
+    pub(crate) fn reload_skills(&mut self, cx: &mut Context<Self>) {
+        if self.loading_skills.is_some() {
             return;
         }
         let settings = cx.try_global::<settings::SettingsStore>().map(|_| settings::get(cx).ai_skills.clone()).unwrap_or_default();

@@ -1,6 +1,6 @@
 //! What one stash, remote or tag can do.
 //!
-//! The lists themselves are panels in the secondary column now ([`crate::section_panel`]). An
+//! The lists themselves are tabs of the Source Control page ([`crate::section_panel`]). An
 //! item has more actions than a row can hold, so clicking one opens them as a Command surface
 //! (`palette::CommandList`, the original's `GitCommandSurface`) -- searchable, and never a
 //! submenu to aim at.

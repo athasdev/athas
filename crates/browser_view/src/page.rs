@@ -3,6 +3,7 @@
 //! Ported from Athas's `features/browser/components/browser-page.tsx` and the page side of
 //! `browser-tab-manager.ts`.
 
+use ui::CardFill as _;
 use browser::BrowserEvent;
 use futures::{StreamExt, channel::mpsc};
 use ui::scale::px;
@@ -640,8 +641,8 @@ pub(crate) fn page_placeholder(url: &str, cx: &App) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.))
-        .px(px(24.))
+        .gap(ui::metrics::space_md())
+        .px(ui::metrics::space_2xl())
         .max_w(px(420.))
         .text_center()
         .child(Icon::new(IconName::Globe).size(IconSize::Custom(px(24.))).color(colors.subtle_foreground))
@@ -715,7 +716,7 @@ impl Render for BrowserPage {
             .flex()
             .flex_col()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .child(
                 pane_header(cx)
                     .child(div().flex().flex_none().items_center().gap(metrics::chrome_gap_tight()).child(back).child(forward).child(reload))
@@ -736,6 +737,6 @@ impl Render for BrowserPage {
                     ),
             )
             .children(banner)
-            .child(div().flex().flex_1().min_h_0().px(px(6.)).pb(px(6.)).child(self.render_slot(cx)))
+            .child(div().flex().flex_1().min_h_0().px(ui::metrics::space()).pb(ui::metrics::space()).child(self.render_slot(cx)))
     }
 }

@@ -884,10 +884,10 @@ impl TerminalView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(ui::metrics::space_xs())
                         .max_w(px(512.))
-                        .px(px(8.))
-                        .py(px(4.))
+                        .px(ui::metrics::space_md())
+                        .py(ui::metrics::space_sm())
                         .rounded(ui::metrics::radius_md())
                         .bg(theme.colors.surface)
                         .shadow(theme.shadows.popover.clone())
@@ -991,7 +991,7 @@ impl Render for TerminalView {
             .size_full()
             // `pt-1 pl-5` around the original's `xterm-container`.
             .pl(px(20.))
-            .pt(px(4.))
+            .pt(ui::metrics::space_sm())
             .child(TerminalElement::new(cx.entity(), self.focus_handle.clone(), focused))
             .children(bell)
             .child(

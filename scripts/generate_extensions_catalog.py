@@ -3,8 +3,7 @@
 
 - `extensions/catalog.json`: every official extension manifest (`extensions/official/*/extension.json`),
   with the package each one installs from (`extensions/artifacts.json`) and the folder it has on
-  the extensions CDN. Icon themes keep their names
-  only; their tables arrive with the installed package.
+  the extensions CDN.
 - `icons/<id>.svg`: each extension's icon, and whether it is drawn in `currentColor`.
 - `pierre/`: the built-in Pierre icon themes, with their icons pointed at the embedded assets.
   Rebuilt only when the Tauri app's source tree is beside this one; left as it is otherwise.
@@ -30,14 +29,6 @@ OUT = ROOT / "assets" / "extensions"
 FIXTURE = ROOT / "extensions" / "catalog.json"
 FILE_ICONS = ROOT / "assets" / "file-icons"
 
-ICON_THEME_TABLES = (
-    "iconDefinitions",
-    "lightIconDefinitions",
-    "fileExtensions",
-    "filenames",
-    "folders",
-    "expandedFolders",
-)
 HEX_COLOR = re.compile(r"#([0-9a-fA-F]{3,8})\b")
 BLACK = {"000", "000000", "000f", "000000ff"}
 
@@ -57,7 +48,7 @@ def registry_path(folder: Path, manifest: dict) -> str:
     extension_id = manifest["id"]
     if manifest.get("agents"):
         return "agents/" + manifest["agents"][0]["id"]
-    for prefix, directory in (("athas.mcp.", "mcp"), ("athas.icon-theme.", "icon-theme"), ("athas.sandbox.", "sandboxes"), ("athas.model.", "models")):
+    for prefix, directory in (("athas.mcp.", "mcp"), ("athas.sandbox.", "sandboxes"), ("athas.model.", "models")):
         if extension_id.startswith(prefix):
             return f"{directory}/{extension_id.removeprefix(prefix)}"
     if "Integration" in manifest["categories"]:
@@ -95,9 +86,6 @@ def build_catalog() -> int:
     entries = []
     for folder, path, manifest in official_entries():
         extension_id = manifest["id"]
-        for theme in manifest.get("icons", []):
-            for table in ICON_THEME_TABLES:
-                theme.pop(table, None)
         entry = {"path": path, "manifest": manifest}
         icon = folder / "icon.svg"
         if icon.exists():

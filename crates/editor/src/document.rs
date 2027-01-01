@@ -6,6 +6,7 @@ use std::ops::Range;
 use ropey::Rope;
 
 use crate::{
+    editorconfig::Indentation,
     buffer::{Bias, Buffer, Edit, map_offset, normalize_edits},
     display_map::{DisplayMap, DisplayPoint, display_column},
     history::{EditKind, History, Transaction},
@@ -47,6 +48,8 @@ pub struct Document {
     pub tab_size: usize,
     /// Indent with tabs (detected from the file) instead of spaces.
     pub hard_tabs: bool,
+    /// What the project's `.editorconfig` files ask for; it wins over the settings and the text.
+    editorconfig: Indentation,
     pub auto_close: bool,
     /// Edits are refused (a local history snapshot); carets still move and select.
     pub read_only: bool,
@@ -82,6 +85,7 @@ impl Document {
             next_selection_id: 1,
             tab_size: 2,
             hard_tabs,
+            editorconfig: Indentation::default(),
             auto_close: true,
             read_only: false,
             select_next_whole_word: false,
@@ -106,6 +110,7 @@ impl Document {
         self.disk_text = source.disk_text.clone();
         self.tab_size = source.tab_size;
         self.hard_tabs = source.hard_tabs;
+        self.editorconfig = source.editorconfig;
         self.auto_close = source.auto_close;
         self.read_only = source.read_only;
     }
@@ -164,6 +169,21 @@ impl Document {
         // What was just written (or loaded, which notes its text again) is the plain rebuild.
         self.disk_text = None;
         self.history.break_group();
+    }
+
+    /// Indents as the project's `.editorconfig` files ask, and by `default_size` where they give
+    /// no width.
+    pub(crate) fn set_editorconfig(&mut self, editorconfig: Indentation, default_size: usize) {
+        self.editorconfig = editorconfig;
+        if let Some(hard_tabs) = editorconfig.hard_tabs {
+            self.hard_tabs = hard_tabs;
+        }
+        self.set_default_tab_size(default_size);
+    }
+
+    /// The Tab Size setting, which a width from `.editorconfig` overrides.
+    pub(crate) fn set_default_tab_size(&mut self, default_size: usize) {
+        self.tab_size = self.editorconfig.size(self.hard_tabs).unwrap_or(default_size);
     }
 
     pub fn indent_unit(&self) -> String {
@@ -1270,6 +1290,35 @@ mod tests {
         assert_eq!(heads(&document), vec![5]);
         document.copy_lines(true);
         assert_eq!(document.buffer.text(), "f(a, b)\nf(a, b)");
+    }
+
+    #[test]
+    fn editorconfig_wins_over_the_text_and_the_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = "root = true\n[*]\nindent_style = space\nindent_size = 3\n[Makefile]\nindent_style = tab\n[*.txt]\nindent_style = unset\nindent_size = unset\n";
+        std::fs::write(dir.path().join(".editorconfig"), config).unwrap();
+        let open = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            let mut document = Document::new(text, language_for_path(&path));
+            document.set_editorconfig(crate::editorconfig::for_file(&path), 2);
+            document
+        };
+        // The text indents with tabs, the project asks for spaces.
+        let mut document = open("a.rs", "\tone\n\ttwo\n");
+        assert_eq!(document.indent_unit(), "   ");
+        document.set_default_tab_size(8);
+        assert_eq!(document.indent_unit(), "   ");
+        // A view of the document indents the same way after the setting changes.
+        let mut view = document.view_copy();
+        view.set_default_tab_size(8);
+        assert_eq!(view.indent_unit(), "   ");
+        assert_eq!(open("Makefile", "all:\n  x\n").indent_unit(), "\t");
+        // No rule: the text and the setting decide.
+        let mut document = open("a.txt", "  one\n");
+        assert_eq!(document.indent_unit(), "  ");
+        document.set_default_tab_size(4);
+        assert_eq!(document.indent_unit(), "    ");
+        assert_eq!(open("b.txt", "\tone\n").indent_unit(), "\t");
     }
 
     #[test]

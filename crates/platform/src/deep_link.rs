@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use cli::CliRequest;
+use extensions::ExtensionKind;
 use url::Url;
 
 const SCHEMES: [&str; 2] = ["athas", "athas-dev"];
@@ -36,8 +37,6 @@ const SETTINGS_TABS: [&str; 18] = [
     "terminal",
     "file-explorer",
 ];
-
-const EXTENSION_CATEGORIES: [&str; 8] = ["all", "language", "theme", "icon-theme", "ai", "integration", "skill", "agent"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeepLink {
@@ -75,7 +74,9 @@ fn settings_tab(value: Option<String>) -> String {
 }
 
 fn extension_category(url: &Url) -> Option<String> {
-    param(url, "category").filter(|category| EXTENSION_CATEGORIES.contains(&category.as_str()))
+    param(url, "category").filter(|category| {
+        category == "all" || ExtensionKind::from_id(category).is_some_and(|kind| kind != ExtensionKind::IconTheme)
+    })
 }
 
 fn settings_link(url: &Url) -> DeepLink {
@@ -182,6 +183,13 @@ mod tests {
             parse("athas://settings?tab=extensions&category=theme"),
             Some(DeepLink::Extensions { category: Some("theme".into()) })
         );
+        // The ones the website's "Open in Athas" sends (`extensionCategoryParam`).
+        for category in ["language", "skill", "integration", "mcp", "model", "sandbox", "agent"] {
+            assert_eq!(
+                parse(&format!("athas://settings?tab=extensions&category={category}")),
+                Some(DeepLink::Extensions { category: Some(category.into()) })
+            );
+        }
         assert_eq!(parse("athas://settings?tab=extensions&category=x"), Some(DeepLink::Extensions { category: None }));
     }
 

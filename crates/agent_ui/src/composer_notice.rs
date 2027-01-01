@@ -4,7 +4,6 @@
 
 use std::collections::HashSet;
 
-use ui::scale::px;
 use gpui::{AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Styled, div, prelude::*,};
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, ButtonVariant, Icon, IconName, IconSize, typography};
@@ -625,7 +624,7 @@ impl SessionView {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .gap(px(2.))
+                    .gap(ui::metrics::space_xs())
                     .min_w_0()
                     .child(
                         Button::new(("auth-inline-method", index), label)
@@ -645,7 +644,7 @@ impl SessionView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(ui::metrics::space_md())
                 .min_w_0()
                 .child(div().text_color(colors.foreground).child("Choose how to sign in."))
                 .children(rows)
@@ -717,9 +716,9 @@ impl SessionView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(8.))
+                .gap(ui::metrics::space_lg())
+                .px(ui::metrics::space_lg())
+                .py(ui::metrics::space_md())
                 .rounded(ui::metrics::radius_lg())
                 .border_1()
                 .border_color(colors.border)
@@ -764,9 +763,9 @@ impl SessionView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(8.))
+                .gap(ui::metrics::space_lg())
+                .px(ui::metrics::space_lg())
+                .py(ui::metrics::space_md())
                 .rounded(ui::metrics::radius_lg())
                 .border_1()
                 .border_color(colors.border)

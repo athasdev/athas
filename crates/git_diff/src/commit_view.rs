@@ -1,6 +1,7 @@
 //! A commit's details: message, author, dates, parents and the files it changed. Clicking a file
 //! opens its diff at the commit; a parent opens that commit.
 
+use ui::CardFill as _;
 use std::path::PathBuf;
 
 use ui::scale::px;
@@ -79,10 +80,10 @@ impl CommitView {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .px(px(24.))
+            .gap(metrics::space_lg())
+            .px(metrics::space_2xl())
             .pt(px(20.))
-            .pb(px(16.))
+            .pb(metrics::space_xl())
             .border_b_1()
             .border_color(colors.divider)
             .child(div().text_size(typography::text_lg()).font_weight(typography::SEMIBOLD).text_color(colors.foreground).child(details.summary.clone()))
@@ -100,7 +101,7 @@ impl CommitView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .text_size(typography::text_sm())
                     .text_color(colors.subtle_foreground)
                     .child(Avatar::new(&author.name).size(px(18.)).image(crate::avatar::author_avatar(&author.email, cx)))
@@ -115,7 +116,7 @@ impl CommitView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .text_size(typography::text_sm())
                     .text_color(colors.subtle_foreground)
                     .child(Icon::new(IconName::GitCommit).size(IconSize::XSmall).color(colors.subtle_foreground))
@@ -127,7 +128,7 @@ impl CommitView {
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))),
                     )
                     .when(!details.parents.is_empty(), |this| {
-                        this.child(div().ml(px(8.)).child(if details.parents.len() > 1 { "Parents" } else { "Parent" }))
+                        this.child(div().ml(metrics::space_md()).child(if details.parents.len() > 1 { "Parents" } else { "Parent" }))
                     })
                     .children(details.parents.iter().enumerate().map(|(index, parent)| {
                         let (parent, root) = (parent.clone(), self.root.clone());
@@ -167,9 +168,9 @@ impl CommitView {
             .id(("commit-file", index))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .h(metrics::list_row())
-            .px(px(8.))
+            .px(metrics::space_md())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .hover(move |style| style.bg(accent))
@@ -188,7 +189,7 @@ impl CommitView {
                 Some(old) => format!("{dir} ← {old}"),
                 None => dir,
             }))
-            .child(div().ml_auto().flex().flex_none().items_center().gap(px(8.)).when(file.binary, |this| {
+            .child(div().ml_auto().flex().flex_none().items_center().gap(metrics::space_md()).when(file.binary, |this| {
                 this.child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child("binary"))
             }).children(diff_numbers(file.additions, file.deletions, colors)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_file_diff(&hash, &path, cx)))
@@ -206,7 +207,7 @@ impl Render for CommitView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let details = match &self.state {
@@ -225,15 +226,15 @@ impl Render for CommitView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .scrollbar(window, cx)
-                .px(px(16.))
-                .py(px(12.))
+                .px(metrics::space_xl())
+                .py(metrics::space_lg())
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .h(metrics::list_row())
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .text_size(typography::text_sm())
                         .font_weight(typography::MEDIUM)
                         .text_color(colors.muted_foreground)
@@ -242,7 +243,7 @@ impl Render for CommitView {
                 )
                 .children(files)
                 .when(details.files.is_empty(), |this| {
-                    this.child(div().px(px(8.)).py(px(12.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No files changed"))
+                    this.child(div().px(metrics::space_md()).py(metrics::space_lg()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No files changed"))
                 }),
         )
     }

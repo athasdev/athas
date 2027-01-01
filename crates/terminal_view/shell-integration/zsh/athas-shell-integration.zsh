@@ -10,7 +10,7 @@ __athas_osc() {
 }
 
 __athas_report_cwd() {
-  __athas_osc "7;file://${HOST:-localhost}${PWD}"
+  __athas_osc "7;file://${HOST:-localhost}${${PWD//\%/%25}// /%20}"
 }
 
 __athas_precmd() {

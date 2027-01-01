@@ -52,8 +52,10 @@ mod imp {
         if path.as_os_str().len() < MAX_SOCKET_PATH {
             return Some(path);
         }
-        // A home folder with a long name: fall back to the per-user temporary folder.
-        Some(std::env::temp_dir().join(format!("{}-{CHANNEL_NAME}.sock", crate::APP_ID)))
+        // A home folder with a long name: fall back to the user's own runtime folder
+        // (`$XDG_RUNTIME_DIR`, which only they can enter), else the temporary folder.
+        let folder = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir);
+        Some(folder.join(format!("{}-{CHANNEL_NAME}.sock", crate::APP_ID)))
     }
 
     pub struct Listener(UnixListener);
@@ -77,15 +79,21 @@ mod imp {
     /// Listens on `path`, unless an app answers there already. A socket file nobody answers on
     /// is left over from an app that quit without cleaning up, and is replaced.
     pub fn bind(path: &Path) -> io::Result<Bound> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Two launches at once would both find nobody answering, and the second would unlink the
+        // first's live socket: the check, the removal and the bind happen under one lock file.
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path)?;
+        lock.lock()?;
         if UnixStream::connect(path).is_ok() {
             return Ok(Bound::AlreadyRunning);
         }
         match std::fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
         }
         let listener = UnixListener::bind(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;

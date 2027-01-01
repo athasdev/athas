@@ -21,7 +21,7 @@ pub fn composer_hint(action: &str, colors: &ThemeColors) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(metrics::space())
         .text_size(typography::text_sm())
         .text_color(colors.subtle_foreground)
         .child("Markdown supported")
@@ -49,19 +49,19 @@ pub fn composer(
     div()
         .flex()
         .items_start()
-        .gap(px(12.))
+        .gap(metrics::space_lg())
         .min_w_0()
-        .child(div().mt(px(8.)).child(widgets::timeline_marker(marker, colors)))
+        .child(div().mt(metrics::space_md()).child(widgets::timeline_marker(marker, colors)))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(editor.clone())
                 .child(
-                    div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(composer_hint("send", colors)).child(
+                    div().flex().flex_wrap().items_center().justify_between().gap(metrics::space_md()).child(composer_hint("send", colors)).child(
                         Button::new(SharedString::from(format!("{id}-submit")), if busy { "Posting…" } else { "Comment" })
                             .variant(if can_submit { ButtonVariant::Accent } else { ButtonVariant::Default })
                             .size(ButtonSize::Small)
@@ -78,7 +78,7 @@ pub fn save_row(id: &str, busy: bool, can_save: bool, save_label: &str, on_cance
     div()
         .flex()
         .justify_end()
-        .gap(px(8.))
+        .gap(metrics::space_md())
         .child(Button::new(SharedString::from(format!("{id}-cancel")), "Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Small).disabled(busy).shortcut("⎋").on_click(on_cancel))
         .child(
             Button::new(SharedString::from(format!("{id}-save")), if busy { "Saving…".to_string() } else { save_label.to_string() })
@@ -166,7 +166,7 @@ impl Render for LabelPicker {
         let empty = if self.loading { "Loading labels..." } else { "No matching labels" };
         popover_frame("label-picker", &self.focus_handle, &theme, cx)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(div().p(px(4.)).border_b_1().border_color(colors.divider).child(self.search.clone()))
+            .child(div().p(metrics::space_sm()).border_b_1().border_color(colors.divider).child(self.search.clone()))
             .child(
                 div()
                     .id("label-picker-list")
@@ -175,8 +175,8 @@ impl Render for LabelPicker {
                     .max_h(px(280.))
                     .overflow_y_scroll()
                     .scrollbar_on(ui::Plane::Overlay, window, cx)
-                    .p(px(4.))
-                    .when(matching.is_empty(), |this| this.child(div().px(px(8.)).py(px(6.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(empty)))
+                    .p(metrics::space_sm())
+                    .when(matching.is_empty(), |this| this.child(div().px(metrics::space_md()).py(metrics::space()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(empty)))
                     .children(matching.into_iter().enumerate().map(|(index, label)| {
                         let checked = self.selected.contains(&label.name);
                         let highlighted = index == self.highlighted;
@@ -186,9 +186,9 @@ impl Render for LabelPicker {
                             .id(SharedString::from(format!("label-option-{index}")))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .h(metrics::list_row())
-                            .px(px(8.))
+                            .px(metrics::space_md())
                             .rounded(metrics::radius_md())
                             .text_size(typography::text_sm())
                             .text_color(if highlighted { colors.primary_foreground } else { colors.foreground })
@@ -266,20 +266,20 @@ impl Render for AssigneePicker {
         let colors = &theme.colors;
         let empty_draft = self.input.read(cx).text().trim().is_empty();
         popover_frame("assignee-picker", &self.focus_handle, &theme, cx)
-            .gap(px(8.))
-            .p(px(8.))
+            .gap(metrics::space_md())
+            .p(metrics::space_md())
             .child(
-                div().flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(self.input.clone())).child(
+                div().flex().items_center().gap(metrics::space()).child(div().flex_1().min_w_0().child(self.input.clone())).child(
                     Button::icon("assignee-add", IconName::Plus).size(ButtonSize::Small).tooltip("Add assignee").disabled(empty_draft).on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                 ),
             )
             .child(if self.value.is_empty() {
-                div().px(px(4.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Type one or more GitHub usernames, then press Enter.").into_any_element()
+                div().px(metrics::space_sm()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("Type one or more GitHub usernames, then press Enter.").into_any_element()
             } else {
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .children(self.value.iter().enumerate().map(|(index, login)| {
                         let login = login.clone();
                         Button::new(SharedString::from(format!("assignee-remove-{index}")), format!("@{login}"))
@@ -330,7 +330,7 @@ impl Popover {
     }
 
     pub fn render(&self) -> impl IntoElement {
-        deferred(anchored().position(self.position).anchor(Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(div().mt(px(4.)).child(self.view.clone()))).with_priority(1)
+        deferred(anchored().position(self.position).anchor(Anchor::TopRight).snap_to_window_with_margin(px(8.)).child(div().mt(metrics::space_sm()).child(self.view.clone()))).with_priority(1)
     }
 }
 

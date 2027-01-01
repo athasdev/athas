@@ -817,9 +817,14 @@ fn percent_decode(text: &str) -> Option<String> {
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
-            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+        // A `%` that does not start an escape is a `%`: shells that report `$PWD` unencoded
+        // (`cd /tmp/100%`) would otherwise lose the report and leave the folder stale.
+        let escape = (bytes[index] == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        if let Some(byte) = escape {
+            decoded.push(byte);
             index += 3;
         } else {
             decoded.push(bytes[index]);
@@ -981,6 +986,7 @@ mod tests {
             marks(b"\x1b]7;file://mac.local/Users/me/My%20Project\x07"),
             vec![ShellMark::WorkingDirectory("/Users/me/My Project".into())]
         );
+        assert_eq!(marks(b"\x1b]7;file://h/tmp/100%\x07"), vec![ShellMark::WorkingDirectory("/tmp/100%".into())]);
         assert_eq!(
             marks(b"out\x1b]133;C\x07more\x1b]133;D;130\x1b\\\x1b]133;A\x07"),
             vec![ShellMark::CommandStarted, ShellMark::CommandFinished(Some(130)), ShellMark::PromptStarted]

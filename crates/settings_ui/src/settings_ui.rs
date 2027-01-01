@@ -2,7 +2,7 @@
 //! titled cards of rows, with search across every page.
 //!
 //! Besides the rows `settings::SETTING_DEFS` describes, pages carry the views of their features:
-//! theme cards on Appearance, font pickers with a preview, the keybinding editor on Keybindings,
+//! theme cards on Appearance, font pickers, the keybinding editor on Keybindings,
 //! the account and sharing views on Account, and the settings import and export actions.
 //! The view only emits `DismissEvent`; the workbench reloads keys when `keymap.json` changes by
 //! observing `keymap::UserKeymapRevision`.
@@ -75,30 +75,6 @@ fn field_placeholder(key: &str) -> Option<&'static str> {
         "aiUserRules" => "Prefer small changes and run the relevant tests.",
         _ => return None,
     })
-}
-
-/// The icon themes on offer, as (id, name): the ones installed, then the ones the catalog has
-/// that are not. Icon themes are chosen here and nowhere else, so the list has to hold both.
-fn installed_icon_themes(cx: &App) -> Vec<(String, String)> {
-    if cx.try_global::<extensions::Extensions>().is_none() {
-        return Vec::new();
-    }
-    let extensions = extensions::get(cx);
-    let mut themes: Vec<(String, String)> = extensions.icon_themes().iter().map(|theme| (theme.id.clone(), theme.name.clone())).collect();
-    themes.extend(extensions.catalog_icon_themes(settings::get(cx), cx).into_iter().map(|(_, theme)| (theme.id.clone(), theme.name.clone())));
-    themes
-}
-
-/// For an icon theme that is not installed yet, the extension to fetch when it is picked.
-fn icon_theme_installs(cx: &App) -> std::collections::HashMap<String, String> {
-    if cx.try_global::<extensions::Extensions>().is_none() {
-        return Default::default();
-    }
-    extensions::get(cx)
-        .catalog_icon_themes(settings::get(cx), cx)
-        .into_iter()
-        .map(|(extension, theme)| (theme.id.clone(), extension))
-        .collect()
 }
 
 fn searchable_select_width() -> Pixels { px(224.) }
@@ -521,9 +497,6 @@ pub(crate) fn reveal_logs(cx: &mut App) {
 fn home_dir() -> std::path::PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(Into::into).unwrap_or_default()
 }
-
-/// The text each font setting previews.
-
 
 /// The space a standalone Settings window leaves at its top for the traffic lights and dragging.
 fn standalone_top() -> gpui::Pixels { px(40.) }
@@ -1019,16 +992,16 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(24.))
+                    .gap(metrics::space_2xl())
                     .min_h(px(44.))
                     .py(px(10.))
-                    .px(px(12.))
+                    .px(metrics::space_lg())
                     .child(div().absolute().top_0().left(metrics::space_md()).right(metrics::space_md()).h(px(1.)).bg(colors.divider))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(metrics::space_xs())
                             .child(div().text_size(typography::text_sm()).text_color(colors.foreground).child(theme.name.clone()))
                             .child(
                                 div()
@@ -1156,7 +1129,7 @@ impl SettingsView {
                 }
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .child(
                         Button::new(("shell-install", index), "Install")
                             .variant(ButtonVariant::Outline)
@@ -1206,7 +1179,7 @@ impl SettingsView {
             ("appearance", "Custom Themes") => div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(
                     Button::new("custom-theme-create", "Create")
                         .variant(ButtonVariant::Outline)
@@ -1220,14 +1193,7 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, _, cx| this.import_theme(cx))),
                 )
                 .into_any_element(),
-            _ => div()
-                .px(px(8.))
-                .rounded_full()
-                .bg(cx.theme().colors.accent)
-                .text_size(typography::text_caption())
-                .text_color(cx.theme().colors.subtle_foreground)
-                .child("Coming with its feature")
-                .into_any_element(),
+            _ => ui::Badge::new("Coming with its feature").into_any_element(),
         }
     }
 
@@ -1245,13 +1211,6 @@ impl SettingsView {
                     .disabled(!enabled)
                     .on_change(move |checked, _, cx| Self::set_switch(key, checked != inverted, cx))
                     .into_any_element()
-            }
-            SettingKind::Select(_) if key == "iconTheme" && !installed_icon_themes(cx).is_empty() => {
-                // A searchable select with an input trigger, as Shell (`appearance-settings.tsx`).
-                let (options, on_select) = self.select_options(def, cx);
-                let label = options.iter().find(|(checked, ..)| *checked).map(|(_, label, _)| label.clone()).unwrap_or_else(|| value_text(&value));
-                let button = select_button(("setting-select", index), label, format!("setting-select:{key}"), options, on_select, !enabled, true, cx);
-                div().when(!self.stacked, |this| this.w(searchable_select_width())).when(self.stacked, |this| this.w_full()).child(button).into_any_element()
             }
             SettingKind::Select(options) => {
                 let current = value_text(&value);
@@ -1302,16 +1261,11 @@ impl SettingsView {
                 let current = value.and_then(|v| v.as_f64()).unwrap_or(min);
                 let colors = cx.theme().colors.clone();
                 let stepper = |id: &'static str, icon: IconName, next: f64, possible: bool| {
-                    div()
-                        .id((id, index))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_none()
-                        .size(px(24.))
-                        .rounded_full()
-                        .when(possible, |this| this.hover(|style| style.bg(colors.accent)))
-                        .child(Icon::new(icon).size(IconSize::XSmall).color(if possible { colors.subtle_foreground } else { colors.subtle_foreground.opacity(0.5) }))
+                    let label = if icon == IconName::Minus { "Decrease" } else { "Increase" };
+                    ui::Button::icon((id, index), icon)
+                        .size(ui::ButtonSize::Small)
+                        .tooltip(label)
+                        .disabled(!possible)
                         .when(possible, |this| {
                             this.on_click(move |_, _, cx| {
                                 // Steps land on the step grid, so 1.4 + 0.1 is 1.5, not 1.5000000000000002.
@@ -1326,7 +1280,7 @@ impl SettingsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .w(px(128.))
                     .text_size(typography::text_sm())
                     .child(stepper("setting-decrement", IconName::Minus, current - step, enabled && current > min))
@@ -1358,8 +1312,6 @@ impl SettingsView {
         let key = def.key.unwrap_or_default();
         let current = value_text(&settings::saved(cx).get(key));
         let options: Vec<(String, String)> = match def.kind {
-            // Icon themes come from the installed extensions, by their own names (`iconThemeRegistry`).
-            SettingKind::Select(_) if key == "iconTheme" && !installed_icon_themes(cx).is_empty() => installed_icon_themes(cx),
             SettingKind::Select(options) => options.iter().map(|(value, label)| (value.to_string(), option_label(key, value, label))).collect(),
             SettingKind::Shell => std::iter::once((String::new(), "System Default".to_string()))
                 .chain(self.shells.iter().map(|shell| (shell.id.clone(), shell.name.clone())))
@@ -1380,22 +1332,9 @@ impl SettingsView {
         // A shell or profile that is gone (uninstalled, deleted) reads as the default.
         let selected = if matches!(def.kind, SettingKind::Select(_)) || options.iter().any(|(id, _)| *id == current) { current } else { String::new() };
         let options = options.into_iter().map(|(value, label)| (value == selected, label, value)).collect();
-        // An icon theme that is not installed yet is fetched first, and set once it is in.
-        let installs = if key == "iconTheme" { icon_theme_installs(cx) } else { Default::default() };
         (
             options,
-            Rc::new(move |value: String, cx: &mut App| {
-                let Some(extension) = installs.get(&value).cloned() else {
-                    return Self::set(key, Value::String(value), cx);
-                };
-                let task = extensions::install(&extension, cx);
-                cx.spawn(async move |cx| {
-                    if task.await.is_ok() {
-                        cx.update(|cx| Self::set(key, Value::String(value), cx));
-                    }
-                })
-                .detach();
-            }),
+            Rc::new(move |value: String, cx: &mut App| Self::set(key, Value::String(value), cx)),
         )
     }
 
@@ -1432,25 +1371,6 @@ impl SettingsView {
         }
     }
 
-    /// A line of sample text in the font a setting names, at the size it is used at.
-    fn font_preview(key: &'static str, cx: &App) -> AnyElement {
-        let settings = settings::saved(cx);
-        let family = value_text(&settings.get(key));
-        let size = match key {
-            "uiFontFamily" => settings.ui_font_size,
-            "terminalFontFamily" => settings.terminal_font_size,
-            _ => settings.font_size,
-        };
-        div()
-            .pt(px(2.))
-            .truncate()
-            .when(!family.is_empty(), |this| this.font_family(SharedString::from(family)))
-            .text_size(px(size.clamp(8., 24.) as f32))
-            .text_color(cx.theme().colors.muted_foreground)
-            .child(appearance::code_sample(cx.theme()))
-            .into_any_element()
-    }
-
     fn render_row(&mut self, index: usize, def: &'static SettingDef, first: bool, words: &[&str], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let enabled = settings::row_enabled(def, settings::saved(cx));
         let control = self.render_control(index, def, enabled, window, cx);
@@ -1470,7 +1390,6 @@ impl SettingsView {
         } else {
             self.live_description(def, cx).map(SharedString::from).or(def.description.map(SharedString::from))
         };
-        let font_key = matches!(def.kind, SettingKind::Font { .. }).then(|| def.key.unwrap_or_default());
         let tracked = self.jump.as_ref().is_some_and(|jump| jump.target == JumpTarget::Row(index));
         let keyboard = self.row_cursor == Some(index) && self.focus_handle.is_focused(window);
         let flashing = self.flash == Some(index) || keyboard;
@@ -1481,18 +1400,18 @@ impl SettingsView {
             SettingKind::Toggle | SettingKind::InvertedToggle | SettingKind::Number { .. } | SettingKind::Time => false,
             SettingKind::Action => def.tab == "git" || window.viewport_size().width < px(460.)
                 || (def.label == "Version" && workbench_api::update_status(cx).available.is_some()),
-            SettingKind::Select(options) => def.key == Some("iconTheme") || options.iter().any(|(_, label)| label.len() > 20),
+            SettingKind::Select(options) => options.iter().any(|(_, label)| label.len() > 20),
             _ => true,
         };
         let control_bounds = self.control_bounds.clone();
         div()
             .relative()
             .flex()
-            .when(stacked, |this| this.flex_col().items_stretch().gap(px(8.)))
-            .when(!stacked, |this| this.items_center().justify_between().gap(px(24.)))
+            .when(stacked, |this| this.flex_col().items_stretch().gap(metrics::space_md()))
+            .when(!stacked, |this| this.items_center().justify_between().gap(metrics::space_2xl()))
             .min_h(px(44.))
             .py(px(10.))
-            .px(px(12.))
+            .px(metrics::space_lg())
             .when(activates && !flashing, |this| {
                 let hover = colors.accent;
                 this.hover(move |style| style.bg(hover))
@@ -1515,13 +1434,13 @@ impl SettingsView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .min_w_0()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             // The label wraps rather than running past the card: in the sidebar
                             // there is no room for a long one on a line of its own.
                             .child(div().min_w_0().text_size(typography::text_sm()).text_color(colors.foreground).child(text(def.label.into())))
@@ -1557,7 +1476,7 @@ impl SettingsView {
                         let learn_more = (def.tab == "advanced" && def.label == "Anonymous Usage Telemetry")
                             .then(|| link("telemetry-learn-more", "Learn more", account::ServiceUrls::from_env().telemetry_docs()));
                         div()
-                            .when(learn_more.is_some(), |this| this.flex().flex_wrap().gap_x(px(4.)))
+                            .when(learn_more.is_some(), |this| this.flex().flex_wrap().gap_x(metrics::space_sm()))
                             .text_size(typography::text_sm())
                             .line_height(relative(1.375))
                             .text_color(colors.subtle_foreground)
@@ -1565,7 +1484,6 @@ impl SettingsView {
                             .children(learn_more)
                             .into_any_element()
                     }))
-                    .children(font_key.map(|key| Self::font_preview(key, cx)))
                     .when(activates, |this| this.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.activate_row(index, def, window, cx)))),
             )
             .child(
@@ -1573,7 +1491,7 @@ impl SettingsView {
                     .relative()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .when(stacked, |this| this.w_full().flex_wrap())
                     .when(!stacked, |this| this.flex_none())
                     .child(control)
@@ -1602,22 +1520,14 @@ impl SettingsView {
         Some(
             div()
                 .relative()
-                .px(px(12.))
+                .px(metrics::space_lg())
                 .py(px(10.))
                 .child(div().absolute().top_0().left(px(12.)).right_0().h(px(1.)).bg(colors.divider))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded(metrics::radius_md())
-                        .bg(colors.warning_soft)
-                        .text_size(typography::text_sm())
-                        .text_color(colors.warning)
-                        .child(Icon::new(IconName::WarningCircle).size(IconSize::Small).color(colors.warning))
-                        .child(format!("{missing} command{} not covered by this preset.", if missing == 1 { "" } else { "s" })),
+                    ui::Alert::new()
+                        .tone(ui::Tone::Warning)
+                        .icon(IconName::WarningCircle)
+                        .description(format!("{missing} command{} not covered by this preset.", if missing == 1 { "" } else { "s" })),
                 )
                 .into_any_element(),
         )
@@ -1636,7 +1546,7 @@ impl SettingsView {
                 let mut children: Vec<AnyElement> = Vec::new();
                 // The theme cards head Appearance > Theme.
                 if words.is_empty() && tab == "appearance" && title == Some("Theme") {
-                    children.push(appearance::theme_choices(cx));
+                    children.push(appearance::theme_choices_on(cx.theme().colors.raised, cx));
                 }
                 let offset = children.len();
                 let mut position = 0;
@@ -1665,10 +1575,10 @@ impl SettingsView {
                         if status.downloading
                             && let Some(progress) = status.progress
                         {
-                            children.push(div().px(px(12.)).py(px(10.)).child(ui::Progress::new(f32::from(progress))).into_any_element());
+                            children.push(div().px(metrics::space_lg()).py(px(10.)).child(ui::Progress::new(f32::from(progress))).into_any_element());
                         }
                         if let Some(error) = status.error {
-                            children.push(div().px(px(12.)).py(px(10.)).child(ui::Alert::new().tone(Tone::Danger).description(error)).into_any_element());
+                            children.push(div().px(metrics::space_lg()).py(px(10.)).child(ui::Alert::new().tone(Tone::Danger).description(error)).into_any_element());
                         }
                     }
                     if def.key == Some("keybindingPreset") {
@@ -1864,9 +1774,9 @@ impl SettingsView {
             rows.push(
                 div()
                     .flex_none()
-                    .px(px(6.))
+                    .px(metrics::space())
                     .pt(px(if position == 0 { 2. } else { 10. }))
-                    .pb(px(2.))
+                    .pb(metrics::space_xs())
                     .text_size(typography::text_caption())
                     .text_color(colors.subtle_foreground)
                     .child(place)
@@ -1986,7 +1896,6 @@ impl SettingsView {
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(narrow, |this| this.w_full())
-            .bg(colors.surface)
             .when(!narrow, |this| this.w(if in_window { px(208.) } else { metrics::sidebar_default_width() }).h_full())
             .child(
                 div()
@@ -1998,14 +1907,20 @@ impl SettingsView {
                     .pb(metrics::space_lg())
                     .pt(if in_window { standalone_top() } else { metrics::pane_header() + metrics::space_md() })
                     .gap(metrics::space_lg())
-                    .when(!in_window && !narrow, |this| this.child(
-                        div().px(metrics::space()).text_size(typography::text_title()).font_weight(typography::MEDIUM).child("Settings")
+                    .when(!in_window, |this| this.child(
+                        Button::new("settings-back", "Back to workspace")
+                            .leading_icon(IconName::ArrowLeft)
+                            .variant(ButtonVariant::Chrome)
+                            .size(ButtonSize::Medium)
+                            .align_start()
+                            .tooltip("Close Settings")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
                     ))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .child(self.search.clone())
                             .children(page_dropdown),
                     )
@@ -2018,8 +1933,9 @@ impl SettingsView {
                                 .flex_1()
                                 .min_h_0()
                                 .when(narrow, |this| this.max_h(px(240.)))
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .overflow_y_scroll()
+                                .restrict_scroll_to_axis()
                                 .children(nav)
                                 .scrollbar_with_on(ui::Plane::Page, &self.nav_scroll),
                         )
@@ -2086,7 +2002,7 @@ impl SettingsView {
                 // The trigger's own chip is inset 8px; 4 more line its label up with the section
                 // headings above it.
                 let mut block = vec![
-                    div().px(px(4.)).child(
+                    div().px(metrics::space_sm()).child(
                         ui::AccordionTrigger::named("settings-advanced", "More options")
                         .open(open)
                         .on_toggle({
@@ -2109,7 +2025,7 @@ impl SettingsView {
                     let body = div().flex().flex_col().gap(metrics::space_2xl()).children(self.render_sections(advanced, &[], window, cx));
                     block.extend(ui::disclosure_body(("settings-more", page.as_ptr() as usize), amount, body, window, cx));
                 }
-                content.push(div().flex().flex_col().gap(px(12.)).children(block).into_any_element());
+                content.push(div().flex().flex_col().gap(metrics::space_lg()).children(block).into_any_element());
             }
         }
 
@@ -2120,6 +2036,7 @@ impl SettingsView {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .bg(colors.background)
             .font_family(typography::ui_font())
             .text_color(colors.foreground)
             .when(!in_window, |this| this.pt(if narrow { metrics::space_lg() } else { metrics::pane_header() + metrics::space_md() }))
@@ -2130,7 +2047,7 @@ impl SettingsView {
                         .flex_none()
                         .items_center()
                         .h(metrics::pane_header())
-                        .px(px(24.))
+                        .px(metrics::space_2xl())
                         .text_size(typography::text_base())
                         .font_weight(typography::MEDIUM)
                         .child("Import"),
@@ -2163,8 +2080,8 @@ impl SettingsView {
                             .min_h_0()
                             // The keybindings table scrolls by itself under its header, so the
                             // page around it holds still.
-                            .when(!table_page, |this| this.overflow_y_scroll().track_scroll(&self.scroll).pb(px(40.)))
-                            .when(table_page, |this| this.pb(px(24.)))
+                            .when(!table_page, |this| this.overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).pb(px(40.)))
+                            .when(table_page, |this| this.pb(metrics::space_2xl()))
                             .px(if narrow { px(12.) } else { px(24.) })
                             .child(
                                 div()
@@ -2208,7 +2125,7 @@ impl SettingsView {
                         .position(open.position)
                         .anchor(Anchor::TopRight)
                         .snap_to_window_with_margin(px(8.))
-                        .child(div().mt(px(4.)).child(open.picker.clone())),
+                        .child(div().mt(metrics::space_sm()).child(open.picker.clone())),
                 )
                 .with_priority(1)
             }))
@@ -2220,13 +2137,12 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let in_window = self.presentation == SettingsPresentation::Window;
         let narrow = window.viewport_size().width <= px(680.);
-        let surface = cx.theme().colors.surface;
         div()
             .id("settings")
             .relative()
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::navigate))
-            .when(in_window, |this| this.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).bg(surface))
+            .when(in_window, |this| this.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .when(!in_window, |this| this.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.open_menu.is_none() && this.font_picker.is_none()
                     && this.theme_creator.is_none() && this.report_bug.is_none() && this.importer.is_none()

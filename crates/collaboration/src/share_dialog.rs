@@ -27,7 +27,7 @@ pub fn visibility_picker<V: 'static>(
     div()
         .flex()
         .flex_wrap()
-        .gap(px(6.))
+        .gap(ui::metrics::space())
         .children(Visibility::CHOICES.into_iter().map(|visibility| {
             let on_pick = on_pick.clone();
             Button::new((id, visibility as u64), visibility.label())
@@ -54,7 +54,7 @@ pub fn organization_picker<V: 'static>(
     div()
         .flex()
         .flex_wrap()
-        .gap(px(6.))
+        .gap(ui::metrics::space())
         .children(options.organizations.iter().map(|organization| {
             let on_pick = on_pick.clone();
             let organization_id = organization.id;
@@ -203,14 +203,14 @@ impl ShareDialog {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(16.))
+                    .gap(ui::metrics::space_xl())
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(ui::metrics::space_xs())
                             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).child("Keep this link up to date"))
                             .child(div().text_size(typography::text_caption()).text_color(colors.subtle_foreground).child(
                                 "New responses and edits appear here while Athas is running. You can pause this in Settings.",
@@ -239,7 +239,7 @@ impl ShareDialog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .gap(ui::metrics::space_lg())
                     .child(div().text_size(typography::text_sm()).text_color(colors.muted_foreground).child("Email and organization restrictions require Athas Pro."))
                     .child(Button::new("share-pro", "View Pro plan").size(ButtonSize::Small).on_click(move |_, _, cx| cx.open_outbound(&pricing)))
                     .into_any_element(),
@@ -285,7 +285,7 @@ impl Render for ShareDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(ui::metrics::space())
                     .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).child(self.draft.title.clone()))
                     .child(
                         div()
@@ -325,7 +325,7 @@ impl Render for ShareDialog {
                 "Share link",
                 div()
                     .px(px(10.))
-                    .py(px(6.))
+                    .py(ui::metrics::space())
                     .rounded(ui::metrics::radius_md())
                     .bg(colors.field)
                     .border_1()
@@ -383,6 +383,6 @@ impl Render for ShareDialog {
                     cx.emit(DismissEvent);
                 }
             }))
-            .child(widgets::dialog("Share to web", div().flex().flex_col().gap(px(12.)).children(body), footer, cx))
+            .child(widgets::dialog("Share to web", div().flex().flex_col().gap(ui::metrics::space_lg()).children(body), footer, cx))
     }
 }

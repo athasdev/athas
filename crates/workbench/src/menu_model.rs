@@ -202,7 +202,6 @@ pub(crate) fn menus(cx: &App) -> Vec<Menu> {
                     command("Reset Zoom", "workbench.zoomReset"),
                     sep(),
                     command("Color Theme…", "preferences.colorTheme"),
-                    command("Icon Theme…", "preferences.iconTheme"),
                     sep(),
                     command_only("Enter Full Screen", "window.toggleFullscreen", Only::Mac),
                 ],

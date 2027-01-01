@@ -40,12 +40,21 @@ pub fn load(id: &str) -> SavedNavigator {
 
 pub fn save(id: &str, navigator: SavedNavigator) {
     let Some(path) = path() else { return };
+    // A file that is there but does not parse is left alone: writing over it would lose every
+    // other saved layout.
+    if path.exists() && std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_none() {
+        return;
+    }
     let mut all = read_all(&path);
     all.insert(id.to_string(), navigator);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(text) = serde_json::to_string_pretty(&all) {
-        let _ = std::fs::write(&path, text);
+        // Through a temporary file, so a write cut short never leaves half a file behind.
+        let temporary = path.with_extension("json.tmp");
+        if std::fs::write(&temporary, text).is_ok() {
+            let _ = std::fs::rename(&temporary, &path);
+        }
     }
 }

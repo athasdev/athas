@@ -1,7 +1,6 @@
 //! Create Theme (`custom-theme-creator-dialog.tsx`): a name, an id and a base theme make a theme
 //! file, which can be edited before it is saved as JSON or installed.
 
-use ui::scale::px;
 use gpui::{App, Context, DismissEvent, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*,};
 use theme::{
     ActiveTheme,
@@ -195,7 +194,7 @@ impl Render for CustomThemeCreator {
             .child(
                 div()
                     .flex()
-                    .gap(px(12.))
+                    .gap(ui::metrics::space_lg())
                     .child(div().flex_1().min_w_0().child(Field::new().label("Name").control(self.name.clone())))
                     .child(
                         div()

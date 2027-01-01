@@ -8,6 +8,9 @@ use std::{
 use theme::ActiveTheme;
 use ui::{Button, ButtonSize, EmptyState, IconName, MenuEntry, MenuItem, OpenMenu, TextInput, TextInputEvent, metrics, typography};
 
+/// How often the memory file is read again while the window is in front.
+const MEMORY_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct MemoryEvent {
     pub title: String,
     pub body: String,
@@ -212,6 +215,22 @@ impl MemoryView {
                 }
             }),
         ];
+        // No Refresh button: an agent writes memories while the window is in front, so the file
+        // is read again every few seconds (a small JSON read), never in the middle of an edit.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MEMORY_POLL).await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() && !this.editing() && this.menu.is_none() && this.confirm.is_none() {
+                        this.reload_if_changed(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let mut this = Self {
             filter: Filter::All,
             by_name: false,
@@ -237,6 +256,16 @@ impl MemoryView {
     fn scope(&self) -> String {
         self.root().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "All projects".into())
     }
+    /// `reload`, but only when the file holds something other than what is shown, so the poll
+    /// redraws nothing while nothing changes.
+    fn reload_if_changed(&mut self, cx: &mut Context<Self>) {
+        if let Ok(book) = file(self.root()).and_then(|path| resources::read::<Book>(&path))
+            && book != self.book
+        {
+            self.reload(cx);
+        }
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         match file(self.root()).and_then(|path| resources::read::<Book>(&path)) {
             Ok(book) => {
@@ -552,13 +581,7 @@ impl Render for MemoryView {
                 } else {
                     "Pause auto-include"
                 }))
-                .child(
-                    Button::icon("memory-refresh", IconName::ArrowClockwise)
-                        .tooltip("Refresh memory")
-                        .size(ButtonSize::Small)
-                        .disabled(self.editing())
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reload(cx))),
-                ),
+
         );
         let detail = body;
         resources::Layout { id: "memory", search: &self.search, sidebar, header, detail, menu: self.menu.as_ref(), confirm: self.confirm.as_ref() }.render(cx)

@@ -24,55 +24,24 @@ pub fn tone_color(tone: Tone, colors: &ThemeColors) -> Hsla {
     }
 }
 
-fn tone_soft(tone: Tone, colors: &ThemeColors) -> Hsla {
-    match tone {
-        Tone::Success => colors.success_soft,
-        Tone::Error => colors.destructive_soft,
-        Tone::Warning => colors.warning_soft,
-        Tone::Accent => colors.primary_soft,
-        Tone::Merged => colors.merged_soft,
-        Tone::Muted => colors.segment_track,
-    }
+/// A small status pill, such as "Open" or "Changes requested": the app's `Badge` in the tone.
+pub fn badge(label: impl Into<SharedString>, tone: Tone, _colors: &ThemeColors) -> ui::Badge {
+    ui::Badge::new(label).tone(match tone {
+        Tone::Success => ui::Tone::Success,
+        Tone::Error => ui::Tone::Danger,
+        Tone::Warning => ui::Tone::Warning,
+        Tone::Accent => ui::Tone::Accent,
+        Tone::Merged => ui::Tone::Merged,
+        Tone::Muted => ui::Tone::Neutral,
+    })
 }
 
-/// A small status pill, such as "Open" or "Changes requested".
-pub fn badge(label: impl Into<SharedString>, tone: Tone, colors: &ThemeColors) -> Div {
-    let fg = if tone == Tone::Muted { colors.muted_foreground } else { tone_color(tone, colors) };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(18.))
-        .px(px(6.))
-        .rounded_full()
-        .bg(tone_soft(tone, colors))
-        .text_size(typography::text_caption())
-        .font_weight(typography::MEDIUM)
-        .text_color(fg)
-        .whitespace_nowrap()
-        .child(label.into())
-}
-
-/// A repository label in its GitHub colour.
-pub fn label_chip(name: &str, color: &str, colors: &ThemeColors) -> Div {
+/// A repository label in its GitHub colour: the app's `Badge`, coloured by the data.
+pub fn label_chip(name: &str, color: &str, colors: &ThemeColors) -> ui::Badge {
     let tint: Hsla = crate::model::label_rgb(color)
         .map(|(r, g, b)| gpui::Rgba { r, g, b, a: 1. }.into())
         .unwrap_or(colors.subtle_foreground);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .h(px(18.))
-        .px(px(6.))
-        .rounded_full()
-        .bg(tint.opacity(0.16))
-        .text_size(typography::text_caption())
-        .font_weight(typography::MEDIUM)
-        .text_color(colors.foreground)
-        .whitespace_nowrap()
-        .child(div().size(px(6.)).rounded_full().bg(tint))
-        .child(name.to_string())
+    ui::Badge::new(name.to_string()).label_color(tint)
 }
 
 /// The icon of a run, job, step or check in its phase's colour (`WorkflowStatusIcon`).
@@ -109,11 +78,13 @@ pub struct Row {
     /// Shown in place of the meta while the row is hovered.
     pub action: Option<AnyElement>,
     pub selected: bool,
+    /// On the GitHub page rather than in the sidebar: the row fills on hover.
+    pub in_content: bool,
 }
 
 impl Row {
     pub fn new(id: impl Into<ElementId>, leading: impl IntoElement, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), leading: leading.into_any_element(), title: title.into(), secondary: None, meta: None, action: None, selected: false }
+        Self { id: id.into(), leading: leading.into_any_element(), title: title.into(), secondary: None, meta: None, action: None, selected: false, in_content: false }
     }
 
     /// Delegates to the shared sidebar row, so a pull request sits and highlights exactly like
@@ -121,6 +92,9 @@ impl Row {
     pub fn render(self, _colors: &ThemeColors) -> Stateful<Div> {
         let mut item = ui::SidebarListItem::new(ElementId::Name(format!("{}-item", self.id).into()), self.title).active(self.selected);
         item = item.leading(self.leading);
+        if self.in_content {
+            item = item.in_content();
+        }
         if let Some(secondary) = self.secondary {
             item = item.detail(secondary);
         }
@@ -134,20 +108,17 @@ impl Row {
     }
 }
 
-/// What an empty or failed list says, centred in the list (`StreamEmpty`).
-pub fn list_message(title: impl Into<SharedString>, hint: Option<SharedString>, action: Option<AnyElement>, colors: &ThemeColors) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(4.))
-        .px(px(16.))
-        .py(px(24.))
-        .text_center()
-        .text_size(typography::text_sm())
-        .child(div().text_color(colors.muted_foreground).child(title.into()))
-        .children(hint.map(|hint| div().text_color(colors.subtle_foreground).child(hint)))
-        .children(action.map(|action| div().mt(px(6.)).child(action)))
+/// What an empty or failed list says, centred in the list (`StreamEmpty`): the app's
+/// `EmptyState`, so GitHub's lists read like every other panel's.
+pub fn list_message(title: impl Into<SharedString>, hint: Option<SharedString>, action: Option<AnyElement>, _colors: &ThemeColors) -> Div {
+    let mut state = ui::EmptyState::new(title);
+    if let Some(hint) = hint {
+        state = state.message(hint);
+    }
+    if let Some(action) = action {
+        state = state.action(action);
+    }
+    div().flex().justify_center().py(metrics::space_2xl()).child(state)
 }
 
 /// The card a sidebar row shows on hover (`GitHubSidebarRow`'s preview).
@@ -198,17 +169,17 @@ impl Render for Preview {
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(12.))
-                        .px(px(12.))
-                        .pt(px(12.))
-                        .child(div().mt(px(2.)).flex_none().child(leading))
+                        .gap(metrics::space_lg())
+                        .px(metrics::space_lg())
+                        .pt(metrics::space_lg())
+                        .child(div().mt(metrics::space_xs()).flex_none().child(leading))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(2.))
+                                .gap(metrics::space_xs())
                                 .child(div().text_size(typography::text_base()).font_weight(typography::MEDIUM).text_color(colors.foreground).line_clamp(2).child(self.title.clone()))
                                 .child(div().truncate().text_color(colors.subtle_foreground).child(self.subtitle.clone())),
                         ),
@@ -218,23 +189,23 @@ impl Render for Preview {
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
-                            .px(px(12.))
+                            .gap(metrics::space())
+                            .px(metrics::space_lg())
                             .pt(px(10.))
                             .children(self.badges.iter().map(|(label, tone)| badge(label.clone(), *tone, colors)))
                             .children(self.labels.iter().map(|(name, color)| label_chip(name, color, colors))),
                     )
                 })
                 .child(
-                    div().flex().flex_col().gap(px(6.)).px(px(12.)).pt(px(10.)).pb(px(12.)).children(self.details.iter().enumerate().map(|(index, (label, value, mono))| {
+                    div().flex().flex_col().gap(metrics::space()).px(metrics::space_lg()).pt(px(10.)).pb(metrics::space_lg()).children(self.details.iter().enumerate().map(|(index, (label, value, mono))| {
                         let action = self.action.as_ref().filter(|(at, _)| *at == index).map(|(_, action)| action.clone());
                         let hover = colors.accent;
                         div()
                             .id(("preview-detail", index))
                             .flex()
-                            .gap(px(12.))
+                            .gap(metrics::space_lg())
                             .when_some(action, |this, action| {
-                                this.mx(px(-4.)).px(px(4.)).rounded(metrics::radius_md()).hover(move |style| style.bg(hover)).on_click(move |_, window, cx| action(window, cx))
+                                this.mx(px(-4.)).px(metrics::space_sm()).rounded(metrics::radius_md()).hover(move |style| style.bg(hover)).on_click(move |_, window, cx| action(window, cx))
                             })
                             .child(div().w(px(76.)).flex_none().text_color(colors.subtle_foreground).child(label.clone()))
                             .child(
@@ -258,7 +229,7 @@ pub const RAIL_WIDTH: f32 = 1152.;
 
 /// Centres content on the resource rail with the page's side padding.
 pub fn rail(child: impl IntoElement) -> Div {
-    div().w_full().px(px(24.)).child(div().w_full().max_w(px(RAIL_WIDTH)).mx_auto().child(child))
+    div().w_full().px(metrics::space_2xl()).child(div().w_full().max_w(px(RAIL_WIDTH)).mx_auto().child(child))
 }
 
 pub struct Summary {
@@ -276,7 +247,7 @@ impl Summary {
         div()
             .flex()
             .items_start()
-            .gap(px(24.))
+            .gap(metrics::space_2xl())
             .min_w_0()
             .child(
                 div()
@@ -288,7 +259,7 @@ impl Summary {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(metrics::space_md())
                             .min_w_0()
                             .child(div().flex().flex_none().items_center().child(self.icon))
                             .child(
@@ -300,20 +271,20 @@ impl Summary {
                                     .text_color(colors.foreground)
                                     .child(self.title),
                             )
-                            .child(div().flex().flex_none().items_center().gap(px(6.)).children(self.badges)),
+                            .child(div().flex().flex_none().items_center().gap(metrics::space()).children(self.badges)),
                     )
                     .children(self.description.map(|description| {
-                        div().mt(px(4.)).truncate().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(description)
+                        div().mt(metrics::space_sm()).truncate().text_size(typography::text_sm()).text_color(colors.muted_foreground).child(description)
                     }))
                     .when(!self.meta.is_empty(), |this| {
                         this.child(
                             div()
-                                .mt(px(6.))
+                                .mt(metrics::space())
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
-                                .gap_x(px(12.))
-                                .gap_y(px(4.))
+                                .gap_x(metrics::space_lg())
+                                .gap_y(metrics::space_sm())
                                 .text_size(typography::text_sm())
                                 .text_color(colors.subtle_foreground)
                                 .children(self.meta),
@@ -327,8 +298,8 @@ impl Summary {
                         .flex_col()
                         .flex_none()
                         .items_end()
-                        .gap(px(12.))
-                        .child(div().flex().items_center().gap(px(4.)).children(self.actions))
+                        .gap(metrics::space_lg())
+                        .child(div().flex().items_center().gap(metrics::space_sm()).children(self.actions))
                         .children(self.aside.map(|aside| div().w(px(300.)).child(aside))),
                 )
             })
@@ -348,7 +319,7 @@ pub fn meta_chip(id: impl Into<ElementId>, icon: Option<IconName>, text: impl In
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .max_w(px(280.))
         .whitespace_nowrap()
         .when(mono, |this| this.font_family(typography::MONO_FONT).text_size(typography::text_caption()))
@@ -366,7 +337,7 @@ pub fn user_chip(id: impl Into<ElementId>, login: &str, colors: &ThemeColors) ->
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
+        .gap(metrics::space())
         .min_w_0()
         .child(avatar(login, 18.))
         .child(div().min_w_0().truncate().child(login.to_string()))
@@ -379,14 +350,14 @@ pub fn section(title: impl Into<SharedString>, action: Option<AnyElement>, body:
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(metrics::space_lg())
         .min_w_0()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.muted_foreground).child(title.into()))
                 .children(action),
         )
@@ -475,7 +446,7 @@ pub fn timeline(items: Vec<AnyElement>, colors: &ThemeColors) -> Div {
 
 /// A one-line timeline event: marker, then words.
 pub fn event_row(marker: impl IntoElement, words: Vec<AnyElement>, colors: &ThemeColors) -> Div {
-    div().flex().items_start().gap(px(12.)).min_w_0().child(timeline_marker(marker, colors)).child(
+    div().flex().items_start().gap(metrics::space_lg()).min_w_0().child(timeline_marker(marker, colors)).child(
         div()
             .flex()
             .flex_wrap()
@@ -483,7 +454,7 @@ pub fn event_row(marker: impl IntoElement, words: Vec<AnyElement>, colors: &Them
             .min_w_0()
             .min_h(px(24.))
             .items_center()
-            .gap_x(px(6.))
+            .gap_x(metrics::space())
             .text_size(typography::text_sm())
             .text_color(colors.subtle_foreground)
             .children(words),
@@ -506,7 +477,7 @@ pub fn mono_numbers(additions: i64, deletions: i64, colors: &ThemeColors) -> Div
     div()
         .flex()
         .flex_none()
-        .gap(px(4.))
+        .gap(metrics::space_sm())
         .font_family(typography::MONO_FONT)
         .text_size(typography::text_caption())
         .child(div().text_color(colors.git_added).child(format!("+{additions}")))

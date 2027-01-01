@@ -703,7 +703,7 @@ impl Select {
                     ),
                 )
             })
-            .child(div().relative().flex().flex_col().min_h_0().child(crate::faded_scroll(list, &self.scroll, colors.overlay)).child(crate::Scrollbar::new("select-scrollbar", &self.scroll)));
+            .child(div().relative().flex().flex_col().min_h_0().child(crate::faded_scroll(list, &self.scroll, colors.overlay, cx)).child(crate::Scrollbar::new("select-scrollbar", &self.scroll)));
 
         let anchor = if self.open_up { Anchor::BottomLeft } else { Anchor::TopLeft };
         div()

@@ -1,6 +1,7 @@
 //! A workflow run in the centre (`github-action-viewer.tsx`): its summary and job progress, the
 //! jobs and their steps, and the selected job's log.
 
+use ui::CardFill as _;
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use crate::gh::{WorkflowRunDetails, WorkflowRunJob};
@@ -531,7 +532,7 @@ impl RunView {
         let mut actions: Vec<AnyElement> = Vec::new();
         let working = self.busy.is_some();
         if self.loading {
-            actions.push(crate::widgets::caption("Refreshing…", colors).mr(px(2.)).into_any_element());
+            actions.push(crate::widgets::caption("Refreshing…", colors).mr(metrics::space_xs()).into_any_element());
         }
         if state.is_active {
             actions.push(
@@ -585,15 +586,9 @@ impl RunView {
                 .tooltip("Run actions")
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                     let Some(details) = this.details.clone() else { return };
+                    // No Refresh: a run that is going reloads itself every 15 seconds, and a
+                    // finished one no longer changes.
                     let mut entries: Vec<MenuEntry> = vec![
-                        menus::item(if this.loading { "Refreshing…" } else { "Refresh" }, cx, |this, _, cx| {
-                            this.load(cx);
-                            if let Some(job) = this.job {
-                                this.load_log(job, true, cx);
-                            }
-                        })
-                        .icon(IconName::ArrowClockwise)
-                        .into(),
                         menus::copy_named("Copy link", "Run link", details.url.clone()).icon(IconName::Link).into(),
                     ];
                     if let Some(sha) = &details.head_sha {
@@ -617,15 +612,15 @@ impl RunView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .px(header_x())
-                    .pt(px(12.))
+                    .pt(metrics::space_lg())
                     .pb(px(10.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .min_w_0()
                             .child(run_status_icon(&state, IconSize::Small, colors))
                             .child(
@@ -641,7 +636,7 @@ impl RunView {
                             .child(badge(state.label.clone(), state.tone, colors))
                             .children(details.run_attempt.filter(|attempt| *attempt > 1).map(|attempt| badge(format!("Attempt {attempt}"), Tone::Warning, colors)))
                             .child(div().flex_1())
-                            .child(div().flex().flex_none().items_center().gap(px(2.)).children(actions)),
+                            .child(div().flex().flex_none().items_center().gap(metrics::space_xs()).children(actions)),
                     )
                     .child(
                         div()
@@ -649,8 +644,8 @@ impl RunView {
                             .flex_wrap()
                             .items_center()
                             .pl(px(20.))
-                            .gap_x(px(12.))
-                            .gap_y(px(2.))
+                            .gap_x(metrics::space_lg())
+                            .gap_y(metrics::space_xs())
                             .text_size(typography::text_sm())
                             .text_color(colors.subtle_foreground)
                             .children(meta),
@@ -671,8 +666,8 @@ impl RunView {
             .flex_none()
             .min_h_0()
             .overflow_y_scroll()
-            .m(px(8.))
-            .p(px(4.))
+            .m(metrics::space_md())
+            .p(metrics::space_sm())
             .rounded(metrics::radius_lg())
             .bg(colors.surface);
         if details.jobs.is_empty() {
@@ -689,9 +684,9 @@ impl RunView {
                     .id(SharedString::from(format!("run-job-{job_index}")))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(metrics::space_md())
                     .h(px(30.))
-                    .px(px(8.))
+                    .px(metrics::space_md())
                     .rounded(metrics::radius_md())
                     .text_size(typography::text_sm())
                     .text_color(if selected { colors.foreground } else { colors.muted_foreground })
@@ -719,9 +714,9 @@ impl RunView {
                 continue;
             }
             // The steps sit under their job, indented by the status icon's column.
-            let mut steps = div().flex().flex_col().gap(px(1.)).py(px(2.)).pl(px(20.));
+            let mut steps = div().flex().flex_col().gap(px(1.)).py(metrics::space_xs()).pl(px(20.));
             if job.steps.is_empty() {
-                steps = steps.child(div().px(px(8.)).py(px(4.)).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No steps reported yet"));
+                steps = steps.child(div().px(metrics::space_md()).py(metrics::space_sm()).text_size(typography::text_sm()).text_color(colors.subtle_foreground).child("No steps reported yet"));
             }
             for (step_index, step) in job.steps.iter().enumerate() {
                 let state = model::run_state(step.status.as_deref(), step.conclusion.as_deref());
@@ -732,9 +727,9 @@ impl RunView {
                         .id(SharedString::from(format!("run-step-{job_index}-{step_index}")))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .h(px(28.))
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .rounded(metrics::radius_md())
                         .text_size(typography::text_sm())
                         .text_color(if active { colors.foreground } else { colors.muted_foreground })
@@ -769,7 +764,7 @@ impl RunView {
             .flex()
             .flex_1()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .min_w_0()
             .text_size(typography::text_sm())
             .child(match job {
@@ -785,7 +780,7 @@ impl RunView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .min_w_0()
                     .child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(colors.subtle_foreground))
                     .child(div().min_w_0().truncate().font_weight(typography::MEDIUM).text_color(colors.foreground).child(name))
@@ -795,9 +790,9 @@ impl RunView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
+            .gap(metrics::space_sm())
             .h(px(32.))
-            .px(px(8.))
+            .px(metrics::space_md())
             .border_b_1()
             .border_color(colors.divider)
             .child(crumb)
@@ -808,12 +803,12 @@ impl RunView {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(2.))
+                        .gap(metrics::space_xs())
                         .child(Button::icon("run-log-prev-problem", IconName::ArrowUp).size(ButtonSize::Small).tooltip("Previous problem").on_click(cx.listener(|this, _, _, cx| this.jump_to_problem(false, cx))))
                         .child(
                             div()
                                 .id("run-log-problems")
-                                .px(px(4.))
+                                .px(metrics::space_sm())
                                 .py(px(1.))
                                 .rounded(metrics::radius_md())
                                 .whitespace_nowrap()
@@ -853,17 +848,6 @@ impl RunView {
                             this.reveal_line(line);
                         }
                         cx.notify();
-                    })),
-            )
-            .child(
-                Button::icon("run-log-refresh", IconName::ArrowClockwise)
-                    .size(ButtonSize::Small)
-                    .tooltip("Refresh log")
-                    .disabled(!job.is_some_and(model::job_has_logs) || self.loading_log.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(job) = this.job {
-                            this.load_log(job, true, cx);
-                        }
                     })),
             )
             .children(job_url.map(|url| Button::icon("run-log-open", IconName::OpenExternal).size(ButtonSize::Small).tooltip("Open job on GitHub").on_click(move |_, _, cx| cx.open_url(&url))))
@@ -939,7 +923,7 @@ impl RunView {
                         list(self.wrap_list.clone(), cx.processor(|this, row: usize, _window, cx| this.render_log_rows(row..row + 1, cx).pop().unwrap_or_else(|| div().into_any_element())))
                             .flex_1()
                             .min_h_0()
-                            .py(px(6.)),
+                            .py(metrics::space()),
                         Scrollbar::list("run-log-wrap-scrollbar", &self.wrap_list),
                     )
                     .into_any_element(),
@@ -951,7 +935,7 @@ impl RunView {
                             .track_scroll(&self.log_scroll)
                             .flex_1()
                             .min_h_0()
-                            .py(px(6.));
+                            .py(metrics::space());
                         ui::with_scrollbar(log, Scrollbar::uniform("run-log-scrollbar", &self.log_scroll)).into_any_element()
                     }
                 }
@@ -990,8 +974,8 @@ impl RunView {
                 div()
                     .flex()
                     .map(|this| if wrap { this.items_start().w_full() } else { this.items_center().min_w_full().whitespace_nowrap() })
-                    .py(px(2.))
-                    .pr(px(16.))
+                    .py(metrics::space_xs())
+                    .pr(metrics::space_xl())
                     .border_l_2()
                     .border_color(accent.unwrap_or_else(gpui::transparent_black))
                     .font_family(typography::MONO_FONT)
@@ -1021,7 +1005,7 @@ impl RunView {
                         false => div().w(px(16.)).flex_none().into_any_element(),
                     })
                     .when(self.timestamps, |this| {
-                        this.child(div().w(px(62.)).flex_none().pr(px(8.)).text_color(colors.subtle_foreground).child(line.timestamp.as_deref().map(short_timestamp).unwrap_or_default()))
+                        this.child(div().w(px(62.)).flex_none().pr(metrics::space_md()).text_color(colors.subtle_foreground).child(line.timestamp.as_deref().map(short_timestamp).unwrap_or_default()))
                     })
                     .child(div().when(wrap, |this| this.flex_1().min_w_0()).child(log_text(line, level_color, &colors)))
                     .into_any_element()
@@ -1060,7 +1044,7 @@ impl RunView {
                 .max_w(px(420.))
                 .flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .p(px(10.))
                 .rounded(metrics::radius_lg())
                 .bg(colors.overlay)
@@ -1147,7 +1131,7 @@ impl Render for RunView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .text_color(colors.foreground);
         let Some(details) = self.details.clone() else {
@@ -1165,7 +1149,7 @@ impl Render for RunView {
         container
             .child(self.render_header(&details, &colors, cx))
             .when_some(self.error.clone(), |this, error| {
-                this.child(div().flex_none().px(header_x()).py(px(6.)).text_size(typography::text_sm()).text_color(colors.destructive).child(error))
+                this.child(div().flex_none().px(header_x()).py(metrics::space()).text_size(typography::text_sm()).text_color(colors.destructive).child(error))
             })
             .child(div().flex().flex_1().min_h_0().child(self.render_jobs(&details, &colors, window, cx)).child(self.render_log(&colors, cx)))
             .children(self.render_notice(&colors, cx))

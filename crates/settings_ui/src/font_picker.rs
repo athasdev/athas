@@ -1,6 +1,4 @@
-//! The font family picker (`components/font-selector.tsx`): the system's fonts, each name in the
-//! UI font with a short sample in its own face beside it, a search field and, for the editor and
-//! terminal, only monospaced families.
+//! Search font families by name, with a monospace filter for the editor and terminal.
 
 use std::ops::Range;
 
@@ -163,18 +161,18 @@ impl FontPicker {
         let colors = cx.theme().colors.clone();
         range
             .filter_map(|index| {
-                let family = self.matches.get(index)?.clone();
+                let family = self.matches.get(index)?;
                 let selected = index == self.selected;
-                let current = family == self.current;
+                let current = family == &self.current;
                 Some(
                     div()
                         .id(("font", index))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(metrics::space_md())
                         .w_full()
                         .h(metrics::control_md())
-                        .px(px(8.))
+                        .px(metrics::space_md())
                         .rounded(metrics::control_radius(metrics::control_md()))
                         // The picker's cursor, as `ui::Select` and the palette draw it.
                         .text_color(if selected { colors.primary_foreground } else { colors.foreground })
@@ -192,8 +190,6 @@ impl FontPicker {
                         .child(div().size(px(12.)).flex_none().when(current, |this| {
                             this.child(Icon::new(IconName::Check).size(IconSize::XSmall).color(if selected { colors.primary_foreground } else { colors.primary }))
                         }))
-                        // Every name in the UI font, so the list reads evenly (a symbol or display
-                        // face can't make a name unreadable); the sample shows the face itself.
                         .child(
                             div()
                                 .flex_1()
@@ -201,15 +197,7 @@ impl FontPicker {
                                 .truncate()
                                 .text_size(typography::text_sm())
                                 .text_color(if selected { colors.primary_foreground } else { colors.foreground })
-                                .child(display_name(&family)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_family(family)
-                                .text_size(typography::text_sm())
-                                .text_color(if selected { colors.primary_foreground } else { colors.subtle_foreground })
-                                .child("Aa"),
+                                .child(display_name(family)),
                         )
                         .into_any_element(),
                 )
@@ -258,7 +246,7 @@ impl Render for FontPicker {
                     .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
-                    .p(px(4.)),
+                    .p(metrics::space_sm()),
                 ui::Scrollbar::uniform("font-picker-scrollbar", &self.scroll),
                 ui::Plane::Overlay,
             )
@@ -280,7 +268,7 @@ impl Render for FontPicker {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(metrics::space())
                             .child("Monospaced only")
                             .child(Switch::new("font-picker-monospace", self.monospace_only).on_change({
                                 let this = cx.entity().downgrade();

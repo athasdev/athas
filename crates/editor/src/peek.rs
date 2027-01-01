@@ -280,9 +280,9 @@ impl Editor {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(ui::metrics::space_md())
             .h(header_height())
-            .px(px(8.))
+            .px(ui::metrics::space_md())
             .child(div().flex_none().font_weight(typography::MEDIUM).child(file_name))
             .child(div().min_w_0().truncate().text_color(colors.subtle_foreground).child(directory))
             .child(div().ml_auto().flex_none().text_color(colors.subtle_foreground).child(count))
@@ -298,8 +298,8 @@ impl Editor {
         let preview_rows = ((PEEK_ROWS as f32 * line_height - header_height()) / line_height).floor().max(1.) as usize;
         let preview = match peek.files.get(&selected.path) {
             Some(PeekFile::Ready(text)) => self.peek_preview(text, &selected, preview_rows, line_height, &mono, &theme, cx),
-            Some(PeekFile::Error) => div().px(px(12.)).py(px(8.)).text_color(colors.subtle_foreground).child(format!("Could not read {}", selected.path.display())).into_any_element(),
-            _ => ui::quiet_note("Loading…", cx).px(px(12.)).py(px(8.)).into_any_element(),
+            Some(PeekFile::Error) => div().px(ui::metrics::space_lg()).py(ui::metrics::space_md()).text_color(colors.subtle_foreground).child(format!("Could not read {}", selected.path.display())).into_any_element(),
+            _ => ui::quiet_note("Loading…", cx).px(ui::metrics::space_lg()).py(ui::metrics::space_md()).into_any_element(),
         };
 
         let mut list = div()
@@ -310,16 +310,16 @@ impl Editor {
             .overflow_y_scroll()
             .border_l_1()
             .border_color(colors.divider)
-            .py(px(4.));
+            .py(ui::metrics::space_sm());
         for group in &peek.groups {
             let name = group.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             list = list.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .px(px(8.))
-                    .py(px(2.))
+                    .gap(ui::metrics::space_sm())
+                    .px(ui::metrics::space_md())
+                    .py(ui::metrics::space_xs())
                     .text_color(colors.muted_foreground)
                     .child(
                         extensions::file_icon(&name, px(14.), cx)
@@ -342,10 +342,10 @@ impl Editor {
                         .id(("references-peek-entry", index))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(ui::metrics::space_md())
                         .h(px(22.))
-                        .mx(px(4.))
-                        .px(px(6.))
+                        .mx(ui::metrics::space_sm())
+                        .px(ui::metrics::space())
                         .rounded(ui::metrics::radius())
                         .when(active, |row| row.bg(colors.selected))
                         .when(!active, |row| row.hover(|row| row.bg(colors.accent)))
@@ -434,7 +434,7 @@ impl Editor {
                         div()
                             .flex_none()
                             .w(px(9. * digits as f32 + 16.))
-                            .pr(px(8.))
+                            .pr(ui::metrics::space_md())
                             .flex()
                             .justify_end()
                             .text_color(if line == target { colors.foreground } else { colors.subtle_foreground })

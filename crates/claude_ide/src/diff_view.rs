@@ -4,6 +4,7 @@
 //!
 //! Ported from `claude-ide-diff-review.ts` and `components/claude-diff-review-bar.tsx`.
 
+use ui::CardFill as _;
 use std::collections::HashMap;
 
 use agent_ui::diff::{self, DiffRow, LineKind};
@@ -118,7 +119,7 @@ impl Render for ClaudeDiffView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(colors.background)
+                .card_fill(cx)
                 .text_size(typography::text_sm())
                 .text_color(colors.subtle_foreground)
                 .child("Claude Code no longer waits on this change")
@@ -135,7 +136,7 @@ impl Render for ClaudeDiffView {
                 div()
                     .flex()
                     .min_w_full()
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .when_some(bg, |this, bg| this.bg(bg))
                     .text_color(fg)
                     .whitespace_nowrap()
@@ -144,8 +145,8 @@ impl Render for ClaudeDiffView {
                     .into_any_element()
             }
             DiffRow::Skipped(count) => div()
-                .px(px(12.))
-                .py(px(2.))
+                .px(ui::metrics::space_lg())
+                .py(ui::metrics::space_xs())
                 .text_color(colors.subtle_foreground)
                 .child(format!("{count} unchanged lines"))
                 .into_any_element(),
@@ -155,15 +156,15 @@ impl Render for ClaudeDiffView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.background)
+            .card_fill(cx)
             .font_family(typography::ui_font())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(ui::metrics::space_md())
                     .h(px(40.))
-                    .px(px(12.))
+                    .px(ui::metrics::space_lg())
                     .border_b_1()
                     .border_color(colors.divider)
                     .child(PaneTitle::new("Claude Code proposes changes").icon(IconName::GitDiff).detail(path))
@@ -188,7 +189,7 @@ impl Render for ClaudeDiffView {
             )
             .child(
                 ScrollArea::new("claude-diff-rows").sideways().child(
-                    div().flex().flex_col().flex_none().min_w_full().py(px(6.)).font_family(typography::MONO_FONT).text_size(typography::text_sm()).line_height(px(20.)).children(rows),
+                    div().flex().flex_col().flex_none().min_w_full().py(ui::metrics::space()).font_family(typography::MONO_FONT).text_size(typography::text_sm()).line_height(px(20.)).children(rows),
                 ),
             )
             .into_any_element()

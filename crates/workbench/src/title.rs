@@ -35,9 +35,11 @@ impl Workbench {
         let leading_end = self.title_leading_end.clone();
         let platform = self.platform;
         let switcher_open = self.menu_is_open(PROJECT_SWITCHER_MENU);
-        let muted = cx.theme().colors.subtle_foreground;
+        let muted = cx.theme().colors.muted_foreground;
+        let right = settings::sidebar_on_right(cx);
         // Over the sidebar, the row ends where the sidebar does; a long project name truncates.
-        let max_width = if sidebar_shown && !narrow {
+        // A sidebar on the right is not under the row, which then sits over the centre.
+        let max_width = if sidebar_shown && !narrow && !right {
             metrics::workbench_gap() + metrics::rail_control() + px(self.state.layout.sidebar_width)
         } else {
             window.viewport_size().width * 0.5
@@ -93,17 +95,18 @@ impl Workbench {
 
         let row = div()
             .id("title-leading")
-            // Fills the title row, so its controls centre with the window controls.
-            .h_full()
+            // The band a title-bar tab fills, so its controls centre with the tabs and the
+            // window buttons.
+            .h(metrics::chrome_tab())
             .pl(inset)
-            .pr(px(4.))
+            .pr(metrics::space_sm())
             .max_w(max_width)
             .flex()
             .items_center()
             .gap(if platform == Platform::Mac { metrics::chrome_gap_tight() } else { metrics::chrome_gap() })
             .children(self.render_window_menu_button(cx).map(|button| keep_press().child(button)))
             .child(keep_press().child(
-                Button::icon("toggle-sidebar", IconName::Sidebar)
+                Button::icon("toggle-sidebar", if right { IconName::SidebarTrailing } else { IconName::Sidebar })
                     .size(ButtonSize::Medium)
                     .variant(ui::ButtonVariant::Chrome)
                     .filled_when_active()
@@ -157,7 +160,7 @@ impl Workbench {
 
         let store = account::AccountStore::global(cx)?;
         let state = store.read(cx).state();
-        if crate::web_chrome::web_chrome(cx).is_some() || self.sign_in_dismissed || !matches!(state.session, Session::SignedOut) {
+        if self.sign_in_dismissed || !matches!(state.session, Session::SignedOut) {
             return None;
         }
         let label = match state.sign_in {
@@ -173,7 +176,7 @@ impl Workbench {
             .child(
                 div()
                     .group_hover(group, |style| style.invisible())
-                    .child(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(cx.theme().colors.foreground)),
+                    .child(Icon::new(IconName::SignIn).size(IconSize::XSmall).color(cx.theme().colors.muted_foreground)),
             )
             .child(
                 div()
@@ -203,7 +206,9 @@ impl Workbench {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("title-sign-in", label)
-                    .size(ButtonSize::Small)
+                    .size(ButtonSize::Medium)
+                    // The title bar's own trigger, as its other buttons: no grey plate of its own.
+                    .variant(ui::ButtonVariant::Chrome)
                     .leading(leading)
                     .disabled(matches!(state.sign_in, SignInFlow::Starting))
                     .on_click(move |_, _, cx| store.update(cx, |store, cx| store.sign_in(cx))),
@@ -258,7 +263,7 @@ impl Workbench {
             let verb = if status.download_only { "Download" } else { "Install" };
             return Some(
                 Button::new("app-update", "Update available")
-                    .size(ButtonSize::Small)
+                    .size(ButtonSize::Medium)
                     .leading_icon(IconName::Download)
                     .variant(ui::ButtonVariant::Accent)
                     .tooltip(tooltip)
@@ -309,6 +314,8 @@ impl Workbench {
             let hover = if area == WindowControlArea::Close { colors.destructive } else { colors.accent };
             div()
                 .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(label)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -320,7 +327,7 @@ impl Workbench {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .hover(move |style| style.bg(hover))
                 .anchored_tooltip(move || ui::Tooltip::new(label).shortcut(shortcut.clone()))
-                .child(Icon::new(icon).size(IconSize::Small).color(colors.subtle_foreground))
+                .child(Icon::new(icon).size(IconSize::Small).color(colors.muted_foreground))
                 .on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),
@@ -335,7 +342,7 @@ impl Workbench {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(metrics::space_xs())
                 .child(control("window-minimize", IconName::Minus, WindowControlArea::Min, "Minimize", shortcut(&["window.minimize.alt", "window.minimize"])))
                 .child(control("window-maximize", max_icon, WindowControlArea::Max, max_label, shortcut(&["window.maximize"])))
                 .child(control("window-close", IconName::X, WindowControlArea::Close, "Close", shortcut(&["workbench.closeWindow"]))),

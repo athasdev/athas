@@ -40,11 +40,12 @@ pub struct Badge {
     icon: Option<IconName>,
     truncate: bool,
     label_color: Option<Hsla>,
+    on_primary: bool,
 }
 
 impl Badge {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), tone: Tone::Neutral, icon: None, truncate: false, label_color: None }
+        Self { label: label.into(), tone: Tone::Neutral, icon: None, truncate: false, label_color: None, on_primary: false }
     }
 
     pub fn tone(mut self, tone: Tone) -> Self {
@@ -60,6 +61,13 @@ impl Badge {
     /// Lets the badge narrow with its row, cutting its label short.
     pub fn truncate(mut self) -> Self {
         self.truncate = true;
+        self
+    }
+
+    /// A badge on a selected row's accent fill, as `Kbd::on_primary` is: the row's own text
+    /// colour over a faint wash of it.
+    pub fn on_primary(mut self, on_primary: bool) -> Self {
+        self.on_primary = on_primary;
         self
     }
 
@@ -83,6 +91,7 @@ impl RenderOnce for Badge {
             }
             None => self.tone.colors(colors),
         };
+        let (text, fill) = if self.on_primary { (colors.primary_foreground, colors.primary_foreground.opacity(0.2)) } else { (text, fill) };
         div()
             .flex()
             .items_center()

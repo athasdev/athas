@@ -1,5 +1,5 @@
 //! The system's accessibility display options (`use-system-accessibility.ts`): Increase contrast
-//! sharpens text and lines, Differentiate without
+//! sharpens text and lines, Reduce transparency keeps the window opaque, Differentiate without
 //! colour outlines what is selected, Reduce motion stills animations. The desktop app installs a
 //! reader for them; elsewhere they are all off.
 
@@ -7,6 +7,7 @@ use gpui::{App, Global};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SystemAccessibility {
+    pub reduce_transparency: bool,
     pub increase_contrast: bool,
     pub differentiate_without_color: bool,
     pub reduce_motion: bool,

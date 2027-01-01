@@ -149,8 +149,10 @@ impl TtlCache {
          return token.clone();
       }
 
+      // Only a token is kept: a miss (gh timed out, or not signed in yet) is asked again next
+      // time rather than reading as signed out for a minute.
       let token = load();
-      *value = Some((Instant::now(), token.clone()));
+      *value = token.clone().map(|token| (Instant::now(), Some(token)));
       token
    }
 
@@ -353,6 +355,14 @@ mod tests {
       assert_eq!(cache.get_or_load(load).as_deref(), Some("token-1"));
       cache.invalidate();
       assert_eq!(cache.get_or_load(load).as_deref(), Some("token-2"));
+
+      // A miss is asked again rather than kept for the minute.
+      let missing = TtlCache::new(Duration::from_secs(60));
+      assert_eq!(missing.get_or_load(|| None), None);
+      assert_eq!(
+         missing.get_or_load(|| Some("later".to_string())).as_deref(),
+         Some("later")
+      );
 
       let expired = TtlCache::new(Duration::ZERO);
       assert_eq!(expired.get_or_load(|| None), None);

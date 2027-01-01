@@ -22,8 +22,8 @@ pub(crate) fn header(cx: &App) -> gpui::Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
+        .gap(metrics::space_md())
+        .px(metrics::space_lg())
         .py(px(10.))
         .min_h(px(52.))
         .border_b_1()
@@ -31,19 +31,8 @@ pub(crate) fn header(cx: &App) -> gpui::Div {
 }
 
 /// The header's close button.
-pub(crate) fn close_button(id: impl Into<ElementId>, cx: &App, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<gpui::Div> {
-    let colors = cx.theme().colors.clone();
-    div()
-        .id(id.into())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(24.))
-        .rounded_full()
-        .hover(|style| style.bg(colors.accent))
-        .child(Icon::new(IconName::X).size(IconSize::XSmall).color(colors.subtle_foreground))
-        .on_click(on_click)
+pub(crate) fn close_button(id: impl Into<ElementId>, _cx: &App, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> ui::Button {
+    ui::Button::icon(id, IconName::X).size(ui::ButtonSize::Small).tooltip("Close").on_click(on_click)
 }
 
 /// A title in the header, for steps without a search field.
@@ -54,13 +43,13 @@ pub(crate) fn header_title(icon: IconName, title: impl Into<SharedString>, accen
         .flex_1()
         .min_w_0()
         .items_center()
-        .gap(px(8.))
+        .gap(metrics::space_md())
         .child(Icon::new(icon).size(IconSize::Medium).color(if accent { colors.primary } else { colors.subtle_foreground }))
         .child(div().min_w_0().truncate().text_size(typography::text_base()).font_weight(typography::MEDIUM).child(title.into()))
 }
 
 pub(crate) fn list(id: impl Into<ElementId>) -> Stateful<gpui::Div> {
-    div().id(id.into()).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(px(4.))
+    div().id(id.into()).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(metrics::space_sm())
 }
 
 pub(crate) fn footer(cx: &App) -> gpui::Div {
@@ -69,15 +58,15 @@ pub(crate) fn footer(cx: &App) -> gpui::Div {
         .flex_none()
         .flex_wrap()
         .items_center()
-        .gap(px(6.))
-        .p(px(8.))
+        .gap(metrics::space())
+        .p(metrics::space_md())
         .border_t_1()
         .border_color(cx.theme().colors.divider)
 }
 
 pub(crate) fn empty(message: impl Into<SharedString>, cx: &App) -> gpui::Div {
     div()
-        .p(px(12.))
+        .p(metrics::space_lg())
         .text_center()
         .text_size(typography::text_sm())
         .line_height(relative(typography::LEADING_ROW))
@@ -97,7 +86,7 @@ pub(crate) fn badge(label: impl Into<SharedString>, warning: bool, selected: boo
     };
     div()
         .flex_none()
-        .px(px(6.))
+        .px(metrics::space())
         .rounded_full()
         .bg(background)
         .text_size(typography::text_caption())
@@ -171,12 +160,12 @@ impl RenderOnce for CommandRow {
             .group("command-row")
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(metrics::space_lg())
             .w_full()
             .min_h(px(40.))
-            .mb(px(2.))
+            .mb(metrics::space_xs())
             .px(px(10.))
-            .py(px(6.))
+            .py(metrics::space())
             .rounded(metrics::radius_md())
             .text_size(typography::text_sm())
             .line_height(relative(typography::LEADING_ROW))
@@ -189,7 +178,7 @@ impl RenderOnce for CommandRow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(metrics::space())
                     .flex_1()
                     .min_w_0()
                     .child(div().flex_none().max_w_full().truncate().text_color(text).child(self.title))

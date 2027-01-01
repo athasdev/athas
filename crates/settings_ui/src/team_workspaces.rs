@@ -360,6 +360,13 @@ impl WorkspaceSettings {
         if cx.try_global::<extensions::Extensions>().is_some() {
             subscriptions.push(cx.observe_global::<extensions::Extensions>(|_, cx| cx.notify()));
         }
+        // No Reload or Refresh buttons: coming back to the window reads the workspace file again
+        // (unless it has unsaved edits here) and inspects the environment again.
+        subscriptions.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            if window.is_window_active() {
+                this.follow_disk(cx);
+            }
+        }));
         Self {
             management,
             workspace_select,
@@ -530,14 +537,33 @@ impl WorkspaceSettings {
         }
     }
 
+    /// Reads the selected workspace's file and environment again, leaving a profile with unsaved
+    /// edits alone.
+    fn follow_disk(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), _, _) = self.root(cx) else { return };
+        let clean = self.management.read(cx).drafts.get(&root).is_some_and(|draft| !draft.dirty() && !draft.loading && !draft.saving);
+        if clean && !self.confirm_reload {
+            self.management.update(cx, |management, cx| management.load(&root, true, cx));
+        }
+        if self.environment.as_ref().is_some_and(|environment| environment.root == root && !environment.loading) {
+            self.refresh_environment(&root, cx);
+        }
+    }
+
     fn refresh_environment(&mut self, root: &str, cx: &mut Context<Self>) {
-        self.environment = Some(Environment {
-            root: root.to_string(),
-            info: None,
-            #[cfg(not(target_family = "wasm"))]
-            connections: Vec::new(),
-            loading: true,
-        });
+        // Inspecting the same workspace again keeps what is shown until the new reading lands.
+        match self.environment.as_mut().filter(|environment| environment.root == root) {
+            Some(environment) => environment.loading = true,
+            None => {
+                self.environment = Some(Environment {
+                    root: root.to_string(),
+                    info: None,
+                    #[cfg(not(target_family = "wasm"))]
+                    connections: Vec::new(),
+                    loading: true,
+                })
+            }
+        }
         cx.notify();
         let path = root.to_string();
         let inspect = cx.background_spawn(async move {
@@ -578,7 +604,7 @@ impl WorkspaceSettings {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(6.))
+            .gap(metrics::space())
             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(cx.theme().colors.foreground).child(label))
             .child(control)
             .into_any_element()
@@ -590,8 +616,8 @@ impl WorkspaceSettings {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(16.))
-            .px(px(12.))
+            .gap(metrics::space_xl())
+            .px(metrics::space_lg())
             .py(px(10.))
             .rounded(metrics::radius_md())
             .bg(colors.surface)
@@ -601,7 +627,7 @@ impl WorkspaceSettings {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(metrics::space_xs())
                     .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(title.into()))
                     .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description.into())),
             )
@@ -621,12 +647,12 @@ impl WorkspaceSettings {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .px(px(12.))
+                        .gap(metrics::space_sm())
+                        .px(metrics::space_lg())
                         .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(colors.foreground).child(title))
                         .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(description)),
                 )
-                .child(div().flex().px(px(12.)).child(Button::new(id, label).variant(ButtonVariant::Ghost).on_click(cx.listener(move |this, _, _, cx| {
+                .child(div().flex().px(metrics::space_lg()).child(Button::new(id, label).variant(ButtonVariant::Ghost).on_click(cx.listener(move |this, _, _, cx| {
                     this.management.update(cx, |management, cx| management.set_section(section, cx));
                 }))))
                 .into_any_element()
@@ -651,7 +677,7 @@ impl WorkspaceSettings {
             ),
         ];
         vec![
-            div().flex().gap(px(12.)).children(cards.into_iter().map(|card| div().flex_1().min_w_0().child(card))).into_any_element(),
+            div().flex().gap(metrics::space_lg()).children(cards.into_iter().map(|card| div().flex_1().min_w_0().child(card))).into_any_element(),
             Self::field("Workspace name", self.name.clone(), cx),
             Self::field("Description", self.description.clone(), cx),
             Self::muted_item(
@@ -687,7 +713,7 @@ impl WorkspaceSettings {
             let buttons = div()
                 .flex()
                 .flex_wrap()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(Button::new(("workspace-repo-link", index), if binding.is_some() { "Change folder" } else { "Link local folder" }).on_click(cx.listener(move |this, _, _, cx| {
                     let (root, id) = (root_for_link.clone(), link_id.clone());
                     this.pick_folder("Link", cx, move |this, path, cx| {
@@ -723,9 +749,9 @@ impl WorkspaceSettings {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
-                            .p(px(12.))
-                            .child(div().flex().gap(px(12.)).child(Self::field("Name", editor.name.clone(), cx)).child(Self::field("Repository URL", editor.url.clone(), cx)))
+                            .gap(metrics::space_lg())
+                            .p(metrics::space_lg())
+                            .child(div().flex().gap(metrics::space_lg()).child(Self::field("Name", editor.name.clone(), cx)).child(Self::field("Repository URL", editor.url.clone(), cx)))
                             .child(div().text_size(typography::text_sm()).text_color(colors.subtle_foreground).child(binding.unwrap_or_else(|| "No checkout linked on this device.".into())))
                             .child(buttons),
                     )
@@ -748,16 +774,11 @@ impl WorkspaceSettings {
         }
         let Some(environment) = &self.environment else { return Vec::new() };
         let loading = environment.loading;
-        let refresh_root = root.to_string();
+        let inspecting = loading && environment.info.is_none();
         let mut rows = vec![Self::muted_item(
             environment.info.as_ref().map_or("Workspace environment", |info| info.kind.title()),
             root.to_string(),
-            Some(
-                Button::new("workspace-env-refresh", if loading { "Inspecting…" } else { "Refresh" })
-                    .disabled(loading)
-                    .on_click(cx.listener(move |this, _, _, cx| this.refresh_environment(&refresh_root, cx)))
-                    .into_any_element(),
-            ),
+            inspecting.then(|| Self::text("Inspecting…", cx).into_any_element()),
             cx,
         )];
         let mut requirements: Vec<AnyElement> = vec![Self::text("Read from project manifests. These are the project's requirements; installed versions have not been verified.", cx).into_any_element()];
@@ -803,7 +824,7 @@ impl WorkspaceSettings {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(metrics::space_md())
             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).text_color(cx.theme().colors.muted_foreground).child(title))
             .children(children)
             .into_any_element()
@@ -829,14 +850,14 @@ impl WorkspaceSettings {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
-                            .p(px(12.))
-                            .child(div().flex().gap(px(12.)).child(Self::field("Task name", editor.name.clone(), cx)).child(Self::field("Working directory", editor.directory.clone(), cx)))
+                            .gap(metrics::space_lg())
+                            .p(metrics::space_lg())
+                            .child(div().flex().gap(metrics::space_lg()).child(Self::field("Task name", editor.name.clone(), cx)).child(Self::field("Working directory", editor.directory.clone(), cx)))
                             .child(Self::field("Command", editor.command.clone(), cx))
                             .child(
                                 div()
                                     .flex()
-                                    .gap(px(8.))
+                                    .gap(metrics::space_md())
                                     .child(Button::new(("workspace-task-run", index), "Run task").disabled(!runnable).on_click(cx.listener(move |this, _, _, cx| this.run_task(&run_root, index, active, cx))))
                                     .child(Button::new(("workspace-task-remove", index), "Remove task").variant(ButtonVariant::Ghost).on_click(cx.listener(move |this, _, window, cx| {
                                         this.restructure(
@@ -869,7 +890,7 @@ impl WorkspaceSettings {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(metrics::space())
                 .child(Self::field("Team instructions", self.instructions.clone(), cx))
                 .child(Self::text(
                     "After saving, these instructions accompany new messages to integrated agents and chat providers for this project. They provide context, not enforced security policies.",
@@ -913,7 +934,7 @@ impl WorkspaceSettings {
             let error = status.as_ref().and_then(|status| status.error.clone());
             let actions = div()
                 .flex()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(Button::new(("workspace-ext-install", index), if installed { "Enable" } else { "Install" }).disabled(disabled).on_click(cx.listener(move |this, _, _, cx| {
                     if installed {
                         if let Err(error) = extensions::set_enabled(&install_id, true, cx) {
@@ -940,9 +961,9 @@ impl WorkspaceSettings {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(metrics::space_sm())
                     .child(Self::muted_item(title, format!("{id} · {label}"), Some(actions.into_any_element()), cx))
-                    .children(error.map(|error| div().px(px(12.)).text_size(typography::text_sm()).text_color(cx.theme().colors.destructive).child(error)))
+                    .children(error.map(|error| div().px(metrics::space_lg()).text_size(typography::text_sm()).text_color(cx.theme().colors.destructive).child(error)))
                     .into_any_element(),
             );
         }
@@ -966,7 +987,7 @@ impl WorkspaceSettings {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.))
+                .gap(metrics::space_md())
                 .child(self.extension_select.clone())
                 .child(Button::new("workspace-ext-add", "Recommend integration").disabled(!can_add).on_click(cx.listener(|this, _, _, cx| {
                     let selected = this.extension_select.read(cx).value().to_string();
@@ -1026,7 +1047,7 @@ impl Render for WorkspaceSettings {
         let busy = draft.as_ref().is_some_and(|draft| draft.2 || draft.3);
         let dirty = draft.as_ref().is_some_and(|draft| draft.6);
 
-        let mut toolbar = div().flex().flex_wrap().items_center().gap(px(8.)).child(self.workspace_select.clone()).child(
+        let mut toolbar = div().flex().flex_wrap().items_center().gap(metrics::space_md()).child(self.workspace_select.clone()).child(
             Button::new("workspace-add", "Add").variant(ButtonVariant::Ghost).leading_icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| {
                 this.pick_folder("Add Workspace", cx, |this, path, cx| this.management.update(cx, |management, cx| management.register(&path, cx)));
             })),
@@ -1034,15 +1055,15 @@ impl Render for WorkspaceSettings {
         if let Some(root) = root.clone() {
             let open_root = root.clone();
             let save_root = root.clone();
+            // The file is read again on its own (`follow_disk`); what is left to ask for is
+            // throwing away edits made here.
             toolbar = toolbar
-                .child(Button::new("workspace-reload", "Reload").variant(ButtonVariant::Ghost).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
-                    if dirty {
+                .when(dirty, |toolbar| {
+                    toolbar.child(Button::new("workspace-discard", "Discard Changes").variant(ButtonVariant::Ghost).disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_reload = true;
                         cx.notify();
-                    } else {
-                        this.management.update(cx, |management, cx| management.load(&root, true, cx));
-                    }
-                })))
+                    })))
+                })
                 .child(
                     Button::new("workspace-open", if is_active { "Active Workspace" } else { "Open Workspace" })
                         .variant(ButtonVariant::Ghost)
@@ -1059,14 +1080,14 @@ impl Render for WorkspaceSettings {
                 );
         }
 
-        let mut content = div().flex().flex_col().gap(px(24.)).child(toolbar);
+        let mut content = div().flex().flex_col().gap(metrics::space_2xl()).child(toolbar);
         let Some(root) = root else {
             return content.child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(metrics::space_lg())
                     .py(px(32.))
                     .rounded(metrics::radius_lg())
                     .bg(colors.raised)
@@ -1091,7 +1112,7 @@ impl Render for WorkspaceSettings {
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .gap(metrics::space_lg())
                     .child(ui::Tabs::new("workspace-sections", toggle_options, section.id()).size(ui::TabsSize::Medium).natural().on_change({
                         let management = self.management.clone();
                         move |id, _, cx| {
@@ -1109,13 +1130,13 @@ impl Render for WorkspaceSettings {
                 Alert::new()
                     .tone(Tone::Warning)
                     .icon(IconName::Warning)
-                    .title("Reload workspace")
-                    .description("Discard unsaved workspace configuration and reload the file?")
+                    .title("Discard changes")
+                    .description("Discard unsaved workspace configuration and read the file again?")
                     .action(Button::new("workspace-reload-cancel", "Cancel").variant(ButtonVariant::Ghost).on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_reload = false;
                         cx.notify();
                     })))
-                    .action(Button::new("workspace-reload-confirm", "Discard and reload").variant(ButtonVariant::Destructive).on_click(cx.listener(move |this, _, _, cx| {
+                    .action(Button::new("workspace-reload-confirm", "Discard Changes").variant(ButtonVariant::Destructive).on_click(cx.listener(move |this, _, _, cx| {
                         this.confirm_reload = false;
                         this.management.update(cx, |management, cx| management.load(&reload_root, true, cx));
                     }))),
@@ -1135,7 +1156,7 @@ impl Render for WorkspaceSettings {
             WorkspaceSection::Ai => self.ai(cx),
             WorkspaceSection::Extensions => self.integrations(&config, cx),
         };
-        content.child(div().flex().flex_col().gap(px(16.)).when(busy, |this| this.opacity(0.6)).children(rows))
+        content.child(div().flex().flex_col().gap(metrics::space_xl()).when(busy, |this| this.opacity(0.6)).children(rows))
     }
 }
 

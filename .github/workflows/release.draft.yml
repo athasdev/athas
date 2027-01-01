@@ -287,7 +287,7 @@ jobs:
           mkdir -p release-dist
           find "$bundle" -type f \( -name '*-setup.exe' -o -name '*-setup.exe.sig' -o -name '*.msi' -o -name '*.msi.sig' \
             -o -name '*.deb' -o -name '*.deb.sig' -o -name '*.rpm' -o -name '*.rpm.sig' -o -name '*.AppImage' -o -name '*.AppImage.sig' \) \
-            -exec cp {} release-dist/ \;
+            ! -name 'linuxdeploy*' -exec cp {} release-dist/ \;
           if [ "${{ matrix.os }}" = linux ]; then
             (
               cd release-dist

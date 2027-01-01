@@ -37,7 +37,6 @@ const LEGACY_PALETTE_IDS: &[(&str, &str)] = &[
     ("open-onboarding", "help.openOnboarding"),
     ("open-settings-json", "preferences.openSettingsJson"),
     ("color-theme", "preferences.colorTheme"),
-    ("icon-theme", "preferences.iconTheme"),
     ("toggle-vim-mode", "settings.toggleVimMode"),
     ("toggle-word-wrap", "editor.toggleWordWrap"),
     ("toggle-line-numbers", "editor.toggleLineNumbers"),

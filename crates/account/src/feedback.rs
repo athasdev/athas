@@ -153,7 +153,7 @@ impl Render for FeedbackDialog {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(ui::metrics::space_lg())
             .child(widgets::field("What were you trying to do?", self.intent.clone(), None, cx))
             .child(widgets::field("What happened?", self.actual.clone(), None, cx))
             .child(widgets::field("What did you expect?", self.expected.clone(), None, cx))
@@ -161,14 +161,14 @@ impl Render for FeedbackDialog {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(16.))
+                    .gap(ui::metrics::space_xl())
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(ui::metrics::space_xs())
                             .child(div().text_size(typography::text_sm()).font_weight(typography::MEDIUM).child("Include sanitized environment"))
                             .child(div().text_size(typography::text_sm()).line_height(px(18.)).text_color(colors.muted_foreground).child(
                                 "Adds the Athas version, OS, and counts of content-free friction signals. It never includes prompts, paths, filenames, errors, or editor text.",

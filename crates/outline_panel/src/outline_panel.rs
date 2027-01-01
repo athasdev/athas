@@ -420,10 +420,10 @@ impl OutlinePanel {
             })
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(ui::metrics::space())
             .h(px(24.))
             .pl(px(6. + row.depth as f32 * 14.))
-            .pr(px(8.))
+            .pr(ui::metrics::space_md())
             .rounded(ui::metrics::radius_md())
             .text_size(typography::text_sm())
             .map(|this| ui::sidebar_row(this, is_active, false, cx))
@@ -521,7 +521,7 @@ impl Render for OutlinePanel {
                     empty.into_any_element()
                 }
             };
-            div().flex().flex_1().items_center().justify_center().min_h(px(96.)).px(px(12.)).py(px(24.)).child(content).into_any_element()
+            div().flex().flex_1().items_center().justify_center().min_h(px(96.)).px(ui::metrics::space_lg()).py(ui::metrics::space_2xl()).child(content).into_any_element()
         } else {
             // Only the rows on screen are built: a large file's outline runs to thousands of
             // symbols, and every one of them was an element on every frame.
@@ -529,8 +529,8 @@ impl Render for OutlinePanel {
                 gpui::uniform_list("outline-rows", count, cx.processor(Self::render_rows))
                     .track_scroll(&self.scroll)
                     .flex_1()
-                    .px(px(6.))
-                    .pb(px(6.)),
+                    .px(ui::metrics::space())
+                    .pb(ui::metrics::space()),
                 ui::Scrollbar::uniform("outline-scrollbar", &self.scroll).flush(),
                 ui::Plane::Page,
             )
@@ -541,10 +541,10 @@ impl Render for OutlinePanel {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .mx(px(8.))
-            .mb(px(4.))
-            .child(div().flex_1().min_w_0().h(ui::metrics::control_md()).px(px(8.)).flex().items_center().rounded(ui::metrics::control_radius(ui::metrics::control_md())).bg(colors.field).child(self.filter.clone()))
+            .gap(ui::metrics::space_sm())
+            .mx(ui::metrics::space_md())
+            .mb(ui::metrics::space_sm())
+            .child(div().flex_1().min_w_0().h(ui::metrics::control_md()).px(ui::metrics::space_md()).flex().items_center().rounded(ui::metrics::control_radius(ui::metrics::control_md())).bg(colors.field).child(self.filter.clone()))
             .when(!filter.is_empty(), |this| {
                 this.child(
                     Button::icon("outline-clear-filter", IconName::X)
