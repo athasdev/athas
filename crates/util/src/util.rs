@@ -3,6 +3,7 @@
 //! (`search-match.ts`), find-in-text
 //! (`text-search.ts`), frecency (`frecency.ts`) and `capitalize.ts`.
 
+pub mod contained;
 pub mod date;
 pub mod format;
 pub mod search_match;

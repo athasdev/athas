@@ -107,6 +107,12 @@ pub fn install_panic_hook(store_path: Option<PathBuf>) {
     let Some(path) = pending_crash_path(&store_path) else { return };
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Caught by design, and the app goes on: reporting it as a crash would also keep the
+        // report of a real one from being written.
+        if util::contained::is_contained() {
+            previous(info);
+            return;
+        }
         let message = info
             .payload()
             .downcast_ref::<&str>()

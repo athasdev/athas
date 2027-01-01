@@ -296,7 +296,41 @@ impl Renderer {
                     .tooltip("Copy")
                     .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))),
             );
-        div().relative().min_w_0().group(group).child(body).child(corner).into_any_element()
+        let fallback = div().relative().min_w_0().group(group).child(body).child(corner).into_any_element();
+        if language.is_some_and(|language| language.eq_ignore_ascii_case("mermaid")) {
+            let max_height = self.style.image_max_height;
+            crate::mermaid::diagram(self.next_id("mermaid"), code, fallback, move |source, cx| Self::mermaid(source, max_height, cx)).into_any_element()
+        } else {
+            fallback
+        }
+    }
+
+    /// A Mermaid diagram, drawn as the SVG it rendered to: it scales to the column and keeps its
+    /// own aspect, on the document's background so it reads as part of the page.
+    fn mermaid(source: ImageSource, max_height: gpui::Pixels, cx: &App) -> AnyElement {
+        let colors = &cx.theme().colors;
+        let fallback = {
+            let muted = colors.subtle_foreground;
+            move || {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(typography::text_sm())
+                    .text_color(muted)
+                    .child(Icon::new(IconName::Image).size(IconSize::Small).color(muted))
+                    .child("Mermaid diagram")
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .min_w_0()
+            .max_w_full()
+            .justify_center()
+            .py(px(4.))
+            .child(img(source).max_w_full().max_h(max_height).with_fallback(fallback))
+            .into_any_element()
     }
 
     fn quote(&self, callout: Option<Callout>, blocks: &[Block], cx: &App) -> AnyElement {
