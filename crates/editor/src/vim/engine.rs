@@ -9,6 +9,7 @@ use crate::{
     buffer::Buffer,
     document::{Document, Target},
     history::EditKind,
+    movement::previous_word_start,
     selection::Selection,
 };
 
@@ -890,6 +891,7 @@ impl Vim {
                         Key::Char(ch) => document.insert(&ch.to_string()),
                         Key::Enter => document.newline(),
                         Key::Backspace => document.backspace(),
+                        Key::Ctrl('w') => document.delete_to(previous_word_start),
                         _ => {}
                     }
                     if !self.replaying && key != Key::Escape {
@@ -914,6 +916,10 @@ impl Vim {
                     Key::Backspace | Key::Ctrl('h') => {
                         let head = Self::head(document);
                         document.set_cursor(document.buffer.previous_boundary(head));
+                    }
+                    Key::Ctrl('w') => {
+                        let head = Self::head(document);
+                        document.set_cursor(previous_word_start(&document.buffer, head));
                     }
                     Key::Enter => document.newline(),
                     _ => {}
@@ -2150,6 +2156,7 @@ mod tests {
                 '⎋' => Key::Escape,
                 '↩' => Key::Enter,
                 '⌫' => Key::Backspace,
+                '␗' => Key::Ctrl('w'),
                 other => Key::Char(other),
             });
         }
@@ -2174,6 +2181,10 @@ mod tests {
                     Key::Backspace => {
                         document.backspace();
                         vim.record_key(Key::Backspace);
+                    }
+                    Key::Ctrl('w') => {
+                        document.delete_to(previous_word_start);
+                        vim.record_key(Key::Ctrl('w'));
                     }
                     _ => {}
                 }
@@ -2367,6 +2378,21 @@ mod tests {
         check("|abc", "rx", "|xbc");
         check("|abc", "2rx", "x|xc");
         check("|aBc", "~~", "Ab|c");
+    }
+
+    #[test]
+    fn ctrl_w_deletes_the_word_before_the_caret() {
+        check("|", "ione two␗", "one |");
+        check("|", "ione two  ␗", "one |");
+        check("|", "ifoo.bar␗", "foo.|");
+        check("|", "ione two␗␗", "|");
+        check("one\n|two", "i␗", "one|two");
+        // Repeated by `.` and by a macro, and undone with the rest of the insert.
+        check("|x\ny", "A one two␗⎋j.", "x one \ny one| ");
+        check("|x\ny", "qaA one two␗⎋jq@a", "x one \ny one| ");
+        check("|x", "A one␗⎋u", "|x");
+        // Replace mode steps back without deleting.
+        check("|one two", "Rabc d␗", "abc |dwo");
     }
 
     #[test]

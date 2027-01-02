@@ -15,9 +15,9 @@ use ui::{InputAppearance, TextInput, TextInputEvent, typography};
 pub use engine::VimMode;
 use engine::{Effect, FoldCommand, Key, Vim, VimContext};
 
-use crate::{Autoscroll, Editor, EditorEvent, Status, demo, selection::Selection};
+use crate::{Autoscroll, Editor, EditorEvent, Status, demo, movement::previous_word_start, selection::Selection};
 
-actions!(vim, [VimEscape, VimEnter, VimBackspace, VimDelete, VimRedo, VimHalfPageDown, VimHalfPageUp, VimVisualBlock]);
+actions!(vim, [VimEscape, VimEnter, VimBackspace, VimDelete, VimRedo, VimHalfPageDown, VimHalfPageUp, VimVisualBlock, VimDeleteWord]);
 
 /// Vim's keys that are not typed text. Bound after the editor's, so they win in vim's contexts.
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -36,6 +36,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", VimEscape, insert),
         KeyBinding::new("ctrl-[", VimEscape, insert),
         KeyBinding::new("ctrl-c", VimEscape, insert),
+        // Close Tab on Linux and Windows, outside insert mode.
+        KeyBinding::new("ctrl-w", VimDeleteWord, insert),
     ]);
 }
 
@@ -303,6 +305,17 @@ impl Editor {
 
     pub(crate) fn vim_delete(&mut self, _: &VimDelete, window: &mut Window, cx: &mut Context<Self>) {
         self.vim_key(Key::Char('x'), window, cx);
+    }
+
+    /// Ctrl-W while typing: deletes the word before the caret. Replace mode only steps back over
+    /// it, as its backspace does.
+    pub(crate) fn vim_delete_word(&mut self, _: &VimDeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim.vim.mode == VimMode::Replace {
+            self.vim_key(Key::Ctrl('w'), window, cx);
+            return;
+        }
+        self.vim.vim.record_key(Key::Ctrl('w'));
+        self.update_document(cx, |document| document.delete_to(previous_word_start));
     }
 
     pub(crate) fn vim_redo(&mut self, _: &VimRedo, window: &mut Window, cx: &mut Context<Self>) {
