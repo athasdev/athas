@@ -2625,6 +2625,7 @@ impl Render for Editor {
                     .on_action(cx.listener(Self::vim_enter))
                     .on_action(cx.listener(Self::vim_backspace))
                     .on_action(cx.listener(Self::vim_delete))
+                    .on_action(cx.listener(Self::vim_delete_word))
                     .on_action(cx.listener(Self::vim_redo))
                     .on_action(cx.listener(Self::vim_visual_block))
                     .on_action(cx.listener(|editor, _: &vim::VimHalfPageDown, window, cx| editor.vim_half_page(true, window, cx)))
